@@ -1,14 +1,15 @@
-/* cancellation.test.js — js/app.js's bookingHasStarted() and cancelBooking()'s retained/waived
- * decision table, run for real (see helpers/app-harness.js).
+/* cancellation.test.js — cancelling a booking: whether it has started, and cancelBooking()'s
+ * retained/waived decision table, run for real (see helpers/app-harness.js).
  *
- * cancelBooking's non-admin branches only call UI.confirmModal (never build/query DOM by hand —
- * see js/app.js:3452-3510), so the harness's confirmModal stand-in is enough to run the REAL
- * function end-to-end and assert on what it actually wrote via DB.setBookingCancelled. The one
- * branch this file does NOT exercise is admin+started+total>0, which opens chooseCancelBilling — a
- * small modal that wires `m.querySelector('[data-act="…"]').onclick` BY HAND (js/app.js:3424-3439),
- * genuinely DOM-bound in a way the harness's confirmModal swap-out can't reach. That gap is called
- * out explicitly below, per the task's "test the pure decision parts; document what remains
- * untested" instruction.
+ * The rules live in bookings.cancel (js/commands-bookings.js); cancelBooking() in js/app.js is the
+ * dialog half — it calls the command through runCommand, which asks the command's confirmation
+ * with UI.confirmModal and answers its keep-or-waive `choice` with chooseCancelBilling. So:
+ *   - "has the booking started?" is asked of the command directly, at a fixed instant (ctx.now),
+ *     and read back from which sentence its confirmation uses;
+ *   - the decision table drives the REAL cancelBooking(), with the harness's confirmModal
+ *     stand-in clicking Yes or No, and asserts what was written;
+ *   - the Admin Mode branch (a started booking with a charge) drives the real chooseCancelBilling
+ *     through a stand-in UI.openModal whose buttons the test presses, as a person would.
  */
 'use strict';
 
@@ -17,46 +18,69 @@ const assert = require('node:assert/strict');
 const { freshApp } = require('./helpers/app-harness');
 const { seedFixture } = require('./helpers/sqlite');
 
-describe('bookingHasStarted', () => {
+// 2026-06-15 10:00 local time.
+const NOW = new Date(2026, 5, 15, 10, 0, 0);
+
+/* A booking with an attendee and a cost, inserted directly (so a blank or NULL date — which no
+   dialog can save — can be tested too). */
+function makeBookableMeeting(app, { date, startTime, totalCost }) {
+  if (!app.fixture) app.fixture = seedFixture(app.DB);
+  const { alice, liveProject } = app.fixture;
+  app.DB.run(
+    "INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees, total_cost) VALUES (?, 'Session', ?, ?, '23:59', 'Alice', ?)",
+    [liveProject, date, startTime, totalCost]
+  );
+  const id = app.DB.row('SELECT last_insert_rowid() as id').id;
+  // A real meeting_people row, not just the denormalized attendees string — countBookingRefs
+  // (CLAUDE.md: "the database is relational, but display strings are denormalized alongside
+  // it") looks at the join table, so without this the booking has zero refs and is deleted
+  // outright instead of cancelled (see the dedicated test for that path below).
+  app.DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, alice]);
+  return id;
+}
+
+// moved from app.js bookingHasStarted: bookings.cancel's confirmation says which it decided.
+function hasStarted(app, date, startTime) {
+  const id = makeBookableMeeting(app, { date, startTime, totalCost: 100 });
+  const res = globalThis.Commands.run('bookings.cancel', { id }, { now: NOW });
+  assert.ok(res.confirm, JSON.stringify(res));
+  if (/Its start time has passed/.test(res.confirm.message)) return true;
+  if (/It hasn't started yet/.test(res.confirm.message)) return false;
+  throw new Error('unexpected confirmation: ' + res.confirm.message);
+}
+
+describe('has the booking started? (bookings.cancel, moved from app.js bookingHasStarted)', () => {
   test('a future date has not started', async () => {
     const app = await freshApp();
-    assert.equal(app.internals.bookingHasStarted({ date: app.UI.todayPlusDays(5), start_time: '09:00' }), false);
+    assert.equal(hasStarted(app, '2026-06-20', '09:00'), false);
   });
 
   test('a past date has started', async () => {
     const app = await freshApp();
-    assert.equal(app.internals.bookingHasStarted({ date: '2000-01-01', start_time: '09:00' }), true);
+    assert.equal(hasStarted(app, '2000-01-01', '09:00'), true);
+  });
+
+  test('today: started once the start time has passed, not before', async () => {
+    const app = await freshApp();
+    assert.equal(hasStarted(app, '2026-06-15', '09:59'), true);
+    assert.equal(hasStarted(app, '2026-06-15', '10:01'), false);
   });
 
   test('a blank date is treated as not started (there is no time to compare against)', async () => {
     const app = await freshApp();
-    assert.equal(app.internals.bookingHasStarted({ date: '', start_time: '09:00' }), false);
-    assert.equal(app.internals.bookingHasStarted({ date: null, start_time: '09:00' }), false);
+    assert.equal(hasStarted(app, '', '09:00'), false);
+    assert.equal(hasStarted(app, null, '09:00'), false);
   });
 
   test('a blank start time defaults to 00:00 on the given date', async () => {
     const app = await freshApp();
-    assert.equal(app.internals.bookingHasStarted({ date: '2000-01-01', start_time: '' }), true, 'a past date with no time defaults to 00:00, which is also past');
-    assert.equal(app.internals.bookingHasStarted({ date: app.UI.todayPlusDays(5), start_time: '' }), false, 'a future date with no time defaults to 00:00 on that future day, still not started');
+    assert.equal(hasStarted(app, '2000-01-01', ''), true, 'a past date with no time defaults to 00:00, which is also past');
+    assert.equal(hasStarted(app, '2026-06-20', ''), false, 'a future date with no time defaults to 00:00 on that future day, still not started');
+    assert.equal(hasStarted(app, '2026-06-15', ''), true, 'today with no time is 00:00 today, already past');
   });
 });
 
 describe('cancelBooking: the retained/waived decision table (non-admin branches)', () => {
-  function makeBookableMeeting(app, { date, startTime, totalCost }) {
-    const { alice, liveProject } = seedFixture(app.DB);
-    app.DB.run(
-      "INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees, total_cost) VALUES (?, 'Session', ?, ?, '23:59', 'Alice', ?)",
-      [liveProject, date, startTime, totalCost]
-    );
-    const id = app.DB.row('SELECT last_insert_rowid() as id').id;
-    // A real meeting_people row, not just the denormalized attendees string — countBookingRefs
-    // (CLAUDE.md: "the database is relational, but display strings are denormalized alongside
-    // it") looks at the join table, so without this the booking has zero refs and cancelBooking
-    // deletes it outright instead of cancelling it (see the dedicated test for that path below).
-    app.DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, alice]);
-    return id;
-  }
-
   test('BEFORE the start time, with the default Settings rules: charge is dropped (retained=0)', async () => {
     const app = await freshApp({ confirm: true }); // simulates clicking "Cancel Booking" in the confirm dialog
     const id = makeBookableMeeting(app, { date: app.UI.todayPlusDays(5), startTime: '09:00', totalCost: 100 });
@@ -65,7 +89,7 @@ describe('cancelBooking: the retained/waived decision table (non-admin branches)
 
     const m = app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id]);
     assert.equal(m.is_cancelled, 1);
-    assert.equal(m.billing_retained, 0, 'CLAUDE.md: cancelling before the start time means nothing was held, so the charge is dropped');
+    assert.equal(m.billing_retained, 0, 'cancelling before the start time means nothing was held, so the charge is dropped');
   });
 
   test('AFTER the start time, with the default Settings rules: charge stands (retained=1)', async () => {
@@ -76,7 +100,7 @@ describe('cancelBooking: the retained/waived decision table (non-admin branches)
 
     const m = app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id]);
     assert.equal(m.is_cancelled, 1);
-    assert.equal(m.billing_retained, 1, 'CLAUDE.md: cancelling after the start time means the slot was held, so the charge stands');
+    assert.equal(m.billing_retained, 1, 'cancelling after the start time means the slot was held, so the charge stands');
   });
 
   test('a zero-cost booking is never "retained" even after its start time (nothing to keep)', async () => {
@@ -134,24 +158,70 @@ describe('cancelBooking: the retained/waived decision table (non-admin branches)
     assert.equal(app.DB.row('SELECT COUNT(*) c FROM meetings WHERE id=?', [id]).c, 0, 'an empty note-only booking must be hard-deleted, not cancelled');
   });
 
-  test('cancelling an already-cancelled booking reinstates it instead (cancelBooking\'s own dispatch to reinstateBooking)', async () => {
+  // G6 (rulings.md): cancel is no longer a toggle. At 8f71ff7 a second cancel REINSTATED the
+  // booking and erased its keep/waive decision; now it is refused and nothing changes.
+  test('cancelling an already-cancelled booking is refused and changes nothing (G6 — it used to reinstate it)', async () => {
     const app = await freshApp({ confirm: true });
-    const id = makeBookableMeeting(app, { date: app.UI.todayPlusDays(5), startTime: '09:00', totalCost: 100 });
-    app.DB.setBookingCancelled(id, true, false);
+    const id = makeBookableMeeting(app, { date: '2000-01-01', startTime: '09:00', totalCost: 100 });
+    app.DB.setBookingCancelled(id, true, true);
+    const toasts = [];
+    app.UI.toast = (msg) => toasts.push(msg);
 
-    await app.internals.cancelBooking(id);
+    const res = await app.internals.cancelBooking(id);
 
-    const m = app.DB.row('SELECT is_cancelled FROM meetings WHERE id=?', [id]);
-    assert.equal(m.is_cancelled, 0, 'calling cancelBooking on an already-cancelled booking must reinstate it, per its own is_cancelled check');
+    assert.equal(res, null);
+    const m = app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id]);
+    assert.deepEqual([m.is_cancelled, m.billing_retained], [1, 1], 'still cancelled, and the kept charge is not erased');
+    assert.deepEqual(toasts, ['"Session" is already cancelled']);
+  });
+});
+
+describe('cancelBooking in Admin Mode: a started booking with a charge asks keep or waive (chooseCancelBilling)', () => {
+  // The three-button dialog wires its buttons by hand; this stand-in for UI.openModal records the
+  // dialog's HTML and hands back the buttons, so the test can press one like a person would.
+  function pressInChoice(app, which) {
+    const seen = { html: '' };
+    const buttons = {};
+    app.UI.openModal = (html) => {
+      seen.html = html;
+      return {
+        closest: () => null,
+        querySelector: (sel) => { const k = sel.match(/data-act="(\w+)"/)[1]; return (buttons[k] = buttons[k] || {}); }
+      };
+    };
+    return { seen, press: () => buttons[which].onclick() };
+  }
+
+  async function cancelAsAdmin(which) {
+    const app = await freshApp({ confirm: true, store: { 'admin-mode': '1' } });
+    const id = makeBookableMeeting(app, { date: '2000-01-01', startTime: '09:00', totalCost: 100 });
+    const { seen, press } = pressInChoice(app, which);
+    const pending = app.internals.cancelBooking(id);
+    press();
+    const res = await pending;
+    return { app, id, seen, res };
+  }
+
+  test('"Cancel & Keep Charge" cancels and keeps the charge', async () => {
+    const { app, id, seen, res } = await cancelAsAdmin('keep');
+    assert.equal(res.message, 'Booking cancelled — charge kept');
+    assert.deepEqual(Object.values(app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id])), [1, 1]);
+    // The command's question, escaped once, with its two labels and the red "Keep Booking".
+    assert.match(seen.html, /&quot;Session&quot; has already passed its start time, so the facility held that slot\. .*does its \$100\.00 charge still count toward Project Costs\?/);
+    assert.match(seen.html, /class="btn btn-danger" data-act="cancel">Keep Booking</);
+    assert.match(seen.html, /data-act="waive">Cancel &amp; Waive Charge</);
+    assert.match(seen.html, /data-act="keep">Cancel &amp; Keep Charge</);
   });
 
-  test('NOT COVERED by this file (documented gap, per the task\'s instruction): Admin Mode + an ' +
-    'already-started booking with cost > 0 opens chooseCancelBilling, a 3-way modal that wires each ' +
-    'button\'s onclick BY HAND via m.querySelector(\'[data-act="…"]\') (js/app.js:3424-3439) rather ' +
-    'than through UI.confirmModal — this harness\'s confirmModal stand-in cannot reach that branch, ' +
-    'and building a real DOM to reach it was judged out of proportion to this test package\'s scope. ' +
-    'The retained/waived RULE that branch ultimately writes (DB.setBookingCancelled(id, true, choice ' +
-    '=== "keep")) is the same DB call already asserted on above.', () => {
-    assert.ok(true);
+  test('"Cancel & Waive Charge" cancels and drops the charge', async () => {
+    const { app, id, res } = await cancelAsAdmin('waive');
+    assert.equal(res.message, 'Booking cancelled');
+    assert.deepEqual(Object.values(app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id])), [1, 0]);
+  });
+
+  test('"Keep Booking" backs out: nothing is cancelled', async () => {
+    const { app, id, res } = await cancelAsAdmin('cancel');
+    assert.equal(res, null);
+    assert.deepEqual(Object.values(app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id])), [0, 0]);
   });
 });

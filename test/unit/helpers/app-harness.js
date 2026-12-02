@@ -41,10 +41,6 @@ function injectAppInternals(src) {
   const expose = `
   global.__TEST_APP_INTERNALS__ = {
     ctx: ctx,
-    findBookingConflicts: findBookingConflicts,
-    computeRecurringDates: computeRecurringDates,
-    bookingHasStarted: bookingHasStarted,
-    deleteMeetingRaw: deleteMeetingRaw,
     cancelBooking: cancelBooking,
     reinstateBooking: reinstateBooking,
     archiveProject: archiveProject,

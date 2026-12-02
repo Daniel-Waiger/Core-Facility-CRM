@@ -1548,8 +1548,8 @@
       case 'edit-booking': return editBooking(el.dataset.id);
       case 'booking-edit-save': return bookingEditSave(el.dataset.id);
       case 'meeting-cancel': return cancelBooking(el.dataset.id);
-      case 'booking-reinstate': return reinstateBooking(el.dataset.id);
-      case 'booking-del': return deleteBookingFromModal(el.dataset.id);
+      case 'booking-reinstate': return reinstateBooking(el.dataset.id, el);
+      case 'booking-del': return deleteBookingFromModal(el.dataset.id, el);
       case 'email-attendees': return emailAttendees(el.dataset.id);
       case 'email-open-blank': return void (window.location.href = 'mailto:');
       case 'bom-group-revoke': return handleGroupRevoke(el.closest('.modal'), el.closest('.modal')._bomIds);
@@ -2480,12 +2480,20 @@
   // Group/Lab selector: filters the Assign People picker down to one lab (institute-scale
   // relief from an every-person dropdown) and drives the standing group discount. "-- All
   // groups --" clears the filter and, with it, any group discount.
+  //
+  // The options are Commands.knownLabs() — the very list bookings.create / bookings.update accept
+  // — so the select never offers a lab a save would refuse. On an edit, a lab the booking already
+  // holds that is no longer on that list is added as an option too (as vocabField does for a
+  // record's current value): without it the select would read '' and a notes-only save would
+  // blank the booking's lab and re-price it (B4).
   function groupSelectField(id, selected) {
+    const labs = Commands.knownLabs();
+    if (selected && !labs.includes(selected)) labs.push(selected);
     return `<div class="field">
       <label>Group / Lab</label>
       <select class="input" id="${id}">
         <option value="">-- All Groups --</option>
-        ${orgNames().map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${labs.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -2681,6 +2689,7 @@
     let singleInstrumentLock = false; // 'inst' picker only — set once the user confirms one instrument is enough
     let searchTerm = ''; // type-to-search text, ANDed with filterFn — narrows the dropdown only
     let lastNotifiedSelection = null; // last selection signature onChange fired for (null ⇒ fire on first render)
+    let disabled = false; // `_setDisabled(true)`: badges shown, nothing can be added or removed
     // Always shown: the box is harmless even on a short list (a few extra pixels), and any
     // fixed item-count threshold ends up hiding it on real data — the shipped demo dataset's
     // own People/Instruments/Staff pickers all sit at or under 8 items, which a `> 8` gate
@@ -2692,7 +2701,7 @@
         const it = byId.get(id);
         if (!it) return '';
         return `<span class="token" data-id="${id}" data-tooltip="${esc(it.tip)}">` +
-          `<button type="button" class="token-x" aria-label="Remove ${esc(it.name)}">&times;</button>${esc(it.name)}</span>`;
+          (disabled ? '' : `<button type="button" class="token-x" aria-label="Remove ${esc(it.name)}">&times;</button>`) + `${esc(it.name)}</span>`;
       }).join('');
       // Retired people/instruments stay in `items` (so an existing badge still renders and
       // survives the next save) but are never offered for a new assignment.
@@ -2705,7 +2714,8 @@
       sel.innerHTML = `<option value="">${esc(singleInstrumentLock ? 'Remove the instrument above to add another' : addLabel)}</option>` +
         avail.map((it) => `<option value="${it.id}">${esc(it.name)}${it.meta ? ' — ' + esc(it.meta) : ''}</option>`).join('');
       sel.value = '';
-      sel.disabled = singleInstrumentLock;
+      sel.disabled = singleInstrumentLock || disabled;
+      if (search) search.disabled = disabled;
       // Cost-relevant pickers (instruments/staff) pass this so the BOM re-renders whenever the
       // SELECTION itself changes — not on every render: search typing re-renders the dropdown
       // many times a second, and recomputing the BOM + conflict check per keystroke would lag on
@@ -2761,11 +2771,12 @@
     };
     list.addEventListener('click', (e) => {
       const x = e.target.closest('.token-x');
-      if (!x) return;
+      if (!x || disabled) return;
       selected.delete(x.parentElement.dataset.id);
       if (kind === 'inst' && selected.size === 0) singleInstrumentLock = false;
       render();
     });
+    wrap._setDisabled = (v) => { disabled = !!v; render(); };
     wrap._setSelected = (ids) => {
       selected.clear();
       (ids || []).forEach((id) => { if (byId.has(String(id))) selected.add(String(id)); });
@@ -2925,7 +2936,8 @@
   }
 
   /* Minimal rich-text editor for meeting notes. Uses execCommand (deprecated but universally
-     supported, fine for a local offline app); output is whitelisted by UI.sanitizeHtml on save.
+     supported, fine for a local offline app); output is whitelisted by UI.sanitizeHtml on save —
+     inside bookings.create / bookings.update, which receive the editor's raw innerHTML (B14).
      The toolbar only offers bullets + normal text — bold/italic/underline and the font-size
      picker were removed per the owner's request. This is a toolbar-only change: existing notes
      saved with that legacy formatting still render and export exactly as before (sanitize's
@@ -2952,18 +2964,21 @@
       if (mod && ['b', 'i', 'u'].includes(e.key.toLowerCase())) e.preventDefault();
     });
   }
-  function readNote(m, id) {
-    return UI.sanitizeHtml(m.querySelector('#' + id).innerHTML);
-  }
-
   /* ---------------- Booking cost breakdown (live BOM in the modal) ----------------
      Row structure (which instruments/staff have a row at all) is only rebuilt when the
      picker SELECTION changes — via the `onChange` hook on mountTokenPicker — so typing into
      an amount/time input never gets wiped mid-keystroke. Every other change (booking time,
-     project, discount, or one of those inputs) just recomputes the numbers in place via
-     recomputeBomTotals. `m._bom` is the small piece of state that survives both: per-id
-     instrument amounts, per-id staff partial windows, and the manual discount. */
-  function bomSectionHtml(prefix, adminOn) {
+     lab, category, discount, or one of those inputs) re-prices in place via recomputeBomTotals.
+     `m._bom` is the small piece of dialog state that survives both: per-id instrument amounts,
+     per-id staff partial windows, the lab, a pressed Revoke/Apply, and whether the booking is
+     cancelled (locked for money, B11).
+
+     Every NUMBER the breakdown shows comes from bookings.price (js/commands-bookings.js) — the
+     same function a save stores from — so the total on screen is the total that is saved. Nothing
+     here resolves a rate, a tier, a discount or a policy. `discountPct` is the stored manual
+     discount, shown in the admin input so an edit no longer reads 0 while a stored % applies
+     (audit LB-01). */
+  function bomSectionHtml(prefix, adminOn, discountPct) {
     return `
     <div class="card mt-8" id="${prefix}-bom" style="background:var(--surface-2)">
       <div class="card-title" style="font-size:13px">${ic('tag')} Cost & Time Breakdown</div>
@@ -2974,7 +2989,7 @@
       ${adminOn ? `
       <div class="field mt-8" style="max-width:240px">
         <label>Manual Discount % <span class="faint">(admin override, instrument time only)</span></label>
-        <input type="number" min="0" max="100" step="1" class="input" id="${prefix}-discount" value="0" />
+        <input type="number" min="0" max="100" step="1" class="input" id="${prefix}-discount" value="${esc(String(discountPct || 0))}" />
       </div>` : ''}
       <div class="mt-8" id="${prefix}-bom-summary"></div>
     </div>`;
@@ -2985,12 +3000,11 @@
   // unaffected (mountTokenPicker's _setFilter only ever narrows the *dropdown*, never hides a
   // badge), so switching labs mid-booking never drops a cross-lab collaborator you'd picked.
   //
-  // Group/Lab is mandatory, not optional — every booking either gets it typed in directly or
-  // auto-filled from its project's PI (applyProjectDrivenGroup) — so with no group picked yet the
-  // researcher dropdown is locked (not-allowed cursor + "Choose Group/Lab First" hint).
-  // `ids.allLabs`, when given, is the "Show all labs" checkbox that escapes the Assign People
-  // filter/lock for THIS booking only; the Group select itself is untouched either way — it
-  // still drives the discount exactly as today.
+  // With no group picked yet the researcher dropdown is locked (not-allowed cursor + "Choose
+  // Group/Lab First" hint) — every booking either gets a lab typed in directly or auto-filled from
+  // its project's PI (applyProjectDrivenGroup). `ids.allLabs`, when given, is the "Show all labs"
+  // checkbox that escapes the Assign People filter/lock for THIS booking only; the Group select
+  // itself is untouched either way — it still decides the discount.
   //
   // The Assign Facility Staff picker is deliberately NOT filtered or locked by the group. The
   // group on a booking says which lab is being billed, and facility staff serve every lab from
@@ -3009,36 +3023,28 @@
     if (wrap._setLocked) wrap._setLocked(!org && !allLabs, 'Choose Group/Lab First — or tick Show all labs');
   }
 
-  // The "offer" path: a lab is chosen (by hand, or auto-filled from a project's PI) and its
-  // CURRENT standing discount is looked up fresh and applied. Used for new bookings and for
-  // any live change to the Group or Project select — i.e. whenever the user is actively
-  // choosing a lab, not just reopening a booking that already recorded one.
+  // The "offer" path: a lab is chosen (by hand, or auto-filled from a project's PI). Any Revoke /
+  // Apply pressed for the previous lab no longer applies, so it is forgotten; which discount the
+  // lab brings (its standing one on a new booking or a changed lab, the saved one when an edit
+  // goes back to the lab it was saved with) is bookings.price's decision, not this dialog's.
   function offerGroupDiscount(m, ids, org) {
     const groupEl = m.querySelector('#' + ids.group);
     if (groupEl && groupEl.value !== (org || '')) groupEl.value = org || '';
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
-    m._bom.groupPct = DB.getGroupDiscount(org);
-    // The group's pricing tier can override an assigned instrument's displayed per-unit rate
-    // (renderBomRows), not just the computed total (recomputeBomTotals) — re-render the rows so
-    // both agree whenever the group (and with it, the resolved tier) changes.
+    delete m._bom.groupDiscount;
     renderBomRows(m, ids);
     recomputeBomTotals(m, ids);
   }
 
-  // The "restore" path: seed the modal from a SAVED booking's own group_org/group_discount_pct
-  // snapshot rather than re-querying the lab's current standing rate — so reopening a booking
-  // where the discount was revoked (see chooseDiscountScope below) doesn't silently re-offer
-  // it. Only touching the Group select yourself re-triggers the live "offer" path above.
-  function restoreGroupState(m, ids, org, pct) {
+  // The "restore" path: an edit dialog opens on the lab the booking was saved with. Nothing is
+  // re-offered — bookings.price, given the booking's id, keeps the discount it was saved with
+  // (including one an admin revoked) until the lab or the discount itself is changed.
+  function restoreGroupState(m, ids, org) {
     const groupEl = m.querySelector('#' + ids.group);
     if (groupEl) groupEl.value = org || '';
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
-    m._bom.groupPct = pct || 0;
-    // Same reasoning as offerGroupDiscount above: the initial refreshBom() ran before the group
-    // (and its tier, if any) was known, so the instrument rows still need to pick up any per-tier
-    // rate override before their displayed per-unit cost matches what recomputeBomTotals bills.
     renderBomRows(m, ids);
     recomputeBomTotals(m, ids);
   }
@@ -3046,7 +3052,9 @@
   // Project → Group auto-fill: picking a project fills the Group select from that project's
   // PI's lab (blank if the project has no PI, or no project is selected) and offers that lab's
   // discount. Runs on the Project select's own change, and once at mount for a pre-selected one.
+  // A cancelled booking's lab is locked (B11), so there the project changes on its own.
   function applyProjectDrivenGroup(m, ids) {
+    if (m._bom.locked) return;
     const projectEl = m.querySelector('#' + ids.project);
     const pid = projectEl && projectEl.value ? Number(projectEl.value) : null;
     const r = pid ? DB.row('SELECT o.organization as org FROM projects p LEFT JOIN people o ON o.id = p.pi_id WHERE p.id=?', [pid]) : null;
@@ -3074,11 +3082,14 @@
     });
   }
 
+  // Either way the booking is saved with groupDiscount 'revoke' (bookings.create/update, Admin
+  // Mode). "Apply to Future Too" additionally zeroes the lab's standing discount right here —
+  // changing a lab's standing discount is a Settings action, not part of saving a booking.
   async function handleGroupRevoke(m, ids) {
     const org = m._bom.groupOrg;
     const scope = await chooseDiscountScope(org);
     if (!scope) return;
-    m._bom.groupPct = 0;
+    m._bom.groupDiscount = 'revoke';
     if (scope === 'future') {
       DB.setGroupDiscount(org, 0);
       UI.toast(`${org}’s standing discount removed going forward`);
@@ -3089,25 +3100,31 @@
   }
 
   function handleGroupReapply(m, ids) {
-    m._bom.groupPct = DB.getGroupDiscount(m._bom.groupOrg);
+    m._bom.groupDiscount = 'apply';
     recomputeBomTotals(m, ids);
   }
 
+  // The rows of the breakdown: one per selected instrument (an amount input for a per-unit one)
+  // and one per staff member (their billing window). Only the STRUCTURE is built here — every
+  // rate, hour count and line cost cell is filled by recomputeBomTotals from bookings.price. On a
+  // cancelled booking the inputs are disabled (B11).
   function renderBomRows(m, ids) {
     const instIds = readTokenIds(m, 'inst');
     const staffIds = readTokenIds(m, 'staff');
-    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
-    const staffItems = staffIds.length ? DB.rows(`SELECT id, name, rate FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
-    // A per-tier instrument rate override (instrument_tier_rates), when the current group/lab is
-    // assigned a tier, replaces the instrument's own cost — same resolution recomputeBomTotals
-    // and seedBooking apply, so the displayed rate always matches what the line actually bills at.
-    const tierForCost = DB.getTierForOrg(m._bom.groupOrg);
-    if (tierForCost) instItems.forEach((it) => { it.cost = DB.resolveInstrumentCost(it.id, it.cost, tierForCost.tier_id); });
+    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
+    const staffItems = staffIds.length ? DB.rows(`SELECT id, name FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
+    const dis = m._bom.locked ? ' disabled' : '';
 
     // Drop stashed values for ids that are no longer selected (their row is gone); keep the
-    // rest so amounts/partial-times typed for still-selected items survive this rebuild.
-    Object.keys(m._bom.instrAmounts).forEach((k) => { if (!instIds.includes(Number(k))) delete m._bom.instrAmounts[k]; });
-    Object.keys(m._bom.staffWindows).forEach((k) => { if (!staffIds.includes(Number(k))) delete m._bom.staffWindows[k]; });
+    // rest so amounts/partial-times typed for still-selected items survive this rebuild. Not
+    // while the dialog is still being mounted: each picker's first render fires this with
+    // nothing selected yet, which used to throw away every stored amount and staff window before
+    // the edit dialog's badges were even seeded — so an unchanged save re-priced the booking with
+    // amounts of 0 and whole-booking staff time (a demo booking went from $856.98 to $409.86).
+    if (!m._bom.mounting) {
+      Object.keys(m._bom.instrAmounts).forEach((k) => { if (!instIds.includes(Number(k))) delete m._bom.instrAmounts[k]; });
+      Object.keys(m._bom.staffWindows).forEach((k) => { if (!staffIds.includes(Number(k))) delete m._bom.staffWindows[k]; });
+    }
 
     const instHost = m.querySelector('#' + ids.prefix + '-bom-instruments');
     if (instHost) {
@@ -3116,11 +3133,11 @@
         const amt = m._bom.instrAmounts[it.id] != null ? m._bom.instrAmounts[it.id] : 0;
         return `<div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(it.name)} <span class="faint">(${esc(it.cost_unit || 'time')})</span></span>
-          <span class="mono small faint" style="width:70px">${fmtMoney(it.cost)}${isTime ? '/hr' : ''}</span>
+          <span class="mono small faint bom-rate" data-id="${it.id}" style="width:70px">—</span>
           ${isTime
-            ? `<span class="mono small bom-hours" data-id="${it.id}" style="width:80px">0.00 hrs</span>`
-            : `<input type="number" min="0" step="any" class="input bom-amount" data-id="${it.id}" value="${amt}" placeholder="amount" style="width:90px" />`}
-          <span class="mono font-medium bom-line" data-id="${it.id}" style="width:90px;text-align:right">${fmtMoney(0)}</span>
+            ? `<span class="mono small bom-hours" data-id="${it.id}" style="width:80px">—</span>`
+            : `<input type="number" min="0" step="any" class="input bom-amount" data-id="${it.id}" value="${esc(String(amt))}" placeholder="amount" style="width:90px"${dis} />`}
+          <span class="mono font-medium bom-line" data-id="${it.id}" style="width:90px;text-align:right">—</span>
         </div>`;
       }).join('');
     }
@@ -3131,228 +3148,159 @@
         const win = m._bom.staffWindows[p.id] || {};
         return `<div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
-          <span class="mono small faint" style="width:70px">${fmtMoney(p.rate)}/hr</span>
-          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window" />
-          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px" />
-          <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">0 hrs</span>
-          <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">${fmtMoney(0)}</span>
+          <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
+          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
+          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px"${dis} />
+          <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">—</span>
+          <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
         </div>`;
       }).join('');
     }
   }
 
+  /* The live total. Reads the dialog exactly as a save would (readBookingForm), asks
+     bookings.price, and paints what comes back. On an edit the booking's id goes with it, so:
+       - nothing that affects the price changed → `frozen`: the booking keeps the total it was
+         saved with, even if a rate has changed since — and that saved total is what is shown;
+       - a cancelled booking → `locked`: its saved figures, which cannot change until it is
+         reinstated (B11).
+     A refusal (a negative amount, a discount over 100, …) is shown in place of the totals: it is
+     exactly what a save would refuse. */
   function recomputeBomTotals(m, ids) {
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
-    const staffItems = staffIds.length ? DB.rows(`SELECT id, name, rate FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
+    const input = readBookingForm(m, ids.prefix);
+    delete input.note; delete input.repeatUntil; delete input.repeatWeeks; // not priced
+    if (ids.excludeId) input.id = Number(ids.excludeId);
+    const res = Commands.run('bookings.price', input, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1' });
+    m._bom.quote = res;
+    paintBom(m, ids, res);
+  }
 
-    const start = (m.querySelector('#' + ids.start) || {}).value || '';
-    const end = (m.querySelector('#' + ids.end) || {}).value || '';
+  function paintBom(m, ids, res) {
+    const p = ids.prefix;
+    const cell = (host, cls, id) => m.querySelector(`#${p}-bom-${host} .${cls}[data-id="${id}"]`);
+    const set = (el, text) => { if (el) el.textContent = text; };
+    const summaryEl = m.querySelector('#' + p + '-bom-summary');
+    m.querySelectorAll(`#${p}-bom .bom-rate, #${p}-bom .bom-hours, #${p}-bom .bom-billhours, #${p}-bom .bom-line`).forEach((el) => { el.textContent = '—'; });
+    if (!res.ok) {
+      const why = res.errors && res.errors[0] ? res.errors[0].message : '';
+      if (summaryEl) summaryEl.innerHTML = `<div class="action-items"><span class="badge warning font-medium">${ic('alert')} ${esc(why)}</span></div>`;
+      return;
+    }
+    const d = res.data;
+    const row = (label, value, o) => `<div class="row" style="justify-content:space-between${o && o.strong ? ';border-top:1px solid var(--border);padding-top:4px;margin-top:4px' : ''}"><span class="${o && o.strong ? 'font-medium' : 'faint'} small">${label}</span><span class="mono${o && o.strong ? ' font-medium' : ''}"${o && o.id ? ` id="${o.id}"` : ''} ${o && o.big ? 'style="font-size:15px"' : ''}>${value}</span></div>`;
+    const totalRow = (total) => row('Total', fmtMoney(total), { strong: true, big: true, id: p + '-bom-total' });
 
-    // Resolve the ONE overhead percent that applies — the group/lab's assigned pricing tier, or
-    // (no tier assigned) the legacy Internal+External overhead sum — in this one caller, per
-    // CLAUDE.md/roadmap 2.2: computeBookingBOM itself just does arithmetic on whatever it's handed.
-    const resolvedOverhead = DB.resolveOverheadForOrg(m._bom.groupOrg);
-    const instrumentsForCalc = instItems.map((it) => Object.assign({}, it, {
-      amount: m._bom.instrAmounts[it.id] || 0,
-      cost: DB.resolveInstrumentCost(it.id, it.cost, resolvedOverhead.tierId)
-    }));
-    const staffForCalc = staffItems.map((p) => {
-      const win = m._bom.staffWindows[p.id] || {};
-      return Object.assign({}, p, { start: win.start || '', end: win.end || '' });
-    });
-
-    const rates = {
-      overheadPct: resolvedOverhead.overheadPct,
-      taxPct: DB.getConfigNum('tax_pct', 0)
-    };
-    // Category billing policy (roadmap item B) — resolved here, the one live-modal caller, per the
-    // same "callers resolve, computeBookingBOM just does arithmetic" division of labor as overhead/
-    // instrument-tier resolution above. Reads whatever the Category select currently shows, so
-    // switching categories mid-form re-prices staff lines immediately (wireBomInputs wires that
-    // select's change event to recalc, or the on-screen total would drift from what gets saved).
-    const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
-    const category = categoryEl ? categoryEl.value || '' : '';
-    const catPolicy = DB.categoryPolicy(category);
-    const staffPctFactor = (Number(catPolicy.staff_pct) || 0) / 100;
-    const bom = UI.computeBookingBOM({
-      start, end, instruments: instrumentsForCalc, staff: staffForCalc,
-      groupPct: m._bom.groupPct || 0, manualPct: m._bom.manualPct || 0, rates, staffPctFactor
-    });
-    // Snapshot columns bookingSave/bookingEditSave/insertBookingRow write onto the meetings row
-    // alongside the money — null/null together means this booking priced via the legacy fallback.
-    bom.tierId = resolvedOverhead.tierId;
-    bom.tierOverheadPct = resolvedOverhead.tierOverheadPct;
-    bom.categoryStaffPct = catPolicy.staff_pct;
-    m._bom.last = bom; // read back at save time so the stored total matches what's on screen
-
-    bom.instrumentLines.forEach((line) => {
-      const hoursEl = m.querySelector(`.bom-hours[data-id="${line.id}"]`);
-      if (hoursEl) hoursEl.textContent = bom.bookingHours.toFixed(2) + ' hrs';
-      const lineEl = m.querySelector(`.bom-line[data-id="${line.id}"]`);
-      if (lineEl) lineEl.textContent = fmtMoney(line.line);
-    });
-    bom.staffLines.forEach((line) => {
-      const bhEl = m.querySelector(`.bom-billhours[data-id="${line.id}"]`);
-      // The applied category percent only merits a mention when it actually changes something —
-      // stays silent at the (overwhelmingly common) 100% default.
-      const pctNote = bom.staffPctFactor !== 1 ? ` <span class="faint">(× ${catPolicy.staff_pct}%)</span>` : '';
-      if (bhEl) bhEl.innerHTML = line.billHours + (line.billHours === 1 ? ' hr' : ' hrs') + (line.rawHours > 0 && line.rawHours < 1 ? ' (1hr floor)' : '') + pctNote;
-      const lineEl = m.querySelector(`.bom-line[data-id="${line.id}"]`);
-      if (lineEl) lineEl.textContent = fmtMoney(line.line);
-    });
-
-    const summaryEl = m.querySelector('#' + ids.prefix + '-bom-summary');
-    if (summaryEl) {
-      const row = (label, value, opts2) => `<div class="row" style="justify-content:space-between${opts2 && opts2.strong ? ';border-top:1px solid var(--border);padding-top:4px;margin-top:4px' : ''}"><span class="${opts2 && opts2.strong ? 'font-medium' : 'faint'} small">${label}</span><span class="mono${opts2 && opts2.strong ? ' font-medium' : ''}" ${opts2 && opts2.big ? 'style="font-size:15px"' : ''}>${value}</span></div>`;
-
-      // The lab's own standing rate (unaffected by any revoke on THIS booking) decides whether
-      // there's anything to toggle: nothing to revoke if the lab has no discount at all; nothing
-      // to re-apply once "future too" has actually zeroed the standing rate.
-      const org = m._bom.groupOrg;
-      const standingPct = org ? DB.getGroupDiscount(org) : 0;
-      const adminOn = UI.storage.getItem('admin-mode') === '1';
-      let groupControl = '';
-      if (adminOn && standingPct > 0) {
-        groupControl = bom.groupPct > 0
-          ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
-          : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
+    // A cancelled booking: its saved lines and totals, nothing re-priced (B11).
+    if (d.locked) {
+      d.instrumentLines.forEach((l) => set(cell('instruments', 'bom-line', l.id), fmtMoney(l.line)));
+      d.staffLines.forEach((l) => set(cell('staff', 'bom-line', l.id), fmtMoney(l.line)));
+      if (summaryEl) {
+        summaryEl.innerHTML = row('Subtotal', fmtMoney(d.subtotal)) + row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
+          totalRow(d.total) + `<div class="faint small mt-8">${ic('archive')} ${esc(res.message)}.</div>`;
       }
-      // groupPct + manualPct can exceed 100% (computeBookingBOM caps the actual deduction —
-      // bom.discPct/bom.discountAmt — at 100%, but the two rows below are otherwise independent
-      // of that cap). Scale each row's displayed amount down proportionally so they always sum
-      // to bom.discountAmt instead of overstating the real deduction.
-      const rawGroupAmt = bom.instrTime * bom.groupPct / 100;
-      const rawManualAmt = bom.instrTime * bom.manualPct / 100;
-      const rawDiscTotal = rawGroupAmt + rawManualAmt;
-      const discScale = rawDiscTotal > 0 ? bom.discountAmt / rawDiscTotal : 1;
-      const groupAmt = rawGroupAmt * discScale;
-      const manualAmt = rawManualAmt * discScale;
+      return;
+    }
 
-      const groupLabel = 'Group discount' + (org ? ` (${esc(org)}, ${bom.groupPct}%)` : ` (${bom.groupPct}%)`);
-      const groupRow = `<div class="row" style="justify-content:space-between;gap:8px">
+    // An edit that keeps its saved total while today's rates would give a different one: show
+    // the saved figures (what a save keeps), not today's lines, which would not add up to them.
+    const keepsOther = d.frozen && (d.saved.total !== d.total || d.saved.subtotal !== d.subtotal || d.saved.totalBeforeTax !== d.beforeTax);
+
+    d.instrumentLines.forEach((l) => {
+      if (l.isTime) set(cell('instruments', 'bom-hours', l.id), l.hours.toFixed(2) + ' hrs');
+      if (keepsOther) return;
+      set(cell('instruments', 'bom-rate', l.id), fmtMoney(l.rate) + (l.isTime ? '/hr' : ''));
+      set(cell('instruments', 'bom-line', l.id), fmtMoney(l.line));
+    });
+    d.staffLines.forEach((l) => {
+      // The category's staff percent only merits a mention when it actually changes something.
+      const pctNote = d.staffPctFactor !== 1 ? ` <span class="faint">(× ${d.categoryStaffPct}%)</span>` : '';
+      const bh = cell('staff', 'bom-billhours', l.id);
+      if (bh) bh.innerHTML = l.billHours + (l.billHours === 1 ? ' hr' : ' hrs') + (l.floored ? ' (1hr floor)' : '') + pctNote;
+      if (keepsOther) return;
+      set(cell('staff', 'bom-rate', l.id), fmtMoney(l.rate) + '/hr');
+      set(cell('staff', 'bom-line', l.id), fmtMoney(l.line));
+    });
+    if (!summaryEl) return;
+
+    // Revoke / Apply: the lab's own standing rate decides whether there is anything to toggle —
+    // nothing to revoke if the lab has no discount at all; nothing to re-apply once "future too"
+    // has zeroed the standing rate. Admin Mode only, like every billing decision.
+    const adminOn = UI.storage.getItem('admin-mode') === '1';
+    let groupControl = '';
+    if (adminOn && d.standingGroupPct > 0) {
+      groupControl = d.groupPct > 0
+        ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
+        : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
+    }
+    const groupLabel = 'Group discount' + (d.groupOrg ? ` (${esc(d.groupOrg)}, ${d.groupPct}%)` : ` (${d.groupPct}%)`);
+    const groupRow = (amount) => `<div class="row" style="justify-content:space-between;gap:8px">
         <span class="faint small">${groupLabel}</span>
-        <span class="row" style="gap:8px;align-items:center">${groupControl}<span class="mono">−${fmtMoney(groupAmt)}</span></span>
+        <span class="row" style="gap:8px;align-items:center">${groupControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
       </div>`;
 
-      // Named tier when the group/lab has one assigned; otherwise this is the legacy
-      // Internal+External fallback sum, with nothing further to name.
-      const overheadLabel = bom.tierId
-        ? `Overhead (${esc(DB.tierLabel(bom.tierId))} tier, ${bom.overheadPct}%)`
-        : `Overhead (${bom.overheadPct}%)`;
-
-      // A subtle note only when this category's policy actually changes something — silent at the
-      // (overwhelmingly common) 100%/no-requirement default, same "don't mention it unless it
-      // matters" rule as the staff-line pctNote above.
-      const categoryNote = (bom.staffPctFactor !== 1 || catPolicy.requires_staff)
-        ? `<div class="faint small mt-8">${ic('tag')} Category Billing: staff time bills at ${catPolicy.staff_pct}%${catPolicy.requires_staff ? ' · requires a facility staff member' : ''}</div>`
-        : '';
-
+    if (keepsOther) {
       summaryEl.innerHTML =
-        row('Subtotal', fmtMoney(bom.subtotal)) +
-        groupRow +
-        (bom.manualPct ? row(`Manual discount (${bom.manualPct}%)`, '−' + fmtMoney(manualAmt)) : '') +
-        row(overheadLabel, '+' + fmtMoney(bom.overheadAmt)) +
-        row('Before tax', fmtMoney(bom.beforeTax), { strong: true }) +
-        row(`Tax (${bom.taxPct}%)`, '+' + fmtMoney(bom.taxAmt)) +
-        row('Total', fmtMoney(bom.total), { strong: true, big: true }) +
-        categoryNote;
+        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) +
+        row('Before tax', fmtMoney(d.saved.totalBeforeTax), { strong: true }) +
+        totalRow(d.saved.total) +
+        `<div class="faint small mt-8">${ic('check')} ${esc(res.message)}: nothing that affects the price has changed, so it keeps the total it was saved with. Changing its times, instruments, staff, lab, category or a discount re-prices it at today's rates.</div>`;
+      return;
     }
-  }
 
-  // Live, as-you-type conflict advisory — reuses findBookingConflicts VERBATIM so this can never
-  // drift from the hard-block check bookingSave/bookingEditSave run at save time; this is purely
-  // informational and never blocks typing or saving. findBookingConflicts itself returns [] both
-  // when start/end aren't set yet AND when they are set with genuinely no conflicts, so callers
-  // have to tell those two apart themselves: render nothing in the first case (an empty "no
-  // conflicts" box before the user's even picked times is just noise), a subtle all-clear line in
-  // the second.
-  // Category billing policy advisory — deliberately a SEPARATE call from findBookingConflicts, not
-  // folded into its returned array: "no staff assignee yet" isn't a scheduling conflict (nothing's
-  // double-booked, no constraint is violated), it's a billing-policy hint that's trivially fixed by
-  // picking one, so it doesn't belong in the same semantic bucket as an overlap or a min-notice
-  // violation. Cheap enough to just recompute on every render rather than caching it.
-  function categoryStaffAdvisory(category, staffIds) {
-    return DB.categoryPolicy(category).requires_staff && !(staffIds && staffIds.length)
-      ? `"${category}" bookings require a facility staff member`
+    // Named tier when the lab has one assigned; otherwise the legacy Internal+External sum.
+    const overheadLabel = d.tierId ? `Overhead (${esc(d.tierName)} tier, ${d.overheadPct}%)` : `Overhead (${d.overheadPct}%)`;
+    // A subtle note only when the category's policy actually changes something.
+    const categoryNote = (d.staffPctFactor !== 1 || d.categoryRequiresStaff)
+      ? `<div class="faint small mt-8">${ic('tag')} Category Billing: staff time bills at ${d.categoryStaffPct}%${d.categoryRequiresStaff ? ' · requires a facility staff member' : ''}</div>`
       : '';
+    summaryEl.innerHTML =
+      row('Subtotal', fmtMoney(d.subtotal)) +
+      groupRow(d.groupDiscountAmt) +
+      (d.manualPct ? row(`Manual discount (${d.manualPct}%)`, '−' + fmtMoney(d.manualDiscountAmt)) : '') +
+      row(overheadLabel, '+' + fmtMoney(d.overheadAmt)) +
+      row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
+      row(`Tax (${d.taxPct}%)`, '+' + fmtMoney(d.taxAmt)) +
+      totalRow(d.total) +
+      categoryNote;
   }
 
-  // Instrument operational-status advisory (README's "Maintenance/Down" status, previously read
-  // nowhere — findBookingConflicts never consulted it, so a Down instrument was bookable with no
-  // warning at all). Deliberately advisory, not a hard block, same class as categoryStaffAdvisory
-  // above: a facility may still need to book time on an instrument mid-repair (a vendor demo, a
-  // supervised test run), so this never joins findBookingConflicts' blocking array — but unlike
-  // that hint, the save path below turns it into an active confirm rather than silence, since
-  // booking a Down instrument by accident is a bigger deal than forgetting a staff assignee. Both
-  // the live feedback (renderBookingConflicts) and every save gate (bookingSave/bookingEditSave)
-  // call this SAME function so neither can drift from the other (roadmap: "every advisory must
-  // mirror its save gate").
-  function instrumentStatusAdvisory(instIds) {
-    if (!instIds || !instIds.length) return [];
-    return DB.rows(
-      `SELECT name, status FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')}) AND status IN ('Maintenance','Down')`,
-      instIds
-    // Red-team b1: this list is joined straight into UI.confirmModal's HTML body below — an
-    // instrument name is free text a facility manager types, so it must be escaped like any other
-    // user-entered string rendered as HTML, not just the values that happen to come from a fixed
-    // vocab (status does too, for the same belt-and-suspenders reason as everywhere else in the
-    // app that renders a stored value).
-    ).map((r) => `${esc(r.name)} is currently marked "${esc(r.status)}"`);
-  }
-
+  // Live, as-you-type advisory: clashes, instrument limits, an instrument marked Maintenance or
+  // Down, and a category that needs facility staff — all from bookings.conflicts, the same
+  // checks bookings.create / bookings.update refuse or ask about at save time. Purely
+  // informational; it never blocks typing or saving. A blank date on a NEW booking is checked as
+  // today, as the dialog has always done; an edit sends its own id so it never clashes with
+  // itself, and the command then skips the advance-notice rule when the date and start are
+  // unchanged, exactly as a save does.
   function renderBookingConflicts(m, ids) {
     const host = m.querySelector('#' + ids.prefix + '-conflicts');
     if (!host) return;
-    // A blank date must mean here exactly what it means at save time, or the advisory drifts
-    // from the hard gate: bookingSave defaults a blank date to UI.today() (ids.dateDefault
-    // 'today'), while bookingEditSave stores null — which findBookingConflicts matches nothing
-    // against, so '' is already faithful there.
     let date = ids.date ? (m.querySelector('#' + ids.date) || {}).value || '' : '';
     if (!date && ids.dateDefault === 'today') date = UI.today();
-    const start = (m.querySelector('#' + ids.start) || {}).value || '';
-    const end = (m.querySelector('#' + ids.end) || {}).value || '';
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // Independent of start/end being set — a booking can be missing a required staff assignee
-    // before it has times at all, so this renders (or stays silent) regardless of the early
-    // return just below.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
-    const currentCategory = categoryEl ? categoryEl.value || '' : '';
-    // Mirror bookingEditSave's skipRequiresStaffCheck exactly: a legacy booking saved with this
-    // same category and no staff, still with no staff selected, saves fine (notes-only edits of
-    // history must not be bricked) — so the advisory must not warn about it either, or it drifts
-    // from the gate it exists to preview.
-    let suppressStaffAdvisory = false;
-    if (ids.excludeId && staffIds.length === 0) {
-      const storedCat = DB.row('SELECT category FROM meetings WHERE id=?', [ids.excludeId]);
-      const storedStaff = DB.row('SELECT COUNT(*) AS n FROM meeting_staff WHERE meeting_id=?', [ids.excludeId]);
-      suppressStaffAdvisory = !!storedCat && (storedCat.category || '') === currentCategory && !!storedStaff && storedStaff.n === 0;
-    }
-    const advisory = suppressStaffAdvisory ? '' : categoryStaffAdvisory(currentCategory, staffIds);
-    const advisoryHtml = advisory ? `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} ${esc(advisory)}</span></div>` : '';
-    const statusAdvisories = instrumentStatusAdvisory(instIds);
-    const statusAdvisoryHtml = statusAdvisories.length
-      ? `<div class="action-items mt-8">${statusAdvisories.map((a) => `<span class="badge warning font-medium">${ic('alert')} ${esc(a)}</span>`).join(' ')}</div>`
+    const input = {
+      date,
+      start: (m.querySelector('#' + ids.start) || {}).value || '',
+      end: (m.querySelector('#' + ids.end) || {}).value || '',
+      instrumentIds: readTokenIds(m, 'inst'),
+      staffIds: readTokenIds(m, 'staff'),
+      category: categoryEl ? categoryEl.value || '' : ''
+    };
+    if (ids.excludeId) input.excludeId = Number(ids.excludeId);
+    const res = Commands.run('bookings.conflicts', input, { actor: 'ui' });
+    if (!res.ok) { host.innerHTML = ''; return; }
+    const d = res.data;
+    const badge = (text) => `<span class="badge warning font-medium">${ic('alert')} ${esc(text)}</span>`;
+    const advisoryHtml = d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '';
+    const statusAdvisoryHtml = d.instrumentStatus.length
+      ? `<div class="action-items mt-8">${d.instrumentStatus.map(badge).join(' ')}</div>`
       : '';
-
-    if (!start || !end) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
-    // Mirror bookingEditSave's skipNotice exactly: a notes-only edit (date/start unchanged from
-    // what's stored) shouldn't show a notice-advisory warning that bookingEditSave itself won't
-    // enforce at save time either, or the advisory would drift from the hard gate.
-    let skipNotice = false;
-    if (ids.excludeId) {
-      const stored = DB.row('SELECT date, start_time FROM meetings WHERE id=?', [ids.excludeId]) || {};
-      skipNotice = stored.date === date && (stored.start_time || '') === start;
-    }
-    const conflicts = findBookingConflicts({ date, start, end, excludeId: ids.excludeId, instrumentIds: instIds, staffIds, skipNotice });
-    if (!conflicts.length) {
+    // No times yet: nothing to clash with — an empty "no conflicts" line would just be noise.
+    if (!d.timesGiven) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
+    if (!d.conflicts.length) {
       host.innerHTML = `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>` + advisoryHtml + statusAdvisoryHtml;
       return;
     }
-    host.innerHTML = `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${conflicts.length > 1 ? 's' : ''}:</span> ${conflicts.map(esc).join('; ')}</div>` + advisoryHtml + statusAdvisoryHtml;
+    host.innerHTML = `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${d.conflicts.length > 1 ? 's' : ''}:</span> ${d.conflicts.map(esc).join('; ')}</div>` + advisoryHtml + statusAdvisoryHtml;
   }
 
   function wireBomInputs(m, ids) {
@@ -3370,17 +3318,13 @@
     if (groupEl) groupEl.addEventListener('change', () => offerGroupDiscount(m, ids, groupEl.value));
     const allLabsEl = ids.allLabs ? m.querySelector('#' + ids.allLabs) : null;
     if (allLabsEl) allLabsEl.addEventListener('change', () => filterOwnerPickerByGroup(m, m._bom.groupOrg, ids));
-    // Category decides the staff billing percent (recomputeBomTotals resolves it) — without this,
-    // switching categories would silently leave the on-screen total priced at whatever category
-    // was selected when the modal opened, disagreeing with what booking-save actually stores.
+    // Category decides the staff billing percent and whether staff are required.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
     if (categoryEl) categoryEl.addEventListener('change', () => { recalc(); recalcConflicts(); });
+    // What is typed is what is priced — and what a save sends. An out-of-range value is refused
+    // by the command (shown in place of the totals) rather than quietly clamped here.
     const discEl = m.querySelector('#' + ids.prefix + '-discount');
-    // Live-typing preview, not a "save" — clamp rather than reject so the on-screen total stays
-    // sane while typing; computeBookingBOM would clamp anyway (belt-and-suspenders), but clamping
-    // the stored value here too keeps m._bom.manualPct (what actually gets saved) in the same
-    // range as what's displayed instead of drifting from it.
-    if (discEl) discEl.addEventListener('input', () => { m._bom.manualPct = Math.max(0, Math.min(100, Number(discEl.value) || 0)); recalc(); });
+    if (discEl) discEl.addEventListener('input', recalc);
 
     // Amount/partial-time inputs live inside rows rebuilt by renderBomRows, so this listener is
     // delegated on the whole modal rather than bound per-row (it survives the row rebuilds).
@@ -3394,10 +3338,38 @@
     });
   }
 
+  /* B11: a cancelled booking is locked for money until it is reinstated — its times, instruments
+     and amounts, staff and windows, both discounts, lab and category cannot change; its title,
+     note, action items, tags, date, project, grant and attendees can. The locked controls are
+     disabled with a one-line hint, and readBookingForm does not send them. Reinstating from the
+     dialog itself unlocks it in place. */
+  const BOOKING_LOCKED_HINT = 'This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.';
+  function setBookingLocked(m, ids, locked) {
+    m._bom.locked = !!locked;
+    [ids.start, ids.end, ids.category, ids.group, ids.prefix + '-discount'].forEach((id) => {
+      const el = id && m.querySelector('#' + id);
+      if (el) el.disabled = !!locked;
+    });
+    if (ids.category) m.querySelectorAll(`.vocab-add-btn[data-target="${ids.category}"]`).forEach((b) => { b.disabled = !!locked; });
+    ['inst', 'staff'].forEach((kind) => {
+      const wrap = m.querySelector(`.token-picker[data-kind="${kind}"]`);
+      if (wrap && wrap._setDisabled) wrap._setDisabled(!!locked);
+    });
+    const hint = m.querySelector('#' + ids.prefix + '-locked-hint');
+    if (locked && !hint) {
+      const bom = m.querySelector('#' + ids.prefix + '-bom');
+      if (bom) bom.insertAdjacentHTML('beforebegin', `<div class="hint" id="${ids.prefix}-locked-hint">${esc(BOOKING_LOCKED_HINT)}</div>`);
+    } else if (!locked && hint) {
+      hint.remove();
+    }
+    renderBomRows(m, ids);
+    recomputeBomTotals(m, ids);
+  }
+
   function mountBookingModal(m, opts) {
     const ids = opts.ids;
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
-    m._bom = { instrAmounts: {}, staffWindows: {}, manualPct: opts.discountPct || 0, groupPct: 0, groupOrg: '' };
+    m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
     (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: row.start_time || '', end: row.end_time || '' }; });
 
@@ -3411,102 +3383,91 @@
     if (opts.owners) m.querySelector('.token-picker[data-kind="owner"]')._setSelected(opts.owners);
     if (opts.insts) m.querySelector('.token-picker[data-kind="inst"]')._setSelected(opts.insts);
     if (opts.staffIds) m.querySelector('.token-picker[data-kind="staff"]')._setSelected(opts.staffIds);
+    // Shown sanitised (what is stored already is); a save sends the editor's HTML and the command
+    // sanitises it again.
     if (opts.note) m.querySelector('#' + opts.noteId).innerHTML = UI.sanitizeHtml(opts.note);
+    m._bom.mounting = false; // every stored badge is in place: pruning is safe from here on
 
     wireBomInputs(m, ids);
+    if (opts.locked) setBookingLocked(m, ids, true);
     refreshBom();
-    // Editing an existing booking restores exactly what was saved (respecting a prior revoke);
-    // a new booking offers the live standing discount for whatever project/group is preselected.
-    if (opts.groupOrg != null) restoreGroupState(m, ids, opts.groupOrg, opts.groupPct);
+    // Editing an existing booking opens on the lab it was saved with; a new booking offers the
+    // lab of whatever project is preselected.
+    if (opts.groupOrg != null) restoreGroupState(m, ids, opts.groupOrg);
     else applyProjectDrivenGroup(m, ids);
   }
 
-  // Hard-block conflict check: the same instrument OR the same Facility Staff member cannot be on
-  // two bookings whose time windows overlap on the same day. Deliberately checks the whole
-  // booking's start/end (not a staff member's partial billing window) — a booking's time window
-  // is when the session is actually happening, and a person invited to it is presumed present
-  // for all of it whether or not all of that time gets billed to them. Times are "HH:MM"
-  // strings, and lexical string comparison already sorts them chronologically, so no time
-  // parsing is needed in the SQL itself: two windows overlap unless one ends at/before the
-  // other starts.
-  function findBookingConflicts({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }) {
-    if (!start || !end) return [];
-    // An inverted or zero-length window would sail through every check below — the overlap SQL's
-    // NOT(end <= ? OR start >= ?) can't match against it and hoursBetween() reports 0 — so it has
-    // to be rejected here, where the advisory, both save gates, and reinstate all inherit it.
-    if (UI.timeToMinutes(end) != null && UI.timeToMinutes(start) != null &&
-        UI.timeToMinutes(end) <= UI.timeToMinutes(start)) {
-      return ['End time must be after the start time'];
-    }
-    // is_cancelled=0: a cancelled booking has given its slot back, so it never blocks a new one.
-    const overlapSql = `m.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != '' AND m.end_time != '' AND NOT (m.end_time <= ? OR m.start_time >= ?)`;
-    const conflicts = [];
-    if (instrumentIds && instrumentIds.length) {
-      DB.rows(`
-        SELECT m.title, m.start_time, m.end_time, i.name
-        FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id JOIN instruments i ON i.id = mi.instrument_id
-        WHERE mi.instrument_id IN (${instrumentIds.map(() => '?').join(',')}) AND ${overlapSql}`,
-        [...instrumentIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
-    }
-    if (staffIds && staffIds.length) {
-      DB.rows(`
-        SELECT m.title, m.start_time, m.end_time, p.name
-        FROM meeting_staff ms JOIN meetings m ON m.id = ms.meeting_id JOIN people p ON p.id = ms.person_id
-        WHERE ms.person_id IN (${staffIds.map(() => '?').join(',')}) AND ${overlapSql}`,
-        [...staffIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
-    }
-
-    // Per-instrument booking constraints (min/max duration, minimum gap between bookings, minimum
-    // advance notice) — all zero = unconstrained. Duration and gap always apply; notice can be
-    // skipped for edits that don't touch date/time (see bookingEditSave/reinstateBooking) so
-    // history can still be annotated after the fact without retroactively failing a notice window.
-    if (instrumentIds && instrumentIds.length && date) {
-      const durationMins = UI.hoursBetween(start, end) * 60;
-      const rows = DB.rows(`
-        SELECT id, name, min_duration_mins, max_duration_mins, min_gap_mins, min_notice_hours
-        FROM instruments WHERE id IN (${instrumentIds.map(() => '?').join(',')})`, instrumentIds);
-      rows.forEach((inst) => {
-        if (inst.min_duration_mins > 0 && durationMins < inst.min_duration_mins) {
-          conflicts.push(`${inst.name} requires a minimum booking duration of ${inst.min_duration_mins} minutes`);
-        }
-        if (inst.max_duration_mins > 0 && durationMins > inst.max_duration_mins) {
-          conflicts.push(`${inst.name} allows a maximum booking duration of ${inst.max_duration_mins} minutes`);
-        }
-        if (inst.min_gap_mins > 0) {
-          const neighbors = DB.rows(`
-            SELECT m.start_time, m.end_time
-            FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id
-            WHERE mi.instrument_id = ? AND m.date = ? AND m.id != ? AND m.is_cancelled = 0
-              AND m.start_time != '' AND m.end_time != ''`,
-            [inst.id, date, excludeId || 0]);
-          const startMin = UI.timeToMinutes(start), endMin = UI.timeToMinutes(end);
-          const gapViolation = neighbors.some((n) => {
-            const nStart = UI.timeToMinutes(n.start_time), nEnd = UI.timeToMinutes(n.end_time);
-            if (nStart == null || nEnd == null || startMin == null || endMin == null) return false;
-            // Overlaps are already reported above; only flag a neighbor that's fully outside this
-            // window but too close on either side.
-            if (nEnd <= startMin && startMin - nEnd < inst.min_gap_mins) return true;
-            if (nStart >= endMin && nStart - endMin < inst.min_gap_mins) return true;
-            return false;
-          });
-          if (gapViolation) conflicts.push(`${inst.name} requires at least ${inst.min_gap_mins} minutes between bookings`);
-        }
-        if (!skipNotice && inst.min_notice_hours > 0) {
-          const t = /^\d{1,2}:\d{2}$/.test(start) ? start : '00:00';
-          const startDt = new Date(date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
-          if (!isNaN(startDt.getTime())) {
-            const noticeHours = (startDt.getTime() - Date.now()) / 3600000;
-            if (noticeHours < inst.min_notice_hours) {
-              conflicts.push(`${inst.name} requires at least ${inst.min_notice_hours} hours advance notice`);
-            }
-          }
-        }
+  /* The open New / Edit Booking dialog, read into the shape bookings.create / bookings.update /
+     bookings.price take (`prefix` 'bk' or 'bke'). What the dialog shows is what it sends:
+       - ids from selects and pickers are numbers, null for "none";
+       - the note is the editor's raw HTML — the command sanitises it (B14);
+       - the group discount PERCENT is never sent (B4): only the lab, plus 'revoke' / 'apply'
+         when an admin pressed one since the lab was last chosen;
+       - the manual discount only when the admin input now differs from what it showed, so a
+         stored discount is never resent (or, outside Admin Mode, refused);
+       - on a cancelled booking, nothing locked for money (B11);
+       - repeats (new booking only) when "until" is filled; a blank "every N weeks" is left to
+         the command's default of 1. */
+  function readBookingForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const val = (id) => (el(id) ? el(id).value || '' : '');
+    const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
+    const input = {
+      title: val('title'), date: val('date'),
+      projectId: idOrNull('project'), grantId: idOrNull('grant'),
+      note: el('note') ? el('note').innerHTML || '' : '',
+      actions: val('act'), tags: UI.parseTags(val('tags')),
+      attendeeIds: readTokenIds(m, 'owner')
+    };
+    if (!m._bom.locked) {
+      input.start = val('start');
+      input.end = val('end');
+      input.groupOrg = val('group');
+      input.category = val('category');
+      input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
+      input.staff = readTokenIds(m, 'staff').map((id) => {
+        const w = m._bom.staffWindows[id] || {};
+        return { id, start: w.start || '', end: w.end || '' };
       });
+      if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
+      const disc = el('discount');
+      if (disc && Number(disc.value) !== Number(disc.defaultValue)) input.manualDiscountPct = Number(disc.value);
     }
+    if (prefix === 'bk' && val('repeat-until')) {
+      input.repeatUntil = val('repeat-until');
+      if (val('repeat-weeks') !== '') input.repeatWeeks = Number(val('repeat-weeks'));
+    }
+    return input;
+  }
 
-    return conflicts;
+  // The command names the field; the dialog knows which control that is. A list entry
+  // (instruments[2].amount, staff[0]) is found through the input that was sent.
+  function markBookingField(m, prefix, input) {
+    const inputs = {
+      title: 'title', date: 'date', start: 'start', end: 'end', projectId: 'project', grantId: 'grant',
+      groupOrg: 'group', category: 'category', manualDiscountPct: 'discount', repeatUntil: 'repeat-until', repeatWeeks: 'repeat-weeks'
+    };
+    const mark = (target) => { if (target && target.classList) target.classList.add('is-invalid'); };
+    const picker = (kind) => m.querySelector(`.token-picker[data-kind="${kind}"] .token-select`);
+    return (error) => {
+      const f = error.field || '';
+      if (inputs[f]) { mark(m.querySelector(`#${prefix}-${inputs[f]}`)); return; }
+      let r = /^instruments\[(\d+)\]/.exec(f);
+      if (r) {
+        const it = (input.instruments || [])[Number(r[1])];
+        mark((it && m.querySelector(`#${prefix}-bom-instruments .bom-amount[data-id="${it.id}"]`)) || picker('inst'));
+        return;
+      }
+      r = /^staff\[(\d+)\](?:\.(start|end))?/.exec(f);
+      if (r) {
+        const st = (input.staff || [])[Number(r[1])];
+        if (!st) { mark(picker('staff')); return; }
+        (r[2] ? [r[2]] : ['start', 'end']).forEach((w) => mark(m.querySelector(`#${prefix}-bom-staff .bom-staff-${w}[data-id="${st.id}"]`)));
+        return;
+      }
+      if (f === 'staff') { mark(picker('staff')); return; }
+      if (/^attendeeIds/.test(f)) mark(picker('owner'));
+    };
   }
 
   function newBooking(date, projectId = null, start = '', end = '', instrumentId = null) {
@@ -3571,159 +3532,19 @@
       </div>`, (m) => mountBookingModal(m, { noteId: 'bk-note', ids: { prefix: 'bk', start: 'bk-start', end: 'bk-end', date: 'bk-date', dateDefault: 'today', project: 'bk-project', group: 'bk-group', category: 'bk-category', allLabs: 'bk-all-labs' }, insts: instId ? [instId] : undefined }));
   }
 
-  // Cap on how many occurrences a single "Repeat" save can create — a sanity backstop against a
-  // typo'd "until" date decades out, not a real product limit (~1 year of weekly bookings).
-  const MAX_RECURRING_OCCURRENCES = 52;
-
-  // Weekly/every-N-weeks occurrence dates from `startDate` (inclusive) through `untilDate`
-  // (inclusive), as local 'YYYY-MM-DD' strings. Built from parts (never `new Date('YYYY-MM-DD')`,
-  // which parses as UTC) and advanced with setDate — the safe way to add whole weeks across
-  // month/DST boundaries. Returns [startDate] when `untilDate` is blank (no repeat).
-  function computeRecurringDates(startDate, everyWeeks, untilDate) {
-    const dates = [startDate];
-    if (!untilDate) return dates;
-    const weeks = Math.max(1, parseInt(everyWeeks, 10) || 1);
-    const [y, mo, d] = startDate.split('-').map(Number);
-    let cur = new Date(y, mo - 1, d);
-    while (dates.length < MAX_RECURRING_OCCURRENCES + 1) {
-      cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 7 * weeks);
-      const next = UI.ymd(cur);
-      if (next > untilDate) break;
-      dates.push(next);
-    }
-    return dates;
-  }
-
-  // Red-team b16: bookingSave is async and awaits a confirm dialog mid-save (the Maintenance/Down
-  // advisory above) — a second click on the save button (or a stray Enter) while that confirm is
-  // open would re-enter this function while UI.topModal() now resolves to the CONFIRM dialog, not
-  // the booking form, crashing on a null `.querySelector`. Guard re-entry for the whole function,
-  // not just the awaited section, so a click during the earlier synchronous validation is refused
-  // exactly the same way.
-  let bookingSaveBusy = false;
+  /* Save Booking → bookings.create (js/commands-bookings.js). Every rule — title and date, the
+     times (B1) and staff windows (B2), amounts (B3), repeats (B9), clashes and instrument limits,
+     a category that needs staff, Admin Mode for a discount, and the two questions (an instrument
+     marked Maintenance or Down, an archived project) — is the command's; this reads the dialog,
+     asks, and reports. runCommand holds the one-save-at-a-time guard, so a double click on Save
+     creates one booking. */
   async function bookingSave() {
-    if (bookingSaveBusy) return;
-    bookingSaveBusy = true;
-    try { return await bookingSaveImpl(); } finally { bookingSaveBusy = false; }
-  }
-  async function bookingSaveImpl() {
     const m = UI.topModal();
-    const title = m.querySelector('#bk-title').value.trim();
-    if (!title) { UI.toast('Booking title required', 'error'); m.querySelector('#bk-title').classList.add('is-invalid'); return; }
-
-    // A blank date used to silently become today (UI.today()) — a facility scheduling a booking
-    // and clearing the date field by accident got a wrong, un-flagged date instead of a refusal.
-    // Same rule and same message as bookingEditSaveImpl's "Date is required" below, so clearing
-    // the date behaves identically whether the booking is new or being edited.
-    const dateEl = m.querySelector('#bk-date');
-    const date = dateEl ? dateEl.value : '';
-    if (!date) { UI.toast('Date is required', 'error'); if (dateEl) dateEl.classList.add('is-invalid'); return; }
-    const start = m.querySelector('#bk-start').value || '';
-    const end = m.querySelector('#bk-end').value || '';
-    const projectVal = m.querySelector('#bk-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#bk-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const groupOrg = (m.querySelector('#bk-group') || {}).value || '';
-    const category = (m.querySelector('#bk-category') || {}).value || '';
-    const note = readNote(m, 'bk-note');
-    const actions = m.querySelector('#bk-act').value.trim();
-    const tags = UI.joinTags(UI.parseTags((m.querySelector('#bk-tags') || {}).value || ''));
-
-    const ownerIds = readTokenIds(m, 'owner');
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // Requires-staff enforcement (category billing policy) runs BEFORE the conflict gate below, and
-    // before the recurring-occurrence loop even exists yet — so every occurrence of a repeating
-    // booking inherits this check automatically, for free, just by living here.
-    if (DB.categoryPolicy(category).requires_staff && !staffIds.length) {
-      UI.toast(`"${category}" bookings require a facility staff member`, 'error');
-      return;
-    }
-
-    const repeatWeeksEl = m.querySelector('#bk-repeat-weeks');
-    const repeatUntilEl = m.querySelector('#bk-repeat-until');
-    const repeatUntil = repeatUntilEl ? repeatUntilEl.value || '' : '';
-    const repeatWeeks = repeatWeeksEl ? repeatWeeksEl.value : 1;
-
-    let dates;
-    if (repeatUntil) {
-      if (repeatUntil < date) { UI.toast('"Repeat until" date must be on or after the booking date', 'error'); return; }
-      dates = computeRecurringDates(date, repeatWeeks, repeatUntil);
-      if (dates.length > MAX_RECURRING_OCCURRENCES) {
-        UI.toast(`That repeat schedule would create ${dates.length} bookings — the max is ${MAX_RECURRING_OCCURRENCES}. Choose a shorter "until" date.`, 'error');
-        return;
-      }
-    } else {
-      dates = [date];
-    }
-
-    // All-or-nothing: every occurrence is conflict-checked (constraint checks included, via
-    // findBookingConflicts) BEFORE any row is inserted, so a conflict on occurrence #7 never
-    // leaves #1-6 half-created. Single (non-repeating) saves keep today's exact toast wording.
-    if (dates.length === 1) {
-      const conflicts = findBookingConflicts({ date: dates[0], start, end, instrumentIds: instIds, staffIds });
-      if (conflicts.length) { UI.toast(conflicts.join('; '), 'error'); return; }
-    } else {
-      const conflictsByDate = [];
-      dates.forEach((d) => {
-        const dConflicts = findBookingConflicts({ date: d, start, end, excludeId: 0, instrumentIds: instIds, staffIds });
-        if (dConflicts.length) conflictsByDate.push(`${d}: ${dConflicts.join('; ')}`);
-      });
-      if (conflictsByDate.length) {
-        UI.toast(`Conflicts on ${conflictsByDate.length} date(s) — ${conflictsByDate.join(' | ')}`, 'error');
-        return;
-      }
-    }
-
-    // Advisory, not a hard block (see instrumentStatusAdvisory) — a Maintenance/Down instrument
-    // is still bookable, but only after an active confirm, so it can never be booked by accident.
-    const statusAdvisories = instrumentStatusAdvisory(instIds);
-    if (statusAdvisories.length) {
-      const ok = await UI.confirmModal(
-        'Instrument Not Available',
-        `${statusAdvisories.join('; ')}. Book it anyway?`,
-        { confirmText: 'Book Anyway' }
-      );
-      if (!ok) return;
-    }
-
-    const attendees = ownerIds.length
-      ? DB.rows(`SELECT name FROM people WHERE id IN (${ownerIds.map(() => '?').join(',')})`, ownerIds).map((r) => r.name).join(', ')
-      : '';
-
-    const ids = { prefix: 'bk', start: 'bk-start', end: 'bk-end', project: 'bk-project', group: 'bk-group', category: 'bk-category' };
-    recomputeBomTotals(m, ids);
-    const bom = m._bom.last;
-
-    // Same BOM snapshot (rates read once, at save time) for every occurrence — deliberate:
-    // identical recurring sessions are priced at today's rates, not recomputed per occurrence.
-    function insertBookingRow(dateStr) {
-      DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, tags)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [projectId, grantId, title, dateStr, start, end, attendees, '', note, actions, bom.manualPct, groupOrg, bom.groupPct, bom.subtotal, bom.beforeTax, bom.total, category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, tags]);
-      const inserted = DB.row('SELECT last_insert_rowid() as id');
-      const mid = inserted ? inserted.id : null;
-      if (mid) {
-        ownerIds.forEach((oid) => DB.run('INSERT OR IGNORE INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, oid]));
-        bom.instrumentLines.forEach((line) => DB.run('INSERT OR IGNORE INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,?)', [mid, line.id, line.amount || 0, line.line]));
-        bom.staffLines.forEach((line) => {
-          const win = m._bom.staffWindows[line.id] || {};
-          DB.run('INSERT OR IGNORE INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [mid, line.id, win.start || '', win.end || '', line.line]);
-        });
-      }
-    }
-
-    // G1: every occurrence's insert + its people/instrument/staff join rows are one save — the
-    // conflict pre-check above already made every occurrence individually safe to insert, so the
-    // only way this loop can now fail is a genuine error (bad row, thrown save), and a repeating
-    // booking must not create some occurrences and silently drop the rest of them.
-    DB.transaction(() => { dates.forEach((d) => insertBookingRow(d)); });
-    UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
-
+    const input = readBookingForm(m, 'bk');
+    const res = await runCommand('bookings.create', input, { onError: markBookingField(m, 'bk', input) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast(dates.length > 1 ? `${dates.length} bookings created` : 'Booking saved');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -3741,7 +3562,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
         <div class="grid cols-3">
-          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${mt.date || ''}" /></div>
+          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}" /></div>
           <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
           <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(mt.end_time || '')}" /></div>
         </div>
@@ -3769,7 +3590,7 @@
         ${tokenPickerField('staff', 'Assign Facility Staff', '+ Add facility staff…')}
         <div id="bke-conflicts"></div>
 
-        ${bomSectionHtml('bke', adminOn)}
+        ${bomSectionHtml('bke', adminOn, mt.discount_pct || 0)}
 
         ${rteField('bke-note')}
         <div class="field"><label>Next Steps / Action Items</label><input class="input" id="bke-act" value="${esc(mt.actions || '')}" /></div>
@@ -3785,217 +3606,40 @@
         noteId: 'bke-note', owners: currentOwners,
         insts: currentInstDetails.map((r) => r.instrument_id), staffIds: currentStaffDetails.map((r) => r.person_id),
         instrumentDetails: currentInstDetails, staffDetails: currentStaffDetails,
-        discountPct: mt.discount_pct || 0, note: mt.note,
-        groupOrg: mt.group_org || '', groupPct: mt.group_discount_pct || 0,
+        note: mt.note, groupOrg: mt.group_org || '', locked: !!mt.is_cancelled,
         ids: { prefix: 'bke', start: 'bke-start', end: 'bke-end', date: 'bke-date', project: 'bke-project', group: 'bke-group', category: 'bke-category', allLabs: 'bke-all-labs', excludeId: mt.id }
       }));
   }
 
-  // Pure, DOM-free decision behind M1's "frozen cost snapshot": given the booking's stored row +
-  // its stored meeting_instruments/meeting_staff rows, and the same shape freshly read off the
-  // edit form, decide whether a priced input actually changed. Exists mainly so test/unit can
-  // exercise this exact decision without a modal — see UI.bookingPricedInputsChanged, the pure
-  // comparison this wraps.
-  function bookingPriceSnapshot(row, instruments, staff) {
-    return {
-      start: row.start_time || '', end: row.end_time || '',
-      manualPct: row.discount_pct || 0, groupPct: row.group_discount_pct || 0,
-      category: row.category || '', groupOrg: row.group_org || '',
-      instruments: (instruments || []).map((r) => ({ id: r.id, amount: r.amount || 0 })),
-      staff: (staff || []).map((r) => ({ id: r.id, start: r.start || '', end: r.end || '' }))
-    };
-  }
-
-  // Red-team b16: same re-entry hazard as bookingSave above, guarded the same way.
-  let bookingEditSaveBusy = false;
+  /* Save Changes → bookings.update. The dialog sends its whole state (minus what a cancelled
+     booking locks, B11); the command decides whether the booking keeps its saved total (nothing
+     priced changed, B12) or is re-priced at today's rates, and enforces everything bookingSave's
+     note lists — so an existing booking that already breaks B1–B3 is refused, with the field
+     named and marked, until it is put right. */
   async function bookingEditSave(id) {
-    if (bookingEditSaveBusy) return;
-    bookingEditSaveBusy = true;
-    try { return await bookingEditSaveImpl(id); } finally { bookingEditSaveBusy = false; }
-  }
-  async function bookingEditSaveImpl(id) {
     const m = UI.topModal();
-    const title = m.querySelector('#bke-title').value.trim();
-    if (!title) { UI.toast('Title required', 'error'); m.querySelector('#bke-title').classList.add('is-invalid'); return; }
-
-    const date = m.querySelector('#bke-date').value || null;
-    if (!date) { UI.toast('Date is required', 'error'); return; }
-    const start = m.querySelector('#bke-start').value || '';
-    const end = m.querySelector('#bke-end').value || '';
-    const projectVal = m.querySelector('#bke-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#bke-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const groupOrg = (m.querySelector('#bke-group') || {}).value || '';
-    const category = (m.querySelector('#bke-category') || {}).value || '';
-    const note = readNote(m, 'bke-note');
-    const actions = m.querySelector('#bke-act').value.trim();
-    const tags = UI.joinTags(UI.parseTags((m.querySelector('#bke-tags') || {}).value || ''));
-
-    const ownerIds = readTokenIds(m, 'owner');
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // A notes-only edit (date and start time both unchanged) shouldn't retroactively fail the
-    // minimum-advance-notice check — that constraint is about giving the facility warning before
-    // a NEW time is committed to, not about blocking edits to a booking whose slot was already
-    // locked in. Duration and gap constraints still apply regardless.
-    const stored = DB.row(`SELECT date, start_time, end_time, category, group_org, discount_pct,
-      group_discount_pct, is_cancelled, subtotal, total_before_tax, total_cost, tier_id,
-      tier_overhead_pct, category_staff_pct FROM meetings WHERE id=?`, [id]) || {};
-    const skipNotice = stored.date === date && (stored.start_time || '') === start;
-    const storedInstruments = DB.rows('SELECT instrument_id AS id, amount FROM meeting_instruments WHERE meeting_id=?', [id]);
-    const storedStaff = DB.rows('SELECT person_id AS id, start_time AS start, end_time AS end FROM meeting_staff WHERE meeting_id=?', [id]);
-
-    // Requires-staff enforcement (category billing policy), same class of history guard as
-    // skipNotice just above: a legacy booking already saved with this exact category and no staff
-    // must still be editable for notes/other fields without retroactively getting blocked by a
-    // requirement that didn't exist (or wasn't enforced) when it was first saved. Any REAL change —
-    // to the category, or to who's assigned as staff — drops the exemption and enforces normally.
-    const storedStaffIds = storedStaff.map((r) => r.id).sort((a, b) => a - b);
-    const currentStaffSorted = [...staffIds].sort((a, b) => a - b);
-    const staffUnchanged = storedStaffIds.length === currentStaffSorted.length && storedStaffIds.every((v, i) => v === currentStaffSorted[i]);
-    const categoryUnchanged = (stored.category || '') === category;
-    const skipRequiresStaffCheck = categoryUnchanged && staffUnchanged && storedStaffIds.length === 0;
-    const catPolicy = DB.categoryPolicy(category);
-    if (catPolicy.requires_staff && !staffIds.length && !skipRequiresStaffCheck) {
-      UI.toast(`"${category}" bookings require a facility staff member`, 'error');
-      return;
-    }
-
-    // A cancelled booking gave its slot back the moment it was cancelled (findBookingConflicts
-    // already filters on is_cancelled=0 for every OTHER booking) — so editing one (notes, action
-    // items, category) must not retroactively fail because something else now occupies that slot.
-    // reinstateBooking is the one path that re-checks, since clearing is_cancelled hands the slot
-    // back and it can conflict again right then.
-    const conflicts = stored.is_cancelled ? [] : findBookingConflicts({ date, start, end, excludeId: id, instrumentIds: instIds, staffIds, skipNotice });
-    if (conflicts.length) { UI.toast(conflicts.join('; '), 'error'); return; }
-
-    // Advisory, not a hard block — mirrors bookingSave's identical gate exactly (roadmap: "every
-    // advisory must mirror its save gate"). Red-team b1: unlike a brand-new booking (bookingSave,
-    // where the instrument selection is always a fresh decision), an EDIT can be a notes-only
-    // change to an old, already-past booking whose instrument happens to be marked Down/
-    // Maintenance today for an unrelated reason — that booking already happened, so re-litigating
-    // "book it anyway?" on every subsequent notes edit is just noise, not a warning anyone can act
-    // on. Same reasoning as skipNotice just above: only actually ask when either the instrument
-    // selection changed (a real new decision) or the booking is still upcoming (the advisory is
-    // still actionable — the slot hasn't been used yet).
-    const storedInstIds = storedInstruments.map((r) => r.id).sort((a, b) => a - b);
-    const currentInstSorted = [...instIds].sort((a, b) => a - b);
-    const instrumentsUnchanged = storedInstIds.length === currentInstSorted.length && storedInstIds.every((v, i) => v === currentInstSorted[i]);
-    const statusAdvisories = (!instrumentsUnchanged || !bookingHasStarted({ date, start_time: start })) ? instrumentStatusAdvisory(instIds) : [];
-    if (statusAdvisories.length) {
-      const ok = await UI.confirmModal(
-        'Instrument Not Available',
-        `${statusAdvisories.join('; ')}. Book it anyway?`,
-        { confirmText: 'Book Anyway' }
-      );
-      if (!ok) return;
-    }
-
-    const attendees = ownerIds.length
-      ? DB.rows(`SELECT name FROM people WHERE id IN (${ownerIds.map(() => '?').join(',')})`, ownerIds).map((r) => r.name).join(', ')
-      : '';
-
-    const ids = { prefix: 'bke', start: 'bke-start', end: 'bke-end', project: 'bke-project', group: 'bke-group', category: 'bke-category' };
-    recomputeBomTotals(m, ids);
-    const bom = m._bom.last;
-
-    // M1 "frozen cost snapshot": a saved booking's totals stay put unless a PRICED input actually
-    // changed (instruments/amounts, staff/windows, times, discount, category, group/tier). Compare
-    // what was stored against what the form shows now; if nothing priced moved, keep the exact
-    // money AND line-item rows this booking was saved with — even if a rate changed elsewhere in
-    // the meantime — instead of silently repricing a notes-only edit.
-    const before = bookingPriceSnapshot(stored, storedInstruments, storedStaff);
-    const after = bookingPriceSnapshot(
-      { start_time: start, end_time: end, discount_pct: bom.manualPct, group_discount_pct: bom.groupPct, category, group_org: groupOrg },
-      instIds.map((iid) => ({ id: iid, amount: m._bom.instrAmounts[iid] || 0 })),
-      staffIds.map((sid) => ({ id: sid, start: (m._bom.staffWindows[sid] || {}).start || '', end: (m._bom.staffWindows[sid] || {}).end || '' }))
-    );
-    const pricedChanged = UI.bookingPricedInputsChanged(before, after);
-
-    // G1: the meetings row update and the attendees/line-item rebuild below are one save — a throw
-    // partway (say after the DELETEs but before every line re-INSERT) must not leave the booking
-    // with its old total but no line rows to back it, or vice versa.
-    DB.transaction(() => {
-      DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
-                discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
-                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, tags=?, updated_at=datetime('now') WHERE id=?`,
-        [title, date, start, end, projectId, grantId, attendees, note, actions, bom.manualPct, groupOrg, bom.groupPct,
-         pricedChanged ? bom.subtotal : stored.subtotal,
-         pricedChanged ? bom.beforeTax : stored.total_before_tax,
-         pricedChanged ? bom.total : stored.total_cost,
-         category,
-         pricedChanged ? bom.tierId : stored.tier_id,
-         pricedChanged ? bom.tierOverheadPct : stored.tier_overhead_pct,
-         pricedChanged ? bom.categoryStaffPct : stored.category_staff_pct,
-         tags,
-         id]);
-
-      // Attendees (who was there, not what it cost) always rebuild from the form regardless.
-      DB.run('DELETE FROM meeting_people WHERE meeting_id=?', [id]);
-      ownerIds.forEach((oid) => DB.run('INSERT OR IGNORE INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, oid]));
-
-      // Line items only rebuild when a priced input actually changed — an unchanged selection keeps
-      // its exact stored line_cost rows, which is what actually freezes the total against a rate
-      // that moved elsewhere in the meantime (deleting and reinserting from CURRENT rates would
-      // silently reprice every line even though nothing on this form did).
-      if (pricedChanged) {
-        DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]);
-        DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
-        bom.instrumentLines.forEach((line) => DB.run('INSERT OR IGNORE INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,?)', [id, line.id, line.amount || 0, line.line]));
-        bom.staffLines.forEach((line) => {
-          const win = m._bom.staffWindows[line.id] || {};
-          DB.run('INSERT OR IGNORE INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [id, line.id, win.start || '', win.end || '', line.line]);
-        });
-      }
-    });
-    UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
-
+    const input = Object.assign({ id: Number(id) }, readBookingForm(m, 'bke'));
+    const res = await runCommand('bookings.update', input, { onError: markBookingField(m, 'bke', input) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Booking updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  // Raw deletion, no confirmation. Only reached from cancelBooking's empty-booking branch — a
-  // booking with no attendees, line items or cost, where there is no record worth keeping.
-  // Anything else is cancelled instead of deleted.
-  function deleteMeetingRaw(id) {
-    // Child rows are deleted explicitly as a defensive measure. Cascade DOES fire in the current
-    // codebase (verified empirically — see CLAUDE.md's cascading-deletes section): currentBytes()
-    // reasserts PRAGMA foreign_keys after every export. The explicit deletes guard against any
-    // future code path that exports without that reassert, silently turning cascades back off.
-    // G1: wrapped so a throw partway through (say the meetings row itself fails) can't leave the
-    // join rows deleted with the meeting still sitting there orphaned from its own history.
-    DB.transaction(() => {
-      DB.run('DELETE FROM meeting_people WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meetings WHERE id=?', [id]);
-    });
-  }
-
-  // Has the session's intended start time passed? Cancelling before it means nothing was held;
-  // cancelling after it means the facility kept the slot open and the charge may still stand.
-  function bookingHasStarted(mt) {
-    if (!mt.date) return false;
-    const t = /^\d{1,2}:\d{2}$/.test(mt.start_time || '') ? mt.start_time : '00:00';
-    const dt = new Date(mt.date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
-    return !isNaN(dt.getTime()) && dt.getTime() <= Date.now();
-  }
-
-  /* Three-way choice for an admin cancelling a session that has already started: keep the charge
-     (a late cancellation the facility still held time for) or waive it. Mirrors chooseDiscountScope's
-     promise-resolves-null-on-dismiss shape. */
-  function chooseCancelBilling(title, total) {
+  /* Answers bookings.cancel's `choice` — Admin Mode, a booking that has started and carries a
+     charge: keep it or waive it. The abort ("Keep Booking") is the safe way out, so it carries the
+     danger colour. Resolves to 'keep', 'waive', or null when the person backs out. The wording is
+     the command's; this only lays it out. */
+  function chooseCancelBilling(choice) {
+    const label = (value) => esc((choice.options.find((o) => o.value === value) || {}).label || value);
     return new Promise((resolve) => {
       const m = UI.openModal(`
-        <div class="head"><span class="t" style="font-weight:600">Cancel Booking</span></div>
-        <div class="body"><p class="mt-0 mb-8">"${esc(title)}" has already passed its start time, so the facility held that slot. The booking stays on the record either way — does its ${esc(fmtMoney(total))} charge still count toward Project Costs?</p></div>
+        <div class="head"><span class="t" style="font-weight:600">${esc(choice.title)}</span></div>
+        <div class="body"><p class="mt-0 mb-8">${esc(choice.message)}</p></div>
         <div class="foot">
           <button class="btn btn-danger" data-act="cancel">Keep Booking</button>
-          <button class="btn btn-secondary" data-act="waive">Cancel &amp; Waive Charge</button>
-          <button class="btn btn-secondary" data-act="keep">Cancel &amp; Keep Charge</button>
+          <button class="btn btn-secondary" data-act="waive">${label('waive')}</button>
+          <button class="btn btn-secondary" data-act="keep">${label('keep')}</button>
         </div>`, null, () => resolve(null));
       const dim = m.closest('.modal-dim');
       m.querySelector('[data-act="cancel"]').onclick = () => { UI.closeDim(dim); resolve(null); };
@@ -4007,92 +3651,34 @@
   /* Cancelling, not deleting. A booking is an accounting record as much as a diary entry: it says
      the facility held instrument time and staff time on a date, and what that was worth. So a
      cancelled booking stays logged with its line items intact — it just stops blocking the
-     instrument's slot, and may or may not keep counting toward Project Costs:
-
-       - cancelled BEFORE its start time  → nothing was held, so the charge is dropped;
-       - cancelled AFTER its start time   → the slot was held, so the charge stands. Admin Mode
-         (which already gates every other billing decision in this app) offers the choice to
-         waive it instead.
-
-     A booking with no line items, no attendees and no cost is an empty note, and can be deleted. */
+     instrument's slot, and its charge is kept or dropped by the facility's cancellation rules
+     (Settings), with Admin Mode choosing for a booking that has already started. A booking with no
+     line items, no attendees and no cost is an empty note, and is deleted instead. All of that,
+     and the wording of each question, is bookings.cancel's. Resolves to the command's result, or
+     null when nothing happened. */
   async function cancelBooking(id) {
-    const mt = DB.row('SELECT id, title, date, start_time, total_cost, is_cancelled FROM meetings WHERE id=?', [id]);
-    if (!mt) return;
-    if (mt.is_cancelled) { reinstateBooking(id); return; }
-
-    const refs = DB.countBookingRefs(id);
-    if (!refs.any) {
-      const ok = await UI.confirmModal(
-        'Delete Booking',
-        `"${esc(mt.title)}" has no attendees, instruments, staff or cost recorded against it, so there's no record to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      deleteMeetingRaw(id);
-      UI.toast('Booking deleted');
-      refresh();
-      return;
-    }
-
-    const started = bookingHasStarted(mt);
-    const total = mt.total_cost || 0;
-    const adminOn = UI.storage.getItem('admin-mode') === '1';
-    // Configurable in Settings → Cancellation Billing Rules; these defaults (before=dropped,
-    // after=kept) reproduce the app's original hard-coded behavior for any database with no
-    // config rows set.
-    const beforeCharge = DB.getConfigNum('cancel_before_start_charge', 0) === 1;
-    const afterCharge = DB.getConfigNum('cancel_after_start_charge', 1) === 1;
-    const ruleRetain = started ? afterCharge : beforeCharge;
-    let retained;
-
-    if (started && adminOn && total > 0) {
-      const choice = await chooseCancelBilling(mt.title, total);
-      if (!choice) return;
-      retained = choice === 'keep';
-    } else {
-      const line = started
-        ? (total > 0
-          ? (afterCharge
-            ? `Its start time has passed, so the slot was held and its ${esc(fmtMoney(total))} charge still counts toward Project Costs.${adminOn ? '' : ' Only Admin Mode can waive it.'}`
-            : `Its start time has passed, but this facility's cancellation rule drops the charge for after-start cancellations, so its ${esc(fmtMoney(total))} charge is dropped from Project Costs.`)
-          : 'Its start time has passed, so it stays on the record as a late cancellation.')
-        : (total > 0
-          ? (beforeCharge
-            ? `It hasn't started yet, but this facility's cancellation rule keeps the charge for before-start cancellations, so its ${esc(fmtMoney(total))} charge still counts toward Project Costs.`
-            : `It hasn't started yet, so its ${esc(fmtMoney(total))} charge is dropped from Project Costs.`)
-          : "It hasn't started yet, so nothing is charged.");
-      const ok = await UI.confirmModal(
-        'Cancel Booking',
-        `Cancel "${esc(mt.title)}"? ${line} The booking stays logged with its line items, and its instrument and staff time is freed up for other bookings.`,
-        { confirmText: 'Cancel Booking', cancelText: 'Keep Booking' }
-      );
-      if (!ok) return;
-      retained = total > 0 && ruleRetain;
-    }
-
-    DB.setBookingCancelled(id, true, retained);
-    UI.toast(retained ? 'Booking cancelled — charge kept' : 'Booking cancelled');
+    const res = await runCommand('bookings.cancel', { id: Number(id) }, { choose: chooseCancelBilling });
+    if (!res) return null;
+    UI.toast(res.message);
     refresh();
+    return res;
   }
 
-  /* Reinstating puts the booking back in the schedule, so it starts blocking its instrument and
-     staff slots again — which means it has to clear the same conflict check a new booking does. */
-  async function reinstateBooking(id) {
-    const mt = DB.row('SELECT * FROM meetings WHERE id=?', [id]);
-    if (!mt) return;
-    const instIds = DB.rows('SELECT instrument_id FROM meeting_instruments WHERE meeting_id=?', [id]).map((r) => r.instrument_id);
-    const staffIds = DB.rows('SELECT person_id FROM meeting_staff WHERE meeting_id=?', [id]).map((r) => r.person_id);
-    const conflicts = findBookingConflicts({
-      date: mt.date, start: mt.start_time, end: mt.end_time, excludeId: id,
-      instrumentIds: instIds, staffIds, skipNotice: true
-    });
-    if (conflicts.length) {
-      UI.toast('Cannot reinstate — ' + conflicts.join('; '), 'error');
-      return;
-    }
-    DB.setBookingCancelled(id, false, false);
-    UI.toast('Booking reinstated');
+  /* Reinstating puts the booking back in the schedule, so it holds its instrument and staff time
+     again — bookings.reinstate refuses it if that time has since been taken. Pressed inside the
+     booking's own Edit dialog (`fromEl`), the dialog was showing the cancelled booking's locked
+     form: it is unlocked in place, keeping whatever the person typed, and offers Cancel Booking
+     again. */
+  async function reinstateBooking(id, fromEl) {
+    const res = await runCommand('bookings.reinstate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
+    const m = fromEl && fromEl.closest ? fromEl.closest('.modal') : null;
+    if (m && m._bom && m._bomIds && document.body.contains(m)) {
+      setBookingLocked(m, m._bomIds, false);
+      fromEl.outerHTML = `<button class="btn btn-secondary" data-act="booking-del" data-id="${Number(id)}" style="margin-right:auto">${ic('archive')} Cancel Booking</button>`;
+    }
   }
 
   // mailto: URLs hand off to the OS's mail client, and the browser gets no way back into that
@@ -4174,13 +3760,13 @@
   // A booking with no project (facility-wide) only ever appears on the calendar / in its own
   // edit modal — unlike a project-attached one, it has no list row with its own delete icon —
   // so the edit modal needs its own delete entry point, confirmed and closing itself on delete.
-  async function deleteBookingFromModal(id) {
-    await cancelBooking(id);
-    // cancelBooking refreshes the page underneath; close the edit modal if it acted.
-    const mt = DB.row('SELECT is_cancelled FROM meetings WHERE id=?', [id]);
-    if (!mt || mt.is_cancelled) {
-      UI.closeDim(UI.topDim());
-    }
+  // It is cancelBooking — bookings.cancel deletes an empty booking and cancels any other — and
+  // closes the edit dialog it was pressed in once something happened.
+  async function deleteBookingFromModal(id, fromEl) {
+    const res = await cancelBooking(id);
+    if (!res) return;
+    const dim = fromEl && fromEl.closest ? fromEl.closest('.modal-dim') : null;
+    UI.closeDim(dim && document.body.contains(dim) ? dim : UI.topDim());
   }
 
   /* ---------------- Custom Key-Value Fields ---------------- */
