@@ -2370,63 +2370,39 @@
       </div>`);
   }
 
-  function trainingSave(id, personId) {
+  // The rules (instrument required, a date, expiry order, trainer not the trainee, retired
+  // records) live in training.create / training.update (js/commands-instruments.js); this reads
+  // the dialog, hands it over and reports. The trainee is fixed when a record is created and
+  // cannot change afterwards, so only create is sent a personId.
+  async function trainingSave(id, personId) {
     const m = UI.topModal();
-    const instrumentSel = m.querySelector('#tr-instrument');
-    const instrumentId = Number(instrumentSel.value) || 0;
-    if (!instrumentId) {
-      UI.toast('Choose an instrument', 'error');
-      instrumentSel.classList.add('is-invalid');
-      return;
-    }
-    const level = m.querySelector('#tr-level').value;
-    const trainedOnEl = m.querySelector('#tr-trained-on');
-    const trainedOn = trainedOnEl.value;
-    if (!trainedOn) {
-      UI.toast('Training date required', 'error');
-      trainedOnEl.classList.add('is-invalid');
-      return;
-    }
-    const expiresOn = m.querySelector('#tr-expires-on').value;
-    if (expiresOn && expiresOn < trainedOn) {
-      UI.toast('Expiry cannot be before the training date', 'error');
-      return;
-    }
-    const trainerId = Number(m.querySelector('#tr-trainer').value) || null;
-    const note = m.querySelector('#tr-note').value.trim();
-    const pid = Number(personId);
-
-    if (id) {
-      DB.run(
-        'UPDATE person_instrument_training SET instrument_id=?, level=?, trained_on=?, trainer_id=?, expires_on=?, note=? WHERE id=?',
-        [instrumentId, level, trainedOn, trainerId, expiresOn, note, id]
-      );
-    } else {
-      DB.run(
-        'INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,?,?,?,?,?)',
-        [pid, instrumentId, level, trainedOn, trainerId, expiresOn, note]
-      );
-    }
+    const v = (sel) => m.querySelector(sel).value;
+    const input = {
+      // "Nothing chosen" goes as 0: instrumentId is a required integer (null fails the schema before
+      // the command can say "Choose an instrument"), and the command treats 0 as not chosen.
+      instrumentId: Number(v('#tr-instrument')) || 0,
+      level: v('#tr-level'),
+      trainedOn: v('#tr-trained-on'),
+      expiresOn: v('#tr-expires-on'),
+      trainerId: Number(v('#tr-trainer')) || null,
+      note: v('#tr-note')
+    };
+    const marks = { instrumentId: '#tr-instrument', trainedOn: '#tr-trained-on', expiresOn: '#tr-expires-on', trainerId: '#tr-trainer' };
+    const res = await runCommand(
+      id ? 'training.update' : 'training.create',
+      id ? Object.assign({ id: Number(id) }, input) : Object.assign({ personId: Number(personId) }, input),
+      { onError: (error) => { const el = marks[error.field] && m.querySelector(marks[error.field]); if (el) el.classList.add('is-invalid'); } }
+    );
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Training record saved');
+    UI.toast(res.message);
     refresh();
   }
 
   async function removeTraining(id) {
-    const rec = DB.row(
-      `SELECT t.id, t.level, i.name AS instrument_name FROM person_instrument_training t
-       JOIN instruments i ON i.id = t.instrument_id WHERE t.id=?`,
-      [id]
-    );
-    if (!rec) return;
-    const ok = await UI.confirmModal(
-      'Remove Training Record',
-      `Remove the ${esc(rec.level)} training record on "${esc(rec.instrument_name)}"? This cannot be undone.`,
-      { danger: true, confirmText: 'Remove' }
-    );
-    if (!ok) return;
-    DB.run('DELETE FROM person_instrument_training WHERE id=?', [id]);
-    UI.toast('Training record removed');
+    const res = await runCommand('training.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2464,31 +2440,30 @@
     });
   }
 
-  function iSave() {
+  // Reads the open Add/Edit Instrument dialog into the shape instruments.create / .update take.
+  // `prefix` is 'i' for the add dialog and 'ie' for the edit one — same fields, different ids.
+  function readInstrumentForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return {
+      name: val('name'), kind: val('kind'), status: val('status'), location: val('location'), note: val('note'),
+      cost: Number(val('cost')), costUnit: val('cost-unit'),
+      minDurationMins: Number(val('min-duration')), maxDurationMins: Number(val('max-duration')),
+      minGapMins: Number(val('min-gap')), minNoticeHours: Number(val('min-notice')),
+      supervisorIds: readTokenIds(m, 'supervisor')
+    };
+  }
+  // The command names the field; the dialog knows which input that is.
+  function markInstrumentField(m, prefix) {
+    const inputs = { name: 'name', kind: 'kind', status: 'status', cost: 'cost', costUnit: 'cost-unit', minDurationMins: 'min-duration', maxDurationMins: 'max-duration', minGapMins: 'min-gap', minNoticeHours: 'min-notice' };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+  }
+
+  async function iSave() {
     const m = UI.topModal();
-    const name = m.querySelector('#i-name').value.trim();
-    if (!name) { UI.toast('Instrument name required', 'error'); m.querySelector('#i-name').classList.add('is-invalid'); return; }
-    const cost = Number(m.querySelector('#i-cost').value) || 0;
-    const minDuration = Number(m.querySelector('#i-min-duration').value) || 0;
-    const maxDuration = Number(m.querySelector('#i-max-duration').value) || 0;
-    const minGap = Number(m.querySelector('#i-min-gap').value) || 0;
-    const minNotice = Number(m.querySelector('#i-min-notice').value) || 0;
-    if (rejectNegative(cost, 'Cost') || rejectNegative(minDuration, 'Min Duration')
-      || rejectNegative(maxDuration, 'Max Duration') || rejectNegative(minGap, 'Min Gap')
-      || rejectNegative(minNotice, 'Min Notice')) return;
-    // G1: the instrument insert and its supervisor join rows are one save.
-    DB.transaction(() => {
-      DB.run('INSERT INTO instruments (name, kind, status, location, note, cost, cost_unit, min_duration_mins, max_duration_mins, min_gap_mins, min_notice_hours) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        [name, m.querySelector('#i-kind').value, m.querySelector('#i-status').value, m.querySelector('#i-location').value.trim(), m.querySelector('#i-note').value.trim(),
-         cost, m.querySelector('#i-cost-unit').value || 'time',
-         minDuration, maxDuration, minGap, minNotice]);
-      // See the matching comment in msSave — DB.q1 relies on a Statement method this build of
-      // sql.js doesn't have and throws; DB.row(...).id is the same lookup every other saver uses.
-      const iid = DB.row('SELECT last_insert_rowid() as id').id;
-      readTokenIds(m, 'supervisor').forEach((pid) => DB.run('INSERT OR IGNORE INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [iid, pid]));
-    });
+    const res = await runCommand('instruments.create', readInstrumentForm(m, 'i'), { onError: markInstrumentField(m, 'i') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2558,110 +2533,47 @@
     });
   }
 
-  function iEditSave(id) {
+  async function iEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#ie-name').value.trim();
-    if (!name) { UI.toast('Instrument name required', 'error'); m.querySelector('#ie-name').classList.add('is-invalid'); return; }
-    const cost = Number(m.querySelector('#ie-cost').value) || 0;
-    const minDuration = Number(m.querySelector('#ie-min-duration').value) || 0;
-    const maxDuration = Number(m.querySelector('#ie-max-duration').value) || 0;
-    const minGap = Number(m.querySelector('#ie-min-gap').value) || 0;
-    const minNotice = Number(m.querySelector('#ie-min-notice').value) || 0;
-    if (rejectNegative(cost, 'Cost') || rejectNegative(minDuration, 'Min Duration')
-      || rejectNegative(maxDuration, 'Max Duration') || rejectNegative(minGap, 'Min Gap')
-      || rejectNegative(minNotice, 'Min Notice')) return;
-    // Per-tier rate overrides — admin-gated, so these inputs simply don't exist in the DOM when
-    // admin mode is off, and this loop is then a no-op that leaves any existing overrides alone
-    // (unlike the supervisor picker above, this is NOT rebuilt-from-form on every save: a form
-    // that never shows the override rows to a non-admin editor must not be read as "no overrides").
-    // Validated BEFORE any write below so a bad Tier Rate is refused with nothing written at all,
-    // same as the rejectNegative calls above it.
+    const input = Object.assign({ id: Number(id) }, readInstrumentForm(m, 'ie'));
+    // The override rows exist only in Admin Mode; a form that never showed them must not be read
+    // as "no overrides", so tierRates is sent only when the inputs are there.
     const tierInputs = Array.from(m.querySelectorAll('.tier-rate-input'));
-    for (const inp of tierInputs) {
-      const v = inp.value.trim();
-      if (v === '') continue;
-      if (rejectNegative(Number(v) || 0, 'Tier Rate')) return;
-    }
-    // G1: the instrument update, its supervisor rebuild, and the tier-rate overrides are one save.
-    DB.transaction(() => {
-      DB.run('UPDATE instruments SET name=?, kind=?, status=?, location=?, note=?, cost=?, cost_unit=?, min_duration_mins=?, max_duration_mins=?, min_gap_mins=?, min_notice_hours=? WHERE id=?',
-        [name, m.querySelector('#ie-kind').value, m.querySelector('#ie-status').value, m.querySelector('#ie-location').value.trim(), m.querySelector('#ie-note').value.trim(),
-         cost, m.querySelector('#ie-cost-unit').value || 'time',
-         minDuration, maxDuration, minGap, minNotice, id]);
-      DB.run('DELETE FROM instrument_staff WHERE instrument_id=?', [id]);
-      readTokenIds(m, 'supervisor').forEach((pid) => DB.run('INSERT OR IGNORE INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [id, pid]));
-      tierInputs.forEach((inp) => {
-        const tierId = Number(inp.dataset.tierId);
+    if (tierInputs.length) {
+      input.tierRates = tierInputs.map((inp) => {
         const v = inp.value.trim();
-        if (v === '') DB.deleteInstrumentTierRate(id, tierId);
-        else DB.setInstrumentTierRate(id, tierId, Number(v) || 0);
+        return { tierId: Number(inp.dataset.tierId), rate: v === '' ? null : Number(v) };
       });
+    }
+    const markField = markInstrumentField(m, 'ie');
+    const res = await runCommand('instruments.update', input, {
+      onError: (error) => {
+        const t = /^tierRates\[(\d+)\]/.exec(error.field || '');
+        if (t && tierInputs[Number(t[1])]) tierInputs[Number(t[1])].classList.add('is-invalid');
+        else markField(error);
+      }
     });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument updated');
+    UI.toast(res.message);
     refresh();
   }
 
   /* Same reasoning as retirePerson above: a decommissioned instrument stays on every booking and
-     milestone that actually used it, so past sessions and their cost snapshots remain auditable. */
+     milestone that actually used it, so past sessions and their cost snapshots remain auditable.
+     Whether it is retired or (when nothing refers to it) deleted is decided in instruments.retire
+     (js/commands-instruments.js), which also words the confirmation. */
   async function retireInstrument(id) {
-    const i = DB.row('SELECT name FROM instruments WHERE id=?', [id]);
-    if (!i) return;
-    const refs = DB.countInstrumentRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Instrument',
-        `"${esc(i.name)}" isn't assigned to any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // instrument_staff and instrument_tier_rates aren't counted in countInstrumentRefs
-      // (supervision and per-tier rate overrides are current configuration, not history — see
-      // db.js), so an instrument with zero "real" refs can still have either. Cascade would catch
-      // this too, but the explicit delete is the belt-and-suspenders convention every other delete
-      // path here follows.
-      // G1: wrapped so a throw partway through can't leave the instrument row gone with its
-      // supervisor/tier-rate rows (or the reverse) still dangling.
-      DB.transaction(() => {
-        DB.run('DELETE FROM instrument_staff WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM instrument_tier_rates WHERE instrument_id=?', [id]);
-        // service_entries.instrument_id is a soft link (no REFERENCES), same reasoning as above —
-        // countInstrumentRefs now counts entries too, so this branch only runs when there are none,
-        // but the explicit clear is the same belt-and-suspenders convention as every other field here.
-        DB.run('UPDATE service_entries SET instrument_id=NULL WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM person_instrument_training WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM instruments WHERE id=?', [id]);
-      });
-      UI.toast('Instrument deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.projects) where.push('assigned to ' + plural(refs.projects, 'project'));
-    if (refs.milestones) where.push('used by ' + plural(refs.milestones, 'milestone'));
-    if (refs.bookings) where.push('booked on ' + plural(refs.bookings, 'booking'));
-    if (refs.entries) where.push('attributed on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.training) where.push('on ' + plural(refs.training, 'training record'));
-
-    const ok = await UI.confirmModal(
-      'Retire Instrument',
-      `"${esc(i.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are, billing line items included — retiring only labels it "(Retired)" and stops it being offered for new bookings. Nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('instruments', id, true);
-    UI.toast(`${i.name} retired`);
+    const res = await runCommand('instruments.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restoreInstrument(id) {
-    const i = DB.row('SELECT name FROM instruments WHERE id=?', [id]);
-    if (!i) return;
-    DB.setRetired('instruments', id, false);
-    UI.toast(`${i.name} restored`);
+  async function restoreInstrument(id) {
+    const res = await runCommand('instruments.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 

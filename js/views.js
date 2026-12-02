@@ -910,7 +910,7 @@
     <div class="card mb-16">
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('cpu')} Instrument Training</span></div>
-        <button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}">${ic('plus')} Add Training</button>
+        ${p.is_retired ? '' : `<button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}">${ic('plus')} Add Training</button>`}
       </div>
       <div class="card-body">
         ${training.length ? `
