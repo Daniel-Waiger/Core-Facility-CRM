@@ -1000,6 +1000,183 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.ok(await page.$(`.meeting-box [data-act="edit-booking"][data-id="${q.id}"]`), 'the project screen re-rendered with it');
   });
 
+  /* ------------------------------ third round: the dialogs say what a save will say ------------------------------ */
+
+  test('a repeat whose third date clashes: the advisory shows the clash before Save, and Save refuses with the same sentence', async () => {
+    const d = await day(200); const third = await day(214); const until = await day(228);
+    await make({ title: "Spec O'Series <b>", date: third, start: '09:00', end: '10:00', instruments: [{ id: F.scope }] });
+    const before = await count('meetings');
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Series Clash');
+    await page.fill(`${T} #bk-date`, d);
+    await page.fill(`${T} #bk-start`, '09:30');
+    await page.fill(`${T} #bk-end`, '10:30');
+    await pick('inst', F.scope);
+    assert.equal(await text(`${T} #bk-conflicts`), 'No conflicts with existing bookings.', 'the first date alone is free');
+    await page.fill(`${T} #bk-repeat-weeks`, '1');
+    await page.fill(`${T} #bk-repeat-until`, until);
+    const words = `Conflicts on 1 date(s) — ${third}: Spec Scope is already booked 09:00–10:00 on "Spec O'Series <b>"`;
+    assert.equal(await text(`${T} #bk-conflicts`), words, 'the clash on occurrence 3 is shown before Save');
+    await save('bk');
+    assert.equal(await lastToast(), words, 'and Save refuses with the same sentence');
+    assert.equal(await modalCount(), 1);
+    assert.equal(await count('meetings'), before);
+    // Shorten the series so it stops before the clash: the advisory clears and it saves.
+    await page.fill(`${T} #bk-repeat-until`, await day(207));
+    assert.equal(await text(`${T} #bk-conflicts`), 'No conflicts with existing bookings.');
+    await save('bk');
+    assert.equal(await lastToast(), '2 bookings created');
+  });
+
+  test('a repeat that cannot be created is advised in the words Save refuses with', async () => {
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Forever Advice');
+    await page.fill(`${T} #bk-date`, '2027-01-04');
+    await page.fill(`${T} #bk-start`, '09:00');
+    await page.fill(`${T} #bk-end`, '10:00');
+    await page.fill(`${T} #bk-repeat-until`, '2031-01-01');
+    const words = 'That repeat schedule would create 209 bookings — the max is 52. Choose a shorter "until" date.';
+    assert.match(await text(`${T} #bk-conflicts`), new RegExp(words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+    await save('bk');
+    assert.equal(await lastToast(), words);
+  });
+
+  test('an edit sends the note only when the person changed it: a legacy plain-text note survives an edit of the title byte for byte', async () => {
+    const legacy = 'a < b & c\nsecond line after it';
+    const id = await page.evaluate(([pid, n]) => {
+      DB.run("INSERT INTO meetings (project_id, title, date, note) VALUES (?, 'Spec Legacy Note', '2026-01-05', ?)", [pid, n]);
+      return DB.row('SELECT last_insert_rowid() AS id').id;
+    }, [F.live, legacy]);
+    await openEditFromProject(F.live, id);
+    await page.fill(`${T} #bke-title`, 'Spec Legacy Note (renamed)');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    const after = await meeting(id);
+    assert.equal(after.title, 'Spec Legacy Note (renamed)');
+    assert.equal(after.note, legacy, 'not rewritten as a &lt; b &amp; c');
+    // Shown on the project screen as the person wrote it.
+    assert.match(await page.textContent(`.meeting-box:has-text("Spec Legacy Note (renamed)")`), /a < b & c/);
+  });
+
+  test('an edit that changes the note stores the edited note, sanitised; a formatted note still round-trips', async () => {
+    const formatted = '<ul><li>Bring <b>samples</b> on ice</li></ul><div>Second line</div>';
+    const id = await make({ title: 'Spec Formatted Note', date: await day(61), projectId: F.live, note: formatted });
+    const stored = (await meeting(id)).note;
+    assert.match(stored, /<ul><li>Bring <b>samples<\/b> on ice<\/li><\/ul>/);
+    // An unrelated edit keeps the formatted note exactly.
+    await openEditFromProject(F.live, id);
+    await page.fill(`${T} #bke-title`, 'Spec Formatted Note 2');
+    await save('bke');
+    assert.equal((await meeting(id)).note, stored);
+    // Editing the note itself stores what was typed, through the sanitiser.
+    await openEditFromProject(F.live, id);
+    await setNote('bke', '<p onclick="window.__pwned=1">Edited</p><script>window.__pwned=2</script><b>kept</b> a < b');
+    await save('bke');
+    const edited = (await meeting(id)).note;
+    assert.notEqual(edited, stored);
+    assert.doesNotMatch(edited, /script|onclick|pwned/i);
+    assert.match(edited, /Edited/);
+    assert.match(edited, /<b>kept<\/b>/);
+    assert.match(edited, /a &lt; b/, 'what was typed is stored escaped, once');
+    // A note emptied by the person is stored empty.
+    await openEditFromProject(F.live, id);
+    await setNote('bke', '');
+    await save('bke');
+    assert.equal((await meeting(id)).note, '');
+  });
+
+  test('a kept (frozen) price shows each line\'s saved amount and the saved total after a rate changed elsewhere; the rate cells stay dashes', async () => {
+    const id = await make({
+      title: 'Spec Kept Lines', date: await day(62), start: '09:00', end: '11:00', projectId: F.live, groupOrg: 'Spec Lab',
+      instruments: [{ id: F.scope }, { id: F.prep, amount: 3 }], staff: [{ id: F.stan }, { id: F.sue, start: '09:00', end: '10:00' }]
+    });
+    const stored = await lines(id); const m = await meeting(id);
+    await page.evaluate((f) => { DB.run('UPDATE instruments SET cost=999 WHERE id=?', [f.scope]); DB.run('UPDATE instruments SET cost=77 WHERE id=?', [f.prep]); DB.run('UPDATE people SET rate=500 WHERE id=?', [f.sue]); }, F);
+    try {
+      await openEditFromProject(F.live, id);
+      assert.equal(await liveTotal('bke'), await money(m.total_cost));
+      assert.match(await text(`${T} #bke-bom-summary`), /would be kept/);
+      for (const r of stored.inst) {
+        assert.equal(await text(`${T} #bke-bom-instruments .bom-line[data-id="${r.instrument_id}"]`), await money(r.line_cost), `instrument ${r.instrument_id}: the saved amount`);
+        assert.equal(await text(`${T} #bke-bom-instruments .bom-rate[data-id="${r.instrument_id}"]`), '—', 'today\'s rate is not shown as if it produced the saved line');
+      }
+      for (const r of stored.staff) {
+        assert.equal(await text(`${T} #bke-bom-staff .bom-line[data-id="${r.person_id}"]`), await money(r.line_cost), `staff ${r.person_id}: the saved amount`);
+        assert.equal(await text(`${T} #bke-bom-staff .bom-rate[data-id="${r.person_id}"]`), '—');
+      }
+      assert.equal(await page.inputValue(`${T} #bke-bom-instruments .bom-amount[data-id="${F.prep}"]`), '3');
+      assert.equal(await page.inputValue(`${T} .bom-staff-start[data-id="${F.sue}"]`), '09:00');
+      // Changing something priced re-prices: today's rates appear with today's lines.
+      await page.fill(`${T} #bke-end`, '12:00');
+      assert.equal(await text(`${T} #bke-bom-instruments .bom-rate[data-id="${F.scope}"]`), '$999.00/hr');
+    } finally {
+      await page.evaluate((f) => { DB.run('UPDATE instruments SET cost=200 WHERE id=?', [f.scope]); DB.run('UPDATE instruments SET cost=15 WHERE id=?', [f.prep]); DB.run('UPDATE people SET rate=60 WHERE id=?', [f.sue]); }, F);
+    }
+  });
+
+  test('a start with no end is listed under the breakdown before Save — with the text Save refuses with — and a staff window problem too', async () => {
+    const before = await count('meetings');
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Problems Listed');
+    await page.fill(`${T} #bk-date`, await day(63));
+    assert.equal(await text(`${T} #bk-bom-problems`), '', 'nothing to say yet');
+    await page.fill(`${T} #bk-start`, '09:00');
+    const noEnd = 'Give both a start and an end time, or neither';
+    assert.equal(await text(`${T} #bk-bom-problems`), noEnd);
+    assert.equal(await liveTotal('bk'), '$0.00', 'the half-filled form is still priced');
+    await save('bk');
+    assert.equal(await lastToast(), noEnd, 'Save says the same');
+    await page.fill(`${T} #bk-end`, '10:00');
+    assert.equal(await text(`${T} #bk-bom-problems`), '');
+    await pick('staff', F.stan);
+    await page.fill(`${T} .bom-staff-start[data-id="${F.stan}"]`, '09:15');
+    const oneSided = "Stan Staff's billing window needs both a start and an end time, or neither to bill the whole booking";
+    assert.equal(await text(`${T} #bk-bom-problems`), oneSided);
+    await page.fill(`${T} .bom-staff-end[data-id="${F.stan}"]`, '10:30');
+    assert.equal(await text(`${T} #bk-bom-problems`), "Stan Staff's billing window must lie inside the booking's 09:00–10:00");
+    await save('bk');
+    assert.equal(await lastToast(), "Stan Staff's billing window must lie inside the booking's 09:00–10:00");
+    await page.fill(`${T} .bom-staff-end[data-id="${F.stan}"]`, '10:00');
+    assert.equal(await text(`${T} #bk-bom-problems`), '');
+    assert.equal(await count('meetings'), before);
+  });
+
+  test('a milestone status holding markup is printed as text on Today\'s Agenda and on Project Detail, and a category holding markup as text in its removal question', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const dialogs = [];
+    const onDialog = (d) => { dialogs.push(d.message()); d.dismiss().catch(() => {}); };
+    page.on('dialog', onDialog);
+    try {
+      const today = await day(0);
+      await page.evaluate(([pid, st, d]) => {
+        DB.run('INSERT INTO milestones (project_id, name, due_date, status) VALUES (?,?,?,?)', [pid, 'Spec Hostile Status', d, st]);
+      }, [F.live, hostile, today]);
+      // Today's Agenda.
+      await page.evaluate(() => App.route('calendar'));
+      await page.click('[data-act="open-today-modal"]');
+      await page.waitForSelector('.modal[data-agenda="today"]');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.modal[data-agenda="today"] img').length), 0, 'no element was injected');
+      assert.match(await text('.modal[data-agenda="today"]'), /<img src=x onerror=alert\(1\)>/, 'shown as text');
+      // Project Detail.
+      await page.evaluate(() => UI.closeAllModals());
+      await openProject(F.live);
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.ms img').length), 0);
+      assert.match(await page.textContent('.ms:has-text("Spec Hostile Status")'), /<img src=x onerror=alert\(1\)>/);
+      // A booking category that holds markup, in the question asked before it is removed.
+      await page.evaluate((c) => { DB.addVocab('BOOKING_CATEGORY', c); App.route('settings'); }, hostile);
+      await page.waitForSelector('[data-act="category-remove"]');
+      await page.evaluate((c) => { document.querySelector(`[data-act="category-remove"][data-category="${CSS.escape(c)}"]`).click(); }, hostile);
+      await page.waitForSelector(`${T} .modal .body`);
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.modal-dim:last-child img').length), 0);
+      assert.match(await text(`${T} .modal .body`), /Remove "<img src=x onerror=alert\(1\)>" from the category list\?/);
+      await page.waitForTimeout(300);
+      assert.deepEqual(dialogs, [], 'no alert fired');
+    } finally {
+      page.off('dialog', onDialog);
+      await page.evaluate((c) => { DB.run("DELETE FROM milestones WHERE name='Spec Hostile Status'"); DB.removeBookingCategory(c); }, hostile);
+    }
+  });
+
   test('the demo\'s own bookings open on their stored totals (frozen) and save unchanged', async () => {
     const rows = await page.evaluate(() => DB.rows("SELECT id FROM meetings WHERE title NOT LIKE 'Spec %' ORDER BY id LIMIT 31"));
     assert.ok(rows.length >= 20, 'the demo has bookings');

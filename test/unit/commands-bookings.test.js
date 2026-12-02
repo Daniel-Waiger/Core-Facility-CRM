@@ -247,6 +247,86 @@ describe('the Bookings commands on their own', () => {
       assert.deepEqual(lines(id).inst.map((l) => l.line_cost), quote.instrumentLines.map((l) => l.line));
       assert.deepEqual(lines(id).staff.map((l) => l.line_cost), quote.staffLines.map((l) => l.line));
     });
+
+    /* Item 15: price stays lenient (a half-filled form still gets a total) but also lists what a
+       save would refuse about the times and staff hours — each with the field and the very text
+       bookings.create refuses with, because both come from the same checking code. */
+    describe('problems (what a save would refuse about times and staff hours)', () => {
+      const staffOf = (extra) => Object.assign({ id: ids.sam }, extra);
+      const CASES = [
+        ['a start with no end', () => ({ start: '09:00', end: '' })],
+        ['an end with no start', () => ({ start: '', end: '10:00' })],
+        ['an instrument with no times', () => ({ start: '', end: '', instruments: [{ id: ids.scope }] })],
+        ['a staff member with no times', () => ({ start: '', end: '', staff: [staffOf()] })],
+        ['an end at or before the start', () => ({ start: '10:00', end: '09:00' })],
+        ['a staff window with only a start', () => ({ staff: [staffOf({ start: '09:10' })] })],
+        ['a staff window with only an end', () => ({ staff: [staffOf({ end: '09:50' })] })],
+        ['a staff window that ends before it starts', () => ({ staff: [staffOf({ start: '09:40', end: '09:20' })] })],
+        ['a staff window outside the booking', () => ({ staff: [staffOf({ start: '09:30', end: '10:30' })] })],
+      ];
+      CASES.forEach(([label, extra]) => {
+        test(`${label}: listed with the field and the text create refuses with, and price still answers`, () => {
+          const input = basic(extra());
+          const refused = run('bookings.create', input).errors;
+          assert.equal(refused.length, 1, 'create refuses it: ' + JSON.stringify(refused));
+          const quote = run('bookings.price', input);
+          assert.equal(quote.ok, true, 'price is lenient: ' + JSON.stringify(quote));
+          assert.deepEqual(quote.data.problems[0], { field: refused[0].field, message: refused[0].message });
+          assert.equal(typeof quote.data.total, 'number');
+        });
+      });
+      test('a valid form has none — whole-booking staff, an exact window, and a time-less note alike', () => {
+        assert.deepEqual(run('bookings.price', basic({ instruments: [{ id: ids.scope }], staff: [staffOf(), { id: ids.dana, start: '09:00', end: '10:00' }] })).data.problems, []);
+        assert.deepEqual(run('bookings.price', { title: 'A note', date: FUTURE }).data.problems, []);
+      });
+      test('one fault is listed once: a missing end is not repeated as "reversed" or "needs times"', () => {
+        const p = run('bookings.price', { start: '09:00', instruments: [{ id: ids.scope }], staff: [staffOf({ start: '09:10', end: '09:20' })] }).data.problems;
+        assert.deepEqual(p.map((x) => x.message), ['Give both a start and an end time, or neither']);
+      });
+      test('several faults are all listed, in the order a save would meet them', () => {
+        const p = run('bookings.price', basic({ staff: [staffOf({ start: '09:10' }), { id: ids.dana, start: '09:40', end: '09:20' }] })).data.problems;
+        assert.deepEqual(p.map((x) => x.field), ['staff[0]', 'staff[1].end']);
+      });
+      test('an edit lists them too, against the stored booking; a cancelled booking lists none (its times cannot change)', () => {
+        const id = run('bookings.create', basic({ instruments: [{ id: ids.scope }] })).id;
+        assert.deepEqual(run('bookings.price', { id, end: '' }).data.problems.map((x) => x.message), ['Give both a start and an end time, or neither']);
+        run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+        assert.deepEqual(run('bookings.price', { id, end: '' }).data.problems, []);
+      });
+      test('a negative amount is still refused outright, with the text create uses (it is shown in place of the totals)', () => {
+        const input = basic({ instruments: [{ id: ids.prep, amount: -5 }] });
+        assert.equal(run('bookings.price', input).errors[0].message, run('bookings.create', input).errors[0].message);
+      });
+    });
+
+    /* Item 14: whenever a saved total is returned, so are the saved lines it was made of. */
+    describe('saved lines (a kept price keeps its lines)', () => {
+      test('an edit that changes nothing priced returns each line as stored, even after rates moved', () => {
+        const id = run('bookings.create', richInput()).id;
+        const stored = lines(id);
+        DB.run('UPDATE instruments SET cost=999 WHERE id=?', [ids.prep]);
+        DB.run('UPDATE people SET rate=500 WHERE id=?', [ids.sam]);
+        const kept = run('bookings.price', { id, title: 'Renamed' }).data;
+        assert.equal(kept.frozen, true);
+        assert.deepEqual(kept.saved.instrumentLines.map((l) => [l.id, l.amount, l.line]), stored.inst.map((r) => [r.instrument_id, r.amount, r.line_cost]));
+        assert.deepEqual(kept.saved.staffLines.map((l) => [l.id, l.start, l.end, l.line]), stored.staff.map((r) => [r.person_id, r.start_time, r.end_time, r.line_cost]));
+        assert.deepEqual(kept.saved.instrumentLines.map((l) => l.name), ['Scope A', 'Prep B']);
+        assert.notDeepEqual(kept.instrumentLines.map((l) => l.line), kept.saved.instrumentLines.map((l) => l.line), 'today\'s lines are different; the saved ones are not today\'s');
+        assert.equal(kept.saved.total, meeting(id).total_cost);
+      });
+      test('a re-price\'s saved lines are the lines just priced; a cancelled booking\'s are the stored ones', () => {
+        const id = run('bookings.create', richInput()).id;
+        const moved = run('bookings.price', { id, end: '12:00' }).data;
+        assert.equal(moved.frozen, false);
+        assert.deepEqual(moved.saved.instrumentLines.map((l) => l.line), moved.instrumentLines.map((l) => l.line));
+        assert.deepEqual(moved.saved.staffLines.map((l) => l.line), moved.staffLines.map((l) => l.line));
+        const stored = lines(id);
+        run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+        const locked = run('bookings.price', { id }).data;
+        assert.deepEqual(locked.saved.instrumentLines.map((l) => l.line), stored.inst.map((r) => r.line_cost));
+        assert.deepEqual(locked.saved.staffLines.map((l) => l.line), stored.staff.map((r) => r.line_cost));
+      });
+    });
   });
 
   describe('bookings.conflicts', () => {
@@ -256,9 +336,10 @@ describe('the Bookings commands on their own', () => {
       const res = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.down, ids.scope], category: 'assisted session' });
       assert.equal(res.message, 'No conflicts with existing bookings.');
       assert.deepEqual(res.data, {
-        timesGiven: true, conflicts: [],
+        timesGiven: true, occurrences: 1, conflicts: [],
         instrumentStatus: ['Down C is currently marked "Down"'],
-        staffAdvisory: '"assisted session" bookings require a facility staff member'
+        staffAdvisory: '"assisted session" bookings require a facility staff member',
+        repeatAdvisory: ''
       });
     });
 
@@ -291,6 +372,76 @@ describe('the Bookings commands on their own', () => {
       const probe = { date: '2030-01-02', start: '09:00', end: '10:00', instrumentIds: [ids.scope] };
       assert.deepEqual(run('bookings.conflicts', probe, { now: new Date(2030, 0, 1, 10, 0) }).data.conflicts, ['Scope A requires at least 48 hours advance notice']);
       assert.deepEqual(run('bookings.conflicts', probe, { now: new Date(2029, 11, 1, 10, 0) }).data.conflicts, []);
+    });
+
+    /* Item 12: a repeat is checked on every date, by the code create refuses with. */
+    describe('a repeating booking', () => {
+      const SERIES = { date: FUTURE, start: '09:00', end: '10:00', repeatWeeks: 1, repeatUntil: '2026-07-29' }; // 5 Wednesdays
+      const blocker = (date) => run('bookings.create', basic({ title: 'Blocker', date, instruments: [{ id: ids.scope }] }));
+
+      test('a clash on occurrence 3 of 5 is reported — the first date alone is free', () => {
+        blocker('2026-07-15');
+        const first = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.scope] });
+        assert.deepEqual(first.data.conflicts, [], 'what the advisory used to look at');
+        const res = run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES));
+        assert.equal(res.ok, true, JSON.stringify(res));
+        assert.deepEqual(res.data.conflicts, ['Conflicts on 1 date(s) — 2026-07-15: Scope A is already booked 09:00–10:00 on "Blocker"']);
+        assert.equal(res.data.occurrences, 5);
+      });
+      test('the advisory is exactly the sentence create then refuses with', () => {
+        blocker('2026-07-15'); blocker('2026-07-29');
+        const advised = run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES));
+        const refused = run('bookings.create', basic({ repeatWeeks: 1, repeatUntil: '2026-07-29', instruments: [{ id: ids.scope }] }));
+        assert.equal(refused.ok, false);
+        assert.match(refused.errors[0].message, /^Conflicts on 2 date\(s\) — 2026-07-15: .* \| 2026-07-29: /);
+        assert.deepEqual(advised.data.conflicts, [refused.errors[0].message]);
+        assert.equal(advised.message, refused.errors[0].message);
+      });
+      test('staff clashes and instrument limits on a later date are reported the same way', () => {
+        DB.run('UPDATE instruments SET max_duration_mins=30 WHERE id=?', [ids.scope]);
+        run('bookings.create', basic({ title: 'Staffed', date: '2026-07-08', staff: [{ id: ids.sam }] }));
+        const res = run('bookings.conflicts', Object.assign({ staffIds: [ids.sam] }, SERIES));
+        assert.deepEqual(res.data.conflicts, ['Conflicts on 1 date(s) — 2026-07-08: Sam is already booked 09:00–10:00 on "Staffed"']);
+        const lim = run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES));
+        assert.match(lim.data.conflicts[0], /^Conflicts on 5 date\(s\) — 2026-07-01: Scope A allows a maximum booking duration of 30 minutes \| 2026-07-08: /);
+      });
+      test('a series with no clash reports none, and says how many dates it checked', () => {
+        const res = run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES));
+        assert.deepEqual([res.data.conflicts, res.data.occurrences, res.data.repeatAdvisory, res.message], [[], 5, '', 'No conflicts with existing bookings.']);
+      });
+      test('every N weeks is honoured', () => {
+        blocker('2026-07-08'); // not on a fortnightly series from 07-01
+        assert.deepEqual(run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES, { repeatWeeks: 2 })).data.conflicts, []);
+        blocker('2026-07-15');
+        assert.equal(run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES, { repeatWeeks: 2 })).data.occurrences, 3);
+        assert.match(run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES, { repeatWeeks: 2 })).data.conflicts[0], /^Conflicts on 1 date\(s\) — 2026-07-15: /);
+      });
+      test('a repeat that could not be created is an advisory, not an error — in the words create refuses with — and only the first date is checked', () => {
+        blocker(FUTURE);
+        const cases = [
+          [{ repeatUntil: '2031-01-01' }, 'too-many-occurrences'],
+          [{ repeatUntil: '2026-06-01' }, 'invalid-repeat'],
+          [{ repeatWeeks: 0, repeatUntil: '2026-07-29' }, 'too-small']
+        ];
+        cases.forEach(([extra, code]) => {
+          const refused = run('bookings.create', basic(Object.assign({ instruments: [{ id: ids.scope }] }, extra))).errors[0];
+          assert.equal(refused.code, code);
+          const res = run('bookings.conflicts', Object.assign({ date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.scope] }, extra));
+          assert.equal(res.ok, true, code + ': ' + JSON.stringify(res));
+          assert.equal(res.data.repeatAdvisory, refused.message);
+          assert.deepEqual([res.data.occurrences, res.data.conflicts.length], [1, 1], 'the first date is still checked on its own');
+        });
+      });
+      test('a repeat that ends the same day is one date, worded as a single booking always was', () => {
+        blocker(FUTURE);
+        const res = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.scope], repeatUntil: FUTURE });
+        assert.deepEqual([res.data.occurrences, res.data.conflicts], [1, ['Scope A is already booked 09:00–10:00 on "Blocker"']]);
+      });
+      test('it writes nothing and logs nothing', () => {
+        const before = [count('meetings'), count('change_log')];
+        run('bookings.conflicts', Object.assign({ instrumentIds: [ids.scope] }, SERIES));
+        assert.deepEqual([count('meetings'), count('change_log')], before);
+      });
     });
 
     test('an id that does not exist is refused rather than reported as free', () => {

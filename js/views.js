@@ -2080,20 +2080,21 @@
         <div class="grid cols-2">
           <div class="field">
             <label>Cancelling Before Start Time</label>
-            <select class="input" id="cfg-cancel-before-charge">
+            <select class="input" id="cfg-cancel-before-charge"${adminOn ? '' : ' disabled'}>
               <option value="0" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
           <div class="field">
             <label>Cancelling After Start Time</label>
-            <select class="input" id="cfg-cancel-after-charge">
+            <select class="input" id="cfg-cancel-after-charge"${adminOn ? '' : ' disabled'}>
               <option value="0" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
         </div>
-        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules">${ic('check')} Save Cancellation Rules</button>
+        ${adminOn ? '' : '<div class="faint small mt-8" id="cfg-cancel-admin-hint">Turn on Admin Mode to change these rules.</div>'}
+        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules"${adminOn ? '' : ' disabled'}>${ic('check')} Save Cancellation Rules</button>
       </div>
     </div>
 
@@ -2103,7 +2104,7 @@
         <div class="row mb-8">
           <div class="grow">
             <div style="font-weight:600">Admin Mode (this browser only)</div>
-            <div class="faint small">Reveals the Group Discounts editor below and the manual per-booking discount override. This app has no accounts or login, so this is a local convenience switch, not real access control — anyone using this browser can turn it on.</div>
+            <div class="faint small">Reveals the Group Discounts editor below and the manual per-booking discount override, and lets you change the cancellation rules above. This app has no accounts or login, so this is a local convenience switch, not real access control — anyone using this browser can turn it on.</div>
           </div>
           <label class="row" style="cursor:pointer;gap:8px">
             <input type="checkbox" id="pref-admin-mode" ${adminOn ? 'checked' : ''} data-act="toggle-admin-mode" />

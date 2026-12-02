@@ -3095,6 +3095,7 @@
         <input type="number" min="0" max="100" step="1" class="input" id="${prefix}-discount" value="${esc(String(discountPct || 0))}" />
       </div>` : ''}
       <div class="mt-8" id="${prefix}-bom-summary"></div>
+      <div id="${prefix}-bom-problems"></div>
     </div>`;
   }
 
@@ -3284,6 +3285,16 @@
     const set = (el, text) => { if (el) el.textContent = text; };
     const summaryEl = m.querySelector('#' + p + '-bom-summary');
     m.querySelectorAll(`#${p}-bom .bom-rate, #${p}-bom .bom-hours, #${p}-bom .bom-billhours, #${p}-bom .bom-line`).forEach((el) => { el.textContent = '—'; });
+    // What a save would refuse about the times and staff hours (bookings.price's `problems`), as
+    // a short list under the breakdown — it prices a half-filled form anyway, so the total above
+    // is still shown. The negative-amount refusal below replaces the totals instead, as before.
+    const problemsEl = m.querySelector('#' + p + '-bom-problems');
+    if (problemsEl) {
+      const list = res.ok && res.data.problems ? res.data.problems : [];
+      problemsEl.innerHTML = list.length
+        ? `<div class="action-items mt-8">${list.map((pr) => `<div class="mb-8"><span class="badge warning font-medium">${ic('alert')} ${esc(pr.message)}</span></div>`).join('')}</div>`
+        : '';
+    }
     if (!res.ok) {
       const why = res.errors && res.errors[0] ? res.errors[0].message : '';
       if (summaryEl) summaryEl.innerHTML = `<div class="action-items"><span class="badge warning font-medium">${ic('alert')} ${esc(why)}</span></div>`;
@@ -3307,21 +3318,25 @@
     // An edit that keeps its saved total while today's rates would give a different one: show
     // the saved figures (what a save keeps), not today's lines, which would not add up to them.
     const keepsOther = d.frozen && (d.saved.total !== d.total || d.saved.subtotal !== d.subtotal || d.saved.totalBeforeTax !== d.beforeTax);
+    // A kept price shows each line's SAVED amount (bookings.price's saved.instrumentLines /
+    // staffLines). The rate cell is left as a dash when rates have moved: today's rate did not
+    // produce the saved amount, so it is not shown beside it.
+    const savedLine = (kind, id) => (d.frozen ? ((d.saved[kind] || []).find((x) => x.id === id) || null) : null);
 
     d.instrumentLines.forEach((l) => {
       if (l.isTime) set(cell('instruments', 'bom-hours', l.id), l.hours.toFixed(2) + ' hrs');
-      if (keepsOther) return;
-      set(cell('instruments', 'bom-rate', l.id), fmtMoney(l.rate) + (l.isTime ? '/hr' : ''));
-      set(cell('instruments', 'bom-line', l.id), fmtMoney(l.line));
+      const kept = savedLine('instrumentLines', l.id);
+      if (!keepsOther) set(cell('instruments', 'bom-rate', l.id), fmtMoney(l.rate) + (l.isTime ? '/hr' : ''));
+      set(cell('instruments', 'bom-line', l.id), fmtMoney(kept ? kept.line : l.line));
     });
     d.staffLines.forEach((l) => {
       // The category's staff percent only merits a mention when it actually changes something.
       const pctNote = d.staffPctFactor !== 1 ? ` <span class="faint">(× ${d.categoryStaffPct}%)</span>` : '';
       const bh = cell('staff', 'bom-billhours', l.id);
       if (bh) bh.innerHTML = l.billHours + (l.billHours === 1 ? ' hr' : ' hrs') + (l.floored ? ' (1hr floor)' : '') + pctNote;
-      if (keepsOther) return;
-      set(cell('staff', 'bom-rate', l.id), fmtMoney(l.rate) + '/hr');
-      set(cell('staff', 'bom-line', l.id), fmtMoney(l.line));
+      const kept = savedLine('staffLines', l.id);
+      if (!keepsOther) set(cell('staff', 'bom-rate', l.id), fmtMoney(l.rate) + '/hr');
+      set(cell('staff', 'bom-line', l.id), fmtMoney(kept ? kept.line : l.line));
     });
     if (!summaryEl) return;
 
@@ -3389,11 +3404,19 @@
       category: categoryEl ? categoryEl.value || '' : ''
     };
     if (ids.excludeId) input.excludeId = Number(ids.excludeId);
+    // A repeat (New Booking only) is checked on every date, as the save does: the same fields the
+    // save sends. A weeks value that is not a whole number is left out rather than refused here.
+    const repeat = readBookingForm(m, ids.prefix);
+    if (repeat.repeatUntil) {
+      input.repeatUntil = repeat.repeatUntil;
+      if (Number.isInteger(repeat.repeatWeeks)) input.repeatWeeks = repeat.repeatWeeks;
+    }
     const res = Commands.run('bookings.conflicts', input, { actor: 'ui' });
     if (!res.ok) { host.innerHTML = ''; return; }
     const d = res.data;
     const badge = (text) => `<span class="badge warning font-medium">${ic('alert')} ${esc(text)}</span>`;
-    const advisoryHtml = d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '';
+    const repeatHtml = d.repeatAdvisory ? `<div class="action-items mt-8">${badge(d.repeatAdvisory)}</div>` : '';
+    const advisoryHtml = repeatHtml + (d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '');
     const statusAdvisoryHtml = d.instrumentStatus.length
       ? `<div class="action-items mt-8">${d.instrumentStatus.map(badge).join(' ')}</div>`
       : '';
@@ -3403,7 +3426,11 @@
       host.innerHTML = `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>` + advisoryHtml + statusAdvisoryHtml;
       return;
     }
-    host.innerHTML = `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${d.conflicts.length > 1 ? 's' : ''}:</span> ${d.conflicts.map(esc).join('; ')}</div>` + advisoryHtml + statusAdvisoryHtml;
+    // A series' answer already begins "Conflicts on N date(s) — …": it is shown as it stands, the
+    // very sentence a save would refuse with, so it needs no "Conflict:" label in front of it.
+    host.innerHTML = (d.occurrences > 1
+      ? `<div class="action-items mt-8">${badge(d.conflicts.join('; '))}</div>`
+      : `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${d.conflicts.length > 1 ? 's' : ''}:</span> ${d.conflicts.map(esc).join('; ')}</div>`) + advisoryHtml + statusAdvisoryHtml;
   }
 
   function wireBomInputs(m, ids) {
@@ -3415,6 +3442,11 @@
     if (endEl) endEl.addEventListener('input', () => { recalc(); recalcConflicts(); });
     const dateEl = ids.date ? m.querySelector('#' + ids.date) : null;
     if (dateEl) dateEl.addEventListener('input', recalcConflicts);
+    // A repeat is checked on every date, so changing it re-checks (New Booking only).
+    ['repeat-until', 'repeat-weeks'].forEach((suffix) => {
+      const repEl = m.querySelector(`#${ids.prefix}-${suffix}`);
+      if (repEl) repEl.addEventListener('input', recalcConflicts);
+    });
     const projectEl = m.querySelector('#' + ids.project);
     if (projectEl) projectEl.addEventListener('change', () => applyProjectDrivenGroup(m, ids));
     const groupEl = m.querySelector('#' + ids.group);
@@ -3489,6 +3521,11 @@
     // Shown sanitised (what is stored already is); a save sends the editor's HTML and the command
     // sanitises it again.
     if (opts.note) m.querySelector('#' + opts.noteId).innerHTML = UI.sanitizeHtml(opts.note);
+    // What the editor holds now is what the person was shown. The browser normalises whatever is
+    // assigned to innerHTML, so the comparison at save time is against this, not the stored string:
+    // an edit sends the note only if the person changed it (see readBookingForm).
+    const noteEditor = m.querySelector('#' + opts.noteId);
+    m._bom.noteAtOpen = noteEditor ? noteEditor.innerHTML : '';
     m._bom.mounting = false; // every stored badge is in place: pruning is safe from here on
 
     wireBomInputs(m, ids);
@@ -3503,7 +3540,8 @@
   /* The open New / Edit Booking dialog, read into the shape bookings.create / bookings.update /
      bookings.price take (`prefix` 'bk' or 'bke'). What the dialog shows is what it sends:
        - ids from selects and pickers are numbers, null for "none";
-       - the note is the editor's raw HTML — the command sanitises it (B14);
+       - the note is the editor's raw HTML — the command sanitises it (B14) — and an edit sends it
+         only if the person changed it since the dialog opened;
        - the group discount PERCENT is never sent (B4): only the lab, plus 'revoke' / 'apply'
          when an admin pressed one since the lab was last chosen;
        - the manual discount only when the admin input now differs from what it showed, so a
@@ -3518,10 +3556,15 @@
     const input = {
       title: val('title'),
       projectId: idOrNull('project'), grantId: idOrNull('grant'),
-      note: el('note') ? el('note').innerHTML || '' : '',
       actions: val('act'), tags: UI.parseTags(val('tags')),
       attendeeIds: readTokenIds(m, 'owner')
     };
+    // A new booking always sends its note. An edit sends it only when the person changed it in the
+    // editor: the editor shows a stored plain-text note as escaped HTML, so sending it back
+    // untouched would rewrite it (`a < b` would be stored as `a &lt; b`). An omitted note is left
+    // exactly as stored by bookings.update.
+    const noteEl = el('note');
+    if (noteEl && (prefix === 'bk' || noteEl.innerHTML !== m._bom.noteAtOpen)) input.note = noteEl.innerHTML || '';
     // The date is sent when the box shows one; a stored value the box could not show is left alone.
     // A BLANK stored date that is still blank is sent as '' so the command asks for a date.
     putDate(input, 'date', el('date'));
@@ -4397,10 +4440,18 @@
   // (and mirrored in its confirm-dialog copy) so the rule applied and the rule described can never
   // drift apart. Defaults (before=dropped, after=kept) reproduce the app's original hard-coded
   // behavior exactly, so a database with no config rows behaves identically to before this feature.
+  // Only Admin Mode may change them (owner's rulings B13/B17/S4: a charge that stands is waived
+  // only by Admin Mode) — otherwise "after start: charge dropped" would waive every charge without
+  // it. The card disables its controls when Admin Mode is off; this refuses anyway, because a
+  // disabled control can be switched back on from the page.
   function saveCancellationRules() {
     const beforeEl = document.getElementById('cfg-cancel-before-charge');
     const afterEl = document.getElementById('cfg-cancel-after-charge');
     if (!beforeEl || !afterEl) return;
+    if (UI.storage.getItem('admin-mode') !== '1') {
+      UI.toast('Turn on Admin Mode to change the cancellation rules.', 'error');
+      return;
+    }
     DB.setConfig('cancel_before_start_charge', Number(beforeEl.value) === 1 ? 1 : 0);
     DB.setConfig('cancel_after_start_charge', Number(afterEl.value) === 1 ? 1 : 0);
     UI.toast('Cancellation rules saved');
@@ -4535,7 +4586,7 @@
       UI.toast(`This category is still used by ${refs} booking${refs === 1 ? '' : 's'} — rename it instead.`, 'error');
       return;
     }
-    const ok = await UI.confirmModal('Remove Category', `Remove "${cat}" from the category list?`, { danger: true, confirmText: 'Remove' });
+    const ok = await UI.confirmModal('Remove Category', `Remove "${esc(cat)}" from the category list?`, { danger: true, confirmText: 'Remove' });
     if (!ok) return;
     DB.removeBookingCategory(cat);
     UI.toast(`Category "${cat}" removed`);
@@ -5297,7 +5348,7 @@
               ${msToday.length ? msToday.map((m) => `
                 <div class="row milestone-quick-row">
                   <span class="badge ${m.status === 'done' ? 'success' : m.status === 'in-progress' ? 'primary' : 'neutral'} clickable"
-                        data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${UI.msStatusLabel(m.status)}</span>
+                        data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${esc(UI.msStatusLabel(m.status))}</span>
                   <div class="grow" style="cursor:pointer" data-goto="project" data-id="${m.project_id}">
                     <div style="font-weight:600">${esc(m.name)}</div>
                     <div class="faint small">${esc(m.project_title)}${m.owners ? ' · ' + esc(m.owners) : ''}</div>

@@ -196,30 +196,43 @@
   /* B1 / BK-05 / BK-06 / LB-11 and B2 / BK-43 / LB-05: the shape of the booking's times and of
      each staff member's billing window. Not run on a cancelled booking: B11 forbids changing
      any of these there, so a stored legacy shape cannot be corrected and must not block a
-     notes-only edit. */
-  function checkTimes(v, h) {
+     notes-only edit.
+
+     timeProblems is the ONE place these rules are written. It collects instead of throwing, so
+     bookings.price can list everything a save would refuse (the dialog shows it before Save), and
+     checkTimes — what create and update call — refuses with the FIRST problem it finds, which is
+     exactly the one the old throwing code stopped at. A problem that would only be a knock-on of an
+     earlier one is not listed (an end that is missing says so once, not again as "reversed"). */
+  function timeProblems(v) {
+    const out = [];
+    const add = (code, message, field) => out.push({ code, message, field });
     if (!!v.start !== !!v.end) {
-      h.fail('times-incomplete', 'Give both a start and an end time, or neither', v.start ? 'end' : 'start');
+      add('times-incomplete', 'Give both a start and an end time, or neither', v.start ? 'end' : 'start');
+    } else if (!v.start && (v.instruments.length || v.staff.length)) {
+      add('times-required', 'A booking with instruments or facility staff needs a start and an end time', 'start');
+    } else if (v.start && UI.timeToMinutes(v.end) <= UI.timeToMinutes(v.start)) {
+      add('invalid-time-range', 'End time must be after the start time', 'end');
     }
-    if (!v.start && (v.instruments.length || v.staff.length)) {
-      h.fail('times-required', 'A booking with instruments or facility staff needs a start and an end time', 'start');
-    }
-    if (v.start && UI.timeToMinutes(v.end) <= UI.timeToMinutes(v.start)) {
-      h.fail('invalid-time-range', 'End time must be after the start time', 'end');
-    }
+    const timesOk = out.length === 0 && !!v.start;
     const bStart = UI.timeToMinutes(v.start); const bEnd = UI.timeToMinutes(v.end);
     v.staff.forEach((st, i) => {
       if (!st.start && !st.end) return; // neither = the whole booking (unchanged)
       const name = (DB.row('SELECT name FROM people WHERE id=?', [st.id]) || {}).name || `Person ${st.id}`;
       if (!st.start || !st.end) {
-        h.fail('window-incomplete', `${name}'s billing window needs both a start and an end time, or neither to bill the whole booking`, `staff[${i}]`);
+        add('window-incomplete', `${name}'s billing window needs both a start and an end time, or neither to bill the whole booking`, `staff[${i}]`);
+        return;
       }
       const ws = UI.timeToMinutes(st.start); const we = UI.timeToMinutes(st.end);
-      if (we <= ws) h.fail('invalid-window', `${name}'s billing window must end after it starts`, `staff[${i}].end`);
-      if (ws < bStart || we > bEnd) {
-        h.fail('window-outside-booking', `${name}'s billing window must lie inside the booking's ${v.start}–${v.end}`, `staff[${i}]`);
+      if (we <= ws) { add('invalid-window', `${name}'s billing window must end after it starts`, `staff[${i}].end`); return; }
+      if (timesOk && (ws < bStart || we > bEnd)) {
+        add('window-outside-booking', `${name}'s billing window must lie inside the booking's ${v.start}–${v.end}`, `staff[${i}]`);
       }
     });
+    return out;
+  }
+  function checkTimes(v, h) {
+    const first = timeProblems(v)[0];
+    if (first) h.fail(first.code, first.message, first.field);
   }
 
   /* ---------------- Pricing: the one place money is put together (B16) ----------------
@@ -318,9 +331,15 @@
       if (pct > 100) h.fail('too-large', 'Manual discount must be between 0 and 100', 'manualDiscountPct');
       if (pct < 0) h.fail('too-small', 'Manual discount must be between 0 and 100', 'manualDiscountPct');
     }
-    if (has(input, 'repeatWeeks') && input.repeatWeeks < 1) {
-      h.fail('too-small', 'Repeat every must be at least 1 week', 'repeatWeeks');
-    }
+    const weeks = repeatWeeksProblem(input);
+    if (weeks) h.fail(weeks.code, weeks.message, weeks.field);
+  }
+  // The one wording of "repeat every N weeks" being under 1: create refuses with it, and
+  // bookings.conflicts reports it as an advisory.
+  function repeatWeeksProblem(input) {
+    return has(input, 'repeatWeeks') && input.repeatWeeks < 1
+      ? { code: 'too-small', message: 'Repeat every must be at least 1 week', field: 'repeatWeeks' }
+      : null;
   }
 
   // G10 / B4 / B5 / BK-37 / FB-12 / FB-14: the dialog only renders these controls in Admin Mode.
@@ -490,15 +509,43 @@
     return { count, dates };
   }
 
-  // B9 / BK-14 / BK-15: the occurrences a create will write.
-  function occurrenceDates(v, input, h) {
-    if (!input.repeatUntil) return [v.date];
-    if (input.repeatUntil < v.date) h.fail('invalid-repeat', '"Repeat until" date must be on or after the booking date', 'repeatUntil');
-    const r = recurringDates(v.date, input.repeatWeeks, input.repeatUntil);
-    if (!r.dates) {
-      h.fail('too-many-occurrences', `That repeat schedule would create ${r.count} bookings — the max is ${MAX_RECURRING_OCCURRENCES}. Choose a shorter "until" date.`, 'repeatUntil');
+  /* B9 / BK-14 / BK-15: the occurrences a create will write — or, when the repeat cannot be
+     expanded, the one problem with it. Collects instead of throwing so bookings.conflicts can
+     report the same problem as an advisory; occurrenceDates (create) refuses with it. */
+  function planRepeat(date, input) {
+    if (!input.repeatUntil) return { dates: [date] };
+    if (input.repeatUntil < date) {
+      return { problem: { code: 'invalid-repeat', message: '"Repeat until" date must be on or after the booking date', field: 'repeatUntil' } };
     }
-    return r.dates;
+    const r = recurringDates(date, input.repeatWeeks, input.repeatUntil);
+    if (!r.dates) {
+      return { problem: { code: 'too-many-occurrences', message: `That repeat schedule would create ${r.count} bookings — the max is ${MAX_RECURRING_OCCURRENCES}. Choose a shorter "until" date.`, field: 'repeatUntil' } };
+    }
+    return { dates: r.dates };
+  }
+  function occurrenceDates(v, input, h) {
+    const plan = planRepeat(v.date, input);
+    if (plan.problem) h.fail(plan.problem.code, plan.problem.message, plan.problem.field);
+    return plan.dates;
+  }
+
+  /* BK-17: every occurrence is checked before any is written — all or nothing. The ONE place the
+     clashes of a series are put into words: create refuses with `text`, and bookings.conflicts
+     shows `list` (and the same `text` as its message), so the advisory a person reads before Save
+     is the sentence Save then refuses with. A single date is worded exactly as it always was; a
+     series is "Conflicts on N date(s) — <date>: <clash>; <clash> | <date>: …". Empty when free. */
+  function occurrenceConflicts(dates, check, now) {
+    if (dates.length === 1) {
+      const conflicts = findConflicts(Object.assign({ date: dates[0] }, check), now);
+      return { list: conflicts, text: conflicts.join('; ') };
+    }
+    const byDate = [];
+    dates.forEach((d) => {
+      const c = findConflicts(Object.assign({ date: d }, check), now);
+      if (c.length) byDate.push(`${d}: ${c.join('; ')}`);
+    });
+    const text = byDate.length ? `Conflicts on ${byDate.length} date(s) — ${byDate.join(' | ')}` : '';
+    return { list: text ? [text] : [], text };
   }
 
   // The confirmations, asked only once nothing is left to refuse, so a person is never asked a
@@ -536,9 +583,20 @@
     UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
   }
 
+  // The lines a booking was saved with: each instrument's stored amount and charge, each staff
+  // member's stored window and charge. What a frozen or locked quote shows instead of re-priced
+  // lines (those use today's rates and would not add up to the saved total).
+  function savedLines(id) {
+    return {
+      instrumentLines: DB.rows('SELECT mi.instrument_id AS id, i.name, mi.amount, mi.line_cost AS line FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.meeting_id=? ORDER BY mi.instrument_id', [id]),
+      staffLines: DB.rows('SELECT ms.person_id AS id, p.name, ms.start_time AS start, ms.end_time AS end, ms.line_cost AS line FROM meeting_staff ms JOIN people p ON p.id = ms.person_id WHERE ms.meeting_id=? ORDER BY ms.person_id', [id])
+    };
+  }
+
   // bookings.price for a cancelled booking (B11): the stored snapshot, never a re-price.
   function lockedQuote(cur, v, id) {
     const s = cur.row;
+    const lines = savedLines(s.id);
     const refused = pricedInputsChanged(cur, v);
     const money = UI.fmtMoney(s.total_cost);
     return {
@@ -550,11 +608,14 @@
         locked: true, frozen: true, wouldBeRefused: refused,
         groupOrg: s.group_org || '', groupPct: Number(s.group_discount_pct) || 0, manualPct: Number(s.discount_pct) || 0,
         subtotal: s.subtotal, beforeTax: s.total_before_tax, total: s.total_cost,
-        instrumentLines: DB.rows('SELECT mi.instrument_id AS id, i.name, mi.amount, mi.line_cost AS line FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.meeting_id=? ORDER BY mi.instrument_id', [s.id]),
-        staffLines: DB.rows('SELECT ms.person_id AS id, p.name, ms.start_time AS start, ms.end_time AS end, ms.line_cost AS line FROM meeting_staff ms JOIN people p ON p.id = ms.person_id WHERE ms.meeting_id=? ORDER BY ms.person_id', [s.id]),
+        instrumentLines: lines.instrumentLines,
+        staffLines: lines.staffLines,
+        // A cancelled booking's rules about times do not apply (they cannot be changed), so no problems.
+        problems: [],
         saved: {
           subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost,
-          tierId: s.tier_id, tierOverheadPct: s.tier_overhead_pct, categoryStaffPct: s.category_staff_pct
+          tierId: s.tier_id, tierOverheadPct: s.tier_overhead_pct, categoryStaffPct: s.category_staff_pct,
+          instrumentLines: lines.instrumentLines, staffLines: lines.staffLines
         }
       }
     };
@@ -568,7 +629,7 @@
   Commands.define({
     name: 'bookings.price',
     title: 'Price Booking',
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates. Refuses unknown or retired records the same way create and update would; does not check times, conflicts or Admin Mode. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, and says whether bookings.update would refuse the changes sent.',
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates; whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
@@ -583,12 +644,21 @@
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
       const frozen = !!cur && !pricedInputsChanged(cur, v);
       out.frozen = frozen;
+      // Whenever a saved total is returned, so are the saved lines it was made of — what a save
+      // keeps. (A re-price's "saved" figures are simply the lines just priced.)
       out.saved = frozen
-        ? {
+        ? Object.assign({
           subtotal: cur.row.subtotal, totalBeforeTax: cur.row.total_before_tax, total: cur.row.total_cost,
           tierId: cur.row.tier_id, tierOverheadPct: cur.row.tier_overhead_pct, categoryStaffPct: cur.row.category_staff_pct
-        }
-        : { subtotal: bom.subtotal, totalBeforeTax: bom.beforeTax, total: bom.total, tierId: bom.tierId, tierOverheadPct: bom.tierOverheadPct, categoryStaffPct: bom.categoryStaffPct };
+        }, savedLines(cur.row.id))
+        : {
+          subtotal: bom.subtotal, totalBeforeTax: bom.beforeTax, total: bom.total, tierId: bom.tierId, tierOverheadPct: bom.tierOverheadPct, categoryStaffPct: bom.categoryStaffPct,
+          instrumentLines: out.instrumentLines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, line: l.line })),
+          staffLines: out.staffLines.map((l) => ({ id: l.id, name: l.name, start: l.start || '', end: l.end || '', line: l.line }))
+        };
+      // Pricing stays lenient (a half-filled form still gets a total); what a save would refuse
+      // about the times and staff hours is listed beside it, from the code the save runs.
+      out.problems = timeProblems(v).map((p) => ({ field: p.field, message: p.message }));
       return {
         id: cur ? input.id : undefined,
         message: frozen ? `Saved total ${UI.fmtMoney(cur.row.total_cost)} would be kept` : `Total ${UI.fmtMoney(bom.total)}`,
@@ -603,11 +673,11 @@
   Commands.define({
     name: 'bookings.conflicts',
     title: 'Check Booking Conflicts',
-    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned.',
+    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked.',
     readOnly: true,
     input: {
       type: 'object',
-      properties: {
+      properties: Object.assign({
         date: { type: 'string', format: 'date', description: 'The day, YYYY-MM-DD.' },
         start: { type: 'string', format: 'time', description: 'Start time, HH:MM.' },
         end: { type: 'string', format: 'time', description: 'End time, HH:MM.' },
@@ -616,7 +686,7 @@
         category: { type: 'string', description: 'The booking category, for the staff-required warning.' },
         excludeId: { type: 'integer', description: 'An existing booking being edited: it is not counted against itself.' },
         skipNotice: { type: 'boolean', description: 'Skip the advance-notice rule. When omitted with excludeId, it is skipped exactly when the date and start time are unchanged from what is stored (an edit that does not move the booking).' }
-      }
+      }, REPEAT_FIELDS)
     },
     run(input, h) {
       const date = input.date || '';
@@ -640,10 +710,21 @@
       const skipNotice = input.skipNotice != null
         ? input.skipNotice
         : !!stored && stored.date === date && (stored.start_time || '') === start;
-      const conflicts = findConflicts({ date, start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
+
+      // A repeat: every occurrence is checked, by the code create refuses with. A repeat that
+      // cannot be expanded is an advisory, not an error — the date is checked on its own.
+      let dates = [date];
+      let repeatAdvisory = '';
+      if (input.repeatUntil && date) {
+        const plan = planRepeat(date, input);
+        const problem = repeatWeeksProblem(input) || plan.problem;
+        if (problem) repeatAdvisory = problem.message;
+        else dates = plan.dates;
+      }
+      const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
       return {
-        message: !start || !end ? '' : (conflicts.length ? conflicts.join('; ') : 'No conflicts with existing bookings.'),
-        data: { timesGiven: !!(start && end), conflicts, instrumentStatus, staffAdvisory }
+        message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'),
+        data: { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory }
       };
     }
   });
@@ -672,20 +753,10 @@
       }
       const dates = occurrenceDates(v, input, h);
 
-      // BK-17: every occurrence is checked before any is written — all or nothing.
       const instrumentIds = v.instruments.map((it) => it.id);
       const staffIds = v.staff.map((st) => st.id);
-      if (dates.length === 1) {
-        const conflicts = findConflicts({ date: dates[0], start: v.start, end: v.end, instrumentIds, staffIds }, h.now());
-        if (conflicts.length) h.fail('conflict', conflicts.join('; '));
-      } else {
-        const byDate = [];
-        dates.forEach((d) => {
-          const c = findConflicts({ date: d, start: v.start, end: v.end, excludeId: 0, instrumentIds, staffIds }, h.now());
-          if (c.length) byDate.push(`${d}: ${c.join('; ')}`);
-        });
-        if (byDate.length) h.fail('conflict', `Conflicts on ${byDate.length} date(s) — ${byDate.join(' | ')}`);
-      }
+      const clash = occurrenceConflicts(dates, { start: v.start, end: v.end, excludeId: 0, instrumentIds, staffIds }, h.now());
+      if (clash.text) h.fail('conflict', clash.text);
 
       askBeforeWriting(h, v, null, true); // B10: on create, always (CE-07)
 
