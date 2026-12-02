@@ -472,6 +472,13 @@ describe('review fixes: the core cannot be talked round', () => {
     assert.equal(Commands.run('test.nested', { staff: [{ id: 1 }, { id: 2 }, { id: 3 }] }).errors[0].code, 'too-many');
   });
 
+  test('h.line removes line breaks a single-line box could never hold; h.clean keeps them', () => {
+    let seen;
+    Commands.define({ name: 'test.line', title: 'T', description: 'D', readOnly: true, input: { type: 'object', properties: { v: { type: 'string' } } }, run(input, h) { seen = [h.line(input.v), h.clean(input.v)]; return { message: '' }; } });
+    Commands.run('test.line', { v: '  https://x.org/a\r\nb ' });
+    assert.deepEqual(seen, ['https://x.org/ab', 'https://x.org/a\r\nb']);
+  });
+
   test('an integer field refuses a fraction', () => {
     defineNote();
     assert.equal(Commands.run('test.addPerson', { name: 'A', ids: [1.5] }).errors[0].code, 'invalid-type');

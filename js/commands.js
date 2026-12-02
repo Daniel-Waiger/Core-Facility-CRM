@@ -58,6 +58,7 @@
  *     h.today()                          'YYYY-MM-DD' local calendar day of h.now()
  *     h.lastId()                         id of the row the last INSERT created
  *     h.clean(v)                         trimmed text ('' for null/undefined)
+ *     h.line(v)                          the same, with line breaks removed — for single-line fields
  *     h.admin(message)                   refuse unless Admin Mode is on
  *     h.need(table, id, label, field)    the stored row, or refuse with "not-found"
  *     h.vocab(category, value, {field, label, current})
@@ -329,6 +330,9 @@
       },
       // Trimmed text; null and undefined become ''. What every dialog does to a text field.
       clean: (v) => String(v == null ? '' : v).trim(),
+      // The same for a field the dialog shows as a single-line box: a line break cannot be typed
+      // into one, so a caller's value has its line breaks removed before trimming.
+      line: (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, '').trim(),
 
       fail: stop,
 

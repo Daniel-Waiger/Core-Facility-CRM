@@ -73,6 +73,17 @@ G16 (DESIGN). Descriptions are written for an AI caller choosing a tool: what it
     refuses, what needs a person's confirmation, and what each id refers to. No developer words
     (schema, join table, transaction) in title or description.
 
+G17 (DESIGN, added after review). A field the dialog shows as a single-line box goes through
+    `h.line` (line breaks removed, then trimmed) — a caller must not be able to store a line break
+    no dialog could. Multi-line fields (textareas, the rich-text note) use `h.clean`.
+G18 (DESIGN, added after review). Parity tests that load the working-tree `js/app.js` must skip
+    themselves, with a message, once the old save logic is gone from it — otherwise they compare a
+    command with itself and pass for nothing. The rewire task for a domain deletes that domain's
+    parity group after confirming it passed immediately before the rewire.
+G19 (DESIGN, added after review). `ctx` passed to Commands.run is trusted in-app input. An outside
+    caller goes through Commands.runExternal and can supply nothing but the command's input and
+    `dryRun`. No description may tell a caller it can pass admin, now, actor or confirmations.
+
 ## 2. Bookings
 
 B1 (OWNER: tighten). Times: start and end are given together or not at all. A booking with any
@@ -174,8 +185,12 @@ S2 (OWNER). Cancelling a service entry: if total > 0, `billing: 'keep' | 'waive'
     0 → plain confirmation. Reinstate is its own command.
 S3 (OWNER, by extension of B11). A cancelled service entry is locked for money: qty and rate
     cannot change until it is reinstated.
-O1 (OWNER: tighten). Research output: fields the chosen type does not use are stored blank and
-    are not validated. A linked file must belong to the same project.
+O1 (OWNER: tighten; refined by DESIGN after review). Research output: a field the chosen type
+    does not use is never validated, and is stored blank when a caller sends a value for it or
+    when the type changes to one that does not use it. On an edit that neither sends the field nor
+    changes the type, the stored value is left as it is — a note-only edit must not erase a DOI an
+    older record holds. A linked file must belong to the same project; an edit may relink or
+    unlink within the project.
 O2 (DESIGN). Output and custom-field deletes keep today's single danger confirmation.
 
 ## 5. Left as today on purpose — do NOT "fix" these; list them in your report if you touch them
