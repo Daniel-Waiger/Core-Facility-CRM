@@ -101,6 +101,18 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   screen renders — see "Reports: aggregation lives in one place" below.
 - `js/ui.js` — toasts, the modal system, theme switching, the centralized SVG icon set
   (`ICONS` map + `icon(name)`/`ic(name)` helper), the guided-tour engine, clipboard helper.
+- `js/bridge.js` (`Bridge`) and `connector/server.js` — the assistant connector (off until the person
+  turns it on in Settings). The helper is a dependency-free Node program an AI assistant talks to over
+  MCP; the bridge is the tab's half. Neither holds a rule or a write: every request ends in
+  `Commands.runExternal` with `admin: false`, and every change waits for an Allow in the approval
+  dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
+  `test/browser/assistant-connector.spec.js`): the helper must prove it knows the pairing code
+  (HMAC challenge–response, `connector/README.md`) before the tab sends anything derived from it, and
+  the code itself is never sent; the session token travels in a header and dies with its stream;
+  the dialog shows every value whole (scrollable, with its length, direction controls and blank
+  runs shown as markers) and, for an edit, what is stored now beside what will be; requests are
+  handled one at a time with only a few allowed to wait. Anything from a request that reaches the
+  page is escaped; none of it is HTML, a selector or a `data-act`.
 - `js/exports.js` — XLSX (SheetJS)/DOCX (`docx`)/PDF (`jsPDF`) report generation. Each format
   is a separate code path; a new field on a record type needs updating in each one it should
   appear in — they are not driven from one shared field list.

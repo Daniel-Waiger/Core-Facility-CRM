@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const { test, describe, after } = require('node:test');
+const { test: nodeTest, describe, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
@@ -16,6 +16,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
+const crypto = require('node:crypto');
+
+// Every test has a time limit, so a broken check fails fast instead of hanging the run.
+const test = (name, fn) => nodeTest(name, { timeout: 20000 }, fn);
 
 const SERVER = path.join(__dirname, '..', '..', 'connector', 'server.js');
 const CODE = 'test-pairing-code-1234';
@@ -33,6 +37,12 @@ function freePort() {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// The handshake, written out independently of the helper (see the header of connector/server.js).
+const hmac = (code, message) => crypto.createHmac('sha256', code).update(message).digest('hex');
+const helperProof = (code, port, nonce) => hmac(code, 'cft-helper-v1|' + port + '|' + nonce);
+const tabToken = (code, port, challenge) => hmac(code, 'cft-tab-v1|' + port + '|' + challenge);
+const newNonce = () => crypto.randomBytes(32).toString('hex');
 
 /* Starts the helper and gives back a handle for both faces. */
 async function startHelper({ env = {}, code = CODE } = {}) {
@@ -82,20 +92,34 @@ function request(h, method, urlPath, { headers = {}, body, host } = {}) {
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
     });
     req.on('error', reject);
+    // A request that should have been refused must not hang the test if it is answered with a stream.
+    req.setTimeout(4000, () => req.destroy(new Error('no complete answer within 4 s: ' + method + ' ' + urlPath)));
     if (body !== undefined) req.write(body);
     req.end();
   });
 }
 
-/* Acts as the browser tab: opens the event stream and collects what the helper sends. */
-function openTab(h, { token = CODE, headers = {} } = {}) {
+/* The tab's side of the handshake: asks /hello, checks the helper's proof, and makes the bearer. */
+async function handshake(h, { code = CODE, helperCode = CODE, headers = {} } = {}) {
+  const nonce = newNonce();
+  const r = await request(h, 'GET', '/hello?nonce=' + nonce, { headers });
+  assert.equal(r.status, 200);
+  const body = JSON.parse(r.text);
+  assert.equal(body.proof, helperProof(helperCode, h.port, nonce), 'the helper proves it knows the code');
+  const bearer = body.challenge + '.' + tabToken(code, h.port, body.challenge);
+  return { bearer, challenge: body.challenge, body };
+}
+
+/* Acts as the browser tab: does the handshake, opens the event stream and collects what the helper sends. */
+async function openTab(h, { code = CODE, helperCode = CODE, headers = {}, bearer: forced } = {}) {
+  const bearer = forced !== undefined ? forced : (await handshake(h, { code, helperCode })).bearer;
   return new Promise((resolve, reject) => {
     const events = [];
     const waiters = [];
     let buffer = '';
     let closed = false;
     const tab = {
-      events,
+      events, bearer,
       get closed() { return closed; },
       // The next event with this name ('message' is an unnamed data event) that has not been consumed.
       next(name = 'message', ms = 3000) {
@@ -109,13 +133,13 @@ function openTab(h, { token = CODE, headers = {} } = {}) {
       },
       // Asserts nothing of this name arrives for a while.
       async none(name = 'message', ms = 300) { await sleep(ms); assert.equal(events.filter((e) => e.event === name && !e.taken).length, 0, 'unexpected "' + name + '" event'); },
-      post(result, id, { auth = 'Bearer ' + CODE } = {}) {
+      post(result, id, { auth = 'Bearer ' + bearer } = {}) {
         return request(h, 'POST', '/result', { headers: { Authorization: auth, 'Content-Type': 'application/json' }, body: JSON.stringify({ id, result }) });
       },
       close() { req.destroy(); }
     };
-    const req = http.request({ host: '127.0.0.1', port: h.port, method: 'GET', path: '/events?token=' + encodeURIComponent(token), headers: Object.assign({ Host: `127.0.0.1:${h.port}` }, headers) }, (res) => {
-      if (res.statusCode !== 200) { res.resume(); resolve({ status: res.statusCode }); return; }
+    const req = http.request({ host: '127.0.0.1', port: h.port, method: 'GET', path: '/events', headers: Object.assign({ Host: `127.0.0.1:${h.port}`, Authorization: 'Bearer ' + bearer }, headers) }, (res) => {
+      if (res.statusCode !== 200) { res.resume(); resolve({ status: res.statusCode, headers: res.headers }); return; }
       res.setEncoding('utf8');
       res.on('data', (chunk) => {
         buffer += chunk;
@@ -155,6 +179,49 @@ describe('MCP over stdio', () => {
     assert.equal(r.result.serverInfo.name, 'core-facility-tracker');
     h.notify('notifications/initialized');
     assert.deepEqual((await h.send('ping')).result, {});
+  });
+
+  test('initialize answers the client’s protocol version only if it is a known one, otherwise the newest known', async () => {
+    const h2 = await startHelper();
+    for (const known of ['2024-11-05', '2025-03-26', '2025-06-18']) {
+      assert.equal((await h2.send('initialize', { protocolVersion: known })).result.protocolVersion, known);
+    }
+    for (const odd of ['1999-01-01', '2099-12-31', 'latest', 42, null]) {
+      assert.equal((await h2.send('initialize', { protocolVersion: odd })).result.protocolVersion, '2025-06-18', String(odd));
+    }
+    assert.equal((await h2.send('initialize', {})).result.protocolVersion, '2025-06-18');
+    assert.equal((await h2.send('initialize')).result.protocolVersion, '2025-06-18');
+  });
+
+  test('a message without an id is never answered, whatever its method', async () => {
+    const h2 = await startHelper();
+    const before = h2.stdoutLines.length;
+    for (const method of ['initialize', 'tools/list', 'tools/call', 'ping', 'resources/list', 'no/such/method']) {
+      h2.notify(method, { name: 'people_find', arguments: {}, protocolVersion: '2025-06-18' });
+    }
+    await sleep(300);
+    assert.equal(h2.stdoutLines.length, before, 'nothing was written for a notification');
+    assert.deepEqual((await h2.send('ping')).result, {}, 'and the helper still answers requests');
+  });
+
+  test('two calls waiting under one request id do not overwrite each other: the second is refused', async () => {
+    const h2 = await startHelper();
+    const tab = await openTab(h2);
+    const write = (id, query) => h2.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'people_find', arguments: { query } } }) + '\n');
+    write('same', 'first');
+    const call = await tab.next();
+    assert.equal(call.input.query, 'first');
+    write('same', 'second');
+    await sleep(200);
+    const lines = () => h2.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.id === 'same');
+    assert.equal(lines().length, 1, 'the second is answered at once, the first is still waiting');
+    assert.equal(lines()[0].error.code, -32600);
+    assert.match(lines()[0].error.message, /already in use/);
+    await tab.none();                                 // the second never reached the tab
+    await tab.post({ ok: true, command: 'people.find', message: 'first one' }, call.id);
+    await sleep(150);
+    assert.equal(lines().length, 2);
+    assert.equal(JSON.parse(lines()[1].result.content[0].text).message, 'first one', 'the first call is answered normally');
   });
 
   test('an unknown method is "method not found"', async () => {
@@ -201,8 +268,9 @@ describe('MCP over stdio', () => {
     const status = JSON.parse(toolText(s));
     assert.equal(status.connected, false);
     assert.equal(status.port, h.port);
-    assert.match(status.pairingCode, /extension/);
+    assert.match(status.pairingCode, /setup instructions/);
     assert.ok(!toolText(s).includes(CODE));
+    assert.ok(!/pairing-code|\.core-facility-connector|\/home|\\Users/.test(toolText(s)), 'no file path is given to the assistant');
   });
 
   test('an unknown tool is a protocol error; arguments must be an object; dryRun must be a boolean', async () => {
@@ -223,42 +291,134 @@ describe('MCP over stdio', () => {
 
 describe('HTTP face', () => {
   let h;
-  test('GET /hello needs no token and names the helper', async () => {
+  test('GET /hello with no nonce is detection only: it names the helper and proves nothing', async () => {
     h = await startHelper();
     const r = await request(h, 'GET', '/hello');
     assert.equal(r.status, 200);
     const body = JSON.parse(r.text);
     assert.equal(body.app, 'core-facility-connector');
     assert.equal(typeof body.version, 'string');
-    assert.equal(r.headers['access-control-allow-origin'], undefined, 'no cross-origin read without a token');
+    assert.equal(body.proof, undefined);
+    assert.equal(body.challenge, undefined);
+    assert.equal(r.headers['access-control-allow-origin'], undefined, 'no cross-origin read of the bare answer');
   });
 
-  test('without the token, or with a wrong one, every other request is 401 and says nothing', async () => {
+  test('GET /hello?nonce= proves the helper knows the code, bound to its port, and hands out a fresh challenge each time', async () => {
+    const nonce = newNonce();
+    const r = await request(h, 'GET', '/hello?nonce=' + nonce, { headers: { Origin: 'https://app.example' } });
+    assert.equal(r.status, 200);
+    const body = JSON.parse(r.text);
+    assert.equal(body.proof, helperProof(CODE, h.port, nonce));
+    assert.notEqual(body.proof, helperProof(CODE, h.port + 1, nonce), 'the port is part of the proof');
+    assert.notEqual(body.proof, helperProof('some-other-code-0123456789', h.port, nonce));
+    assert.match(body.challenge, /^[0-9a-f]{64}$/);
+    assert.equal(r.headers['access-control-allow-origin'], 'https://app.example', 'the tab must be able to read the proof');
+    const again = JSON.parse((await request(h, 'GET', '/hello?nonce=' + nonce)).text);
+    assert.notEqual(again.challenge, body.challenge);
+    assert.ok(!r.text.includes(CODE));
+    for (const bad of ['', 'abc', 'g'.repeat(64), 'a'.repeat(63), 'a'.repeat(65)]) {
+      assert.equal((await request(h, 'GET', '/hello?nonce=' + bad)).status, 400, 'nonce "' + bad + '"');
+    }
+  });
+
+  test('the two directions are labelled apart: the tab’s token for a challenge is not the helper’s proof for the same text', async () => {
+    const c = newNonce();
+    const proof = JSON.parse((await request(h, 'GET', '/hello?nonce=' + c)).text).proof;
+    assert.notEqual(proof, tabToken(CODE, h.port, c));
+  });
+
+  test('without a session token, or with a wrong one, every other request is 401 and says nothing', async () => {
+    const hh = await startHelper({ env: { CFT_AUTH_FAILURES: '1000' } });     // a high limit, so this list cannot trip the lockout
+    const hello = await handshake(hh);
+    const other = await handshake(hh);
+    const goodToken = hello.bearer.split('.')[1];
     for (const [method, p, headers] of [
       ['GET', '/events', {}],
       ['GET', '/events?token=wrong-wrong-wrong', {}],
-      ['GET', '/events?token=', {}],
+      ['GET', '/events?token=' + CODE, {}],
+      ['GET', '/events?token=' + hello.bearer, {}],          // a valid bearer, but in the URL: never read from there
+      ['GET', '/events', { Authorization: 'Bearer ' + CODE }],
+      ['GET', '/events', { Authorization: 'Bearer ' + hello.challenge + '.' + 'f'.repeat(64) }],
+      ['GET', '/events', { Authorization: 'Bearer ' + other.challenge + '.' + goodToken }],    // a token made for a different challenge
+      ['GET', '/events', { Authorization: 'Basic ' + hello.bearer }],
       ['POST', '/result', {}],
       ['POST', '/result', { Authorization: 'Bearer wrong-wrong-wrong' }],
-      ['POST', '/result', { Authorization: 'Basic ' + CODE }],
+      ['POST', '/result', { Authorization: 'Bearer ' + CODE }],
+      ['POST', '/result', { Authorization: 'Bearer ' + hello.bearer }],     // no stream is open, so no session exists
       ['GET', '/anything-else', {}],
       ['POST', '/hello', {}]
     ]) {
-      const r = await request(h, method, p, { headers, body: method === 'POST' ? '{}' : undefined });
+      const r = await request(hh, method, p, { headers, body: method === 'POST' ? '{}' : undefined });
       assert.equal(r.status, 401, method + ' ' + p);
       assert.equal(r.text, '', method + ' ' + p + ' leaks nothing');
       assert.equal(r.headers['access-control-allow-origin'], undefined);
     }
+    assert.equal((await openTab(hh, { bearer: hello.bearer })).status, 200, 'and the right bearer still works after all that');
   });
 
-  test('a token in the query string is accepted for /events only, not for /result', async () => {
-    const r = await request(h, 'POST', '/result?token=' + CODE, { headers: { 'Content-Type': 'application/json' }, body: '{}' });
-    assert.equal(r.status, 401);
+  test('a challenge works once, and not after it expires', async () => {
+    const hh = await startHelper({ env: { CFT_CHALLENGE_TTL_MS: '400' } });
+    const a = await handshake(hh);
+    const first = await openTab(hh, { bearer: a.bearer });
+    assert.equal(first.status, 200);
+    first.close();
+    await sleep(100);
+    const replay = await openTab(hh, { bearer: a.bearer });
+    assert.equal(replay.status, 401, 'a spent challenge is refused');
+    const b = await handshake(hh);
+    await sleep(600);
+    assert.equal((await openTab(hh, { bearer: b.bearer })).status, 401, 'an expired challenge is refused');
+  });
+
+  test('the session token dies when its stream closes: a late result is refused', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    const pending = hh.callTool('people_find', { query: 'x' });
+    const call = await tab.next();
+    assert.equal((await tab.post({ ok: true }, 'not-a-call')).status, 409, 'while open the token is good');
+    tab.close();
+    await pending;
+    await sleep(100);
+    assert.equal((await tab.post({ ok: true, command: 'people.find' }, call.id)).status, 401);
+  });
+
+  test('a new stream replaces the old one and the old token stops working', async () => {
+    const hh = await startHelper();
+    const one = await openTab(hh);
+    const two = await openTab(hh);
+    await one.next('replaced');
+    assert.equal((await one.post({ ok: true }, 'x')).status, 401, 'the replaced tab’s token is dead');
+    assert.equal((await two.post({ ok: true }, 'x')).status, 409, 'the new one is live');
+  });
+
+  test('only a few unspent challenges are kept: the oldest is forgotten first', async () => {
+    const hh = await startHelper();
+    const first = await handshake(hh);
+    for (let i = 0; i < 60; i++) await request(hh, 'GET', '/hello?nonce=' + newNonce());
+    assert.equal((await openTab(hh, { bearer: first.bearer })).status, 401);
+    assert.equal((await openTab(hh)).status, 200, 'a recent one still works');
+  });
+
+  test('five failed authentications in a minute lock everything but detection for a while (429), and then it opens again', async () => {
+    const hh = await startHelper({ env: { CFT_LOCKOUT_MS: '700' } });
+    for (let i = 0; i < 4; i++) assert.equal((await request(hh, 'GET', '/events', { headers: { Authorization: 'Bearer nope' } })).status, 401, 'failure ' + (i + 1));
+    assert.equal((await request(hh, 'POST', '/result', { headers: { Authorization: 'Bearer nope' }, body: '{}' })).status, 401, 'the fifth failure is still a 401');
+    const locked = await request(hh, 'GET', '/events', { headers: { Authorization: 'Bearer nope' } });
+    assert.equal(locked.status, 429);
+    assert.equal(locked.text, '');
+    assert.ok(locked.headers['retry-after']);
+    // Even a correct handshake is turned away while locked, but detection and preflights are not.
+    const good = await handshake(hh);
+    assert.equal((await openTab(hh, { bearer: good.bearer })).status, 429);
+    assert.equal((await request(hh, 'GET', '/hello')).status, 200);
+    assert.equal((await request(hh, 'OPTIONS', '/events')).status, 204);
+    await sleep(900);
+    assert.equal((await openTab(hh)).status, 200, 'after the lock the real tab connects');
   });
 
   test('a Host header other than 127.0.0.1:<port> or localhost:<port> is refused (DNS rebinding)', async () => {
     for (const host of ['evil.example', 'evil.example:' + h.port, '127.0.0.1', '127.0.0.1:1', '0.0.0.0:' + h.port]) {
-      for (const p of ['/hello', '/events?token=' + CODE]) {
+      for (const p of ['/hello', '/hello?nonce=' + newNonce(), '/events']) {
         const r = await request(h, 'GET', p, { host });
         assert.equal(r.status, 403, host + ' ' + p);
         assert.ok(!r.text.includes(CODE));
@@ -268,7 +428,7 @@ describe('HTTP face', () => {
     assert.equal((await request(h, 'OPTIONS', '/events', { host: 'evil.example' })).status, 403);
   });
 
-  test('a preflight is answered without a token; the origin is echoed only for a request with the token', async () => {
+  test('a preflight is answered without a token; the origin is echoed only for a request with a valid session', async () => {
     const pre = await request(h, 'OPTIONS', '/result', { headers: { Origin: 'https://app.example', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization, content-type' } });
     assert.equal(pre.status, 204);
     assert.equal(pre.headers['access-control-allow-origin'], 'https://app.example');
@@ -285,8 +445,10 @@ describe('HTTP face', () => {
   });
 
   test('a body over 2 MB is refused', async () => {
-    const r = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + CODE, 'Content-Type': 'application/json' }, body: '{"id":"x","result":{"pad":"' + 'a'.repeat(2 * 1024 * 1024 + 10) + '"}}' }).catch((e) => ({ status: 'reset:' + e.code }));
+    const tab = await openTab(h);
+    const r = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + tab.bearer, 'Content-Type': 'application/json' }, body: '{"id":"x","result":{"pad":"' + 'a'.repeat(2 * 1024 * 1024 + 10) + '"}}' }).catch((e) => ({ status: 'reset:' + e.code }));
     assert.ok(r.status === 413 || String(r.status).startsWith('reset'), 'got ' + r.status);
+    tab.close();
   });
 
   test('the helper listens on 127.0.0.1 only', async () => {
@@ -339,9 +501,9 @@ describe('a call travels to the tab and back', () => {
     const h = await startHelper();
     const tab = await openTab(h);
     assert.equal((await tab.post({ ok: true }, 'no-such-call')).status, 409);
-    const r = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + CODE }, body: '{"id":1}' });
+    const r = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + tab.bearer }, body: '{"id":1}' });
     assert.equal(r.status, 400);
-    const r2 = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + CODE }, body: 'nope' });
+    const r2 = await request(h, 'POST', '/result', { headers: { Authorization: 'Bearer ' + tab.bearer }, body: 'nope' });
     assert.equal(r2.status, 400);
   });
 
@@ -454,28 +616,48 @@ describe('the pairing code', () => {
     assert.equal(code.length, 24);
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     const status = JSON.parse(toolText(await h.callTool('connector_status', {})));
-    assert.ok(status.pairingCode.includes(file), 'the person is told where the file is');
-    assert.ok(!JSON.stringify(status).includes(code), 'but not given the code');
-    const tab = await openTab(h, { token: code });
+    assert.ok(!JSON.stringify(status).includes(file), 'the assistant is not told where the file is');
+    assert.ok(!JSON.stringify(status).includes(code), 'or given the code');
+    assert.ok(h.stderr.includes(file), 'the person is told where the file is, in the helper’s own log');
+    assert.ok(!h.stderr.includes(code));
+    const tab = await openTab(h, { code, helperCode: code });
     assert.equal(tab.status, 200, 'the generated code works');
     tab.close();
     h.stop();
     // A second start with the same home reads the same code instead of making another.
     const again = await startHelper({ code: null, env: { HOME: h.home, USERPROFILE: h.home } });
     assert.equal(fs.readFileSync(file, 'utf8').trim(), code);
-    const tab2 = await openTab(again, { token: code });
+    const tab2 = await openTab(again, { code, helperCode: code });
     assert.equal(tab2.status, 200);
     tab2.close();
   });
 
-  test('a CFT_PAIRING_CODE shorter than 8 characters stops the helper with a message', async () => {
-    const port = await freePort();
-    const proc = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { CFT_PORT: String(port), CFT_PAIRING_CODE: 'short' }), stdio: ['pipe', 'pipe', 'pipe'] });
-    let err = '';
-    proc.stderr.on('data', (d) => { err += d; });
-    const code = await new Promise((r) => proc.on('exit', r));
-    assert.equal(code, 1);
-    assert.match(err, /at least 8 characters/);
+  test('a CFT_PAIRING_CODE shorter than 20 characters stops the helper with a message; 20 is accepted', async () => {
+    for (const short of ['short', 'nineteen-chars-long', '']) {
+      if (short === '') continue;
+      const port = await freePort();
+      const proc = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { CFT_PORT: String(port), CFT_PAIRING_CODE: short }), stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      proc.stderr.on('data', (d) => { err += d; });
+      const code = await new Promise((r) => proc.on('exit', r));
+      assert.equal(code, 1, short);
+      assert.match(err, /at least 20 characters/);
+      assert.ok(!err.includes(short), 'the rejected code is not echoed');
+    }
+    assert.equal('nineteen-chars-long'.length, 19);
+    assert.equal('twenty-chars-exactly'.length, 20);
+    const ok = await startHelper({ code: 'twenty-chars-exactly' });
+    assert.equal(ok.proc.exitCode, null, 'a 20-character code starts the helper');
+  });
+
+  test('a stored pairing file shorter than 20 characters is replaced by a generated one', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cft-home-'));
+    tempDirs.push(home);
+    fs.mkdirSync(path.join(home, '.core-facility-connector'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.core-facility-connector', 'pairing-code'), 'oldcode123\n');
+    const h2 = await startHelper({ code: null, env: { HOME: home, USERPROFILE: home } });
+    assert.equal(fs.readFileSync(path.join(home, '.core-facility-connector', 'pairing-code'), 'utf8').trim().length, 24);
+    assert.ok(h2.proc.exitCode === null);
   });
 
   test('the helper exits when its stdin closes', async () => {

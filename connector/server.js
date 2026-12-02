@@ -8,14 +8,26 @@
  *                     the Core Facility Tracker tab the person has open, which runs it through
  *                     Commands.runExternal and answers. Log to stderr only — stdout is the protocol.
  *   HTTP on 127.0.0.1 For that browser tab, and for nothing else:
- *                       GET  /hello            detection only; no token
- *                       GET  /events?token=…   Server-Sent Events: each pending call, one at a time
- *                       POST /result           the tab's answer to a call (Authorization: Bearer …)
+ *                       GET  /hello?nonce=…    the helper proves it knows the pairing code, and hands
+ *                                              out a one-use challenge (no nonce: detection only)
+ *                       GET  /events           Server-Sent Events: each pending call, one at a time
+ *                       POST /result           the tab's answer to a call
+ *                     /events and /result carry `Authorization: Bearer <session token>`; the token is
+ *                     made by the tab from the pairing code and the challenge (see "Handshake").
  *
  * The tools are connector/tools.json, a snapshot of Commands.list() written by build-tools.js; a
  * unit test fails when the snapshot and the live command list differ.
  *
- * The pairing token is never sent to the tab and never put in a tool result.
+ * The pairing code itself is never sent over HTTP by either side and never put in a tool result.
+ *
+ * Handshake (HMAC-SHA-256, both directions labelled differently so neither proof can be replayed as
+ * the other, and both bound to this helper's port so a stand-in on another port cannot relay them):
+ *   tab    -> GET /hello?nonce=N                 N: 32 random bytes, hex
+ *   helper -> { proof, challenge: C }            proof = HMAC(code, 'cft-helper-v1|<port>|N'); C: 32 random bytes,
+ *                                                single-use, good for 60 s
+ *   tab verifies the proof; only then does it send anything derived from the code:
+ *   tab    -> GET /events, Authorization: Bearer C.T      T = HMAC(code, 'cft-tab-v1|<port>|C')
+ *   helper checks T in constant time, spends C, and T becomes the session token until that stream closes.
  */
 'use strict';
 
@@ -36,8 +48,16 @@ const LOST = 'The connection to Core Facility Tracker was lost before it answere
 const DRY_RUN_SENTENCE = 'Set dryRun to true to see what this would do without changing anything.';
 const STATUS_TOOL = 'connector_status';
 
-const CALL_TIMEOUT_MS = Number(process.env.CFT_CALL_TIMEOUT_MS) > 0 ? Number(process.env.CFT_CALL_TIMEOUT_MS) : 5 * 60 * 1000;
-const HEARTBEAT_MS = Number(process.env.CFT_HEARTBEAT_MS) > 0 ? Number(process.env.CFT_HEARTBEAT_MS) : 20 * 1000;
+const MIN_CODE_LENGTH = 20;
+const KNOWN_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18'];
+const positive = (name, fallback) => (Number(process.env[name]) > 0 ? Number(process.env[name]) : fallback);
+// The environment overrides exist so the tests can run in milliseconds; none of them is a setting.
+const CALL_TIMEOUT_MS = positive('CFT_CALL_TIMEOUT_MS', 5 * 60 * 1000);
+const HEARTBEAT_MS = positive('CFT_HEARTBEAT_MS', 20 * 1000);
+const CHALLENGE_TTL_MS = positive('CFT_CHALLENGE_TTL_MS', 60 * 1000);
+const LOCKOUT_MS = positive('CFT_LOCKOUT_MS', 60 * 1000);
+const AUTH_FAILURE_LIMIT = positive('CFT_AUTH_FAILURES', 5);
+const MAX_OUTSTANDING_CHALLENGES = 50;
 
 function log(...args) { process.stderr.write('[connector] ' + args.join(' ') + '\n'); }
 
@@ -54,14 +74,16 @@ function generateCode() {
 function loadPairingCode() {
   const fromEnv = process.env.CFT_PAIRING_CODE;
   if (fromEnv !== undefined && fromEnv !== '') {
-    if (fromEnv.length < 8) throw new Error('CFT_PAIRING_CODE must be at least 8 characters.');
-    return { code: fromEnv, source: 'the code you entered in the extension’s settings' };
+    if (fromEnv.length < MIN_CODE_LENGTH) {
+      throw new Error('CFT_PAIRING_CODE must be at least ' + MIN_CODE_LENGTH + ' characters. Choose a long random one (for example the output of: node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'base64url\'))") and enter the same code in Settings, Assistant Connection.');
+    }
+    return { code: fromEnv, source: 'the CFT_PAIRING_CODE setting' };
   }
   const dir = path.join(os.homedir(), '.core-facility-connector');
   const file = path.join(dir, 'pairing-code');
   try {
     const existing = fs.readFileSync(file, 'utf8').trim();
-    if (existing.length >= 8) return { code: existing, source: 'the file ' + file };
+    if (existing.length >= MIN_CODE_LENGTH) return { code: existing, source: 'the file ' + file };
   } catch (_) { /* first start */ }
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const code = generateCode();
@@ -71,10 +93,51 @@ function loadPairingCode() {
 }
 
 function sameToken(given, expected) {
-  if (typeof given !== 'string') return false;
+  if (typeof given !== 'string' || typeof expected !== 'string') return false;
   const a = crypto.createHash('sha256').update(given).digest();
   const b = crypto.createHash('sha256').update(expected).digest();
   return crypto.timingSafeEqual(a, b);
+}
+
+/* ---------------- Handshake (see the header) ---------------- */
+
+const hmacHex = (code, message) => crypto.createHmac('sha256', code).update(message).digest('hex');
+const helperProof = (code, port, nonce) => hmacHex(code, 'cft-helper-v1|' + port + '|' + nonce);
+const tabToken = (code, port, challenge) => hmacHex(code, 'cft-tab-v1|' + port + '|' + challenge);
+const HEX64 = /^[0-9a-f]{64}$/;
+
+// One-use challenges that expire. The table is capped, because anything on this computer can ask
+// for one: the oldest is forgotten first.
+function createChallenges() {
+  const open = new Map();   // challenge -> expiry time
+  const purge = () => { const now = Date.now(); for (const [c, until] of open) if (until <= now) open.delete(c); };
+  return {
+    issue() {
+      purge();
+      while (open.size >= MAX_OUTSTANDING_CHALLENGES) open.delete(open.keys().next().value);
+      const c = crypto.randomBytes(32).toString('hex');
+      open.set(c, Date.now() + CHALLENGE_TTL_MS);
+      return c;
+    },
+    has(c) { purge(); return open.has(c); },
+    spend(c) { return open.delete(c); }
+  };
+}
+
+// After too many failed authentications in a minute, everything but a preflight and detection is
+// answered 429 for a minute. One counter for the whole helper: it serves one person.
+function createLockout() {
+  let failures = [];
+  let until = 0;
+  return {
+    locked() { return Date.now() < until; },
+    fail() {
+      const now = Date.now();
+      failures = failures.filter((t) => now - t < 60 * 1000);
+      failures.push(now);
+      if (failures.length >= AUTH_FAILURE_LIMIT) { until = now + LOCKOUT_MS; failures = []; }
+    }
+  };
 }
 
 /* ---------------- Tools ---------------- */
@@ -116,7 +179,7 @@ function loadTools() {
 /* ---------------- The one open tab, and the queue of calls to it ---------------- */
 
 function createRelay() {
-  let tab = null;          // { res, heartbeat }
+  let tab = null;          // { res, heartbeat, session } — session is this stream's token; it dies with the stream
   let inflight = null;     // the entry the tab is working on
   const queue = [];
 
@@ -126,14 +189,14 @@ function createRelay() {
     try { res.write((event ? 'event: ' + event + '\n' : '') + 'data: ' + JSON.stringify(data) + '\n\n'); } catch (_) { /* gone */ }
   }
 
-  function attach(res) {
+  function attach(res, session) {
     if (tab) {
       // A second tab replaces the first. Tell it, so it does not simply reconnect and take the
       // connection back (two tabs would then trade it forever).
       sseSend(tab.res, 'replaced', {});
       detach(tab, true);
     }
-    const mine = { res, heartbeat: null };
+    const mine = { res, heartbeat: null, session };
     mine.heartbeat = setInterval(() => { try { res.write(': keep-alive\n\n'); } catch (_) { /* gone */ } }, HEARTBEAT_MS);
     tab = mine;
     res.on('close', () => detach(mine, false));
@@ -198,12 +261,17 @@ function createRelay() {
     return true;
   }
 
-  return { attach, call, answer, connected };
+  // Is this the token of the stream that is open right now? A token of a closed stream never is.
+  function sessionValid(given) { return !!tab && sameToken(given, tab.session); }
+
+  return { attach, call, answer, connected, sessionValid };
 }
 
 /* ---------------- HTTP face ---------------- */
 
-function createHttp({ relay, getToken, getPort }) {
+function createHttp({ relay, getCode, getPort }) {
+  const challenges = createChallenges();
+  const lockout = createLockout();
   const hostOk = (host) => {
     if (typeof host !== 'string') return false;
     const h = host.toLowerCase();
@@ -257,21 +325,41 @@ function createHttp({ relay, getToken, getPort }) {
     if (req.method === 'OPTIONS') { send(res, 204, corsHeaders(req, false, true)); return; }
 
     if (req.method === 'GET' && url.pathname === '/hello') {
-      send(res, 200, {}, { app: APP_ID, version: HELPER_VERSION });
+      const nonce = url.searchParams.get('nonce');
+      if (nonce === null) { send(res, 200, {}, { app: APP_ID, version: HELPER_VERSION }); return; }
+      if (!HEX64.test(nonce)) { send(res, 400, {}, { error: 'nonce must be 64 hex characters' }); return; }
+      // Readable from a page, because the tab must read the proof. The proof tells a page nothing it
+      // can use without the code.
+      send(res, 200, corsHeaders(req, true, false), {
+        app: APP_ID, version: HELPER_VERSION,
+        proof: helperProof(getCode(), getPort(), nonce),
+        challenge: challenges.issue()
+      });
       return;
     }
 
-    // Everything else needs the pairing token, and without it gets a bare 401 and nothing more.
-    const auth = req.headers.authorization || '';
-    const bearer = /^Bearer (.+)$/i.exec(auth);
-    const given = bearer ? bearer[1] : (url.pathname === '/events' ? url.searchParams.get('token') : null);
-    if (!sameToken(given, getToken())) { send(res, 401, {}, ''); return; }
+    // Everything else needs the session token, and without it gets a bare 401 and nothing more.
+    if (lockout.locked()) { send(res, 429, { 'Retry-After': String(Math.ceil(LOCKOUT_MS / 1000)) }, ''); return; }
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
+    const given = bearer ? bearer[1] : '';
+    let authorised = false;
+    if (req.method === 'GET' && url.pathname === '/events') {
+      // A new stream: the token is made from a challenge this helper issued, once, a moment ago.
+      const m = /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(given);
+      if (m && challenges.has(m[1]) && sameToken(m[2], tabToken(getCode(), getPort(), m[1]))) {
+        challenges.spend(m[1]);
+        authorised = true;
+      }
+    } else {
+      authorised = relay.sessionValid(given);
+    }
+    if (!authorised) { lockout.fail(); send(res, 401, {}, ''); return; }
     const cors = corsHeaders(req, true, false);
 
     if (req.method === 'GET' && url.pathname === '/events') {
       res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }, cors));
       res.write(': connected\n\n');
-      relay.attach(res);
+      relay.attach(res, given);
       return;
     }
 
@@ -308,14 +396,14 @@ function main() {
   let listening = false;
   let listenError = '';
 
-  const server = createHttp({ relay, getToken: () => pairing.code, getPort: () => port });
+  const server = createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
   server.on('error', (e) => {
     listenError = e.code === 'EADDRINUSE'
       ? `Port ${port} is already in use, probably by another copy of this helper.`
       : `The helper could not listen on port ${port}: ${e.message}`;
     log(listenError);
   });
-  server.listen(port, '127.0.0.1', () => { listening = true; log(`listening on 127.0.0.1:${port}; pairing code is in ${pairing.source}`); });
+  server.listen(port, '127.0.0.1', () => { listening = true; log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`); });
 
   const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
   const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
@@ -331,7 +419,7 @@ function main() {
       message: connected
         ? 'Core Facility Tracker is open and connected.'
         : (listenError || NOT_CONNECTED),
-      pairingCode: 'The pairing code is in ' + pairing.source + '. Enter it in Settings, Assistant Connection, in Core Facility Tracker.'
+      pairingCode: 'Enter the pairing code shown in the helper’s own setup instructions in Settings, Assistant Connection, in Core Facility Tracker.'
     });
   }
 
@@ -372,32 +460,34 @@ function main() {
       if (msg && typeof msg === 'object' && msg.id !== undefined && !('method' in msg)) return;   // a response to us; we never ask
       return fail(msg && msg.id !== undefined ? msg.id : null, -32600, 'Invalid request');
     }
+    // A message without an id is a notification: it is never answered, whatever it says.
     const isRequest = msg.id !== undefined && msg.id !== null;
+    if (msg.method === 'notifications/cancelled') {
+      const cancel = pendingByRequest.get(msg.params && msg.params.requestId);
+      if (cancel) cancel();
+      return;
+    }
+    if (!isRequest) return;
     switch (msg.method) {
       case 'initialize': {
-        const p = msg.params || {};
+        const asked = msg.params && msg.params.protocolVersion;
         return reply(msg.id, {
-          protocolVersion: typeof p.protocolVersion === 'string' ? p.protocolVersion : '2025-06-18',
+          protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : KNOWN_PROTOCOLS[KNOWN_PROTOCOLS.length - 1],
           capabilities: { tools: {} },
           serverInfo: { name: 'core-facility-tracker', version: HELPER_VERSION },
           instructions: 'These tools read and change a core facility’s records in the Core Facility Tracker app. Every change must be allowed by a person in the app before it happens, so expect a change to wait for them. Use connector_status if a call says the app is not connected.'
         });
       }
-      case 'notifications/initialized': return;
-      case 'notifications/cancelled': {
-        const cancel = pendingByRequest.get(msg.params && msg.params.requestId);
-        if (cancel) cancel();
-        return;
-      }
-      case 'ping': return isRequest ? reply(msg.id, {}) : undefined;
+      case 'ping': return reply(msg.id, {});
       case 'tools/list': return reply(msg.id, { tools });
       case 'tools/call': {
-        if (!isRequest) return;
+        // Two calls in flight under one request id would overwrite each other's withdrawal handle.
+        if (pendingByRequest.has(msg.id)) return fail(msg.id, -32600, 'That request id is already in use by a call still waiting. Use a different id.');
         callTool(msg).catch((e) => { log('tools/call failed: ' + (e && e.stack || e)); fail(msg.id, -32603, 'Internal error'); });
         return;
       }
       default:
-        if (isRequest) return fail(msg.id, -32601, 'Method not found: ' + msg.method);
+        return fail(msg.id, -32601, 'Method not found: ' + msg.method);
     }
   }
 
