@@ -1971,8 +1971,7 @@
 
   // Edit Milestone's Status options: pending / in-progress / done, plus the status the milestone
   // already holds when it is not one of them (older data; blank counts) — selected, so an
-  // unrelated save sends it back instead of turning it into "pending". Used by the add dialog
-  // without a stored status, where it is just the three.
+  // unrelated save sends it back instead of turning it into "pending".
   function msStatusOptions(current) {
     const stored = current == null ? '' : String(current);
     const known = C.MS_STATUS.includes(stored);

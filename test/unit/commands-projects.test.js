@@ -254,6 +254,24 @@ describe('the commands', () => {
       pid = addProject({ title: 'Edit Me', code: 'E-1', status: 'Active', priority: 'High', pi: ids.alice, start: '2026-02-01', end: '2026-08-01', flags: 'Blocked', tags: 't', notes: 'n', modality: 'SEM', funding: 'NIH', sample: 'Cells' });
     });
 
+    test('values the Edit Project form cannot show are accepted back unchanged: an odd priority, a blank priority, an unknown flag, a grant that no longer exists, a status of Other', () => {
+      // Sent exactly as the dialog sends them when only the tags were edited.
+      const resend = (id, extra) => { const p = proj(id); return run('projects.update', Object.assign({ id, title: p.title, code: p.code, status: p.status, priority: p.priority, piId: p.pi_id, modality: p.modality, funding: p.funding, sample: p.sample, grantId: p.grant_id, flags: (p.flags || '').split(',').filter(Boolean), tags: 'only-tags', notes: p.notes }, extra)); };
+      const odd = addProject({ title: 'Odd', code: 'ODD-1', priority: 'Urgent', status: 'Other', flags: 'Blocked,Legacy-flag', grant: 9999 });
+      assert.equal(resend(odd).ok, true);
+      let p = proj(odd);
+      assert.deepEqual([p.priority, p.status, p.flags, p.grant_id, p.tags], ['Urgent', 'Other', 'Blocked,Legacy-flag', 9999, 'only-tags']);
+      const blank = addProject({ title: 'Blank', code: 'BLK-1' });
+      DB.run("UPDATE projects SET priority='' WHERE id=?", [blank]); // the fixture helper turns a blank into Medium
+      assert.equal(resend(blank).ok, true);
+      assert.equal(proj(blank).priority, '');
+      // The allowance is for the stored value only: nothing new off the list is accepted.
+      assert.equal(resend(odd, { priority: 'Critical' }).errors[0].field, 'priority');
+      assert.equal(resend(odd, { status: 'Elsewhere' }).errors[0].field, 'status');
+      assert.equal(resend(odd, { flags: ['Another-legacy'] }).errors[0].field, 'flags[0]');
+      assert.equal(resend(odd, { grantId: 8888 }).errors[0].field, 'grantId');
+    });
+
     test('changes only the fields that were sent', () => {
       const before = proj(pid);
       const res = run('projects.update', { id: pid, notes: 'new notes', tags: 'x' });
@@ -944,6 +962,16 @@ describe('the commands', () => {
       DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (?,?), (?,?)', [m, ids.alice, m, gone]);
       DB.run('INSERT INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?), (?,?)', [m, ids.scopeA, m, goneInst]);
       retire('people', gone); retire('instruments', goneInst);
+    });
+
+    test('a stored status outside pending / in-progress / done, or blank, is accepted back unchanged; nothing else off the list is', () => {
+      const odd = addMilestone(ids.liveProject, 'Odd Status', { status: 'blocked' });
+      const blank = addMilestone(ids.liveProject, 'Blank Status', { status: '' });
+      assert.equal(run('milestones.update', { id: odd, name: 'Odd Status', status: 'blocked', note: 'n' }).ok, true);
+      assert.equal(run('milestones.update', { id: blank, name: 'Blank Status', status: '', note: 'n' }).ok, true);
+      assert.deepEqual([ms(odd).status, ms(blank).status], ['blocked', '']);
+      assert.equal(run('milestones.update', { id: odd, status: 'stalled' }).errors[0].field, 'status');
+      assert.equal(run('milestones.setStatus', { id: odd, status: 'blocked' }).ok, true, 'the stored value is accepted by the status command too');
     });
 
     test('changes only the fields that were sent, and leaves both lists alone when they are not sent', () => {
