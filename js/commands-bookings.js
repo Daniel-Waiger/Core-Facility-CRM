@@ -904,7 +904,7 @@
       const mt = h.need('meetings', input.id, 'Booking');
       const id = input.id;
       // G6 / BK-56 / LB-08: no longer a toggle — cancelling a cancelled booking does not reinstate it.
-      if (mt.is_cancelled) h.fail('already-cancelled', `"${mt.title}" is already cancelled`, 'id');
+      if (mt.is_cancelled) h.fail('already-cancelled', `"${mt.title}" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.`, 'id');
 
       // BK-57 / CT-07: an empty note has nothing to keep, so it is deleted instead.
       const refs = DB.countBookingRefs(id);

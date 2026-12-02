@@ -989,7 +989,7 @@ describe('the Bookings commands on their own', () => {
     test('G6: cancelling a cancelled booking is refused — it no longer reinstates it (today it was a toggle)', () => {
       const id = withCharge(PAST);
       run('bookings.cancel', { id }, { confirmed: ['cancel'] });
-      assert.deepEqual(run('bookings.cancel', { id }, { confirmed: ['cancel', 'delete'] }).errors, [{ code: 'already-cancelled', message: '"Session" is already cancelled', field: 'id' }]);
+      assert.deepEqual(run('bookings.cancel', { id }, { confirmed: ['cancel', 'delete'] }).errors, [{ code: 'already-cancelled', message: '"Session" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.', field: 'id' }]);
       assert.deepEqual([meeting(id).is_cancelled, meeting(id).billing_retained], [1, 1]);
     });
 

@@ -172,7 +172,7 @@ describe('cancelBooking: the retained/waived decision table (non-admin branches)
     assert.equal(res, null);
     const m = app.DB.row('SELECT is_cancelled, billing_retained FROM meetings WHERE id=?', [id]);
     assert.deepEqual([m.is_cancelled, m.billing_retained], [1, 1], 'still cancelled, and the kept charge is not erased');
-    assert.deepEqual(toasts, ['"Session" is already cancelled']);
+    assert.deepEqual(toasts, ['"Session" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.']);
   });
 });
 

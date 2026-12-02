@@ -834,7 +834,7 @@ describe('serviceEntries.cancel', () => {
     run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'] });
     const stamp = entry(paid).cancelled_at;
     const res = run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'], admin: true, });
-    assert.deepEqual([res.errors[0].code, res.errors[0].message], ['already-cancelled', '"Paid work" is already cancelled']);
+    assert.deepEqual([res.errors[0].code, res.errors[0].message], ['already-cancelled', '"Paid work" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.']);
     assert.deepEqual(state(paid), [1, 1]);
     assert.equal(entry(paid).cancelled_at, stamp);
   });

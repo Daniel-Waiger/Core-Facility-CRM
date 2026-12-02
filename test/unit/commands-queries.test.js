@@ -1196,3 +1196,14 @@ describe('lists.get pricing-tiers and lab billing details', () => {
     ]);
   });
 });
+
+describe('changes.list reports a record kind under the same word its filter takes', () => {
+  test('a booking change is filtered by "bookings" and comes back as "bookings", not the stored table name', () => {
+    DB.run("INSERT INTO change_log (at, actor, command, entity, entity_id, summary, input) VALUES ('2026-06-15T08:00:00.000Z', 'ui', 'bookings.create', 'meetings', 7, 'Booking saved', '{}')");
+    DB.run("INSERT INTO change_log (at, actor, command, entity, entity_id, summary, input) VALUES ('2026-06-15T08:01:00.000Z', 'ui', 'training.create', 'person_instrument_training', 3, 'Training recorded', '{}')");
+    const items = data('changes.list', { entity: 'bookings' }).items;
+    assert.deepEqual(items.map((r) => [r.entity, r.entityId]), [['bookings', 7]]);
+    assert.deepEqual(data('changes.list', { entity: items[0].entity }).items.map((r) => r.entityId), [7], 'what was read back works as the filter');
+    assert.deepEqual(data('changes.list', {}).items.map((r) => r.entity).sort(), ['bookings', 'training']);
+  });
+});

@@ -593,7 +593,7 @@
     'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role.', get: () => managed('ROLE')().filter((t) => t !== 'Principal Investigator') },
     'modality': { about: 'Modality / technique of a project or an instrument. Enforced by projects.create, projects.update, instruments.create and instruments.update.', get: managed('MODALITY') },
     'sample-type': { about: 'Sample type of a project. Enforced by projects.create and projects.update.', get: managed('SAMPLE') },
-    'project-flags': { about: 'Flags a project can carry. Not enforced: informational.', get: fixed('FLAGS') },
+    'project-flags': { about: 'Flags a project can carry. Enforced by projects.create and projects.update (a flag the project already holds may stay).', get: fixed('FLAGS') },
     'person-position': { about: 'Position / Role of a person (the type field). Enforced by people.create and people.update.', get: managed('PERSON_TYPES') },
     'instrument-status': { about: 'Status of an instrument. Enforced by instruments.create and instruments.update.', get: fixed('INSTRUMENT_STATUS') },
     'cost-unit': { about: 'What an instrument is billed per. "time" is per hour; the others are per amount typed on the booking. Enforced by instruments.create and instruments.update.', get: managed('UNIT') },
@@ -647,6 +647,7 @@
     milestones: 'milestones', bookings: 'meetings', grants: 'grants', serviceEntries: 'service_entries',
     customFields: 'kv', outputs: 'project_outputs'
   };
+  const ENTITY_WORDS = Object.keys(ENTITIES).reduce((map, word) => { map[ENTITIES[word]] = word; return map; }, {});
 
   Commands.define({
     name: 'changes.list',
@@ -677,7 +678,9 @@
       const res = page({
         select: 'SELECT *', from: 'FROM change_log', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC'
       }, input, (c) => {
-        const row = { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '' };
+        // Reported under the same word the `entity` filter takes ('bookings', not the stored
+        // 'meetings'), so what a caller reads back can be used to filter again.
+        const row = { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: ENTITY_WORDS[c.entity] || c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '' };
         if (input.includeInput) {
           let inp = c.input;
           try { inp = JSON.parse(c.input); } catch (_) { /* keep the stored text */ }

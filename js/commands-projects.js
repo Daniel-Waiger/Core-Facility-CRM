@@ -213,7 +213,16 @@
 
       const data = { code };
       if (createdPerson) { data.personId = createdPerson.id; data.person = createdPerson; }
-      return { id, entity: 'projects', message: 'Project created successfully', data };
+      // What was typed about a new PI is recorded once, on that person's own change-log line
+      // (h.call logs it there) — so it is blanked with the rest of their lines if they are ever
+      // deleted for good. This command's line records only who the PI became.
+      const result = { id, entity: 'projects', message: 'Project created successfully', data };
+      if (createdPerson) {
+        const logged = Object.assign({}, input, { piId });
+        delete logged.newPi;
+        result.logInput = logged;
+      }
+      return result;
     }
   });
 

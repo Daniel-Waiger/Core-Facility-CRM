@@ -291,7 +291,7 @@
     },
     run(input, h) {
       const e = h.need('service_entries', input.id, 'Service entry');
-      if (e.is_cancelled) h.fail('already-cancelled', `"${e.description}" is already cancelled`, 'id');
+      if (e.is_cancelled) h.fail('already-cancelled', `"${e.description}" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.`, 'id');
       const total = Number(e.total_cost) || 0;
       let retained = false;
 

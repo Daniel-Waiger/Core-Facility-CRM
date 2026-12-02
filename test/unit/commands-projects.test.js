@@ -247,6 +247,19 @@ describe('the commands', () => {
   });
 
   /* =========================================================================================== */
+  test('a new PI typed into New Project is logged on their own line, and blanked from the log if they are later deleted', () => {
+      const made = run('projects.create', { title: 'With New PI', newPi: { firstName: 'Zed', lastName: 'Private', email: 'zed.secret@private.org' } });
+      assert.equal(made.ok, true, JSON.stringify(made));
+      const personId = made.data.person.id;
+      const log = () => DB.rows('SELECT command, entity, entity_id, input FROM change_log ORDER BY id');
+      const lines = log().filter((r) => r.input.includes('zed.secret@private.org'));
+      assert.deepEqual(lines.map((r) => [r.command, r.entity, r.entity_id]), [['people.create', 'people', personId]], 'typed once, under the person');
+      assert.equal(JSON.parse(log().find((r) => r.command === 'projects.create').input).piId, personId, 'the project line records who the PI became');
+      run('projects.update', { id: made.id, piId: null });
+      assert.equal(run('people.retire', { id: personId }, { confirmed: ['delete'] }).data.outcome, 'deleted');
+      assert.equal(log().some((r) => r.input.includes('zed.secret@private.org')), false, 'nothing typed about them survives in the log');
+  });
+
   describe('projects.update', () => {
     let pid; let sam;
     beforeEach(() => {

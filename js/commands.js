@@ -304,6 +304,8 @@
 
   /* ---------------- run ---------------- */
 
+  const shownKey = (c) => [c.code, c.title, c.message].join('\u0000');
+
   function normalizeCtx(ctx) {
     const c = ctx || {};
     return {
@@ -311,7 +313,11 @@
       admin: c.admin === true,
       dryRun: c.dryRun === true,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
-      asked: {},          // how many times each confirmation code has been asked in this run
+      // Set only by runExternal: the exact questions (code + title + message) a person has said
+      // yes to. When present it is used instead of `confirmed` — see h.confirm.
+      shown: Array.isArray(c.shown) ? c.shown.slice() : null,
+      innerLogs: [],      // commands run as steps of this one through h.call, each logged as its own line
+      asked: {},          // how many times each confirmation has been asked in this run
       now: c.now instanceof Date ? c.now : null
     };
   }
@@ -367,12 +373,18 @@
       // is asked in its turn: the Nth question with a code needs that code confirmed N times.
       // The tally lives on ctx, so a step run through h.call counts against the same answers.
       confirm(code, opts) {
-        ctx.asked[code] = (ctx.asked[code] || 0) + 1;
-        if (ctx.confirmed.filter((c) => c === code).length >= ctx.asked[code]) return;
         const o = opts || {};
         const c = { code, title: o.title || 'Please Confirm', message: o.message || '', confirmText: o.confirmText || 'Confirm' };
         if (o.cancelText) c.cancelText = o.cancelText;
         if (o.danger) c.danger = true;
+        // For an outside caller (runExternal) a yes is bound to the exact question the person
+        // read — code, title and message — not to the code alone. If the record changed while
+        // they were deciding (the charge they agreed to waive is now larger), the question is no
+        // longer the one they answered, and it is asked again.
+        const key = ctx.shown ? shownKey(c) : code;
+        const given = ctx.shown || ctx.confirmed;
+        ctx.asked[key] = (ctx.asked[key] || 0) + 1;
+        if (given.filter((x) => x === key).length >= ctx.asked[key]) return;
         throw new Stop('confirm', c);
       },
 
@@ -473,14 +485,20 @@
       /* Run another command as a step of this one, inside the same transaction — for a save that
          is really two (New Project with a brand-new PI: add the person, then the project). The
          inner command's input is checked against its own schema and every one of its rules
-         applies; if it refuses or needs a confirmation, the outer command stops with that. Only
-         the outer command is written to change_log. */
+         applies; if it refuses or needs a confirmation, the outer command stops with that. Both
+         are written to change_log: the step under the record it made, then the outer command.
+         The outer command should return `logInput` — its input with the step's part replaced by
+         the id it produced — so that what was typed for the step is recorded once, on the step. */
       call(otherName, otherInput) {
         const other = registry[otherName];
         if (!other) throw new Error('Commands: h.call — there is no command named "' + otherName + '"');
         const errors = checkInput(otherInput, other.input);
         if (errors.length) throw new Stop('errors', errors);
-        return other.run(otherInput, makeHelpers(otherInput, ctx, now)) || {};
+        const out = other.run(otherInput, makeHelpers(otherInput, ctx, now)) || {};
+        // Logged as its own line, under its own record — so that when the person it created is
+        // later deleted for good, what was typed about them is blanked like any other line of theirs.
+        ctx.innerLogs.push({ def: other, input: otherInput, out });
+        return out;
       },
 
       /* New work on an archived project needs a person's yes first. An archived project is closed:
@@ -590,7 +608,8 @@
       global.DB.transaction(() => {
         const out = def.run(data, h) || {};
         result = finish(out);
-        logChange(def, data, c, out, now);
+        c.innerLogs.forEach((step) => logChange(step.def, step.input, c, step.out, now));
+        logChange(def, out.logInput !== undefined ? out.logInput : data, c, out, now);
       });
       return result;
     } catch (e) {
@@ -615,6 +634,8 @@
 
      When a command needs a confirmation, the outside caller is not handed a code to send back —
      it could simply send it. Instead `approve` is awaited, and only a person's yes continues.
+     That yes is bound to the exact question they read: if the record changes while they are
+     deciding, so that the question would now read differently, it is asked again.
      With no `approve` available the command is refused. A dry run writes nothing, so it walks
      through every confirmation without asking anyone and reports them in `wouldAsk`, which is how
      a caller can show a person exactly what a change would do before asking for it for real.
@@ -623,10 +644,18 @@
   async function runExternal(name, input, request, trusted) {
     const dryRun = !!request && request.dryRun === true;
     const t = trusted || {};
-    const confirmed = [];
+    // One private copy, taken now. Whatever the caller does to its own object afterwards — while
+    // a person is still reading the question — cannot change what is run once they answer.
+    let frozen;
+    try {
+      frozen = input == null ? {} : JSON.parse(JSON.stringify(input));
+    } catch (_) {
+      return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
+    }
+    const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
     for (let i = 0; i < 20; i++) {
-      const res = run(name, input, { actor: 'ai', admin: t.admin === true, dryRun, confirmed });
+      const res = run(name, frozen, { actor: 'ai', admin: t.admin === true, dryRun, shown });
       if (!res.confirm) {
         if (wouldAsk.length) res.wouldAsk = wouldAsk;
         return res;
@@ -637,12 +666,13 @@
         if (typeof t.approve !== 'function') {
           return { ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] };
         }
-        const yes = await t.approve(res.confirm, { command: name, input });
+        // The approver gets its own copies: it can read what is being asked, not alter it.
+        const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
         if (yes !== true) {
           return { ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] };
         }
       }
-      confirmed.push(res.confirm.code);
+      shown.push(shownKey(res.confirm));
     }
     throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
   }

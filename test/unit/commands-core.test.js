@@ -537,7 +537,7 @@ describe('review fixes: the core cannot be talked round', () => {
     assert.equal(out, 'Visiting ');
   });
 
-  test('h.call runs another command as a step of this one: same transaction, its rules apply, one log line', () => {
+  test('h.call runs another command as a step of this one: same transaction, its rules apply, each step logged', () => {
     defineNote();
     Commands.define({
       name: 'test.pair', title: 'T', description: 'D',
@@ -552,7 +552,9 @@ describe('review fixes: the core cannot be talked round', () => {
     assert.equal(count('people'), 0, 'the first insert was undone when the second step refused');
     assert.equal(Commands.run('test.pair', { first: 'A', second: 'B' }).ok, true);
     assert.equal(count('people'), 2);
-    assert.deepEqual(DB.rows('SELECT command FROM change_log'), [{ command: 'test.pair' }]);
+    // Each step is logged under the record it made, then the outer command.
+    assert.deepEqual(DB.rows('SELECT command, entity_id FROM change_log ORDER BY id'),
+      [{ command: 'test.addPerson', entity_id: 1 }, { command: 'test.addPerson', entity_id: 2 }, { command: 'test.pair', entity_id: 1 }]);
   });
 });
 
@@ -571,6 +573,30 @@ describe('change_log stays small and forgets what was deleted', () => {
     Commands.run('test.addPerson', { name: 'Dana' });
     assert.equal(count('change_log'), 2000);
     assert.equal(DB.row('SELECT command FROM change_log ORDER BY id DESC LIMIT 1').command, 'test.addPerson');
+  });
+
+  test('a person created as a step of another command is blanked from the log when deleted, wherever they were typed', () => {
+    defineNote();
+    Commands.define({
+      name: 'test.projectWithPerson', title: 'T', description: 'D',
+      input: { type: 'object', properties: { title: { type: 'string' }, newPerson: { type: 'object', properties: { name: { type: 'string' } } } } },
+      run(input, h) {
+        const made = h.call('test.addPerson', { name: input.newPerson.name });
+        DB.run("INSERT INTO projects (title, code, status, pi_id) VALUES (?, 'T-1', 'Active', ?)", [input.title, made.id]);
+        // What was typed about the person is recorded once, on the person's own line.
+        return { id: h.lastId(), entity: 'projects', message: 'made', logInput: { title: input.title, personId: made.id } };
+      }
+    });
+    Commands.define({
+      name: 'test.remove', title: 'T', description: 'D', destructive: true,
+      input: { type: 'object', properties: { id: { type: 'integer' } } },
+      run(input) { DB.run('DELETE FROM people WHERE id=?', [input.id]); return { id: input.id, entity: 'people', message: 'gone', data: { outcome: 'deleted' } }; }
+    });
+    Commands.run('test.projectWithPerson', { title: 'P', newPerson: { name: 'secret.person@private.org' } });
+    DB.run('UPDATE projects SET pi_id=NULL');
+    Commands.run('test.remove', { id: 1 });
+    const all = DB.rows('SELECT input FROM change_log').map((r) => r.input).join(' | ');
+    assert.equal(all.includes('secret.person@private.org'), false, all);
   });
 
   test('deleting a record blanks what was typed into it in earlier lines, and keeps the lines', () => {
@@ -666,6 +692,45 @@ describe('Commands.runExternal: an outside caller is believed about nothing but 
     // With the field left out, the choice itself goes back to the caller.
     const open = await Commands.runExternal('test.billing', {}, {}, { admin: true, approve: async () => true });
     assert.deepEqual(open.choice.options.map((x) => x.value), ['keep', 'waive']);
+  });
+
+  test('a yes is bound to the question that was read: if the record changes meanwhile, the person is asked again', async () => {
+    Commands.define({
+      name: 'test.waive', title: 'T', description: 'D', destructive: true,
+      input: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+      run(input, h) {
+        const p = h.need('people', input.id, 'Person');
+        h.confirm('waive', { title: 'Waive Charge', message: `Waive the $${p.rate} charge?`, confirmText: 'Waive' });
+        DB.run("UPDATE people SET note='waived ' || rate WHERE id=?", [input.id]);
+        return { id: input.id, entity: 'people', message: 'waived' };
+      }
+    });
+    DB.run("INSERT INTO people (name, type, rate) VALUES ('A', 'PI', 100)");
+    const asked = [];
+    const approve = async (confirm) => {
+      asked.push(confirm.message);
+      // While the person is reading "$100", something else raises the charge.
+      if (asked.length === 1) DB.run('UPDATE people SET rate=700 WHERE id=1');
+      return true;
+    };
+    const res = await Commands.runExternal('test.waive', { id: 1 }, {}, { approve });
+    assert.equal(res.ok, true);
+    assert.deepEqual(asked, ['Waive the $100 charge?', 'Waive the $700 charge?'], 'the changed question was put again');
+    assert.equal(DB.row('SELECT note FROM people WHERE id=1').note, 'waived 700.0', 'what ran is what was last agreed to');
+  });
+
+  test('the caller cannot swap the target while the person is deciding, and the approver cannot alter what runs', async () => {
+    defineGuardedDelete();
+    const sent = { id: 2 };
+    const approve = async (confirm, what) => {
+      sent.id = 1;                 // the caller mutates its own object mid-question
+      what.input.id = 1;           // …and so does a careless (or hostile) approver
+      confirm.code = 'something';
+      return true;
+    };
+    const res = await Commands.runExternal('test.guarded', sent, {}, { approve });
+    assert.equal(res.ok, true);
+    assert.deepEqual(DB.rows('SELECT id FROM people').map((r) => r.id), [1], 'person 2 — the one asked about — was deleted, not person 1');
   });
 
   test('a dry run asks nobody, writes nothing, and reports every confirmation the real run would need', async () => {
