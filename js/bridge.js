@@ -32,6 +32,10 @@
   // "Allow" can never make a change the assistant has already been told did not happen.
   const ASK_TIMEOUT_MS = 290 * 1000;
   const PROBE_TIMEOUT_MS = 4000;
+  // A tab that has only just opened believes it may write until the multi-tab guard has heard from
+  // an older tab (a few milliseconds, normally). At boot the bridge waits this long first, so a
+  // second tab on the same database never connects for an instant and pushes the first one off.
+  const SETTLE_MS = 1000;
   const MAX_TEXT = 300;
 
   const KEY_ON = 'assistant-bridge';
@@ -183,8 +187,12 @@
     try { return { event, data: JSON.parse(data.join('\n')) }; } catch (_) { return null; }
   }
 
-  async function loop(gen) {
+  async function loop(gen, settle) {
     let delay = BACKOFF_FIRST;
+    if (settle) {
+      setStatus('connecting');
+      await sleep(SETTLE_MS, gen);
+    }
     while (gen === generation) {
       if (global.DB && global.DB.isReadOnly) { setStatus('read-only'); await sleep(2000, gen); continue; }
       if (!code()) { setStatus('wrong-code'); await sleep(BACKOFF_MAX, gen); continue; }
@@ -201,12 +209,13 @@
 
   /* ---------------- Public controls ---------------- */
 
-  // Connect, if the person has turned the connection on. Safe to call at any time.
-  function start() {
+  // Connect, if the person has turned the connection on. Safe to call at any time. `atBoot` is for
+  // the app opening: it gives the multi-tab guard a moment to say whether this tab may write.
+  function start(opts) {
     stop();
     if (!enabled()) { setStatus('off'); return; }
     const gen = generation;
-    loop(gen);
+    loop(gen, !!(opts && opts.atBoot));
   }
 
   // Disconnect and stop retrying. Does not change the stored on/off choice (setEnabled does).

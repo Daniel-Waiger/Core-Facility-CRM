@@ -4477,7 +4477,7 @@
   function startAssistantBridge() {
     if (!global.Bridge) return;
     Bridge.onChange(paintAssistantStatus);
-    Bridge.start();
+    Bridge.start({ atBoot: true });
   }
 
   // Patches the status line in place (a re-render would wipe a code the person is still typing).
