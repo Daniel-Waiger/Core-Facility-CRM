@@ -191,7 +191,7 @@
   /* ---------------- Registry ---------------- */
 
   function define(def) {
-    if (!def || typeof def.name !== 'string' || !/^[a-z]+(\.[a-zA-Z]+)+$/.test(def.name)) {
+    if (!def || typeof def.name !== 'string' || !/^[a-z][a-zA-Z]*(\.[a-zA-Z]+)+$/.test(def.name)) {
       throw new Error('Commands.define: name must look like "domain.verb" — got ' + (def && def.name));
     }
     if (registry[def.name]) throw new Error('Commands.define: "' + def.name + '" is already defined');
