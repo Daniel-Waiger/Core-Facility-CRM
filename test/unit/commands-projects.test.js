@@ -533,23 +533,6 @@ describe('the commands', () => {
       assert.equal(count('projects'), others - 1);
     });
 
-    test('the explicit clean-up runs even where the gate says there is nothing: leftover rows are removed, not orphaned', () => {
-      // The gate (countProjectRefs) already counts files, entries and outputs, so this branch only
-      // runs when they are none. Prove the statements are there by faking a count of zero.
-      const real = DB.countProjectRefs;
-      DB.countProjectRefs = () => Object.assign(real(empty), { total: 0 });
-      DB.run('PRAGMA foreign_keys = OFF'); // and as if the cascade had silently stopped firing
-      try {
-        DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (?, 'a.pdf', 'upload', 'u/1')", [empty]);
-        DB.run("INSERT INTO service_entries (project_id, description) VALUES (?, 'x')", [empty]);
-        DB.run("INSERT INTO project_outputs (project_id, type, title) VALUES (?, 'publication', 'Paper')", [empty]);
-        const res = run('projects.archive', { id: empty }, { confirmed: ['delete'] });
-        assert.deepEqual(res.data.uploadPaths, ['u/1'], 'uploaded files live outside the database, so their names are handed back');
-        assert.deepEqual([count('files WHERE project_id=?', [empty]), count('service_entries WHERE project_id=?', [empty]), count('project_outputs WHERE project_id=?', [empty])], [0, 0, 0]);
-        assert.equal(proj(empty), null);
-      } finally { DB.countProjectRefs = real; DB.run('PRAGMA foreign_keys = ON'); }
-    });
-
     test('a dry run of the confirmed delete removes nothing', () => {
       const res = run('projects.archive', { id: empty }, { confirmed: ['delete'], dryRun: true });
       assert.equal(res.dryRun, true);
@@ -646,9 +629,19 @@ describe('the commands', () => {
       const res = dup();
       assert.equal(proj(res.id).pi_id, null);
       assert.deepEqual(team(res.id), [{ person_id: ids.sam, role: 'Postdoc' }]);
-      assert.deepEqual([res.data.leftOut.pi, res.data.leftOut.people, res.data.leftOut.milestoneOwners], [1, 1, 1]);
-      assert.equal(res.message, 'Project duplicated (3 retired assignees left out)');
+      assert.deepEqual([res.data.leftOut.pi, res.data.leftOut.people, res.data.leftOut.milestoneOwners, res.data.leftOut.total], [1, 1, 1, 2]);
+      assert.equal(res.message, 'Project duplicated (2 retired assignees left out)', 'Alice is the PI and on the team: one person, counted once; she also owns a milestone');
       assert.equal(proj(src).pi_id, ids.alice, 'the original keeps its PI');
+    });
+
+    test('ruling P6: a retired PI who has no team row (old data) is still one person left out', () => {
+      const lone = addPerson('Lone PI');
+      const bare = addProject({ title: 'Drifted', code: 'D-7', pi: lone, piRole: null });
+      retire('people', lone);
+      const res = run('projects.duplicate', { id: bare }, { confirmed: ['duplicate-project'], now: NOW });
+      assert.deepEqual([res.data.leftOut.people, res.data.leftOut.pi, res.data.leftOut.total], [1, 1, 1]);
+      assert.equal(res.message, 'Project duplicated (1 retired assignee left out)');
+      assert.equal(proj(res.id).pi_id, null);
     });
 
     test('an archived project can be duplicated without being asked about archiving, and the copy is active', () => {
@@ -1065,6 +1058,270 @@ describe('the commands', () => {
       }
     });
   });
+
+  /* ---------------------------------------------------------------------------------------- *
+   * Review fixes: single-line fields, refusals before questions, legacy data, one yes per question
+   * ---------------------------------------------------------------------------------------- */
+
+  describe('ruling G17: single-line fields lose line breaks; textareas keep them', () => {
+    test('create: title and tags lose line breaks, the notes textarea keeps its own', () => {
+      const p = proj(run('projects.create', { title: ' Is\r\nlet\n ', tags: 'a,\nb', notes: ' line one\nline two ' }).id);
+      assert.deepEqual([p.title, p.tags, p.notes], ['Islet', 'a,b', 'line one\nline two']);
+    });
+
+    test('create: a pick-list value is stripped before it is checked against its list', () => {
+      assert.equal(proj(run('projects.create', { title: 'X', modality: 'Confo\ncal', funding: 'N\r\nIH' }).id).modality, 'Confocal');
+    });
+
+    test('update: title, code and tags lose line breaks; notes keep them', () => {
+      const pid = addProject({ title: 'E', code: 'E-1' });
+      run('projects.update', { id: pid, title: 'Re\nnamed', code: 'E\r\n-9', tags: 'x\ny', notes: 'a\nb' });
+      const p = proj(pid);
+      assert.deepEqual([p.title, p.code, p.tags, p.notes], ['Renamed', 'E-9', 'xy', 'a\nb']);
+    });
+
+    test('a title that is only line breaks is blank', () => {
+      assert.equal(run('projects.create', { title: '\n\r\n' }).errors[0].code, 'required');
+    });
+
+    test('newPi: first and last name, lab and email lose line breaks, and the result reports the stored name', () => {
+      const res = run('projects.create', { title: 'X', newPi: { firstName: 'Ad\na', lastName: 'Love\r\nlace', organization: 'Bio\nLab', email: 'a@\nb.org' } });
+      const stored = DB.row('SELECT name, type, organization, email FROM people WHERE id=?', [res.data.personId]);
+      assert.deepEqual(stored, { name: 'Ada Lovelace', type: 'PI', organization: 'BioLab', email: 'a@b.org' });
+      assert.deepEqual(res.data.person, { id: res.data.personId, name: stored.name, type: stored.type });
+    });
+
+    test('team role: a line break in a role is removed before it is matched against the Role list', () => {
+      run('projects.addMember', { projectId: ids.liveProject, personId: ids.sam, role: 'Post\ndoc' });
+      assert.equal(team(ids.liveProject)[1].role, 'Postdoc');
+    });
+
+    test('milestones: the title and the note (both single-line boxes in the dialog) lose line breaks', () => {
+      const res = run('milestones.create', { projectId: ids.liveProject, name: 'Sta\nin', note: 'pro\r\ntocol' });
+      assert.deepEqual([ms(res.id).name, ms(res.id).note], ['Stain', 'protocol']);
+      run('milestones.update', { id: res.id, name: 'Re\nnamed', note: 'n\nn' });
+      assert.deepEqual([ms(res.id).name, ms(res.id).note], ['Renamed', 'nn']);
+    });
+
+    test('a status typed with a line break is matched against its list without it', () => {
+      assert.equal(run('projects.setStatus', { id: ids.liveProject, status: 'On-\nhold' }).message, 'Status updated to On-hold');
+      const m = addMilestone(ids.liveProject, 'M');
+      assert.equal(run('milestones.setStatus', { id: m, status: 'do\nne' }).message, 'Milestone marked done');
+    });
+  });
+
+  describe('every refusal comes before any question', () => {
+    test('a bad position for a new PI is refused, not asked about after a namesake title question', () => {
+      const res = run('projects.create', { title: 'Live', newPi: { firstName: 'Zed', type: 'Wizard' } });
+      assert.equal(res.confirm, undefined);
+      assert.equal(res.errors[0].field, 'type');
+      assert.equal(count("people WHERE name='Zed'"), 0);
+    });
+
+    test('a blank new PI name is refused before the namesake title question', () => {
+      const res = run('projects.create', { title: 'Live', newPi: { organization: 'Lab' } });
+      assert.equal(res.confirm, undefined);
+      assert.equal(res.errors[0].code, 'required');
+    });
+
+    test('a bad status, grant or date is refused before the namesake title question', () => {
+      for (const bad of [{ status: 'Nonsense' }, { grantId: 888 }, { startDate: '2026-05-02', endDate: '2026-05-01' }, { piId: 999 }]) {
+        const res = run('projects.create', Object.assign({ title: 'Live' }, bad));
+        assert.equal(res.confirm, undefined, JSON.stringify(bad));
+        assert.ok(res.errors, JSON.stringify(bad));
+      }
+    });
+
+    test('milestones.create makes every refusal before the archived-project question', () => {
+      const gone = addPerson('Gone', { retired: true });
+      const cases = [{ name: ' ' }, { name: 'M', status: 'weird' }, { name: 'M', ownerIds: [gone] }, { name: 'M', ownerIds: [999] }, { name: 'M', instrumentIds: [999] }];
+      for (const c of cases) {
+        const res = run('milestones.create', Object.assign({ projectId: ids.archivedProject }, c));
+        assert.equal(res.confirm, undefined, JSON.stringify(c));
+        assert.ok(res.errors, JSON.stringify(c));
+      }
+      assert.equal(run('milestones.create', { projectId: ids.archivedProject, name: 'Fine' }).confirm.code, 'archived-project');
+    });
+  });
+
+  describe('one yes answers one question', () => {
+    test('a namesake title AND a namesake new PI ask twice; one yes lets neither through', () => {
+      const input = { title: 'Live', newPi: { firstName: 'Alice' } };
+      const first = run('projects.create', input);
+      assert.equal(first.confirm.code, 'duplicate-name');
+      assert.match(first.confirm.message, /person named "Alice"/);
+      const second = run('projects.create', input, { confirmed: ['duplicate-name'] });
+      assert.equal(second.confirm.code, 'duplicate-name');
+      assert.match(second.confirm.message, /project named "Live"/);
+      assert.equal(count("projects WHERE title='Live'"), 1);
+      assert.equal(count("people WHERE name='Alice'"), 1);
+      assert.equal(run('projects.create', input, { confirmed: ['duplicate-name', 'duplicate-name'] }).ok, true);
+      assert.deepEqual([count("projects WHERE title='Live'"), count("people WHERE name='Alice'")], [2, 2]);
+    });
+
+    test('a single yes covers a namesake PI when the title is new', () => {
+      assert.equal(run('projects.create', { title: 'Brand New', newPi: { firstName: 'Alice' } }, { confirmed: ['duplicate-name'] }).ok, true);
+    });
+  });
+
+  describe('ruling G9: the project code compares with Commands.fold, and only when it changes', () => {
+    test('an accented capital counts as the same code: É-1 and é-1 clash', () => {
+      addProject({ code: 'É-1' });
+      const pid = addProject({ code: 'X-1' });
+      assert.equal(run('projects.update', { id: pid, code: 'é-1' }).errors[0].code, 'duplicate-code');
+    });
+
+    test('two old projects that already share a code spelling both stay editable when the dialog sends their code back', () => {
+      const a = addProject({ title: 'A', code: 'p-2x' });
+      const b = addProject({ title: 'B', code: 'P-2X' });
+      assert.equal(run('projects.update', { id: a, code: 'p-2x', notes: 'x' }).ok, true);
+      assert.equal(run('projects.update', { id: b, code: 'P-2X', notes: 'x' }).ok, true);
+      assert.equal(run('projects.update', { id: b, code: 'p-2X' }).ok, true, 'a recapitalisation of its own code is the same code');
+      const c = addProject({ title: 'C', code: 'C-1' });
+      assert.equal(run('projects.update', { id: c, code: 'P-2x' }).errors[0].code, 'duplicate-code');
+    });
+  });
+
+  describe('projects.archive: ONE reference of any single kind makes it archive, never delete', () => {
+    const kinds = {
+      'a team row': (pid) => DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'')", [pid, ids.sam]),
+      'an instrument link': (pid) => DB.run('INSERT INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [pid, ids.scopeA]),
+      'a milestone': (pid) => addMilestone(pid, 'M'),
+      'a custom field': (pid) => DB.run("INSERT INTO kv (project_id, key, value) VALUES (?, 'k', 'v')", [pid]),
+      'a booking': (pid) => DB.run("INSERT INTO meetings (project_id, title, date) VALUES (?, 'S', '2026-03-05')", [pid]),
+      'a cancelled booking': (pid) => DB.run("INSERT INTO meetings (project_id, title, date, is_cancelled) VALUES (?, 'S', '2026-03-05', 1)", [pid]),
+      'a service entry': (pid) => DB.run("INSERT INTO service_entries (project_id, description) VALUES (?, 'x')", [pid]),
+      'a file': (pid) => DB.run("INSERT INTO files (project_id, name, kind) VALUES (?, 'a.pdf', 'upload')", [pid]),
+      'an output': (pid) => DB.run("INSERT INTO project_outputs (project_id, type, title) VALUES (?, 'publication', 'Paper')", [pid])
+    };
+    for (const [label, add] of Object.entries(kinds)) {
+      test(`${label} alone`, () => {
+        const pid = addProject({ title: 'Bare', code: 'B-1', pi: null });
+        assert.equal(run('projects.archive', { id: pid }).confirm.code, 'delete', 'with nothing at all it would be a delete');
+        add(pid);
+        assert.equal(run('projects.archive', { id: pid }).confirm.code, 'archive');
+        assert.equal(run('projects.archive', { id: pid }, { confirmed: ['delete'] }).confirm.code, 'archive', 'a delete yes does not delete it');
+        assert.ok(proj(pid));
+        assert.equal(run('projects.archive', { id: pid }, { confirmed: ['archive'] }).data.outcome, 'archived');
+        assert.ok(proj(pid));
+      });
+    }
+  });
+
+  describe('projects.archive: the delete branch removes every child row itself', () => {
+    test('with the count faked to zero and foreign keys off, nothing is left pointing at the deleted project', () => {
+      const empty = addProject({ title: 'Typo', code: 'T-9', pi: null });
+      const other = addProject({ title: 'Bystander', code: 'T-8', pi: null });
+      const seedAll = (pid) => {
+        DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'')", [pid, ids.sam]);
+        DB.run('INSERT INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [pid, ids.scopeA]);
+        const m = addMilestone(pid, 'M');
+        DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [m, ids.sam]);
+        DB.run('INSERT INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [m, ids.scopeA]);
+        DB.run("INSERT INTO kv (project_id, key, value) VALUES (?, 'k', 'v')", [pid]);
+        DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (?, 'a.pdf', 'upload', 'u/1')", [pid]);
+        DB.run("INSERT INTO service_entries (project_id, description) VALUES (?, 'x')", [pid]);
+        DB.run("INSERT INTO project_outputs (project_id, type, title) VALUES (?, 'publication', 'Paper')", [pid]);
+        DB.run("INSERT INTO meetings (project_id, title, date) VALUES (?, 'S', '2026-03-05')", [pid]);
+        return m;
+      };
+      const mine = seedAll(empty);
+      seedAll(other);
+      const real = DB.countProjectRefs;
+      DB.countProjectRefs = () => Object.assign(real(empty), { total: 0 });
+      DB.run('PRAGMA foreign_keys = OFF');
+      try {
+        const res = run('projects.archive', { id: empty }, { confirmed: ['delete'] });
+        assert.equal(res.data.outcome, 'deleted');
+        assert.deepEqual(res.data.uploadPaths, ['u/1']);
+        for (const t of ['project_people', 'project_instruments', 'milestones', 'kv', 'files', 'service_entries', 'project_outputs', 'meetings']) {
+          assert.equal(count(`${t} WHERE project_id=?`, [empty]), 0, t);
+        }
+        assert.deepEqual([owners(mine), msInsts(mine)], [[], []]);
+        assert.equal(count('meetings'), 2, 'the booking itself is kept, only unlinked');
+        assert.equal(DB.row("SELECT COUNT(*) AS c FROM meetings WHERE project_id IS NULL").c, 1);
+        // the bystander is untouched
+        for (const t of ['project_people', 'project_instruments', 'milestones', 'kv', 'files', 'service_entries', 'project_outputs', 'meetings']) {
+          assert.equal(count(`${t} WHERE project_id=?`, [other]), 1, `bystander ${t}`);
+        }
+      } finally { DB.countProjectRefs = real; DB.run('PRAGMA foreign_keys = ON'); }
+    });
+
+    test('and it works with foreign keys ON, in an order the database accepts', () => {
+      const empty = addProject({ title: 'Typo', code: 'T-9', pi: null });
+      const real = DB.countProjectRefs;
+      DB.countProjectRefs = () => Object.assign(real(empty), { total: 0 });
+      try {
+        const m = addMilestone(empty, 'M');
+        DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [m, ids.sam]);
+        DB.run("INSERT INTO project_outputs (project_id, type, title) VALUES (?, 'publication', 'Paper')", [empty]);
+        DB.run("INSERT INTO meetings (project_id, title, date) VALUES (?, 'S', '2026-03-05')", [empty]);
+        assert.equal(run('projects.archive', { id: empty }, { confirmed: ['delete'] }).ok, true);
+        assert.equal(proj(empty), null);
+      } finally { DB.countProjectRefs = real; }
+    });
+  });
+
+  describe('ruling P1 in old data: a PI named on the project but missing from the team', () => {
+    test('adding that person writes the PI row (repairing the pair) and says so', () => {
+      const pid = addProject({ title: 'Drifted', code: 'D-1', pi: ids.alice, piRole: null }); // pi_id set, no team row
+      assert.deepEqual(team(pid), []);
+      const res = run('projects.addMember', { projectId: pid, personId: ids.alice, role: 'Student' });
+      assert.equal(res.message, "Alice is this project's PI, so they were added to the team as Principal Investigator");
+      assert.deepEqual(team(pid), [{ person_id: ids.alice, role: 'Principal Investigator' }]);
+      assert.equal(res.data.role, 'Principal Investigator');
+    });
+
+    test('the PI role itself is accepted for that person only; anyone else asking for it is still refused', () => {
+      const pid = addProject({ title: 'Drifted', code: 'D-1', pi: ids.alice, piRole: null });
+      assert.equal(run('projects.addMember', { projectId: pid, personId: ids.sam, role: 'Principal Investigator' }).errors[0].code, 'pi-role');
+      assert.equal(run('projects.addMember', { projectId: pid, personId: ids.alice, role: 'Principal Investigator' }).ok, true);
+    });
+  });
+
+  describe('the dialog words a missing choice itself, so the schema does not require it (G3)', () => {
+    test('a missing person on addMember says "Please select a person"', () => {
+      for (const input of [{ projectId: ids.liveProject }, { projectId: ids.liveProject, personId: 0 }]) {
+        assert.deepEqual(run('projects.addMember', input).errors, [{ code: 'required', message: 'Please select a person', field: 'personId' }]);
+      }
+    });
+
+    test('a missing title says what the dialog says, not the schema\'s generic words', () => {
+      assert.deepEqual(run('projects.create', {}).errors, [{ code: 'required', message: 'Project title is required', field: 'title' }]);
+      assert.deepEqual(run('milestones.create', { projectId: ids.liveProject }).errors, [{ code: 'required', message: 'Milestone title required', field: 'name' }]);
+    });
+  });
+
+  describe('values that predate their list survive an edit of another field', () => {
+    test('a stored funding or sample value stays allowed on edit, but cannot be newly chosen', () => {
+      const pid = addProject({ title: 'Old', code: 'O-9', funding: 'Legacy Fund', sample: 'Legacy Sample' });
+      assert.equal(run('projects.update', { id: pid, notes: 'x', funding: 'Legacy Fund', sample: 'Legacy Sample' }).ok, true);
+      assert.equal(run('projects.update', { id: pid, notes: 'y' }).ok, true);
+      assert.deepEqual([proj(pid).funding, proj(pid).sample], ['Legacy Fund', 'Legacy Sample']);
+      const other = addProject({ title: 'New', code: 'N-9' });
+      assert.equal(run('projects.update', { id: other, funding: 'Legacy Fund' }).errors[0].field, 'funding');
+      assert.equal(run('projects.update', { id: other, sample: 'Legacy Sample' }).errors[0].field, 'sample');
+    });
+
+    test('a milestone cannot be given a blank status, and the status it already holds may be set again', () => {
+      const m = addMilestone(ids.liveProject, 'M');
+      assert.equal(run('milestones.update', { id: m, status: '' }).errors[0].code, 'required');
+      assert.equal(ms(m).status, 'pending');
+      DB.run("UPDATE milestones SET status='weird' WHERE id=?", [m]);
+      assert.equal(run('milestones.setStatus', { id: m, status: 'weird' }).ok, true);
+      const other = addMilestone(ids.liveProject, 'Other');
+      assert.equal(run('milestones.setStatus', { id: other, status: 'weird' }).errors[0].code, 'invalid-value');
+    });
+  });
+
+  describe('descriptions tell a caller what a call can do', () => {
+    const desc = (n) => Commands.list().find((c) => c.name === n).description;
+    test('projects.create mentions the namesake PI question; projects.update the role change; projects.archive what uploadPaths is for', () => {
+      assert.match(desc('projects.create'), /same name as someone already registered/);
+      assert.match(desc('projects.update'), /already on the team under another role has that role replaced by Principal Investigator/);
+      assert.match(desc('projects.archive'), /data\.uploadPaths lists the stored names of any uploaded files/);
+    });
+  });
 });
 
 /* =========================================================================================== *
@@ -1094,7 +1351,9 @@ function functionSource(name) {
 }
 // A function is "original" while it still writes the rows itself. Once it calls the command layer
 // there is nothing left to compare the command with.
-const original = (name) => { const s = functionSource(name); return !!s && !/Commands\.run|runCommand\(/.test(s); };
+// "Original" means the old SQL is still in it — not that the new calls are absent, which would let a
+// function rewired through some other wrapper (runCommand, runCommandLoop, …) pass for nothing.
+const original = (name) => { const s = functionSource(name); return !!s && /DB\.(run|transaction|setProjectArchived)\(/.test(s); };
 const parity = (label, fn) => {
   const fnName = label.split(' ')[0];
   test(`parity with ${label}`, { skip: original(fnName) ? false : `${fnName} in js/app.js already calls the commands` }, fn);
@@ -1226,7 +1485,7 @@ describe('parity with the original app.js save functions', () => {
     const old = DB.row("SELECT id, pi_id FROM projects WHERE title='Inline'");
     assert.match(legacy.toasts.map((t) => t.text).join('|'), /Registered Elena Rostova \(PI\)/);
 
-    const res = run('projects.create', { title: 'Inline', newPi: { firstName: 'Elena', lastName: 'Rostova', type: 'PI', organization: 'Bio Lab', email: 'e@x.org' } }, { confirmed: ['duplicate-name'], now: NOW_REAL() });
+    const res = run('projects.create', { title: 'Inline', newPi: { firstName: 'Elena', lastName: 'Rostova', type: 'PI', organization: 'Bio Lab', email: 'e@x.org' } }, { confirmed: ['duplicate-name', 'duplicate-name'], now: NOW_REAL() });
     assert.equal(res.ok, true);
     assert.deepEqual(snapPerson(res.data.personId), snapPerson(old.pi_id));
     assert.notEqual(res.data.personId, old.pi_id);
