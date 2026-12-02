@@ -57,9 +57,19 @@
  *     h.now()                            Date — use this, never `new Date()`, for time rules
  *     h.today()                          'YYYY-MM-DD' local calendar day of h.now()
  *     h.lastId()                         id of the row the last INSERT created
+ *     h.clean(v)                         trimmed text ('' for null/undefined)
+ *     h.admin(message)                   refuse unless Admin Mode is on
  *     h.need(table, id, label, field)    the stored row, or refuse with "not-found"
  *     h.vocab(category, value, {field, label, current})
  *                                        a value from a managed list, or refuse
+ *     h.oneOf(value, list, {field, label, current, allowBlank})
+ *                                        a value from a fixed list, or refuse
+ *     h.assignable(table, ids, {field, label, current, staff})
+ *     h.assignableOne(table, id, {field, label, current, staff})
+ *                                        "not retired, or already on this record" — see below
+ *     h.project(id, {field, current})    the project row; asks first if it is archived
+ *     h.distinctName(table, column, value, {label, exceptId, where, params})
+ *                                        asks first if another record has this name
  *
  *   A thrown Error that is not one of the above is a bug or a database failure: the transaction
  *   rolls back and the error propagates to the caller unchanged.
@@ -237,41 +247,26 @@
   }
 
   function makeHelpers(input, ctx, now) {
-    return {
+    const DB = global.DB;
+    const stop = (code, message, field) => {
+      const err = { code, message };
+      if (field) err.field = field;
+      throw new Stop('errors', [err]);
+    };
+
+    const h = {
       ctx,
       now: () => new Date(now.getTime()),
       today: () => global.UI.ymd(now),
       lastId: () => {
-        const r = global.DB.row('SELECT last_insert_rowid() AS id');
+        const r = DB.row('SELECT last_insert_rowid() AS id');
         return r ? r.id : null;
       },
-      // The stored record, or a refusal. `table` is always a literal written by the command, never
-      // caller input, so interpolating it is safe; the id is bound.
-      need(table, id, label, field) {
-        const r = global.DB.row(`SELECT * FROM ${table} WHERE id=?`, [id]);
-        if (!r) throw new Stop('errors', [{ code: 'not-found', field: field || 'id', message: `${label} ${id} was not found` }]);
-        return r;
-      },
-      // A value from a managed list (Position / Role, statuses, …). Allowed: blank, a term on the
-      // list right now, or — when editing — the value the record already holds, which may predate
-      // the list (the same allowance vocabField makes so re-saving a form cannot blank a field).
-      // "Other" is the list's "add a new term" escape hatch in the form, never a storable value.
-      vocab(category, value, opts) {
-        const o = opts || {};
-        if (value === '' || value == null) return '';
-        if (o.current != null && value === o.current) return value;
-        const terms = global.DB.vocabList(category).filter((t) => t !== 'Other');
-        if (terms.includes(value)) return value;
-        throw new Stop('errors', [{
-          code: 'invalid-value', field: o.field || '',
-          message: `"${value}" is not on the ${o.label || category} list. Choose one of: ${terms.join(', ')}`
-        }]);
-      },
-      fail(code, message, field) {
-        const err = { code, message };
-        if (field) err.field = field;
-        throw new Stop('errors', [err]);
-      },
+      // Trimmed text; null and undefined become ''. What every dialog does to a text field.
+      clean: (v) => String(v == null ? '' : v).trim(),
+
+      fail: stop,
+
       confirm(code, opts) {
         if (ctx.confirmed.includes(code)) return;
         const o = opts || {};
@@ -280,19 +275,124 @@
         if (o.danger) c.danger = true;
         throw new Stop('confirm', c);
       },
+
       choice(field, opts) {
         const given = input[field];
         const o = opts || {};
         const options = o.options || [];
         if (given != null && given !== '') {
           if (!options.some((op) => op.value === given)) {
-            throw new Stop('errors', [{ code: 'invalid-value', field, message: `${field} must be one of: ${options.map((op) => op.value).join(', ')}` }]);
+            stop('invalid-value', `${field} must be one of: ${options.map((op) => op.value).join(', ')}`, field);
           }
           return given;
         }
         throw new Stop('choice', { field, title: o.title || 'Please Choose', message: o.message || '', options });
+      },
+
+      // Admin Mode gates billing decisions (a manual discount, revoking a lab's discount, waiving
+      // a charge, per-tier rates). The caller's ctx says whether it is on; a command never reads
+      // browser storage itself.
+      admin(message) {
+        if (!ctx.admin) stop('admin-required', message || 'Only Admin Mode can do this');
+      },
+
+      // The stored record, or a refusal. `table` is always a literal written by the command, never
+      // caller input, so interpolating it is safe; the id is bound.
+      need(table, id, label, field) {
+        const r = DB.row(`SELECT * FROM ${table} WHERE id=?`, [id]);
+        if (!r) stop('not-found', `${label} ${id} was not found`, field || 'id');
+        return r;
+      },
+
+      // A value from a managed list (Position / Role, statuses, …). Allowed: blank, a term on the
+      // list right now, or — when editing — the value the record already holds, which may predate
+      // the list (the same allowance vocabField makes so re-saving a form cannot blank a field).
+      // "Other" is the list's "add a new term" escape hatch in the form, never a storable value.
+      vocab(category, value, opts) {
+        const terms = DB.vocabList(category).filter((t) => t !== 'Other');
+        return h.oneOf(value, terms, Object.assign({ label: category }, opts));
+      },
+
+      // The same rule for a fixed list that is not a managed vocabulary (a status enum, a cost
+      // unit). `allowBlank: false` makes blank a refusal instead of "not given".
+      oneOf(value, allowed, opts) {
+        const o = opts || {};
+        if (value === '' || value == null) {
+          if (o.allowBlank === false) stop('required', `${o.label || o.field} is required`, o.field);
+          return '';
+        }
+        if (o.current != null && value === o.current) return value;
+        if (allowed.includes(value)) return value;
+        return stop('invalid-value', `"${value}" is not on the ${o.label || o.field} list. Choose one of: ${allowed.join(', ')}`, o.field);
+      },
+
+      /* "Selectable = not retired OR already selected here" (CLAUDE.md, "History is preserved").
+         The dialogs enforce this by what a picker offers; a caller sending ids skips the picker, so
+         the rule is enforced here. `ids` is the complete list the record should end up with;
+         `current` is the list it holds now. An id already on the record is always accepted — a
+         retired attendee must survive an edit of something else — while a new id must exist, must
+         not be retired, and (with `staff: true`) must be facility staff.
+           table  'people' | 'instruments' | 'grants'
+           opts   { field, label, current: [ids], staff: boolean }
+         Returns the stored rows in the order given. */
+      assignable(table, ids, opts) {
+        const o = opts || {};
+        const current = new Set(o.current || []);
+        const list = ids || [];
+        return list.map((id, i) => {
+          const field = o.field ? (o.single ? o.field : `${o.field}[${i}]`) : undefined;
+          const r = h.need(table, id, o.label || 'Record', field);
+          if (current.has(id)) return r;
+          const name = r.name || r.title || `${o.label || 'Record'} ${id}`;
+          if (r.is_retired) stop('retired', `${name} is retired and cannot be assigned to new work`, field);
+          if (o.staff && !r.is_staff) stop('not-staff', `${name} is not facility staff`, field);
+          return r;
+        });
+      },
+      // The same rule for a single optional id (a PI, a grant, a trainer). null means "none".
+      assignableOne(table, id, opts) {
+        if (id == null) return null;
+        const o = opts || {};
+        return h.assignable(table, [id], Object.assign({}, o, { single: true, current: o.current != null ? [o.current] : [] }))[0];
+      },
+
+      /* New work on an archived project needs a person's yes first. An archived project is closed:
+         it is off the dashboard and its overdue feeds, so something added to it is easy to lose.
+         `current` is the project the record is already on — editing a record that already belongs
+         to an archived project does not ask, only adding to one or moving onto one does. */
+      project(id, opts) {
+        const o = opts || {};
+        const p = h.need('projects', id, 'Project', o.field || 'projectId');
+        if (p.is_archived && id !== o.current) {
+          h.confirm('archived-project', {
+            title: 'Project Archived',
+            message: `"${p.title}" is archived. Add this to it anyway?`,
+            confirmText: 'Add Anyway'
+          });
+        }
+        return p;
+      },
+
+      /* A second record with the same name is usually a mistake — and the mistake an outside
+         caller is most likely to make — but two people really can share a name, so this asks
+         rather than refuses. Case and surrounding spaces are ignored.
+           opts { label: 'person', exceptId, where: 'project_id=?', params: [..] } */
+      distinctName(table, column, value, opts) {
+        const o = opts || {};
+        let sql = `SELECT id FROM ${table} WHERE LOWER(TRIM(${column})) = LOWER(?)`;
+        const params = [String(value).trim()];
+        if (o.exceptId != null) { sql += ' AND id <> ?'; params.push(o.exceptId); }
+        if (o.where) { sql += ` AND ${o.where}`; (o.params || []).forEach((x) => params.push(x)); }
+        if (DB.row(sql, params)) {
+          h.confirm('duplicate-name', {
+            title: 'Duplicate Name',
+            message: `There is already a ${o.label || 'record'} named "${String(value).trim()}". Continue anyway?`,
+            confirmText: 'Continue'
+          });
+        }
       }
     };
+    return h;
   }
 
   function run(name, input, ctx) {

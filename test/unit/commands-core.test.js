@@ -298,3 +298,99 @@ describe('the command layer never touches the page', () => {
     assert.deepEqual(offenders, []);
   });
 });
+
+describe('shared rule helpers', () => {
+  const { seedFixture } = require('./helpers/sqlite');
+  let ids;
+
+  // One throwaway command whose handler is whatever the test passes in.
+  function probe(fn) {
+    Commands.define({
+      name: 'test.probe', title: 'Probe', description: 'Runs a helper.',
+      input: { type: 'object', properties: { ids: { type: 'array', items: { type: 'integer' } }, id: { type: ['integer', 'null'] }, value: { type: 'string' } } },
+      run(input, h) { return { data: fn(input, h), message: '' }; }
+    });
+  }
+
+  beforeEach(() => { ids = seedFixture(DB); });
+
+  test('assignable: a new id must exist', () => {
+    probe((input, h) => h.assignable('people', input.ids, { field: 'attendeeIds', label: 'Person' }));
+    const res = Commands.run('test.probe', { ids: [ids.alice, 999] });
+    assert.deepEqual(res.errors, [{ code: 'not-found', message: 'Person 999 was not found', field: 'attendeeIds[1]' }]);
+  });
+
+  test('assignable: a retired person cannot be newly assigned', () => {
+    DB.setRetired('people', ids.alice, true);
+    probe((input, h) => h.assignable('people', input.ids, { field: 'attendeeIds', label: 'Person' }));
+    const res = Commands.run('test.probe', { ids: [ids.alice] });
+    assert.deepEqual(res.errors, [{ code: 'retired', message: 'Alice is retired and cannot be assigned to new work', field: 'attendeeIds[0]' }]);
+  });
+
+  test('assignable: a retired person already on the record stays', () => {
+    DB.setRetired('people', ids.alice, true);
+    probe((input, h) => h.assignable('people', input.ids, { field: 'attendeeIds', label: 'Person', current: [ids.alice] }).map((r) => r.name));
+    assert.deepEqual(Commands.run('test.probe', { ids: [ids.alice, ids.sam] }).data, ['Alice', 'Sam']);
+  });
+
+  test('assignable with staff: someone who is not facility staff cannot be newly assigned as staff', () => {
+    probe((input, h) => h.assignable('people', input.ids, { field: 'staffIds', label: 'Person', staff: true, current: [] }));
+    assert.equal(Commands.run('test.probe', { ids: [ids.sam] }).ok, true);
+    const res = Commands.run('test.probe', { ids: [ids.alice] });
+    assert.deepEqual(res.errors, [{ code: 'not-staff', message: 'Alice is not facility staff', field: 'staffIds[0]' }]);
+  });
+
+  test('assignableOne: null is "none"; the current holder is kept even when retired', () => {
+    DB.setRetired('people', ids.alice, true);
+    probe((input, h) => { const r = h.assignableOne('people', input.id, { field: 'piId', label: 'Person', current: ids.alice }); return r ? r.name : null; });
+    assert.equal(Commands.run('test.probe', { id: null }).data, null);
+    assert.equal(Commands.run('test.probe', { id: ids.alice }).data, 'Alice');
+    Commands.define({
+      name: 'test.probeNew', title: 'Probe', description: 'Runs a helper.',
+      input: { type: 'object', properties: { id: { type: 'integer' } } },
+      run(input, h) { h.assignableOne('people', input.id, { field: 'piId', label: 'Person', current: ids.sam }); return { message: '' }; }
+    });
+    assert.deepEqual(Commands.run('test.probeNew', { id: ids.alice }).errors[0], { code: 'retired', message: 'Alice is retired and cannot be assigned to new work', field: 'piId' });
+  });
+
+  test('project: new work on an archived project asks first; an active project does not', () => {
+    probe((input, h) => h.project(input.id).title);
+    assert.equal(Commands.run('test.probe', { id: ids.liveProject }).data, 'Live');
+    const res = Commands.run('test.probe', { id: ids.archivedProject });
+    assert.deepEqual(res.confirm, { code: 'archived-project', title: 'Project Archived', message: '"Old" is archived. Add this to it anyway?', confirmText: 'Add Anyway' });
+    assert.equal(Commands.run('test.probe', { id: ids.archivedProject }, { confirmed: ['archived-project'] }).data, 'Old');
+  });
+
+  test('project: a record already on an archived project can be edited without being asked again', () => {
+    probe((input, h) => h.project(input.id, { current: ids.archivedProject }).title);
+    assert.equal(Commands.run('test.probe', { id: ids.archivedProject }).data, 'Old');
+  });
+
+  test('project: an unknown project is refused', () => {
+    probe((input, h) => h.project(input.id));
+    assert.deepEqual(Commands.run('test.probe', { id: 999 }).errors[0], { code: 'not-found', message: 'Project 999 was not found', field: 'projectId' });
+  });
+
+  test('distinctName: a namesake asks first, ignoring case and spaces; the record itself does not count', () => {
+    probe((input, h) => { h.distinctName('people', 'name', input.value, { label: 'person', exceptId: input.id }); return 'ok'; });
+    assert.equal(Commands.run('test.probe', { value: 'Brand New' }).data, 'ok');
+    const res = Commands.run('test.probe', { value: '  aLiCe ' });
+    assert.deepEqual(res.confirm, { code: 'duplicate-name', title: 'Duplicate Name', message: 'There is already a person named "aLiCe". Continue anyway?', confirmText: 'Continue' });
+    assert.equal(Commands.run('test.probe', { value: 'Alice', id: ids.alice }).data, 'ok');
+    assert.equal(Commands.run('test.probe', { value: 'Alice' }, { confirmed: ['duplicate-name'] }).data, 'ok');
+  });
+
+  test('admin: refused unless Admin Mode is on', () => {
+    probe((input, h) => { h.admin('Only Admin Mode can waive a charge'); return 'ok'; });
+    assert.deepEqual(Commands.run('test.probe', {}).errors, [{ code: 'admin-required', message: 'Only Admin Mode can waive a charge' }]);
+    assert.equal(Commands.run('test.probe', {}, { admin: true }).data, 'ok');
+  });
+
+  test('oneOf: a fixed list, with the stored value allowed and blank optionally refused', () => {
+    probe((input, h) => h.oneOf(input.value, ['time', 'sample'], { field: 'costUnit', label: 'Cost Unit', current: 'legacy', allowBlank: false }));
+    assert.equal(Commands.run('test.probe', { value: 'sample' }).data, 'sample');
+    assert.equal(Commands.run('test.probe', { value: 'legacy' }).data, 'legacy');
+    assert.equal(Commands.run('test.probe', { value: 'each' }).errors[0].code, 'invalid-value');
+    assert.equal(Commands.run('test.probe', { value: '' }).errors[0].code, 'required');
+  });
+});

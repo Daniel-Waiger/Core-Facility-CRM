@@ -207,4 +207,4 @@ function fakeBookingModal({ prefix, title = '', date = '', start = '', end = '',
   return modal;
 }
 
-module.exports = { freshApp, fakeBookingModal, installFileReaderStub };
+module.exports = { freshApp, fakeBookingModal, installFileReaderStub, installNoteSanitizerStubs };

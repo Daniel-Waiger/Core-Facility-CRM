@@ -70,6 +70,14 @@ describe('people.create', () => {
     DB.addVocab('PERSON_TYPES', 'Visiting Scientist');
     assert.equal(run('people.create', { name: 'Dana', type: 'Visiting Scientist' }).ok, true);
   });
+  test('a namesake asks first; confirmed, the second person is added', () => {
+    const res = run('people.create', { name: ' alice ' });
+    assert.equal(res.confirm.code, 'duplicate-name');
+    assert.equal(res.confirm.message, 'There is already a person named "alice". Continue anyway?');
+    assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
+    assert.equal(run('people.create', { name: 'alice' }, { confirmed: ['duplicate-name'] }).ok, true);
+    assert.equal(count("people WHERE LOWER(name)='alice'"), 2);
+  });
 });
 
 describe('people.update', () => {
@@ -99,6 +107,14 @@ describe('people.update', () => {
     assert.equal(run('people.update', { id: ids.sam, email: 'a@b' }).ok, true);
     assert.equal(person(ids.sam).type, 'Legacy Role');
     assert.equal(run('people.update', { id: ids.alice, type: 'Legacy Role' }).errors[0].code, 'invalid-value');
+  });
+
+  test('renaming someone to a name another person already has asks first; other edits never ask', () => {
+    assert.equal(run('people.update', { id: ids.sam, name: 'Alice' }).confirm.code, 'duplicate-name');
+    assert.equal(person(ids.sam).name, 'Sam');
+    DB.run("INSERT INTO people (name, type) VALUES ('Sam', 'PhD')"); // an existing namesake of Sam
+    assert.equal(run('people.update', { id: ids.sam, email: 'sam@core.example' }).ok, true);
+    assert.equal(run('people.update', { id: ids.sam, name: ' sam ' }).ok, true, 'a change of case or spacing is not a rename onto someone else');
   });
 
   test('a rename rewrites the attendee names shown on every booking that person attended', () => {

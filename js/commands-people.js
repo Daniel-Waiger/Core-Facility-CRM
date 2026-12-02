@@ -56,10 +56,11 @@
   Commands.define({
     name: 'people.create',
     title: 'Add Person',
-    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. Does not check for an existing person with the same name — look the name up first to avoid a duplicate.',
+    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. If someone with the same name already exists, it asks for confirmation before adding a second one.',
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
       const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', isStaff: false, rate: 0 }, input), h, null);
+      h.distinctName('people', 'name', v.name, { label: 'person' });
       DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus]);
       return { id: h.lastId(), entity: 'people', message: `Registered ${v.name}` };
@@ -76,6 +77,8 @@
       const patch = Object.assign({}, input);
       delete patch.id;
       const v = validate(Object.assign(fromRow(before), patch), h, before);
+      // Only a rename can create a namesake; an edit of anything else must not start asking.
+      if (v.name.toLowerCase() !== String(before.name || '').trim().toLowerCase()) h.distinctName('people', 'name', v.name, { label: 'person', exceptId: input.id });
       DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, input.id]);
       // meetings.attendees is a stored copy of attendee names for display. Only a rename can leave
