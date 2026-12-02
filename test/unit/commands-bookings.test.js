@@ -24,6 +24,35 @@ const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { sharedCommands } = require('./helpers/commands');
 const { freshApp, installNoteSanitizerStubs } = require('./helpers/app-harness');
+const fs = require('fs');
+const { sourcePath } = require('./helpers/load-module');
+
+/* G18: the parity groups compare the command with the OLD code in js/app.js. Once the rewire
+   replaces that code with a call to the command, comparing the two compares the command with
+   itself and proves nothing — so each group checks that the old logic (its own SQL and calls) is
+   still in the function it drives, and skips itself, saying why, when it is not. The old app is
+   booted lazily inside the first parity test that runs, never at file level, so a function the
+   rewire has deleted can only fail a parity test, not cancel the whole file. */
+const APP_SRC = fs.readFileSync(sourcePath('app'), 'utf8');
+function functionSource(name) {
+  const m = new RegExp(`\\n  (?:async )?function ${name}\\(`).exec(APP_SRC);
+  if (!m) return '';
+  const rest = APP_SRC.slice(m.index + 1);
+  const end = rest.slice(10).search(/\n  (?:async )?function \w+\(|\n  \/\* -{5,}/);
+  return end === -1 ? rest : rest.slice(0, end + 10);
+}
+const OLD_LOGIC = {
+  bookingSave: /INSERT INTO meetings/.test(functionSource('bookingSaveImpl')) && /findBookingConflicts\(/.test(functionSource('bookingSaveImpl')),
+  bookingEditSave: /UPDATE meetings SET title=/.test(functionSource('bookingEditSaveImpl')) && /bookingPricedInputsChanged\(/.test(functionSource('bookingEditSaveImpl')),
+  cancelBooking: /DB\.setBookingCancelled\(id, true/.test(functionSource('cancelBooking')) && /DB\.countBookingRefs\(/.test(functionSource('cancelBooking')),
+  reinstateBooking: /DB\.setBookingCancelled\(id, false/.test(functionSource('reinstateBooking')) && /findBookingConflicts\(/.test(functionSource('reinstateBooking')),
+  findBookingConflicts: /meeting_instruments mi JOIN meetings m/.test(functionSource('findBookingConflicts')),
+  computeRecurringDates: /7 \* weeks/.test(functionSource('computeRecurringDates'))
+};
+const skipUnless = (...names) => {
+  const gone = names.filter((n) => !OLD_LOGIC[n]);
+  return gone.length ? `${gone.join(', ')} in js/app.js no longer holds the old logic — nothing left to compare the command with (G18)` : false;
+};
 
 /* Booting is expensive and sql.js never gives a booted heap back (a process runs out of memory
    after ~50 boots), so this file boots exactly twice: once for the PARITY half (the real app.js,
@@ -280,6 +309,7 @@ async function parity({ setup, old, neu, storage = {} }) {
   const after = tables(app.DB);
   return { oldRows: before, newRows: after, res };
 }
+const UI_round2 = (n) => Math.round(n * 100) / 100;
 const ctxNow = (extra) => Object.assign({ now: NOW }, extra || {});
 
 /* ---------------- Command-only tests: one database, wiped and re-seeded per test ---------------- */
@@ -323,7 +353,7 @@ const RICH = (ids) => ({
   amounts: { [ids.prep]: 4 }, windows: { [ids.dana]: { start: '09:30', end: '10:30' } }
 });
 
-describe('parity: bookings.create leaves the same rows as the New Booking dialog', () => {
+describe('parity: bookings.create leaves the same rows as the New Booking dialog', { skip: skipUnless('bookingSave') }, () => {
   const createParity = async (state, ctx, opts) => {
     const out = await parity(Object.assign({
       old: async (app, ids) => { mountModal(app, newDialog(app.DB, state(ids))); await app.internals.bookingSave(); },
@@ -376,7 +406,7 @@ describe('parity: bookings.create leaves the same rows as the New Booking dialog
   });
 });
 
-describe('parity: the repeat dates are computeRecurringDates\' dates', () => {
+describe('parity: the repeat dates are computeRecurringDates\' dates', { skip: skipUnless('computeRecurringDates') }, () => {
   const cases = [
     ['2026-01-05', 1, '2026-01-26'],
     ['2026-01-05', 2, '2026-02-02'],
@@ -399,7 +429,7 @@ describe('parity: the repeat dates are computeRecurringDates\' dates', () => {
   });
 });
 
-describe('parity: bookings.update leaves the same rows as the Edit Booking dialog', () => {
+describe('parity: bookings.update leaves the same rows as the Edit Booking dialog', { skip: skipUnless('bookingEditSave') }, () => {
   // Both databases start with the same rich booking (made by the command, identically in both);
   // then rates move, so a re-price is visible as a different number.
   const setupRich = (ctx) => (app, ids, C) => {
@@ -524,48 +554,48 @@ describe('parity: bookings.cancel and bookings.reinstate do what the dialog does
     return out;
   };
 
-  test('before the start time the charge is dropped', async () => {
+  test('before the start time the charge is dropped', { skip: skipUnless('cancelBooking') }, async () => {
     const { newRows, res } = await cancelParity({ date: FUTURE });
     assert.deepEqual([newRows.meetings[0].is_cancelled, newRows.meetings[0].billing_retained], [1, 0]);
     assert.deepEqual(res.data, { outcome: 'cancelled', billingRetained: false });
   });
 
-  test('after the start time, without Admin Mode, the charge is kept', async () => {
+  test('after the start time, without Admin Mode, the charge is kept', { skip: skipUnless('cancelBooking') }, async () => {
     const { newRows, res } = await cancelParity({ date: PAST });
     assert.equal(newRows.meetings[0].billing_retained, 1);
     assert.equal(res.message, 'Booking cancelled — charge kept');
   });
 
-  test('after the start time, with the facility\'s after-start rule set to drop it, the charge is dropped', async () => {
+  test('after the start time, with the facility\'s after-start rule set to drop it, the charge is dropped', { skip: skipUnless('cancelBooking') }, async () => {
     const setup = (app, ids, C) => { booked(PAST)(app, ids, C); app.DB.setConfig('cancel_after_start_charge', 0); };
     const { newRows } = await cancelParity({ setup });
     assert.equal(newRows.meetings[0].billing_retained, 0);
   });
 
-  test('before the start time, with the before-start rule set to keep it, the charge is kept', async () => {
+  test('before the start time, with the before-start rule set to keep it, the charge is kept', { skip: skipUnless('cancelBooking') }, async () => {
     const setup = (app, ids, C) => { booked(FUTURE)(app, ids, C); app.DB.setConfig('cancel_before_start_charge', 1); };
     const { newRows } = await cancelParity({ setup });
     assert.equal(newRows.meetings[0].billing_retained, 1);
   });
 
-  test('after the start time, an admin keeps the charge', async () => {
+  test('after the start time, an admin keeps the charge', { skip: skipUnless('cancelBooking') }, async () => {
     const { newRows } = await cancelParity({ date: PAST, storage: { 'admin-mode': '1' }, ctx: { admin: true }, billing: 'keep', click: 'keep' });
     assert.equal(newRows.meetings[0].billing_retained, 1);
   });
 
-  test('after the start time, an admin waives the charge', async () => {
+  test('after the start time, an admin waives the charge', { skip: skipUnless('cancelBooking') }, async () => {
     const { newRows } = await cancelParity({ date: PAST, storage: { 'admin-mode': '1' }, ctx: { admin: true }, billing: 'waive', click: 'waive' });
     assert.equal(newRows.meetings[0].billing_retained, 0);
   });
 
-  test('an empty booking is deleted, with its child rows', async () => {
+  test('an empty booking is deleted, with its child rows', { skip: skipUnless('cancelBooking') }, async () => {
     const setup = (app, ids, C) => { assert.equal(C.run('bookings.create', { title: 'Empty', date: FUTURE }, ctxNow()).ok, true); };
     const { newRows, res } = await cancelParity({ setup });
     assert.deepEqual(newRows.meetings, []);
     assert.deepEqual(res.data, { outcome: 'deleted', billingRetained: false });
   });
 
-  test('reinstating clears the flag and the retained charge', async () => {
+  test('reinstating clears the flag and the retained charge', { skip: skipUnless('reinstateBooking') }, async () => {
     const setup = (app, ids, C) => { booked(PAST)(app, ids, C); app.DB.setBookingCancelled(1, true, true); };
     const out = await parity({
       setup,
@@ -577,7 +607,7 @@ describe('parity: bookings.cancel and bookings.reinstate do what the dialog does
     assert.deepEqual([out.newRows.meetings[0].is_cancelled, out.newRows.meetings[0].billing_retained, out.newRows.meetings[0].cancelled_at], [0, 0, '']);
   });
 
-  test('reinstating into a slot someone else has since taken is refused with the dialog\'s words', async () => {
+  test('reinstating into a slot someone else has since taken is refused with the dialog\'s words', { skip: skipUnless('reinstateBooking') }, async () => {
     const setup = (app, ids, C) => {
       booked(FUTURE)(app, ids, C);
       app.DB.setBookingCancelled(1, true, false);
@@ -596,7 +626,7 @@ describe('parity: bookings.cancel and bookings.reinstate do what the dialog does
   });
 });
 
-describe('parity: bookings.conflicts returns findBookingConflicts\' list, item for item', () => {
+describe('parity: bookings.conflicts returns findBookingConflicts\' list, item for item', { skip: skipUnless('findBookingConflicts') }, () => {
   test('over every constraint findBookingConflicts applies', async () => {
     const app = await harness();
     const i = freshParityDb();
@@ -1105,11 +1135,21 @@ describe('the Bookings commands on their own', () => {
     test('B12: nothing priced changed → every money column and line is kept, even though rates moved', () => {
       const id = run('bookings.create', richInput()).id;
       const before = { m: meeting(id), l: lines(id) };
+      // Everything that sets a price moves: instrument costs, tax, the tier's own percent, the tier
+      // rate for Scope A, which tier the lab is on, the category policy and the lab's discount.
       DB.run('UPDATE instruments SET cost=999');
       DB.setConfig('tax_pct', 50);
-      run('bookings.update', { id, date: '2026-07-08', projectId: null, grantId: null, attendeeIds: [ids.eve], tags: ['x'], note: 'n', actions: 'a' });
+      DB.run('UPDATE pricing_tiers SET overhead_pct=60 WHERE id=?', [ids.tier]);
+      DB.setInstrumentTierRate(ids.scope, ids.tier, 777);
+      DB.setGroupTier('Bio Lab', DB.upsertPricingTierByName('External', 40));
+      DB.setCategoryPolicy('consult', { staff_pct: 80, requires_staff: false, follow_assisted: false });
+      DB.setGroupDiscount('Bio Lab', 40);
+      const res = run('bookings.update', { id, date: '2026-07-08', projectId: null, grantId: null, attendeeIds: [ids.eve], tags: ['x'], note: 'n', actions: 'a' });
+      assert.equal(res.data.repriced, false);
       const after = meeting(id);
-      ['subtotal', 'total_before_tax', 'total_cost', 'tier_id', 'tier_overhead_pct', 'category_staff_pct'].forEach((c) => assert.equal(after[c], before.m[c], c));
+      ['subtotal', 'total_before_tax', 'total_cost', 'tier_id', 'tier_overhead_pct', 'category_staff_pct', 'group_discount_pct', 'discount_pct', 'group_org']
+        .forEach((c) => assert.equal(after[c], before.m[c], c));
+      assert.deepEqual([after.tier_id, after.tier_overhead_pct, after.category_staff_pct, after.group_discount_pct], [ids.tier, 15, 50, 10]);
       assert.deepEqual(lines(id), before.l);
     });
 
@@ -1354,6 +1394,19 @@ describe('the Bookings commands on their own', () => {
       DB.run("INSERT INTO meetings (title, date, start_time, end_time, is_cancelled) VALUES ('Short', '2026-06-16', '12:00', '12:30', 1)");
       DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (2, ?)', [ids.prep]);
       assert.deepEqual(run('bookings.reinstate', { id: 2 }).errors, [{ code: 'conflict', message: 'Cannot reinstate — Prep B requires a minimum booking duration of 120 minutes' }]);
+      // An instrument overlap, a gap and a maximum length are re-checked as well.
+      DB.run('UPDATE instruments SET min_gap_mins=30, max_duration_mins=90 WHERE id=?', [ids.scope]);
+      run('bookings.create', basic({ title: 'Holder', date: '2026-07-01', start: '10:00', end: '11:00', instruments: [{ id: ids.scope }] }));
+      const cancelled = (start, end) => {
+        DB.run("INSERT INTO meetings (title, date, start_time, end_time, is_cancelled) VALUES ('C', '2026-07-01', ?, ?, 1)", [start, end]);
+        const mid = DB.row('SELECT last_insert_rowid() AS id').id;
+        DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (?, ?)', [mid, ids.scope]);
+        return mid;
+      };
+      assert.match(run('bookings.reinstate', { id: cancelled('10:30', '11:30') }).errors[0].message, /Scope A is already booked 10:00–11:00/);
+      assert.match(run('bookings.reinstate', { id: cancelled('11:10', '12:00') }).errors[0].message, /at least 30 minutes between bookings/);
+      assert.match(run('bookings.reinstate', { id: cancelled('13:00', '15:00') }).errors[0].message, /maximum booking duration of 90 minutes/);
+      assert.equal(run('bookings.reinstate', { id: cancelled('13:00', '14:00') }).ok, true);
     });
   });
 
@@ -1388,6 +1441,193 @@ describe('the Bookings commands on their own', () => {
       const res = run('bookings.create', basic({ repeatUntil: '2026-07-15' }));
       assert.deepEqual([res.id, res.message, res.data.ids, res.data.dates], [1, '3 bookings created', [1, 2, 3], ['2026-07-01', '2026-07-08', '2026-07-15']]);
       assert.equal(count('change_log'), 1);
+    });
+  });
+  describe('rules pinned one by one (each fixture differs from an accepted one in one thing)', () => {
+    beforeEach(boot);
+
+    test('G17: title and action items are single lines — line breaks are removed', () => {
+      const id = run('bookings.create', basic({ title: 'Live\nimaging', actions: 'Send\r\ndata' })).id;
+      assert.deepEqual([meeting(id).title, meeting(id).actions], ['Liveimaging', 'Senddata']);
+      run('bookings.update', { id, title: ' Re\nnamed ' });
+      assert.equal(meeting(id).title, 'Renamed');
+    });
+    test('G17: a tag cannot carry a line break', () => {
+      const id = run('bookings.create', basic({ tags: ['con\nfocal', 'live'] })).id;
+      assert.equal(meeting(id).tags, 'confocal, live');
+      assert.deepEqual(DB.vocabList('BOOKING_TAG'), ['confocal', 'live']);
+    });
+    test('the note keeps its line structure (it is rich text, sanitised rather than flattened)', () => {
+      assert.equal(meeting(run('bookings.create', basic({ note: 'line one\nline two' })).id).note, 'line one\nline two');
+    });
+
+    test('an end time must be a zero-padded HH:MM', () => {
+      assert.deepEqual(run('bookings.create', basic({ end: '9:30' })).errors.map((e) => [e.code, e.field]), [['invalid-time', 'end']]);
+      assert.equal(run('bookings.create', basic({ start: '09:00', end: '09:30' })).ok, true);
+    });
+    test('a staff window\'s start and end must each be a zero-padded HH:MM', () => {
+      assert.deepEqual(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '9:15', end: '09:45' }] })).errors.map((e) => [e.code, e.field]), [['invalid-time', 'staff[0].start']]);
+      assert.deepEqual(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:15', end: '9:45' }] })).errors.map((e) => [e.code, e.field]), [['invalid-time', 'staff[0].end']]);
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:15', end: '09:45' }] })).ok, true);
+    });
+    test('"repeat until" must be a real calendar day written YYYY-MM-DD', () => {
+      assert.equal(run('bookings.create', basic({ repeatUntil: '2026-7-15' })).errors[0].code, 'invalid-date');
+      assert.equal(run('bookings.create', basic({ repeatUntil: '2026-07-15' })).ok, true);
+    });
+
+    test('B4: the lab is trimmed and stored in the list\'s own spelling', () => {
+      assert.equal(meeting(run('bookings.create', basic({ groupOrg: '  Chem Lab ' })).id).group_org, 'Chem Lab');
+      assert.equal(meeting(run('bookings.create', basic({ groupOrg: 'chem lab', start: '11:00', end: '12:00' })).id).group_org, 'Chem Lab');
+    });
+    test('B4: "Other" is the Labs list\'s add-a-lab button, never a lab', () => {
+      DB.addVocab('ORG', 'Other');
+      assert.equal(run('bookings.create', basic({ groupOrg: 'Other' })).errors[0].code, 'invalid-value');
+      assert.equal(run('bookings.create', basic({ groupOrg: 'Vocab Lab' })).ok, true);
+    });
+    test('B4: re-sending the stored lab in another case keeps the stored spelling and re-prices nothing', () => {
+      const id = run('bookings.create', basic({ groupOrg: 'Chem Lab' })).id;
+      DB.run("UPDATE people SET organization='CHEM LAB' WHERE organization='Chem Lab'");
+      const res = run('bookings.update', { id, groupOrg: 'chem lab' });
+      assert.deepEqual([res.data.repriced, meeting(id).group_org], [false, 'Chem Lab']);
+    });
+    test('B4: the lab is a priced input — two labs with the same discount but different tiers re-price, and lab and tier agree afterwards', () => {
+      DB.addVocab('ORG', 'Tier Lab');
+      DB.setGroupDiscount('Tier Lab', 10); // the same 10% as Bio Lab
+      const external = DB.upsertPricingTierByName('External', 40);
+      DB.setGroupTier('Tier Lab', external);
+      const id = run('bookings.create', basic({ groupOrg: 'Bio Lab', instruments: [{ id: ids.scope }] })).id;
+      const res = run('bookings.update', { id, groupOrg: 'Tier Lab' });
+      const m = meeting(id);
+      assert.equal(res.data.repriced, true);
+      assert.deepEqual([m.group_org, m.group_discount_pct, m.tier_id, m.tier_overhead_pct], ['Tier Lab', 10, external, 40]);
+      // Scope A at its own 200/h (no External rate), less 10%, plus 40%, plus 8% tax.
+      assert.equal(m.total_cost, UI_round2(200 * 0.9 * 1.4 * 1.08));
+    });
+
+    test('B5: the Admin Mode gate compares the manual discount exactly as it is stored (12.504 is not 12.5)', () => {
+      const id = run('bookings.create', basic({ manualDiscountPct: 12.5 }), { admin: true }).id;
+      assert.equal(run('bookings.update', { id, manualDiscountPct: 12.504 }).errors[0].code, 'admin-required');
+      assert.equal(meeting(id).discount_pct, 12.5);
+      assert.equal(run('bookings.update', { id, manualDiscountPct: 12.5 }).ok, true);
+    });
+
+    test('an edit that blanks the date is refused with the dialog\'s "Date is required"', () => {
+      const id = run('bookings.create', basic()).id;
+      assert.deepEqual(run('bookings.update', { id, date: '' }).errors, [{ code: 'required', message: 'Date is required', field: 'date' }]);
+      assert.equal(run('bookings.update', { id, date: '2026-07-02' }).ok, true);
+    });
+    test('B7: a grant retired since it was put on the booking stays on it; it cannot be newly chosen', () => {
+      const id = run('bookings.create', basic({ grantId: ids.grant })).id;
+      DB.setRetired('grants', ids.grant, true);
+      assert.equal(run('bookings.update', { id, title: 'Kept', grantId: ids.grant }).ok, true);
+      assert.equal(meeting(id).grant_id, ids.grant);
+      const other = run('bookings.create', basic({ start: '11:00', end: '12:00' })).id;
+      assert.equal(run('bookings.update', { id: other, grantId: ids.grant }).errors[0].code, 'retired');
+    });
+    test('B6: a category since removed from the list stays on its booking; it cannot be newly chosen', () => {
+      const id = run('bookings.create', basic()).id;
+      DB.run("UPDATE meetings SET category='old category' WHERE id=?", [id]);
+      assert.equal(run('bookings.update', { id, title: 'Kept', category: 'old category' }).ok, true);
+      assert.equal(meeting(id).category, 'old category');
+      assert.equal(run('bookings.create', basic({ category: 'old category', start: '11:00', end: '12:00' })).errors[0].code, 'invalid-value');
+    });
+
+    test('B2: a zero-length staff window is refused', () => {
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:30', end: '09:30' }] })).errors[0].code, 'invalid-window');
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:30', end: '09:31' }] })).ok, true);
+    });
+    test('B2: a staff window that starts before the booking is refused (and one that ends after it)', () => {
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '08:59', end: '09:30' }] })).errors[0].code, 'window-outside-booking');
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:30', end: '10:01' }] })).errors[0].code, 'window-outside-booking');
+      assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:00', end: '09:30' }] })).ok, true);
+    });
+
+    test('a re-price stores the category staff percent in force now', () => {
+      const id = run('bookings.create', basic({ category: 'consult', staff: [{ id: ids.sam }] })).id;
+      assert.equal(meeting(id).category_staff_pct, 50);
+      DB.setCategoryPolicy('consult', { staff_pct: 80, requires_staff: false, follow_assisted: false });
+      run('bookings.update', { id, end: '11:00' });
+      assert.deepEqual([meeting(id).category_staff_pct, lines(id).staff[0].line_cost], [80, 90 * 2 * 0.8]);
+    });
+
+    test('minimum gap: a neighbour starting too soon AFTER the booking clashes; a cancelled one or the booking itself does not', () => {
+      DB.run('UPDATE instruments SET min_gap_mins=30 WHERE id=?', [ids.scope]);
+      const neighbour = run('bookings.create', basic({ title: 'Later', start: '11:00', end: '12:00', instruments: [{ id: ids.scope }] })).id;
+      const probe = (start, end, extra) => run('bookings.conflicts', Object.assign({ date: FUTURE, start, end, instrumentIds: [ids.scope] }, extra || {})).data.conflicts;
+      assert.deepEqual(probe('10:00', '10:45'), ['Scope A requires at least 30 minutes between bookings']);
+      assert.deepEqual(probe('10:00', '10:30'), [], 'exactly the gap is fine');
+      assert.deepEqual(probe('10:00', '10:45', { excludeId: neighbour }), [], 'a booking is not its own neighbour');
+      DB.setBookingCancelled(neighbour, true, false);
+      assert.deepEqual(probe('10:00', '10:45'), [], 'a cancelled neighbour holds no slot');
+    });
+
+    test('B10: an instrument in Maintenance asks too; one In-use does not', () => {
+      DB.run("UPDATE instruments SET status='Maintenance' WHERE id=?", [ids.scope]);
+      DB.run("UPDATE instruments SET status='In-use' WHERE id=?", [ids.prep]);
+      assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.scope }] })).confirm.message, 'Scope A is currently marked "Maintenance". Book it anyway?');
+      assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.prep, amount: 1 }] })).ok, true);
+    });
+
+    test('a time-less booking counts as started from local 00:00 of its date', () => {
+      const id = run('bookings.create', { title: 'All day', date: '2026-06-15', attendeeIds: [ids.alice] }).id;
+      assert.match(run('bookings.cancel', { id }, { now: new Date(2026, 5, 14, 23, 59) }).confirm.message, /hasn't started yet/);
+      assert.match(run('bookings.cancel', { id }, { now: new Date(2026, 5, 15, 0, 0) }).confirm.message, /start time has passed/);
+    });
+
+    test('B13: the keep-or-waive choice is offered only when there is a charge', () => {
+      const free = run('bookings.create', { title: 'Free', date: PAST, start: '09:00', end: '10:00', attendeeIds: [ids.alice] }).id;
+      const charged = run('bookings.create', basic({ title: 'Charged', date: PAST, instruments: [{ id: ids.scope }] })).id;
+      const a = run('bookings.cancel', { id: free }, { admin: true });
+      assert.deepEqual([a.confirm && a.confirm.code, a.choice], ['cancel', undefined]);
+      assert.equal(run('bookings.cancel', { id: charged }, { admin: true }).choice.field, 'billing');
+    });
+
+    test('reinstate refuses a facility staff clash', () => {
+      const id = run('bookings.create', basic({ title: 'Mine', staff: [{ id: ids.sam }] })).id;
+      run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+      run('bookings.create', basic({ title: 'Theirs', start: '09:30', end: '10:30', staff: [{ id: ids.sam }] }));
+      assert.deepEqual(run('bookings.reinstate', { id }).errors, [{ code: 'conflict', message: 'Cannot reinstate — Sam is already booked 09:30–10:30 on "Theirs"' }]);
+    });
+
+    test('deleting an empty booking leaves no orphan rows even with the database\'s own cascade turned off', () => {
+      const id = run('bookings.create', { title: 'Empty', date: FUTURE }).id;
+      DB.run('PRAGMA foreign_keys = OFF');
+      try {
+        assert.equal(run('bookings.cancel', { id }, { confirmed: ['delete'] }).data.outcome, 'deleted');
+        assert.deepEqual([count('meetings WHERE id=?', [id]), count('meeting_people WHERE meeting_id=?', [id]), count('meeting_instruments WHERE meeting_id=?', [id]), count('meeting_staff WHERE meeting_id=?', [id])], [0, 0, 0, 0]);
+      } finally {
+        DB.run('PRAGMA foreign_keys = ON');
+      }
+    });
+
+    test('bookings.conflicts refuses an unknown staff id', () => {
+      assert.deepEqual(run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', staffIds: [999] }).errors,
+        [{ code: 'not-found', message: 'Person 999 was not found', field: 'staffIds[0]' }]);
+      assert.equal(run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', staffIds: [ids.sam] }).ok, true);
+    });
+    test('bookings.price refuses an unknown project', () => {
+      assert.equal(run('bookings.price', { projectId: 999 }).errors[0].code, 'not-found');
+      assert.equal(run('bookings.price', { projectId: ids.live }).ok, true);
+    });
+
+    test('B11: bookings.price for a cancelled booking returns its locked, saved snapshot — not a re-price update would refuse', () => {
+      const id = run('bookings.create', basic({ date: PAST, attendeeIds: [ids.alice], instruments: [{ id: ids.scope }] })).id;
+      run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+      DB.run('UPDATE instruments SET cost=999 WHERE id=?', [ids.scope]);
+      const same = run('bookings.price', { id });
+      assert.deepEqual([same.data.locked, same.data.frozen, same.data.wouldBeRefused, same.data.total, same.data.saved.total], [true, true, false, 226.8, 226.8]);
+      assert.deepEqual(same.data.instrumentLines, [{ id: ids.scope, name: 'Scope A', amount: 0, line: 200 }]);
+      assert.equal(same.message, 'This booking is cancelled: its saved total $226.80 is locked');
+      const moved = run('bookings.price', { id, end: '11:00' });
+      assert.deepEqual([moved.data.locked, moved.data.wouldBeRefused, moved.data.total], [true, true, 226.8]);
+      assert.equal(run('bookings.update', { id, end: '11:00' }).errors[0].code, 'cancelled-locked', 'and update does refuse it');
+    });
+
+    test('G19: no description tells a caller it can pass Admin Mode, the time, who it is, or confirmations', () => {
+      Commands.list().filter((c) => c.name.startsWith('bookings.')).forEach((c) => {
+        const text = c.description + JSON.stringify(c.inputSchema);
+        assert.doesNotMatch(text, /\bctx\b|confirmed|\bactor\b|\bpass (admin|now)\b/i, c.name);
+      });
     });
   });
 });

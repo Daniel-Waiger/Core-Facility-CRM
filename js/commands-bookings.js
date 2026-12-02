@@ -105,19 +105,19 @@
   // Input overlaid on what is stored (G5). With no `cur` (create) the defaults are the empty
   // New Booking dialog's. A list that is sent replaces the whole stored list; an omitted one is
   // kept. An omitted note or tag string is kept verbatim — not re-sanitised, not re-joined.
-  function overlay(input, cur) {
+  function overlay(input, cur, h) {
     const s = cur ? cur.row : null;
     const pick = (key, fromStored, dflt) => (has(input, key) ? input[key] : (s ? fromStored : dflt));
     const v = {
-      title: clean(pick('title', s && s.title, '')),
+      title: h.line(pick('title', s && s.title, '')), // G17: a single-line box
       date: clean(pick('date', s && s.date, '')),
       start: pick('start', s && (s.start_time || ''), '') || '',
       end: pick('end', s && (s.end_time || ''), '') || '',
       projectId: pick('projectId', s && s.project_id, null),
       grantId: pick('grantId', s && s.grant_id, null),
-      groupOrg: clean(pick('groupOrg', s && (s.group_org || ''), '')),
+      groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), '')),
       category: pick('category', s && (s.category || ''), '') || '',
-      actions: clean(pick('actions', s && (s.actions || ''), '')),
+      actions: h.line(pick('actions', s && (s.actions || ''), '')), // G17: a single-line box
       attendeeIds: (has(input, 'attendeeIds') ? input.attendeeIds : (cur ? cur.attendeeIds : [])).slice(),
       instruments: (has(input, 'instruments') ? input.instruments : (cur ? cur.instruments : []))
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
@@ -131,20 +131,20 @@
     // UI.sanitizeHtml('') is '' too; skipping the call for an empty note only spares a DOMParser.
     v.note = has(input, 'note') ? (input.note ? UI.sanitizeHtml(input.note) : '') : (s ? (s.note || '') : '');
     // BK-49: tags trimmed, blanks dropped, exact repeats dropped, case kept — UI.joinTags is the
-    // dialog's own normaliser. Title, actions and tags are plain text (B14), stored as given.
-    v.tags = has(input, 'tags') ? UI.joinTags(input.tags) : (s ? (s.tags || '') : '');
+    // dialog's own normaliser. G17: a tag is typed into a one-line box, so line breaks go first.
+    // Title, actions and tags are plain text (B14).
+    v.tags = has(input, 'tags') ? UI.joinTags(input.tags.map((t) => h.line(t))) : (s ? (s.tags || '') : '');
     return v;
   }
 
-  /* moved from app.js orgNames (people.organization ∪ the ORG list, case-insensitive, first
-     spelling wins, sorted) — the Group / Lab select's options. Kept private here: the dialog has
-     its own copy until the rewire, and this is a list, not money. */
-  function knownLabs() {
-    const fromPeople = DB.rows("SELECT DISTINCT organization AS v FROM people WHERE organization IS NOT NULL AND TRIM(organization) != '' ORDER BY organization").map((r) => r.v);
-    const seen = new Set(fromPeople.map((v) => v.toLowerCase()));
-    const out = fromPeople.slice();
-    DB.vocabList('ORG').forEach((v) => { if (!seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); } });
-    return out.sort((a, b) => a.localeCompare(b));
+  function checkLab(value, h, s) {
+    if (!value) return '';
+    const wanted = Commands.fold(value);
+    if (s && s.group_org && Commands.fold(s.group_org) === wanted) return s.group_org;
+    const labs = h.labs();
+    const hit = labs.find((l) => Commands.fold(l) === wanted);
+    if (hit == null) h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
+    return hit;
   }
 
   function noRepeatedIds(h, list, field, what) {
@@ -168,8 +168,11 @@
     // B7 / BK-23 / BK-24 / FB-09: an existing grant, not retired unless already on this booking.
     // The grant's Allowed Users list restricts nothing (rulings §5).
     h.assignableOne('grants', v.grantId, { field: 'grantId', label: 'Grant', current: s ? s.grant_id : null });
-    // B4 / BK-25 / FB-19: blank, or a lab the Group / Lab select offers, or the one already stored.
-    v.groupOrg = h.oneOf(v.groupOrg, knownLabs(), { field: 'groupOrg', label: 'Group / Lab', current: s ? (s.group_org || '') : null });
+    // B4 / BK-25 / FB-19: blank, or a lab the Group / Lab select offers (h.labs — the one shared
+    // list), or the one already stored. Compared with Commands.fold, so case, accents and stray
+    // direction marks do not matter; what is stored is the stored value's own spelling (an edit
+    // that re-sends the lab does not change it) or else the list's.
+    v.groupOrg = checkLab(v.groupOrg, h, s);
     // B6 / BK-36 / FB-18: a term on the booking-category list, exact match, or the stored value.
     v.category = h.vocab('BOOKING_CATEGORY', v.category, { field: 'category', label: 'Category', current: s ? (s.category || '') : null });
     // FB-10: a picker can never hold the same record twice.
@@ -312,7 +315,9 @@
     if (v.groupDiscount) h.admin('Only Admin Mode can revoke or re-apply a lab\'s group discount');
     if (!cur) {
       if (v.manualPct !== 0) h.admin('Only Admin Mode can set a manual discount');
-    } else if (UI.round2(v.manualPct) !== UI.round2(Number(cur.row.discount_pct) || 0)) {
+    } else if (v.manualPct !== (Number(cur.row.discount_pct) || 0)) {
+      // Compared exactly as stored — the save writes this value unrounded, so a rounded comparison
+      // would let 12.504 replace a stored 12.5 without Admin Mode.
       h.admin('Only Admin Mode can change a booking\'s manual discount');
     }
   }
@@ -518,6 +523,30 @@
     UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
   }
 
+  // bookings.price for a cancelled booking (B11): the stored snapshot, never a re-price.
+  function lockedQuote(cur, v, id) {
+    const s = cur.row;
+    const refused = pricedInputsChanged(cur, v);
+    const money = UI.fmtMoney(s.total_cost);
+    return {
+      id,
+      message: refused
+        ? `This booking is cancelled: its saved total ${money} is locked, and these changes would be refused until it is reinstated`
+        : `This booking is cancelled: its saved total ${money} is locked`,
+      data: {
+        locked: true, frozen: true, wouldBeRefused: refused,
+        groupOrg: s.group_org || '', groupPct: Number(s.group_discount_pct) || 0, manualPct: Number(s.discount_pct) || 0,
+        subtotal: s.subtotal, beforeTax: s.total_before_tax, total: s.total_cost,
+        instrumentLines: DB.rows('SELECT mi.instrument_id AS id, i.name, mi.amount, mi.line_cost AS line FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.meeting_id=? ORDER BY mi.instrument_id', [s.id]),
+        staffLines: DB.rows('SELECT ms.person_id AS id, p.name, ms.start_time AS start, ms.end_time AS end, ms.line_cost AS line FROM meeting_staff ms JOIN people p ON p.id = ms.person_id WHERE ms.meeting_id=? ORDER BY ms.person_id', [s.id]),
+        saved: {
+          subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost,
+          tierId: s.tier_id, tierOverheadPct: s.tier_overhead_pct, categoryStaffPct: s.category_staff_pct
+        }
+      }
+    };
+  }
+
   const totalsOf = (bom) => ({ subtotal: bom.subtotal, totalBeforeTax: bom.beforeTax, total: bom.total });
 
   /* ================================================================================
@@ -526,14 +555,16 @@
   Commands.define({
     name: 'bookings.price',
     title: 'Price Booking',
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates. Refuses unknown or retired records the same way create and update would; does not check times, conflicts or Admin Mode.',
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates. Refuses unknown or retired records the same way create and update would; does not check times, conflicts or Admin Mode. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, and says whether bookings.update would refuse the changes sent.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
       const cur = input.id != null ? loadCurrent(h, input.id) : null;
-      const v = overlay(Object.assign({}, input, { note: undefined }), cur);
+      const v = overlay(Object.assign({}, input, { note: undefined }), cur, h);
       checkValues(v, h, cur, !!(cur && cur.row.is_cancelled));
       derivePercents(v, input, cur);
+      // B11: a cancelled booking's money is locked, so the only honest quote is what is stored.
+      if (cur && cur.row.is_cancelled) return lockedQuote(cur, v, input.id);
       const bom = priceBooking(v);
       const out = breakdown(bom, v.groupOrg);
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
@@ -559,7 +590,7 @@
   Commands.define({
     name: 'bookings.conflicts',
     title: 'Check Booking Conflicts',
-    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned.',
+    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned.',
     readOnly: true,
     input: {
       type: 'object',
@@ -613,7 +644,7 @@
     description: 'Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility\'s current rates and saved with the booking; the lab\'s standing group discount applies automatically. Refuses a slot that clashes with another booking or breaks an instrument\'s booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking\'s id; data.ids lists every booking created.',
     input: { type: 'object', properties: Object.assign({}, FIELDS, REPEAT_FIELDS), required: ['title', 'date'] },
     run(input, h) {
-      const v = overlay(input, null);
+      const v = overlay(input, null, h);
       // BK-01, BK-02 — the dialog's own words.
       if (!v.title) h.fail('required', 'Booking title required', 'title');
       if (!v.date) h.fail('required', 'Date is required', 'date');
@@ -673,14 +704,14 @@
   Commands.define({
     name: 'bookings.update',
     title: 'Edit Booking',
-    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A cancelled booking keeps its money locked: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can. Same refusals and confirmations as bookings.create.',
+    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not.',
     input: { type: 'object', properties: Object.assign({}, ID_FIELD, FIELDS), required: ['id'] },
     run(input, h) {
       const cur = loadCurrent(h, input.id); // G2: a missing booking is 'not-found', not a silent "updated"
       const s = cur.row;
       const id = input.id;
       const locked = !!s.is_cancelled;
-      const v = overlay(input, cur);
+      const v = overlay(input, cur, h);
       // BK-01 (the edit dialog's own, different, words), BK-02.
       if (!v.title) h.fail('required', 'Title required', 'title');
       if (!v.date) h.fail('required', 'Date is required', 'date');
@@ -758,7 +789,7 @@
   Commands.define({
     name: 'bookings.cancel',
     title: 'Cancel Booking',
-    description: 'Cancel a booking. It stays on the record with its line items and frees its instrument and staff time. Whether its charge still counts toward Project Costs follows the facility\'s cancellation rules (by default: dropped before the start time, kept after it). After the start time, in Admin Mode, a person chooses to keep or waive the charge (`billing`); without Admin Mode `billing` may only repeat what the rule gives. A booking with no attendees, instruments, staff or cost is an empty note and is deleted permanently instead. Every outcome needs a person\'s confirmation. Returns data.outcome ("cancelled" or "deleted") and data.billingRetained. Refuses a booking that is already cancelled — use bookings.reinstate to undo.',
+    description: 'Cancel a booking. It stays on the record with its line items and frees its instrument and staff time. Whether its charge still counts toward Project Costs follows the facility\'s cancellation rules (by default: dropped before the start time, kept after it). After the start time, in Admin Mode, a person chooses to keep or waive the charge (`billing`); without Admin Mode `billing` may only repeat what the rule gives. A booking with no attendees, instruments, staff or cost is an empty note and is deleted permanently instead. Every outcome needs a person\'s confirmation. The keep-or-waive choice exists only for a booking that has a charge. Deleting an empty booking destroys it completely — its title, notes, action items and tags are lost — and `billing` is ignored there. Returns data.outcome ("cancelled" or "deleted") and data.billingRetained. Refuses a booking that is already cancelled — use bookings.reinstate to undo.',
     destructive: true,
     input: {
       type: 'object',
