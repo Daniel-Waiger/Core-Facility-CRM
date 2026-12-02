@@ -50,6 +50,39 @@ kept, struck through in spirit, so the list reads as a record.
 - **15** Time and staff-hour problems are listed under the breakdown before Save — third round (334ec17).
 - **5, 6 (the CLAUDE.md part) and 7 of the documentation list** — covered by the documentation passes, including the one after the second and third rounds.
 
+### Final review
+
+Two independent reviewers tested the documentation against the running code, and four code commits
+followed the last documentation pass.
+
+- **An outside caller's approval is bound to the exact question** (code, title and message), and
+  `runExternal` takes one private copy of the input — 6552892.
+- **A step run through `h.call` is logged on its own line under its own record**, and the outer
+  command returns `logInput`, so what was typed about a new PI is blanked when that person is
+  deleted for good (it was not, before) — 6552892.
+- **An exact repeat of the latest line for the same record is not logged again** — c0d8c1e.
+- **Hints outside a field are styled** (`.hint` in `css/app.css`) — c0d8c1e. The Duplicate Project
+  question's button says "Duplicate" — 5bd2de9.
+- **`changes.list` reports a record kind under the word its filter takes**; the project-flags list
+  is enforced; an already-cancelled refusal says how to change the billing — 6552892.
+- **A rule fires when a value changes, not when it is merely sent** (5bd2de9): bookings
+  (`changedParts`; the clash check only when the slot moves; stored discounts written back unless a
+  priced input changed), training records, service entries, outputs, people and instruments stay
+  editable in a shape an older version allowed. An untouched Edit Project no longer rewrites the
+  PI's team row.
+- **Every refusal comes before any question** (`instruments.update` was reordered); for an outside
+  caller `null` means "none" for every optional date and time, and every cancel, delete, reinstate
+  and restore reports `data.outcome`; `bookings.price` returns `started`, which the Edit Booking
+  hint uses (`bookingStartedForHint` is gone) — 5bd2de9.
+- **Documentation corrected after the reviewers' findings:** a saved booking keeps its total on a
+  plain re-save (only a change to times, instruments, staff, lab, category or a discount re-prices
+  it) in `docs/manual/settings-admin.html` and its "Try it"; the Admin Mode claims on
+  `docs/index.html` softened to what is guaranteed; `CLAUDE.md` no longer says every write is in a
+  command, no longer names `bookingStartedForHint` or `findBookingConflicts` as existing, states the
+  real change-log rule and the result shapes, and says how to add a seventh domain; the manual says
+  where the locked-booking note sits, that older records stay editable, and what the change history
+  keeps. The new unit files are `commands-legacy-rows.test.js` and `commands-outside-callers.test.js`.
+
 ## For the owner — left as today, by decision or pending one
 
 These are not defects in this work. Each is a way the app behaves today that someone may want
@@ -74,3 +107,13 @@ changed; none is changed without a decision.
   the booking is then abandoned, and is not recorded in the change history.
 - Without Admin Mode, the service-entry cancel confirmation shows "Keep Entry" as a neutral button
   and "Cancel Entry" as the primary one; the Admin Mode dialog shows "Keep Entry" in red.
+- Moving a booking that has started, or a service entry that has a charge, to a different project or
+  to none needs no Admin Mode: the charge is kept, but it leaves that project's costs.
+- A stored booking time that is not zero-padded (`9:00`) cannot be shown by the time input, so the
+  dialog sends it back blank; that counts as a change to the times.
+- An untouched save still trims stray spaces and line breaks from stored text.
+- The clash advisory can still warn about a clash on a slot the booking already holds and has not
+  moved (Save does not refuse it, since the slot did not move).
+- For the connector project, not this release: no undo, no "changed since" filter on the lookups,
+  no size limits on what an outside caller may send, and no gate on an outside caller reading
+  contact details.

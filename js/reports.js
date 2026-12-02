@@ -12,8 +12,9 @@
 
    1. OCCUPANCY rule (bookings / hours / sessions): a cancelled booking releases its slot — the
       instrument/staff time was never actually spent — so cancelled rows are EXCLUDED, full stop,
-      regardless of whether the cancellation charge was retained. Mirrors findBookingConflicts()
-      in app.js, which only treats non-cancelled bookings as occupying a slot.
+      regardless of whether the cancellation charge was retained. Mirrors the clash check
+      (`findConflicts` in js/commands-bookings.js, read as `bookings.conflicts`), which only treats
+      non-cancelled bookings as occupying a slot.
 
    2. MONEY rule (revenue / cost columns): a row's charge still counts unless it was BOTH
       cancelled AND the charge was waived. i.e. `counts = !(is_cancelled && !billing_retained)`.

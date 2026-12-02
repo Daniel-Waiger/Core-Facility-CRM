@@ -72,7 +72,7 @@
       <h2 id="settings-rule">Setting your own cancellation rule</h2>
       <p>Every facility runs a little differently, so the charge-on-cancellation rule isn't fixed in the app — it's a pair of settings your facility sets for itself.</p>
       <ol class="steps">
-        <li>Turn on <a href="big-ideas.html#admin-mode">Admin Mode</a> (Settings → Admin Mode). The card's two choices and its Save button stay greyed out, under a hint, until you do.</li>
+        <li>Turn on <a href="big-ideas.html#admin-mode">Admin Mode</a> (Settings → Admin Mode). The card's two choices and its Save button stay greyed out until you do; a hint under the two choices says why.</li>
         <li>Open <strong>Settings</strong> and find the <strong>Cancellation Billing Rules</strong> card.</li>
         <li>Set <strong>Cancelling Before Start Time</strong> to "Charge Dropped" or "Charge Kept" — this decides what happens when someone cancels a booking that hasn't started yet.</li>
         <li>Set <strong>Cancelling After Start Time</strong> separately — this decides the default for a booking cancelled after its start time has passed, though <a href="big-ideas.html#admin-mode">Admin Mode</a> can still override it per booking (see below).</li>
@@ -95,7 +95,7 @@
 
     <section>
       <h2 id="locked-for-money">A cancelled booking is locked for money</h2>
-      <p>Once a booking is cancelled, what it was billed stays as it was until you reinstate it. In its Edit Booking dialog the <strong>Start Time</strong> and <strong>End Time</strong>, the <strong>Group/Lab</strong>, the <strong>Category</strong>, the <strong>Manual Discount</strong> (Admin Mode) and the instrument and staff pickers are greyed out, under a note saying <em>"This booking is cancelled. Reinstate it to change its times, instruments, staff or billing."</em> The <strong>Title</strong>, <strong>Date</strong>, <strong>Project</strong>, <strong>Grant</strong>, attendees, notes, action items and tags can still be edited.</p>
+      <p>Once a booking is cancelled, what it was billed stays as it was until you reinstate it. In its Edit Booking dialog the <strong>Start Time</strong> and <strong>End Time</strong>, the <strong>Group/Lab</strong>, the <strong>Category</strong>, the <strong>Manual Discount</strong> (Admin Mode) and the instrument and staff pickers are greyed out. A note sits just below them, directly above the <em>Cost &amp; Time Breakdown</em>, saying <em>"This booking is cancelled. Reinstate it to change its times, instruments, staff or billing."</em> The <strong>Title</strong>, <strong>Date</strong>, <strong>Project</strong>, <strong>Grant</strong>, attendees, notes, action items and tags can still be edited.</p>
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Without the lock, a cancelled booking's times or instruments could be changed so that its kept charge quietly became a different amount, and the Project Costs total would stop matching what was actually held. Reinstate it first, make the change, and cancel it again if you need to.</p></div>
 
       <h2 id="started-charge-stands">Once a booking has started, its charge is hard to undo</h2>
@@ -105,6 +105,7 @@
         <li><strong>Changing it so that its total goes down</strong> — for example removing an instrument or shortening the end time.</li>
       </ul>
       <p>Without Admin Mode the save is refused, and until then the Edit Booking dialog shows a note: <em>"This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode."</em> Correcting a started booking within the past (its notes, project or attendees, or moving it to an earlier day), <em>raising</em> its total, and every edit of a booking that has not started yet are unaffected.</p>
+      <p>These two edits are the ones that would undo the charge itself. Two things stay open without Admin Mode: moving a started booking, or a service entry that has a charge, to a different project or to none (the charge is kept, but it leaves the first project's costs), and changing the other billing settings, which are rates and tax, pricing tiers and category billing. Without Admin Mode a charge that stands cannot be waived, lowered, or escaped by moving the booking to a later time or by changing the cancellation rule.</p>
       <div class="callout try"><p><strong>🧪 Try it.</strong> With Admin Mode <strong>off</strong>, open a booking from last week that has a cost, and see the note above its Date and Time fields. Remove its instrument and try to save: the app refuses, because the total would go down. Now turn Admin Mode on and try again — it is allowed, and the booking is re-priced.</p></div>
     </section>
 
