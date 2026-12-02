@@ -704,7 +704,7 @@
   Commands.define({
     name: 'bookings.update',
     title: 'Edit Booking',
-    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not.',
+    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not.',
     input: { type: 'object', properties: Object.assign({}, ID_FIELD, FIELDS), required: ['id'] },
     run(input, h) {
       const cur = loadCurrent(h, input.id); // G2: a missing booking is 'not-found', not a silent "updated"
@@ -725,6 +725,22 @@
       }
       if (!locked) checkTimes(v, h);
       gateAdmin(v, h, cur);
+
+      // B17 (owner): once a booking has started, its charge stands unless Admin Mode waives it.
+      // Two edits could get around that without Admin Mode, so both need it:
+      //   - moving a booking that has started (live or cancelled) to a date or start time that
+      //     has not arrived yet — it could then be cancelled as "not started" and lose its charge;
+      //   - any change that lowers the total of a booking that has started.
+      // Corrections that keep a started booking in the past, and changes that raise or keep its
+      // total, are untouched. "Started" is judged on what is stored, against h.now().
+      const wasStarted = hasStarted(s.date, s.start_time, h.now());
+      const whenMoved = (s.date || '') !== v.date || (s.start_time || '') !== v.start;
+      if (whenMoved && wasStarted && !hasStarted(v.date, v.start, h.now())) {
+        h.admin('Only Admin Mode can move a booking that has already started to a time that has not started yet');
+      }
+      if (wasStarted && !locked && changed && priceBooking(v).total < (Number(s.total_cost) || 0)) {
+        h.admin('Only Admin Mode can lower the charge of a booking that has already started');
+      }
 
       // BK-19: an old booking saved with this category and no staff stays editable as long as
       // neither the category nor the (empty) staff list changes.

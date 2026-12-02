@@ -14,16 +14,39 @@ kept, struck through in spirit, so the list reads as a record.
 - **Edit Instrument dropped a legacy status** (instrument rewire review). The select now keeps the
   stored value as an option.
 
-## Open — dialogs (js/app.js), after the bookings rewire
+- **Two ways to drop a charge without Admin Mode** (bookings review; grant rewire review). The
+  owner decided both need Admin Mode: rulings B17 (moving a started booking forward, or lowering
+  its total) and S4 (lowering a live service entry's charge). In the commands, with tests.
+- **People are told apart by email and mobile, not by name** (owner's decision): ruling P9.
+- **The four long-failing tag-picker browser tests** were a fault in the test, not the app: it
+  clicked the centre of the first calendar cell, which on some dates holds a booking chip, so an
+  Edit Booking dialog opened instead. Fixed during the bookings rewire.
+- **Opening Edit Booking wiped stored per-unit amounts and staff hours** (found during the
+  bookings rewire; present in the original app): an unchanged save then re-priced the booking.
+  Fixed during the rewire.
+- **A service entry's total moved on a description-only edit** — fixed in the command: the total
+  is recomputed only when quantity or rate actually changes. (The dialog still SHOWS a recomputed
+  total on open: item 1 below.)
 
-1. **A description-only edit of a live service entry can change its stored total** (grant rewire
-   review, finding 2; same as the original app). `readServiceEntryForm` always sends quantity and
-   rate, so `serviceEntries.update` recomputes — a legacy row stored as 2 × 10 with total 999
-   becomes 20. Fixed means: quantity and rate are sent only when the person changed them (compare
-   each input with its `defaultValue`; a staff change that prefills the rate counts as a change),
-   and the edit dialog shows the STORED total until one of them is edited. Browser test: a legacy
-   mismatched row keeps its total through a description-only edit, and re-prices when quantity is
-   changed.
+## Open — dialogs (js/app.js)
+
+1. **The Edit Service Entry dialog shows quantity × rate, not the stored total, when it opens**
+   (grant rewire review, finding 2). The stored total no longer moves on such an edit (fixed in
+   the command), but a legacy row stored as 2 × 10 with total 999 still DISPLAYS 20. Fixed means:
+   the dialog shows the stored total until quantity or rate is edited. Browser test: a legacy
+   mismatched row shows and keeps its total through a description-only edit, and re-prices when
+   quantity is changed.
+1b. **Dialogs do not yet reflect rulings B17 and S4.** The commands refuse; the dialogs only show
+   the refusal as a toast. Add a one-line hint where it helps: on Edit Booking for a booking that
+   has started, and on Edit Service Entry, saying that lowering the charge (or moving a started
+   booking forward) needs Admin Mode.
+1c. **Add/Edit Person does not mark the email or mobile field** when the 'Possible Duplicate'
+   question is about one of them, and the confirmation uses the generic dialog. Fine as is; noted.
+1d. **Raw field names reach two toasts** (bookings rewire report): "manualDiscountPct must be at
+   most 100", "repeatWeeks must be at least 1". Word them in the booking command's handler.
+1e. **Where the booking price shown is a saved one** (a cancelled booking, or an edit that keeps
+   its total), the breakdown shows only subtotal / before tax / total with dashes for the rest.
+   Decide whether the saved lines should be shown too.
 2. **A blank or malformed stored date is overwritten on an unrelated edit** (same review, finding
    3; same as the original app). The date input renders such a value as empty, and the dialog then
    sends "today" (service entries) or blank (outputs). Fixed means: `date` is omitted when the
@@ -57,10 +80,6 @@ kept, struck through in spirit, so the list reads as a record.
 These are not defects in this work. Each is a way the app behaves today that someone may want
 changed; none is changed without a decision.
 
-- A booking that has started (or is cancelled with its charge kept) can have its DATE moved to a
-  future day and then be cancelled as "not started", dropping the charge without Admin Mode.
-- A live service entry's quantity can be edited to 0 by anyone and the entry then cancelled, which
-  removes the charge without Admin Mode. (Editing a live entry's money is not admin-gated.)
 - Anyone can pick any lab as a booking's Group / Lab and so get that lab's discount and tier.
 - A retired pricing tier still prices new bookings.
 - A grant's Allowed Users list restricts nothing.

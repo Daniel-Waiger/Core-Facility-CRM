@@ -55,14 +55,76 @@
     };
   }
 
+  /* Telling people apart (owner's decision). Two people can share a name, so a name alone does
+     not identify anyone — the email address and the mobile number do. Before a person is added,
+     or an edit changes their name, email or mobile, everyone else on record is compared:
+
+       same name            → 'duplicate-name': asks, and SHOWS each namesake's lab, email and
+                              mobile so the person deciding can see whether this is someone new.
+                              If a namesake also has the same email or mobile, it says so —
+                              that is almost certainly the same person.
+       same email or mobile → 'duplicate-contact': asks even though the name differs (a second
+       under another name     record for one person under a married name, a nickname, a typo).
+
+     Names and emails are compared with Commands.fold (accents, case, stray direction marks);
+     mobile numbers by their digits alone, so 050-123 4567 and 0501234567 are the same number.
+     A mobile shorter than 7 digits is too short to identify anyone and is not compared.
+     Retired people count: they are still on record, and restoring one is usually what is wanted. */
+  const digits = (v) => String(v == null ? '' : v).replace(/\D+/g, '');
+
+  function describe(p) {
+    const bits = [p.organization, p.email, p.mobile].map((x) => String(x || '').trim()).filter(Boolean);
+    return `"${p.name}"${p.is_retired ? ' (Retired)' : ''}${bits.length ? ` (${bits.join(', ')})` : ''}`;
+  }
+
+  function askAboutLookAlikes(v, h, exceptId, compare) {
+    const name = Commands.fold(v.name);
+    const email = Commands.fold(v.email);
+    const mobile = digits(v.mobile);
+    const others = DB.rows('SELECT id, name, organization, email, mobile, is_retired FROM people ORDER BY id')
+      .filter((p) => p.id !== exceptId);
+    const sameContact = (p) => {
+      const why = [];
+      if (email && Commands.fold(p.email) === email) why.push('email address');
+      if (mobile.length >= 7 && digits(p.mobile) === mobile) why.push('mobile number');
+      return why;
+    };
+
+    if (compare.name) {
+      const namesakes = others.filter((p) => Commands.fold(p.name) === name);
+      if (namesakes.length) {
+        const shared = namesakes.filter((p) => sameContact(p).length);
+        const list = namesakes.slice(0, 3).map(describe).join('; ') + (namesakes.length > 3 ? `; and ${namesakes.length - 3} more` : '');
+        h.confirm('duplicate-name', {
+          title: 'Duplicate Name',
+          message: (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
+            + (shared.length ? ` The ${sameContact(shared[0]).join(' and ')} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
+            + ' Continue anyway?',
+          confirmText: 'Continue'
+        });
+      }
+    }
+    if (compare.contact) {
+      const match = others.find((p) => Commands.fold(p.name) !== name && sameContact(p).length);
+      if (match) {
+        const why = sameContact(match);
+        h.confirm('duplicate-contact', {
+          title: 'Possible Duplicate',
+          message: `${describe(match)} already has this ${why.join(' and ')}. Two records for one person split their history. Continue anyway?`,
+          confirmText: 'Continue'
+        });
+      }
+    }
+  }
+
   Commands.define({
     name: 'people.create',
     title: 'Add Person',
-    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. If someone with the same name already exists, it asks for confirmation before adding a second one.',
+    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person\'s lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known.',
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
       const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', isStaff: false, rate: 0 }, input), h, null);
-      h.distinctName('people', 'name', v.name, { label: 'person' });
+      askAboutLookAlikes(v, h, null, { name: true, contact: true });
       DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus]);
       return { id: h.lastId(), entity: 'people', message: `Registered ${v.name}` };
@@ -79,8 +141,12 @@
       const patch = Object.assign({}, input);
       delete patch.id;
       const v = validate(Object.assign(fromRow(before), patch), h, before);
-      // Only a rename can create a namesake; an edit of anything else must not start asking.
-      if (v.name.toLowerCase() !== String(before.name || '').trim().toLowerCase()) h.distinctName('people', 'name', v.name, { label: 'person', exceptId: input.id });
+      // Only a change can create a look-alike: an edit of anything else must not start asking,
+      // even when an older record already shares this person's name or contact details.
+      askAboutLookAlikes(v, h, input.id, {
+        name: Commands.fold(v.name) !== Commands.fold(before.name),
+        contact: Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile)
+      });
       DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, input.id]);
       // meetings.attendees is a stored copy of attendee names for display. Only a rename can leave

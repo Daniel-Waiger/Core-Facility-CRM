@@ -398,14 +398,23 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.equal(await modalCount(), 1);
     assert.equal((await entryByDesc('To edit')).rate, 50, 'nothing was stored');
 
+    // Lowering the charge (2 x 50 = 100 → 3 x 12.5 = 37.50) is a billing decision: without
+    // Admin Mode it is refused and nothing moves (owner's ruling S4).
     await page.fill('.modal #see-desc', 'Edited entry');
     await page.fill('.modal #see-qty', '3');
     await page.fill('.modal #see-rate', '12.5');
     await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), "Only Admin Mode can lower a service entry's charge");
+    assert.equal(await modalCount(), 1);
+    assert.equal((await entryByDesc('To edit')).total_cost, 100, 'nothing was stored');
+
+    // Raising it needs nothing.
+    await page.fill('.modal #see-rate', '40');
+    await page.click('.modal [data-act="se-edit-save"]');
     assert.equal(await lastToast(), 'Service entry updated');
     assert.equal(await modalCount(), 0);
     const e = await entryByDesc('Edited entry');
-    assert.deepEqual([e.id, e.qty, e.rate, e.total_cost, e.project_id], [id, 3, 12.5, 37.5, 1]);
+    assert.deepEqual([e.id, e.qty, e.rate, e.total_cost, e.project_id], [id, 3, 40, 120, 1]);
     assert.deepEqual(await lastLog(), { actor: 'ui', command: 'serviceEntries.update', entity_id: id });
     assert.deepEqual(errors, []);
   });

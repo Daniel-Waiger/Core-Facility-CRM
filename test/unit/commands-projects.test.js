@@ -230,7 +230,7 @@ describe('the commands', () => {
     test('ruling G9: a new PI who shares a name with someone asks first (the People rule, applied here); confirmed, both are created', () => {
       const res = run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } });
       assert.equal(res.confirm.code, 'duplicate-name');
-      assert.equal(res.confirm.message, 'There is already a person named "alice". Continue anyway?');
+      assert.equal(res.confirm.message, 'There is already a person named "Alice" (Bio Lab). Continue anyway?');
       assert.equal(count("projects WHERE title='Fresh'"), 0);
       assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
       assert.equal(run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-name'] }).ok, true);

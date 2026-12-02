@@ -715,7 +715,63 @@ describe('the Bookings commands on their own', () => {
       const id = run('bookings.create', basic({ date: PAST, instruments: [{ id: ids.scope }] })).id;
       DB.run('UPDATE instruments SET min_notice_hours=48 WHERE id=?', [ids.scope]);
       assert.equal(run('bookings.update', { id, end: '10:30' }).ok, true, 'a past booking keeps its slot: notice is not re-litigated');
-      assert.equal(run('bookings.update', { id, date: '2026-06-16' }).errors[0].message, 'Scope A requires at least 48 hours advance notice');
+      // Moving a started booking into the future is an Admin Mode action (B17); with it, the notice rule applies.
+      assert.equal(run('bookings.update', { id, date: '2026-06-16' }, { admin: true }).errors[0].message, 'Scope A requires at least 48 hours advance notice');
+    });
+
+    describe('B17 (owner): a charge that stands cannot be edited away without Admin Mode', () => {
+      const MOVE = 'Only Admin Mode can move a booking that has already started to a time that has not started yet';
+      const LOWER = 'Only Admin Mode can lower the charge of a booking that has already started';
+      // NOW is 2026-06-15 10:00; PAST is 2026-06-01, FUTURE is 2026-07-01. Scope A bills by the hour.
+      const started = () => run('bookings.create', basic({ date: PAST, start: '09:00', end: '11:00', instruments: [{ id: ids.scope }] })).id;
+
+      test('a started booking cannot be moved to a day that has not arrived, but can be moved within the past', () => {
+        const id = started();
+        assert.deepEqual(run('bookings.update', { id, date: FUTURE }).errors, [{ code: 'admin-required', message: MOVE }]);
+        assert.equal(meeting(id).date, PAST);
+        assert.equal(run('bookings.update', { id, date: '2026-06-02' }).ok, true, 'correcting which past day it was is not a way round the charge');
+        assert.equal(run('bookings.update', { id, date: FUTURE }, { admin: true }).ok, true);
+      });
+
+      test('a started booking cannot have its start time pushed past now on the same day', () => {
+        const id = run('bookings.create', basic({ date: '2026-06-15', start: '09:00', end: '18:00', instruments: [{ id: ids.scope }] })).id;
+        assert.equal(run('bookings.update', { id, start: '11:00' }).errors[0].message, MOVE, '11:00 has not arrived at 10:00');
+        assert.equal(run('bookings.update', { id, start: '09:30', end: '18:30' }).ok, true, 'still started, and no cheaper');
+      });
+
+      test('the route the review found is closed: kept charge → move to the future → reinstate → cancel as "not started"', () => {
+        const id = started();
+        assert.equal(run('bookings.cancel', { id }, { confirmed: ['cancel'] }).data.billingRetained, true);
+        assert.equal(run('bookings.update', { id, date: FUTURE }).errors[0].message, MOVE, 'a cancelled booking that had started cannot be moved forward either');
+        run('bookings.reinstate', { id });
+        assert.equal(run('bookings.update', { id, date: FUTURE }).errors[0].message, MOVE);
+        assert.equal(run('bookings.cancel', { id }, { confirmed: ['cancel'] }).data.billingRetained, true, 'so cancelling again still keeps the charge');
+      });
+
+      test('a booking that has not started can be moved freely, cancelled or not', () => {
+        const id = run('bookings.create', basic({ date: FUTURE, instruments: [{ id: ids.scope }] })).id;
+        assert.equal(run('bookings.update', { id, date: '2026-07-05' }).ok, true);
+        DB.setBookingCancelled(id, true, false);
+        assert.equal(run('bookings.update', { id, date: '2026-07-09' }).ok, true);
+      });
+
+      test('a started booking cannot be made cheaper; the same price or a higher one is fine', () => {
+        const id = started();
+        const total = meeting(id).total_cost;
+        assert.ok(total > 0);
+        assert.deepEqual(run('bookings.update', { id, end: '10:00' }).errors, [{ code: 'admin-required', message: LOWER }], 'one hour instead of two');
+        assert.equal(run('bookings.update', { id, instruments: [] }).errors[0].message, LOWER, 'removing the instrument would zero it');
+        assert.equal(meeting(id).total_cost, total, 'nothing was written');
+        assert.equal(run('bookings.update', { id, title: 'Renamed', note: 'n' }).ok, true, 'nothing priced changed');
+        assert.equal(run('bookings.update', { id, end: '12:00' }).ok, true, 'three hours: a higher total');
+        assert.equal(run('bookings.update', { id, end: '10:00' }, { admin: true }).ok, true, 'Admin Mode may lower it');
+        assert.ok(meeting(id).total_cost < total);
+      });
+
+      test('a booking that has not started can be made cheaper by anyone', () => {
+        const id = run('bookings.create', basic({ date: FUTURE, start: '09:00', end: '11:00', instruments: [{ id: ids.scope }] })).id;
+        assert.equal(run('bookings.update', { id, end: '10:00' }).ok, true);
+      });
     });
 
     test('B1 applies to the edited result: removing the end time of a booking with an instrument is refused', () => {

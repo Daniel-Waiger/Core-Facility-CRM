@@ -229,9 +229,18 @@ describe('people.find', () => {
     assert.deepEqual(ids(data('people.find', { organization: 'levi' }).items), []);
   });
 
-  test('every result carries id, name, type, organization, department, email, isStaff, rate, isRetired', () => {
+  test('every result carries id, name, type, organization, department, email, mobile, isStaff, rate, isRetired', () => {
     const p = data('people.find', { query: 'alice' }).items[0];
-    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', isStaff: false, rate: null });
+    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', mobile: '', isStaff: false, rate: null });
+  });
+
+  test('a mobile number is found by its digits however it is punctuated; a short run of digits is not a phone search', () => {
+    DB.run("UPDATE people SET mobile='050-123 4567' WHERE id=1");
+    DB.run("UPDATE people SET mobile='052-999 0000' WHERE id=2");
+    assert.deepEqual(ids(data('people.find', { query: '0501234567' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: '(050) 123-45' }).items), [1]);
+    assert.equal(data('people.find', { query: '0501234567' }).items[0].mobile, '050-123 4567');
+    assert.deepEqual(ids(data('people.find', { query: '05' }).items), [], 'two digits match no name, lab or email here, and are too few for a number');
   });
 
   test('a % or _ in the search text is literal, not a wildcard', () => {

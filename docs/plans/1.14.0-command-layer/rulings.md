@@ -144,8 +144,23 @@ B16 (DESIGN). Pricing must be callable WITHOUT writing: export a read-only comma
     on the same internal function create/update use. The dialog's live total will call it.
     The 490 / 546.25 / 589.95 figures in test/unit/money.test.js must be reproducible through it.
 
+B17 (OWNER, decided after the reviews). Once a booking has started its charge stands unless
+    Admin Mode waives it — so the two edits that could undo it need Admin Mode too: moving a
+    booking that has started (cancelled or not) to a date or start time that has not arrived yet,
+    and any change that lowers the total of a booking that has started. Moving it within the
+    past, raising its total, and every edit of a booking that has not started are unaffected.
+
 ## 3. People, training, projects, milestones
 
+P9 (OWNER, decided after the reviews; replaces G9 for people). A name does not identify a
+    person; their email address and mobile number do. Adding a person, or changing a person's
+    name, email or mobile, compares them with everyone else on record:
+      same name → asks ('duplicate-name') and shows each namesake's lab, email and mobile; if a
+        namesake also shares the email or mobile it says this looks like the same person;
+      same email or mobile under a different name → asks ('duplicate-contact').
+    Emails and names compare with Commands.fold; mobiles by digits only (7 or more). The people
+    lookup searches and returns email and mobile. (A dedicated ID-number field does not exist in
+    the data today; adding one is a separate change.)
 P1 (DESIGN). The PI lives in two places (projects.pi_id and a project_people row with role
     'Principal Investigator'). Commands keep them in step: setting/clearing the PI through
     projects.create/update syncs the membership row exactly as epSave does today;
@@ -183,6 +198,10 @@ S1 (DESIGN). Service entry: staff via assignableOne({staff: true}), instrument a
 S2 (OWNER). Cancelling a service entry: if total > 0, `billing: 'keep' | 'waive'`; 'waive' needs
     Admin Mode; without Admin Mode the charge is kept (a plain confirmation that says so). Total
     0 → plain confirmation. Reinstate is its own command.
+S4 (OWNER, decided after the reviews). Lowering a live service entry's charge needs Admin Mode
+    (otherwise the quantity could be set to 0 and the entry cancelled, removing a charge with no
+    admin involved). Raising it does not. The total is recomputed only when quantity or rate
+    actually changes — sending both back unchanged, as the Edit dialog does, never moves it.
 S3 (OWNER, by extension of B11). A cancelled service entry is locked for money: qty and rate
     cannot change until it is reinstated.
 O1 (OWNER: tighten; refined by DESIGN after review). Research output: a field the chosen type

@@ -80,10 +80,71 @@ describe('people.create', () => {
   test('a namesake asks first; confirmed, the second person is added', () => {
     const res = run('people.create', { name: ' alice ' });
     assert.equal(res.confirm.code, 'duplicate-name');
-    assert.equal(res.confirm.message, 'There is already a person named "alice". Continue anyway?');
+    assert.equal(res.confirm.message, 'There is already a person named "Alice" (Bio Lab). Continue anyway?', 'the existing record is named as stored, with what tells them apart');
     assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
     assert.equal(run('people.create', { name: 'alice' }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.equal(count("people WHERE LOWER(name)='alice'"), 2);
+  });
+});
+
+describe('telling people apart: email and mobile identify a person, a name does not', () => {
+  let dana;
+  beforeEach(() => {
+    dana = run('people.create', { name: 'Dana Levi', organization: 'Levi Lab', email: 'Dana.Levi@Example.org', mobile: '050-123 4567' }).id;
+  });
+
+  test('a namesake with different details is shown with what tells them apart', () => {
+    const res = run('people.create', { name: 'dana levi', email: 'other@example.org' });
+    assert.equal(res.confirm.code, 'duplicate-name');
+    assert.equal(res.confirm.message, 'There is already a person named "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567). Continue anyway?');
+  });
+
+  test('a namesake with the same email is called out as the same person', () => {
+    const res = run('people.create', { name: 'Dana Levi', email: ' dana.levi@example.ORG ' });
+    assert.equal(res.confirm.message, 'There is already a person named "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567). The email address is the same too, so this looks like the same person. Continue anyway?');
+  });
+
+  test('the same mobile under a DIFFERENT name asks too — however the number is punctuated', () => {
+    const res = run('people.create', { name: 'D. Cohen-Levi', mobile: '(050) 1234567' });
+    assert.deepEqual([res.confirm.code, res.confirm.title], ['duplicate-contact', 'Possible Duplicate']);
+    assert.equal(res.confirm.message, '"Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567) already has this mobile number. Two records for one person split their history. Continue anyway?');
+    assert.equal(count("people WHERE name='D. Cohen-Levi'"), 0);
+    assert.equal(run('people.create', { name: 'D. Cohen-Levi', mobile: '(050) 1234567' }, { confirmed: ['duplicate-contact'] }).ok, true);
+  });
+
+  test('the same email under a different name asks', () => {
+    assert.equal(run('people.create', { name: 'Someone Else', email: 'dana.levi@example.org' }).confirm.code, 'duplicate-contact');
+  });
+
+  test('a different name, email and mobile is simply a new person; a short or blank number identifies nobody', () => {
+    assert.equal(run('people.create', { name: 'New Person', email: 'new@example.org', mobile: '052-7654321' }).ok, true);
+    DB.run("UPDATE people SET mobile='123' WHERE id=?", [dana]);
+    assert.equal(run('people.create', { name: 'Short Number', mobile: '123' }).ok, true);
+    assert.equal(run('people.create', { name: 'No Details' }).ok, true);
+    assert.equal(run('people.create', { name: 'No Details Two' }).ok, true, 'two people with no email and no mobile do not match each other');
+  });
+
+  test('a retired namesake is shown as retired', () => {
+    DB.setRetired('people', dana, true);
+    assert.match(run('people.create', { name: 'Dana Levi' }).confirm.message, /^There is already a person named "Dana Levi" \(Retired\) \(Levi Lab, /);
+  });
+
+  test('several namesakes are listed', () => {
+    run('people.create', { name: 'Dana Levi', organization: 'Other Lab' }, { confirmed: ['duplicate-name'] });
+    const msg = run('people.create', { name: 'Dana Levi' }).confirm.message;
+    assert.equal(msg, 'There are already 2 people with this name: "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567); "Dana Levi" (Other Lab). Continue anyway?');
+  });
+
+  test('editing someone asks only when the change itself creates the look-alike', () => {
+    const other = run('people.create', { name: 'Other Person', email: 'o@example.org' }).id;
+    assert.equal(run('people.update', { id: other, note: 'unrelated' }).ok, true);
+    assert.equal(run('people.update', { id: other, email: 'dana.levi@example.org' }).confirm.code, 'duplicate-contact', 'taking over another person\'s email');
+    assert.equal(run('people.update', { id: other, mobile: '0501234567' }).confirm.code, 'duplicate-contact');
+    assert.equal(run('people.update', { id: other, name: 'Dana Levi' }).confirm.code, 'duplicate-name');
+    assert.equal(run('people.update', { id: dana, mobile: '050 123 4567' }).ok, true, 'reformatting your own number is not a change of number');
+    // Two records that already share an email (older data) can each still be edited.
+    DB.run("UPDATE people SET email='dana.levi@example.org' WHERE id=?", [other]);
+    assert.equal(run('people.update', { id: other, campus: 'North' }).ok, true);
   });
 });
 

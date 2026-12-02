@@ -566,13 +566,27 @@ describe('serviceEntries.update', () => {
   });
 
   test('(ruling S1) sending the quantity re-prices at the stored rate; sending the rate, at the stored quantity', () => {
+    const admin = { admin: true }; // two of these three steps lower the charge, which needs Admin Mode (S4)
     run('serviceEntries.update', { id: e, qty: 3 });
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [3, 50, 150]);
-    run('serviceEntries.update', { id: e, rate: 10 });
+    run('serviceEntries.update', { id: e, rate: 10 }, admin);
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [3, 10, 30]);
-    const res = run('serviceEntries.update', { id: e, qty: 4, rate: 2.5 });
+    const res = run('serviceEntries.update', { id: e, qty: 4, rate: 2.5 }, admin);
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [4, 2.5, 10]);
     assert.equal(res.data.total, 10);
+  });
+
+  test('(ruling S4, owner) lowering a live entry\'s charge needs Admin Mode; raising it, or leaving it, does not', () => {
+    // e is 2 x 50 = 100.
+    const lower = run('serviceEntries.update', { id: e, qty: 1 });
+    assert.deepEqual(lower.errors, [{ code: 'admin-required', message: "Only Admin Mode can lower a service entry's charge" }]);
+    assert.equal(run('serviceEntries.update', { id: e, qty: 0 }).errors[0].code, 'admin-required', 'the zero-then-cancel route');
+    assert.equal(run('serviceEntries.update', { id: e, rate: 49.99 }).errors[0].code, 'admin-required');
+    assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [2, 50, 100], 'nothing was written');
+    assert.equal(run('serviceEntries.update', { id: e, qty: 4, rate: 25 }).ok, true, 'same total, different figures');
+    assert.equal(run('serviceEntries.update', { id: e, qty: 5 }).ok, true, 'a higher total');
+    assert.equal(run('serviceEntries.update', { id: e, qty: 1 }, { admin: true }).ok, true, 'Admin Mode may lower it');
+    assert.equal(entry(e).total_cost, 25);
   });
 
   test('(behaviour change) editing something other than quantity or rate does not move the total, even on a legacy row whose total disagrees with qty x rate', () => {
@@ -584,10 +598,13 @@ describe('serviceEntries.update', () => {
     assert.equal(entry(normal).total_cost, 1);
   });
 
-  test('(behaviour change) the legacy total IS recomputed as soon as quantity or rate is sent', () => {
+  test('(behaviour change) a legacy total survives quantity and rate being sent back UNCHANGED — which is what the Edit dialog does — and is recomputed once one of them really changes', () => {
     const legacy = addEntry({ qty: 1, rate: 1, total_cost: 100 });
-    run('serviceEntries.update', { id: legacy, qty: 1 });
-    assert.equal(entry(legacy).total_cost, 1);
+    run('serviceEntries.update', { id: legacy, description: 'touched', qty: 1, rate: 1 });
+    assert.equal(entry(legacy).total_cost, 100, 'the dialog resent both figures as stored: the total must not move');
+    assert.equal(run('serviceEntries.update', { id: legacy, qty: 2 }).errors[0].code, 'admin-required', '2 x 1 is below the stored 100, so this lowers the charge');
+    run('serviceEntries.update', { id: legacy, qty: 2 }, { admin: true });
+    assert.equal(entry(legacy).total_cost, 2);
   });
 
   test('a negative quantity or rate is refused, and the unit is checked against the list or the stored value', () => {

@@ -219,7 +219,7 @@
   Commands.define({
     name: 'serviceEntries.update',
     title: 'Edit Service Entry',
-    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first.',
+    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Lowering the total needs Admin Mode; raising it does not. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The service entry\'s id.' } }, ENTRY_FIELDS), required: ['id'] },
     run(input, h) {
       const before = h.need('service_entries', input.id, 'Service entry');
@@ -244,7 +244,17 @@
       let total = before.total_cost;
       if (has('qty') || has('rate')) {
         const worked = checkAmounts(qty, rate, h);
-        if (!before.is_cancelled) total = worked;
+        // Recomputed only when a figure actually CHANGES. The Edit dialog sends every field every
+        // time, so "was it sent" cannot tell an edit of the description from an edit of the money;
+        // a row whose stored total disagrees with quantity x rate keeps it until one of them moves.
+        const figuresChanged = qty !== storedQty || rate !== storedRate;
+        if (!before.is_cancelled && figuresChanged) {
+          // S4 (owner): lowering a charge is a billing decision, like waiving one — Admin Mode.
+          // Without it, anyone could set the quantity to 0 and then cancel, and the charge would
+          // be gone with no admin involved. Raising a charge, or leaving it, needs nothing.
+          if (worked < (Number(before.total_cost) || 0)) h.admin("Only Admin Mode can lower a service entry's charge");
+          total = worked;
+        }
       }
 
       const unit = has('unit') ? entryUnit(input.unit, h, before.unit) : before.unit;
