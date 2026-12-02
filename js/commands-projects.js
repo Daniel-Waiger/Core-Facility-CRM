@@ -76,7 +76,7 @@
   // One list for the columns both create and update accept, so a field added later cannot be taken
   // by one and forgotten by the other.
   const PROJECT_FIELDS = {
-    title: { type: 'string', description: 'Project title. Required.' },
+    title: { type: 'string', description: 'Project title. Required when creating a project; an edit cannot make it blank.' },
     status: { type: 'string', description: 'Status — a term from the facility\'s Status list (for example Initiated, Active, On-hold, Completed). A new project starts as Initiated.' },
     priority: { type: 'string', description: 'Priority: Low, Medium or High. A new project is Medium.' },
     grantId: { type: ['integer', 'null'], description: 'The id of the grant that pays for this project, or null for none. A retired grant cannot be newly chosen.' },
@@ -282,8 +282,10 @@
       // and a team row with the Principal Investigator role. If the PI changed, the OLD PI's row is
       // cleared (only when it carries that role: someone who also holds another role stays on the
       // team), and the new PI is upserted so a member who was already on the team under another
-      // role becomes PI. Runs only when piId was sent, so editing a title never rewrites a team row.
-      if (piSent) {
+      // role becomes PI. Runs only when the PI actually CHANGES — the Edit dialog sends piId every
+      // time, so "was it sent" would rewrite the team row (a PI held under another role, or a PI an
+      // old project names but never put on the team) on an edit of the title.
+      if (piSent && (piId == null ? null : piId) !== (before.pi_id == null ? null : before.pi_id)) {
         const prior = before.pi_id;
         if (prior && prior !== piId) {
           const oldRow = DB.row('SELECT role FROM project_people WHERE project_id=? AND person_id=?', [input.id, prior]);
@@ -385,13 +387,13 @@
   Commands.define({
     name: 'projects.restore',
     title: 'Restore Project',
-    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused.',
+    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome "restored".',
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
       const p = h.need('projects', input.id, 'Project');
       if (!p.is_archived) h.fail('not-archived', `"${p.title}" is not archived`, 'id');
       DB.setProjectArchived(input.id, false);
-      return { id: input.id, entity: 'projects', message: `${p.title} restored` };
+      return { id: input.id, entity: 'projects', message: `${p.title} restored`, data: { outcome: 'restored' } };
     }
   });
 
@@ -406,7 +408,8 @@
       const src = h.need('projects', input.id, 'Project');
       h.confirm('duplicate-project', {
         title: 'Duplicate Project',
-        message: `Create a copy of "${src.title}" as a new template? This copies the project details, team, assigned instruments, custom fields, and milestones (reset to pending, dates cleared). Bookings and files are not copied.`
+        message: `Create a copy of "${src.title}" as a new template? This copies the project details, team, assigned instruments, custom fields, and milestones (reset to pending, dates cleared). Bookings and files are not copied.`,
+        confirmText: 'Duplicate'
       });
       const title = src.title + ' (Copy)';
       h.distinctName('projects', 'title', title, { label: 'project' });
@@ -581,7 +584,7 @@
   /* ---------------- Milestones ---------------- */
 
   const MILESTONE_FIELDS = {
-    name: { type: 'string', description: 'Milestone title. Required.' },
+    name: { type: 'string', description: 'Milestone title. Required when adding a milestone; an edit cannot make it blank.' },
     dueDate: { type: ['string', 'null'], format: 'date', description: 'Due day, written YYYY-MM-DD, or null / blank for none. A date before the project starts is allowed.' },
     status: { type: 'string', description: 'pending, in-progress or done. A new milestone is pending.' },
     note: { type: 'string', description: 'Notes / deliverables: the criteria for completion. Free text.' },
@@ -676,7 +679,7 @@
   Commands.define({
     name: 'milestones.delete',
     title: 'Delete Milestone',
-    description: 'Permanently delete a milestone together with its owner and instrument lists. Needs a person\'s confirmation. This cannot be undone.',
+    description: 'Permanently delete a milestone together with its owner and instrument lists. Needs a person\'s confirmation. This cannot be undone. The result says data.outcome "deleted".',
     destructive: true,
     input: { type: 'object', properties: { id: ID('The milestone\'s id.') }, required: ['id'] },
     run(input, h) {
@@ -686,7 +689,7 @@
       DB.run('DELETE FROM milestone_owners WHERE milestone_id=?', [input.id]);
       DB.run('DELETE FROM milestone_instruments WHERE milestone_id=?', [input.id]);
       DB.run('DELETE FROM milestones WHERE id=?', [input.id]);
-      return { id: input.id, entity: 'milestones', message: 'Milestone removed', data: { projectId: ms.project_id } };
+      return { id: input.id, entity: 'milestones', message: 'Milestone removed', data: { outcome: 'deleted', projectId: ms.project_id } };
     }
   });
 })(window);

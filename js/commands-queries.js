@@ -44,7 +44,7 @@
   const LIMIT = { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `How many results to return at most (default ${DEFAULT_LIMIT}, never more than ${MAX_LIMIT}).` };
   const OFFSET = { type: 'integer', minimum: 0, description: 'How many results to skip, to reach the next page: send the previous result\'s offset plus the number of items it returned. Default 0.' };
   const DATE = (what) => ({ type: 'string', format: 'date', minLength: 1, description: what });
-  const OPT_DATE = (what) => ({ type: 'string', format: 'date', description: what });
+  const OPT_DATE = (what) => ({ type: ['string', 'null'], format: 'date', description: what + ' Blank or null means no limit.' });
   const PAGING = ' The result says total (how many match), truncated (true when more remain after this page) and offset.';
 
   /* ---------------- helpers ---------------- */
@@ -161,7 +161,11 @@
     };
   }
 
-  const pluralMsg = (n, total, word) => `${n} ${word}${n === 1 ? '' : 's'}${total > n ? ` shown of ${total}` : ''}`;
+  // `word` is the singular; a noun that does not just add an "s" is given as [singular, plural].
+  const pluralMsg = (n, total, word) => {
+    const [one, many] = Array.isArray(word) ? word : [word, word + 's'];
+    return `${n} ${n === 1 ? one : many}${total > n ? ` shown of ${total}` : ''}`;
+  };
   const listResult = (res, word) => ({ message: pluralMsg(res.items.length, res.total, word), data: res });
 
   /* ================================================================ people */
@@ -195,7 +199,7 @@
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
         mobile: p.mobile || '',
         isStaff: bool(p.is_staff), rate: p.is_staff ? (Number(p.rate) || 0) : null
-      })), 'person');
+      })), ['person', 'people']);
     }
   });
 
@@ -310,7 +314,7 @@
   Commands.define({
     name: 'instruments.schedule',
     title: 'Instrument Schedule',
-    description: 'Who holds one instrument between two dates (both days included, at most 62 days apart): the live bookings on it, with id, title, date, start and end. Cancelled bookings are not shown, because a cancellation frees the slot. Each row says blocks: true when it really holds the slot; a booking with no start or no end time is listed but never blocks. The instrument\'s own status and booking limits come back with the rows. This is a view of what is booked, NOT the answer to "can I book this?": that answer comes from bookings.conflicts, which also applies staff clashes, the instrument\'s minimum gap between sessions, its minimum and maximum length and its notice rule. The id from instruments.find identifies the instrument; see bookings.get for the full detail of one booking.' + PAGING,
+    description: 'Who holds one instrument between two dates (both days included, at most 62 days apart): the live bookings on it, with id, title, date, start and end. Cancelled bookings are not shown, because a cancellation frees the slot. Each booking says blocks: true when it really holds the slot; a booking with no start or no end time is listed but never blocks. The instrument\'s own status and booking limits come back with the bookings. This is a view of what is booked, NOT the answer to "can I book this?": that answer comes from bookings.conflicts, which also applies staff clashes, the instrument\'s minimum gap between sessions, its minimum and maximum length and its notice rule. The id from instruments.find identifies the instrument; see bookings.get for the full detail of one booking.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -575,7 +579,7 @@
         grant: link(e.grant_id, e.grant_name, e.grant_retired),
         isCancelled: bool(e.is_cancelled), billingRetained: bool(e.billing_retained), countsTowardCosts: counts(e)
       }));
-      return listResult(res, 'service entry');
+      return listResult(res, ['service entry', 'service entries']);
     }
   });
 

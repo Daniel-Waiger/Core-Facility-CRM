@@ -455,7 +455,8 @@
     // Per-instrument booking constraints (min/max session duration, minimum gap between bookings
     // on the same instrument, minimum advance notice before a booking's start). Zero = unconstrained,
     // so an existing instrument with no configured constraints behaves exactly as before. Enforced
-    // in app.js's findBookingConflicts.
+    // in findConflicts, inside js/commands-bookings.js (read as bookings.conflicts, and by
+    // bookings.create / bookings.update).
     try { db.exec('ALTER TABLE instruments ADD COLUMN min_duration_mins INTEGER DEFAULT 0'); } catch (_) {}
     try { db.exec('ALTER TABLE instruments ADD COLUMN max_duration_mins INTEGER DEFAULT 0'); } catch (_) {}
     try { db.exec('ALTER TABLE instruments ADD COLUMN min_gap_mins INTEGER DEFAULT 0'); } catch (_) {}
@@ -3165,7 +3166,7 @@
     // a facility-wide (no project) booking, both cancellation rules, project 3, both no-discount
     // labs, a partial staff window, and a couple of no-line-item consultations. Dates/times are
     // chosen so no instrument or staff member ever overlaps itself on the same day (checked by
-    // hand against findBookingConflicts' rule in app.js).
+    // hand against the clash rule in findConflicts, js/commands-bookings.js).
 
     // #1 — kept as the regression check: same inputs as before (2h on the Olympus FV3000 @
     // $150/hr, David Kim @ $95/hr for the full window, Bio-Photonics Lab's 5% discount, 10%+5%
@@ -3269,7 +3270,7 @@
     });
 
     // #7 — cancelled BEFORE its start time: nothing was held, so the charge is dropped
-    // (retained: false). Dated in the FUTURE relative to today so bookingHasStarted() agrees.
+    // (retained: false). Dated in the FUTURE relative to today so hasStarted() in js/commands-bookings.js agrees.
     seedBooking({
       projectId: 2,
       title: 'Extended Resonant-Scan Session for Synaptic Density Screening',
@@ -3285,7 +3286,7 @@
     });
 
     // #8 — cancelled AFTER its start time: the slot was held, so the charge stands
-    // (retained: true). Dated in the PAST relative to today so bookingHasStarted() agrees.
+    // (retained: true). Dated in the PAST relative to today so hasStarted() in js/commands-bookings.js agrees.
     seedBooking({
       projectId: 2,
       title: 'Depletion Laser Realignment & Immersion Oil Retest',

@@ -18,6 +18,7 @@ const skip = playwright ? false : 'Playwright is not installed — see test/READ
 
 describe('Instrument and training dialogs save through the command layer', { skip }, () => {
   let browser, srv, page;
+  let demoTraining = [];
   const errors = [];
 
   before(async () => {
@@ -31,6 +32,8 @@ describe('Instrument and training dialogs save through the command layer', { ski
     await waitForAppReady(page);
     await page.waitForTimeout(1500);
     await page.evaluate(() => window.UI.stopTour && window.UI.stopTour());
+    // The demo's own training records, before any fixture is added (the upgrade sweep below).
+    demoTraining = await page.evaluate(() => DB.rows('SELECT id FROM person_instrument_training ORDER BY id').map((r) => r.id));
     // Fixtures that differ from each other in exactly one way.
     await page.evaluate(() => {
       DB.run("INSERT INTO people (name, type, is_staff, is_retired) VALUES ('Sue Staff','Facility Staff',1,0)");
@@ -445,6 +448,81 @@ describe('Instrument and training dialogs save through the command layer', { ski
     await page.fill('.modal #tr-expires-on', '');
     await page.click('.modal [data-act="training-save"]');
     assert.deepEqual(await row(), { trained_on: '2026-03-10', expires_on: '', note: 'odd, noted' });
+    assert.deepEqual(errors, []);
+  });
+
+  /* An old record is editable (CLAUDE.md, "Sent versus changed"): the Edit dialog sends both dates back
+     every time, and a rule that fired on "was it sent" refused the demo's own record #8 (no training
+     day recorded) for any edit at all, even of its note. */
+  const openTrainingEdit = async (id) => {
+    await page.evaluate((i) => {
+      document.querySelectorAll('.modal-dim').forEach((d) => d.remove());
+      const b = document.createElement('button');
+      b.dataset.act = 'training-edit'; b.dataset.id = String(i);
+      document.body.appendChild(b); b.click(); b.remove();
+    }, id);
+    await page.waitForSelector('.modal #tr-note');
+  };
+  test('training edit: the demo\'s record with no training day opens blank, saves a note change, and its dates stay exactly as stored', async () => {
+    const rec = await page.evaluate(() => DB.row('SELECT * FROM person_instrument_training WHERE trained_on IS NULL ORDER BY id LIMIT 1'));
+    assert.ok(rec, 'the demo carries a record with no training day');
+    await openTrainingEdit(rec.id);
+    assert.equal(await page.inputValue('.modal #tr-trained-on'), '', 'a blank stored day is shown blank, not replaced by today');
+    await page.fill('.modal #tr-note', rec.note + ' (checked)');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Training record saved');
+    const after = await page.evaluate((i) => DB.row('SELECT * FROM person_instrument_training WHERE id=?', [i]), rec.id);
+    assert.deepEqual(after, Object.assign({}, rec, { note: rec.note + ' (checked)' }), 'nothing but the note moved — the NULL stayed NULL');
+    // putting a day in is accepted; blanking it again is refused with the dialog's words
+    await openTrainingEdit(rec.id);
+    await page.fill('.modal #tr-trained-on', '2026-02-03');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Training record saved');
+    await openTrainingEdit(rec.id);
+    await page.fill('.modal #tr-trained-on', '');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Training date required');
+    assert.equal(await invalid('.modal #tr-trained-on'), true);
+    assert.deepEqual(errors, []);
+  });
+
+  test('training edit: an expiry stored before the training day lets the note change; moving a date without fixing the pair is refused and marked', async () => {
+    const tom = await openProfile('Tom Trainee');
+    const rec = await page.evaluate((p) => {
+      const inst = DB.row('SELECT instrument_id AS i FROM person_instrument_training WHERE person_id=?', [p]).i;
+      DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, expires_on, note) VALUES (?,?,?,?,?,?)", [p, inst, 'Regular', '2026-05-01', '2026-01-01', 'backwards']);
+      return DB.row('SELECT last_insert_rowid() AS id').id;
+    }, tom);
+    await openTrainingEdit(rec);
+    await page.fill('.modal #tr-note', 'backwards, noted');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Training record saved');
+    const row = () => page.evaluate((i) => DB.row('SELECT trained_on, expires_on, note FROM person_instrument_training WHERE id=?', [i]), rec);
+    assert.deepEqual(await row(), { trained_on: '2026-05-01', expires_on: '2026-01-01', note: 'backwards, noted' });
+    await openTrainingEdit(rec);
+    await page.fill('.modal #tr-trained-on', '2026-06-01');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Expiry cannot be before the training date');
+    assert.equal(await invalid('.modal #tr-trained-on'), true, 'the date that moved is the one marked');
+    assert.deepEqual(await row(), { trained_on: '2026-05-01', expires_on: '2026-01-01', note: 'backwards, noted' });
+    assert.deepEqual(errors, []);
+  });
+
+  test('upgrade check: every training record the demo carries opens in Edit and saves a one-word change to its note, with no refusal', async () => {
+    assert.ok(demoTraining.length >= 8, 'the demo has its training records');
+    const refused = [];
+    for (const id of demoTraining) {
+      const before = await page.evaluate((i) => DB.row('SELECT * FROM person_instrument_training WHERE id=?', [i]), id);
+      await openTrainingEdit(id);
+      const noted = ((before.note || '') + ' ok').trim();
+      await page.fill('.modal #tr-note', noted);
+      await page.click('.modal [data-act="training-save"]');
+      const toast = await lastToast();
+      const after = await page.evaluate((i) => DB.row('SELECT * FROM person_instrument_training WHERE id=?', [i]), id);
+      if (toast !== 'Training record saved') refused.push(`#${id}: ${toast}`);
+      else assert.deepEqual(after, Object.assign({}, before, { note: noted }), `#${id}: only the note moved`);
+    }
+    assert.deepEqual(refused, []);
     assert.deepEqual(errors, []);
   });
 

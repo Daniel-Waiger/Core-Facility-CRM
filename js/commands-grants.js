@@ -22,7 +22,7 @@
      ================================================================================================ */
 
   const GRANT_FIELDS = {
-    name: { type: 'string', description: 'The grant\'s name. Required.' },
+    name: { type: 'string', description: 'The grant\'s name. Required when adding a grant; an edit cannot make it blank.' },
     number: { type: 'string', description: 'The grant number, for example "NIH R01-AI154920". Optional.' },
     note: { type: 'string', description: 'A short note. Optional.' },
     userIds: {
@@ -139,7 +139,7 @@
       const g = h.need('grants', input.id, 'Grant');
       if (!g.is_retired) h.fail('not-retired', `${g.name} is not retired`, 'id');
       DB.setRetired('grants', input.id, false);
-      return { id: input.id, entity: 'grants', message: `${g.name} restored` };
+      return { id: input.id, entity: 'grants', message: `${g.name} restored`, data: { outcome: 'restored' } };
     }
   });
 
@@ -150,8 +150,8 @@
      items. total_cost is a snapshot of quantity x rate, worked out here and never sent in. */
 
   const ENTRY_FIELDS = {
-    description: { type: 'string', description: 'What was done, for example "Retroactive image analysis support". Required.' },
-    date: { type: 'string', format: 'date', description: 'The day the work was done, written YYYY-MM-DD. Leave blank for today.' },
+    description: { type: 'string', description: 'What was done, for example "Retroactive image analysis support". Required when adding an entry; an edit cannot make it blank.' },
+    date: { type: ['string', 'null'], format: 'date', description: 'The day the work was done, written YYYY-MM-DD. Leave blank (or null) for today.' },
     staffId: Object.assign({ description: 'Id of the facility staff member who did the work, or null for none. Must be facility staff and not retired (unless already on this entry).' }, ID_OR_NULL),
     projectId: Object.assign({ description: 'Id of the project the work is billed to, or null for a facility-wide entry. Asks for confirmation first when the project is archived.' }, ID_OR_NULL),
     grantId: Object.assign({ description: 'Id of the grant the work is billed against, or null for none. Must not be retired (unless already on this entry).' }, ID_OR_NULL),
@@ -234,21 +234,25 @@
         if (has('rate') && input.rate !== storedRate) h.fail('cancelled-locked', locked, 'rate');
       }
 
+      // Judged on what changed throughout this handler (the Edit dialog sends every field every
+      // time): an older entry with no description, a negative stored figure, a blank unit, no date,
+      // or a staff member / instrument / grant that has since been deleted stays editable.
       const description = has('description') ? h.line(input.description) : h.clean(before.description);
-      if (!description) h.fail('required', 'Description required', 'description');
+      if (!description && description !== h.clean(before.description)) h.fail('required', 'Description required', 'description');
       const qty = has('qty') ? input.qty : storedQty;
       const rate = has('rate') ? input.rate : storedRate;
       // Recomputed only when a figure was sent. The stored total is a snapshot; a legacy row whose
       // total disagrees with qty x rate keeps it until its quantity or rate is actually edited.
       // A cancelled entry's total (the amount a kept charge stands for) never moves.
       let total = before.total_cost;
-      if (has('qty') || has('rate')) {
+      // Recomputed — and the figures checked (negative, too large) — only when a figure actually
+      // CHANGES. The Edit dialog sends every field every time, so "was it sent" cannot tell an
+      // edit of the description from an edit of the money; a row whose stored total disagrees with
+      // quantity x rate, or whose stored rate is negative, keeps it until one of them moves.
+      // (A cancelled entry whose figures change was refused above.)
+      if (qty !== storedQty || rate !== storedRate) {
         const worked = checkAmounts(qty, rate, h);
-        // Recomputed only when a figure actually CHANGES. The Edit dialog sends every field every
-        // time, so "was it sent" cannot tell an edit of the description from an edit of the money;
-        // a row whose stored total disagrees with quantity x rate keeps it until one of them moves.
-        const figuresChanged = qty !== storedQty || rate !== storedRate;
-        if (!before.is_cancelled && figuresChanged) {
+        if (!before.is_cancelled) {
           // S4 (owner): lowering a charge is a billing decision, like waiving one — Admin Mode.
           // Without it, anyone could set the quantity to 0 and then cancel, and the charge would
           // be gone with no admin involved. Raising a charge, or leaving it, needs nothing.
@@ -257,14 +261,19 @@
         }
       }
 
-      const unit = has('unit') ? entryUnit(input.unit, h, before.unit) : before.unit;
+      // A blank unit stays blank unless the person picks one: the dialog's select would otherwise
+      // turn a stored blank into 'hour'. Staff, instrument and grant carry no link in the database,
+      // so a stored id whose record has since been deleted is left alone — only a change is looked up.
+      let unit = before.unit;
+      if (has('unit') && !(h.clean(input.unit) === '' && h.clean(before.unit) === '')) unit = entryUnit(input.unit, h, before.unit);
       let personId = before.person_id; let instrumentId = before.instrument_id; let grantId = before.grant_id;
-      if (has('staffId')) { const r = entryStaff(input.staffId, h, before.person_id); personId = r ? r.id : null; }
-      if (has('instrumentId')) { const r = entryInstrument(input.instrumentId, h, before.instrument_id); instrumentId = r ? r.id : null; }
-      if (has('grantId')) { const r = entryGrant(input.grantId, h, before.grant_id); grantId = r ? r.id : null; }
-      const date = has('date') ? (input.date || h.today()) : before.date;
+      if (has('staffId') && input.staffId !== before.person_id) { const r = entryStaff(input.staffId, h, before.person_id); personId = r ? r.id : null; }
+      if (has('instrumentId') && input.instrumentId !== before.instrument_id) { const r = entryInstrument(input.instrumentId, h, before.instrument_id); instrumentId = r ? r.id : null; }
+      if (has('grantId') && input.grantId !== before.grant_id) { const r = entryGrant(input.grantId, h, before.grant_id); grantId = r ? r.id : null; }
+      // Blank means today (documented) — except that an entry that has no date stays without one.
+      const date = has('date') ? (input.date || (before.date ? h.today() : before.date)) : before.date;
       let projectId = before.project_id;
-      if (has('projectId')) {
+      if (has('projectId') && input.projectId !== before.project_id) {
         // Editing an entry that already belongs to an archived project does not ask; moving onto one does.
         const p = input.projectId != null ? h.project(input.projectId, { field: 'projectId', current: before.project_id }) : null;
         projectId = p ? p.id : null;
@@ -279,7 +288,7 @@
   Commands.define({
     name: 'serviceEntries.cancel',
     title: 'Cancel Service Entry',
-    description: 'Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. The charge normally stays counted toward Project Costs; waiving it needs Admin Mode, and whether to keep or waive is a decision for the person, not for the caller: without Admin Mode the charge is kept and `billing: "waive"` is refused, and in Admin Mode the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.billingRetained says whether the charge still counts.',
+    description: 'Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. The charge normally stays counted toward Project Costs; waiving it needs Admin Mode, and whether to keep or waive is a decision for the person, not for the caller: without Admin Mode the charge is kept and `billing: "waive"` is refused, and in Admin Mode the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is "cancelled" and data.billingRetained says whether the charge still counts.',
     destructive: true,
     input: {
       type: 'object',
@@ -324,7 +333,7 @@
       return {
         id: input.id, entity: 'service_entries',
         message: retained ? 'Service entry cancelled — charge kept' : 'Service entry cancelled',
-        data: { billingRetained: retained }
+        data: { outcome: 'cancelled', billingRetained: retained }
       };
     }
   });
@@ -338,7 +347,7 @@
       const e = h.need('service_entries', input.id, 'Service entry');
       if (!e.is_cancelled) h.fail('not-cancelled', `"${e.description}" is not cancelled`, 'id');
       DB.setServiceEntryCancelled(input.id, false, false);
-      return { id: input.id, entity: 'service_entries', message: 'Service entry reinstated' };
+      return { id: input.id, entity: 'service_entries', message: 'Service entry reinstated', data: { outcome: 'reinstated' } };
     }
   });
 })(window);

@@ -1,0 +1,247 @@
+/* commands-legacy-rows.test.js — "sent" versus "changed", for every edit command, and "every refusal
+ * before any question".
+ *
+ * An Edit dialog sends every field every time. A rule in an `*.update` handler must therefore fire
+ * when a value CHANGES from what is stored, never merely because the field was sent — otherwise an
+ * old record that predates the rule cannot be edited at all, not even its notes. (This release hit
+ * that bug three times; the final review found more. See CLAUDE.md, "Sent versus changed".)
+ *
+ * For each edit command: plant a plausible old row below the rules with DB.run, send its stored
+ * values back unchanged plus ONE unrelated change, and prove it saves and nothing else moved —
+ * then prove the rule still bites when the value it concerns is changed. The booking shapes live
+ * in commands-bookings.test.js and the training and instrument ones in commands-instruments.test.js.
+ *
+ * The second half proves the order inside a command: all refusals first, then the questions, so a
+ * person is never asked "continue anyway?" and then told no.
+ */
+'use strict';
+
+const { test, describe, before, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { sharedCommands } = require('./helpers/commands');
+const { seedFixture } = require('./helpers/sqlite');
+const { installNoteSanitizerStubs } = require('./helpers/app-harness');
+
+const NOW = new Date(2026, 5, 15, 10, 0, 0);
+let Commands; let DB; let ids; let shared;
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, ctx));
+const ok = (name, input, ctx) => { const r = run(name, input, ctx); assert.equal(r.ok, true, `${name} ${JSON.stringify(input)} → ${JSON.stringify(r)}`); return r; };
+const row = (table, id) => DB.row(`SELECT * FROM ${table} WHERE id=?`, [id]);
+const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;
+const insert = (sql, params) => { DB.run(sql, params || []); return lastId(); };
+
+before(async () => { shared = await sharedCommands(); installNoteSanitizerStubs(); });
+beforeEach(() => {
+  const app = shared.reset();
+  Commands = app.Commands; DB = app.DB;
+  ids = seedFixture(DB); // alice 1 (not staff), sam 2 (staff), Scope A 1, Prep B 2, Live 1, Old 2 (archived)
+  ids.retired = insert("INSERT INTO people (name, type, organization, is_staff, rate, is_retired) VALUES ('Rita','Postdoc','Bio Lab',0,0,1)");
+  ids.grant = insert("INSERT INTO grants (name, number) VALUES ('NIH','R01')");
+});
+
+describe('people.update: an old record is editable', () => {
+  test('a negative stored rate and a position that has left the list are sent back unchanged; changing the rate to another negative is refused', () => {
+    const id = insert("INSERT INTO people (name, type, organization, email, mobile, is_staff, rate) VALUES ('Old Staff','Retired Role','Bio Lab','o@x.org','0501234567',1,-3)");
+    const before = row('people', id);
+    ok('people.update', { id, name: 'Old Staff', type: 'Retired Role', organization: 'Bio Lab', department: '', email: 'o@x.org', mobile: '0501234567', campus: '', note: 'edited', isStaff: true, rate: -3 });
+    assert.deepEqual(row('people', id), Object.assign({}, before, { note: 'edited' }));
+    assert.equal(run('people.update', { id, rate: -4 }).errors[0].message, 'Rate cannot be negative');
+    assert.equal(run('people.update', { id: ids.sam, rate: -3 }).errors[0].message, 'Rate cannot be negative', 'an otherwise identical person with no stored negative');
+  });
+  test('a person who shares a name or contact with another is not asked again about an unrelated edit', () => {
+    const a = insert("INSERT INTO people (name, type, email) VALUES ('Twin','','t@x.org')");
+    insert("INSERT INTO people (name, type, email) VALUES ('Twin','','t@x.org')");
+    assert.equal(run('people.update', { id: a, name: 'Twin', email: 't@x.org', note: 'edited' }).ok, true);
+  });
+  test('a name cannot be blanked — and no older record can have a blank one, since every dialog since the first release required it', () => {
+    assert.equal(run('people.update', { id: ids.sam, name: ' ' }).errors[0].message, 'Name required');
+  });
+});
+
+describe('projects.update: an old record is editable', () => {
+  test('an end before the start, an unlisted status, flag and modality, a blank priority, and a grant and PI that no longer exist are sent back; nothing else moves', () => {
+    const id = insert(`INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
+      VALUES ('Old One','OLD-1','Retired Status','',99,98,'Old Modality','Old Funder','Old Sample','Blocked,Legacy-Flag','2026-05-01','2026-01-01','a,b','n')`);
+    const before = row('projects', id);
+    const res = ok('projects.update', {
+      id, title: 'Old One', status: 'Retired Status', priority: '', piId: 99, grantId: 98, modality: 'Old Modality', funding: 'Old Funder', sample: 'Old Sample',
+      flags: ['Blocked', 'Legacy-Flag'], startDate: '2026-05-01', endDate: '2026-01-01', tags: 'a,b,c', notes: 'n'
+    });
+    assert.equal(res.message, 'Project updated');
+    const after = row('projects', id);
+    delete before.updated_at; delete after.updated_at;
+    assert.deepEqual(after, Object.assign({}, before, { tags: 'a,b,c' }));
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM project_people WHERE project_id=?', [id]).c, 0, 'no team row was invented for the PI the project names');
+    // the rules still bite when the value they concern is changed
+    assert.equal(run('projects.update', { id, endDate: '2025-12-01' }).errors[0].code, 'end-before-start');
+    assert.equal(run('projects.update', { id, grantId: 97 }).errors[0].code, 'not-found');
+    assert.equal(run('projects.update', { id, status: 'Another Unlisted' }).errors[0].code, 'invalid-value');
+  });
+  test('a PI held on the team under another role keeps that role when the dialog sends the PI back; only a change of PI rewrites the team', () => {
+    DB.run("UPDATE project_people SET role='Co-PI' WHERE project_id=1 AND person_id=1");
+    ok('projects.update', { id: 1, title: 'Live', piId: 1 });
+    assert.equal(DB.row('SELECT role FROM project_people WHERE project_id=1 AND person_id=1').role, 'Co-PI');
+    ok('projects.update', { id: 1, piId: ids.sam });
+    assert.equal(DB.row('SELECT role FROM project_people WHERE project_id=1 AND person_id=?', [ids.sam]).role, 'Principal Investigator');
+  });
+  test('a project that shares a title or a code spelling with another is not asked about it again', () => {
+    insert("INSERT INTO projects (title, code) VALUES ('Live','p-1')");
+    assert.equal(run('projects.update', { id: 1, title: 'Live', code: 'P-1', notes: 'edited' }).ok, true);
+  });
+});
+
+describe('milestones.update: an old record is editable', () => {
+  test('a status that has left the list and a retired owner and instrument are sent back unchanged', () => {
+    const m = insert("INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (1,'Old','2026-01-01','blocked','n')");
+    DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [m, ids.retired]);
+    DB.run('UPDATE instruments SET is_retired=1 WHERE id=2');
+    DB.run('INSERT INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,2)', [m]);
+    ok('milestones.update', { id: m, name: 'Old', dueDate: '2026-01-01', status: 'blocked', note: 'edited', ownerIds: [ids.retired], instrumentIds: [2] });
+    assert.deepEqual([row('milestones', m).status, row('milestones', m).note], ['blocked', 'edited']);
+    assert.deepEqual(DB.rows('SELECT person_id FROM milestone_owners WHERE milestone_id=?', [m]).map((r) => r.person_id), [ids.retired]);
+    assert.equal(run('milestones.update', { id: m, status: 'stuck' }).errors[0].code, 'invalid-value');
+  });
+});
+
+describe('customFields.update: an old record is editable', () => {
+  test('two fields that already share a name do not start asking when one is edited', () => {
+    const a = insert("INSERT INTO kv (project_id, key, value) VALUES (1,'Grid','a')");
+    insert("INSERT INTO kv (project_id, key, value) VALUES (1,'grid','b')");
+    assert.equal(run('customFields.update', { id: a, key: 'Grid', value: 'edited' }).ok, true);
+    assert.equal(row('kv', a).value, 'edited');
+  });
+});
+
+describe('outputs.update: an old record is editable', () => {
+  test('a blank type and title, a DOI not in the 10.xxxx/yyyy form and a web address that does not start with http are sent back; nothing else moves', () => {
+    const o = insert("INSERT INTO project_outputs (project_id, type, title, reference, date, note, doi, url, authors, acknowledges_facility) VALUES (1,'','','ref','2025-01-01','n','doi pending','www.example.org','A; B',1)");
+    const before = row('project_outputs', o);
+    ok('outputs.update', { id: o, type: '', title: '', reference: 'ref', doi: 'doi pending', url: 'www.example.org', authors: 'A; B', acknowledgesFacility: true, date: '2025-01-01', note: 'edited' });
+    assert.deepEqual(row('project_outputs', o), Object.assign({}, before, { note: 'edited' }));
+    // changing the type or the title TO blank, or to an invalid DOI / address, is refused as before
+    const t = insert("INSERT INTO project_outputs (project_id, type, title) VALUES (1,'publication','T')");
+    assert.deepEqual(run('outputs.update', { id: t, type: '' }).errors.map((e) => e.message), ['Type and title are required']);
+    assert.deepEqual(run('outputs.update', { id: t, title: ' ' }).errors.map((e) => e.field), ['title']);
+    assert.equal(run('outputs.update', { id: o, doi: 'still not a doi' }).errors[0].code, 'invalid-doi');
+    assert.equal(run('outputs.update', { id: o, url: 'ftp://x' }).errors[0].code, 'invalid-url');
+    // and a new output still needs both
+    assert.equal(run('outputs.create', { projectId: 1, type: '', title: 'x' }).errors[0].message, 'Type and title are required');
+  });
+});
+
+describe('serviceEntries.update: an old record is editable', () => {
+  const stored = (id) => {
+    const e = row('service_entries', id);
+    return { id, description: e.description, staffId: e.person_id, projectId: e.project_id, grantId: e.grant_id, instrumentId: e.instrument_id, unit: e.unit, qty: e.qty, rate: e.rate };
+  };
+  test('a negative stored rate, a blank unit and date, and a staff member, instrument and grant that no longer exist are sent back; nothing else moves', () => {
+    const e = insert("INSERT INTO service_entries (project_id, grant_id, person_id, instrument_id, date, description, qty, unit, rate, total_cost) VALUES (1,98,99,97,'','Old work',2,'',-4,-8)");
+    const before = row('service_entries', e);
+    ok('serviceEntries.update', Object.assign(stored(e), { description: 'Old work, edited', date: '' }));
+    assert.deepEqual(row('service_entries', e), Object.assign({}, before, { description: 'Old work, edited' }));
+    ok('serviceEntries.update', Object.assign(stored(e), { description: 'Again' })); // the date left unsent, as the dialog does
+    assert.deepEqual([row('service_entries', e).unit, row('service_entries', e).date], ['', '']);
+    // changing a figure checks the whole result as ever
+    assert.equal(run('serviceEntries.update', { id: e, qty: 3 }).errors[0].message, 'Rate cannot be negative');
+    assert.equal(run('serviceEntries.update', { id: e, staffId: 96 }).errors[0].code, 'not-found');
+    assert.equal(run('serviceEntries.update', { id: e, grantId: 96 }).errors[0].code, 'not-found');
+    // a unit the person picks is stored; a unit that is not on the list is refused
+    ok('serviceEntries.update', { id: e, unit: 'sample' });
+    assert.equal(row('service_entries', e).unit, 'sample');
+    assert.equal(run('serviceEntries.update', { id: e, unit: 'parsec' }).errors[0].code, 'invalid-value');
+  });
+  test('a blank unit is kept blank only for an entry that holds none: clearing a stored unit still means hour', () => {
+    const a = insert("INSERT INTO service_entries (description, qty, unit, rate, total_cost) VALUES ('A',1,'sample',5,5)");
+    ok('serviceEntries.update', { id: a, unit: '' });
+    assert.equal(row('service_entries', a).unit, 'hour');
+  });
+  test('a CANCELLED entry with a negative stored figure can still have its description edited', () => {
+    const e = insert("INSERT INTO service_entries (description, qty, unit, rate, total_cost, is_cancelled, billing_retained) VALUES ('C',1,'hour',-2,-2,1,1)");
+    ok('serviceEntries.update', Object.assign(stored(e), { description: 'C, edited' }));
+    assert.equal(row('service_entries', e).total_cost, -2);
+  });
+});
+
+describe('grants.update: an old record is editable', () => {
+  test('a retired allowed user and a namesake grant do not block an edit of the note', () => {
+    insert("INSERT INTO grants (name, number) VALUES ('NIH','R02')");
+    DB.run('INSERT INTO grant_users (grant_id, person_id) VALUES (?,?)', [ids.grant, ids.retired]);
+    ok('grants.update', { id: ids.grant, name: 'NIH', number: 'R01', note: 'edited', userIds: [ids.retired] });
+    assert.deepEqual(DB.rows('SELECT person_id FROM grant_users WHERE grant_id=?', [ids.grant]).map((r) => r.person_id), [ids.retired]);
+  });
+});
+
+describe('every refusal comes before any question', () => {
+  // Each case sends something that WOULD be asked about (a namesake, an archived project, an
+  // instrument marked Down) together with something that must be refused. The refusal wins, with
+  // no `confirm`; the same input without the refusal does ask.
+  const refusedFirst = (name, input, code, ctx) => {
+    const r = run(name, input, ctx);
+    assert.equal(r.confirm, undefined, `${name} asked ${r.confirm && r.confirm.code} before refusing`);
+    assert.equal(r.ok, false);
+    assert.equal(r.errors[0].code, code, JSON.stringify(r));
+  };
+
+  test('grants: a namesake rename with a retired allowed user', () => {
+    const other = insert("INSERT INTO grants (name) VALUES ('Other')");
+    refusedFirst('grants.update', { id: ids.grant, name: 'other', userIds: [ids.retired] }, 'retired');
+    assert.equal(run('grants.update', { id: ids.grant, name: 'other' }).confirm.code, 'duplicate-name');
+    refusedFirst('grants.create', { name: 'Other', userIds: [ids.retired] }, 'retired');
+    assert.equal(row('grants', other).name, 'Other');
+  });
+  test('projects: a namesake title with a duplicate code, a retired PI, or a brand-new PI whose type is not on the list', () => {
+    const other = insert("INSERT INTO projects (title, code) VALUES ('Other','X-9')");
+    refusedFirst('projects.update', { id: 1, title: 'other', code: 'x-9' }, 'duplicate-code');
+    refusedFirst('projects.update', { id: 1, title: 'other', piId: ids.retired }, 'retired');
+    assert.equal(run('projects.update', { id: 1, title: 'other' }).confirm.code, 'duplicate-name');
+    refusedFirst('projects.create', { title: 'Other', piId: ids.retired }, 'retired');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: 'Zed', lastName: 'Q', type: 'Not A Role' } }, 'invalid-value');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: ' ', lastName: ' ' } }, 'required');
+    assert.equal(run('projects.create', { title: 'Other' }).confirm.code, 'duplicate-name');
+    assert.equal(row('projects', other).title, 'Other');
+  });
+  test('projects.create: a namesake new PI is asked first, and the project\'s own namesake question only after it (both are questions)', () => {
+    insert("INSERT INTO projects (title, code) VALUES ('Other','X-9')");
+    const r = run('projects.create', { title: 'Other', newPi: { firstName: 'Alice', lastName: '' } });
+    assert.equal(r.confirm.code, 'duplicate-name');
+    assert.match(r.confirm.message, /a person named/);
+  });
+  test('people: a namesake or shared contact with a negative rate or a position that is not on the list', () => {
+    refusedFirst('people.create', { name: 'Alice', rate: -1 }, 'negative');
+    refusedFirst('people.create', { name: 'Alice', type: 'Not A Role' }, 'invalid-value');
+    refusedFirst('people.update', { id: ids.sam, name: 'Alice', rate: -1 }, 'negative');
+    assert.equal(run('people.update', { id: ids.sam, name: 'Alice' }).confirm.code, 'duplicate-name');
+  });
+  test('custom fields: a namesake field with a blank value, on create (archived project too) and on update', () => {
+    insert("INSERT INTO kv (project_id, key, value) VALUES (2,'Grid','x')");
+    refusedFirst('customFields.create', { projectId: 2, key: 'grid', value: ' ' }, 'required');
+    assert.equal(run('customFields.create', { projectId: 2, key: 'grid', value: 'v' }).confirm.code, 'archived-project');
+    const b = insert("INSERT INTO kv (project_id, key, value) VALUES (2,'Other','y')");
+    refusedFirst('customFields.update', { id: b, key: 'grid', value: ' ' }, 'required');
+  });
+  test('outputs, milestones, service entries and team members on an archived project: a refusal first', () => {
+    refusedFirst('outputs.create', { projectId: 2, type: 'publication', title: 'T', doi: 'bad' }, 'invalid-doi');
+    refusedFirst('milestones.create', { projectId: 2, name: 'M', status: 'stuck' }, 'invalid-value');
+    refusedFirst('serviceEntries.create', { projectId: 2, description: 'S', qty: -1 }, 'negative');
+    refusedFirst('serviceEntries.update', { id: insert("INSERT INTO service_entries (description, qty, rate) VALUES ('S',1,1)"), projectId: 2, qty: -1 }, 'negative');
+    DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (2, 2, 'Postdoc')");
+    refusedFirst('projects.addMember', { projectId: 2, personId: 2 }, 'already-member');
+    refusedFirst('projects.addInstrument', { projectId: 2, instrumentId: 1 }, 'already-linked');
+    assert.equal(run('milestones.create', { projectId: 2, name: 'M' }).confirm.code, 'archived-project');
+  });
+  test('bookings: an archived project and an instrument marked Down, with a clash, a staff list that is not staff or a bad lab', () => {
+    DB.run("UPDATE instruments SET status='Down' WHERE id=1");
+    const first = ok('bookings.create', { title: 'First', date: '2026-07-01', start: '09:00', end: '10:00', instruments: [{ id: 2 }] }).id;
+    assert.ok(first);
+    const base = { title: 'B', date: '2026-07-01', start: '09:00', end: '10:00', projectId: 2, instruments: [{ id: 1 }] };
+    refusedFirst('bookings.create', Object.assign({}, base, { instruments: [{ id: 1 }, { id: 2 }] }), 'conflict');
+    refusedFirst('bookings.create', Object.assign({}, base, { staff: [{ id: ids.alice }] }), 'not-staff');
+    refusedFirst('bookings.create', Object.assign({}, base, { groupOrg: 'No Such Lab' }), 'invalid-value');
+    assert.equal(run('bookings.create', base).confirm.code, 'archived-project');
+    const live = ok('bookings.create', { title: 'L', date: '2026-07-01', start: '11:00', end: '12:00' }).id;
+    refusedFirst('bookings.update', { id: live, projectId: 2, instruments: [{ id: 1 }, { id: 2 }], start: '09:00', end: '10:00' }, 'conflict');
+  });
+  test('instruments: see commands-instruments.test.js (the supervisors are checked before the namesake)', () => {
+    refusedFirst('instruments.update', { id: 1, name: 'prep b', supervisorIds: [ids.alice] }, 'not-staff');
+  });
+});

@@ -840,7 +840,162 @@ describe('the Bookings commands on their own', () => {
       DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount) VALUES (1, ?, -5)', [ids.prep]);
       assert.equal(run('bookings.update', { id: 1, note: 'Annotated' }).ok, true);
       DB.run('UPDATE meetings SET is_cancelled=0 WHERE id=1');
-      assert.equal(run('bookings.update', { id: 1, note: 'Annotated' }).errors[0].code, 'negative', 'an active booking must be put right first');
+      // An active booking saves too while its times, instruments and staff are left alone (see the
+      // legacy-shape tests below); changing an amount without fixing it is refused.
+      assert.equal(run('bookings.update', { id: 1, note: 'Annotated' }).ok, true);
+      assert.equal(run('bookings.update', { id: 1, instruments: [{ id: ids.prep, amount: -6 }] }).errors[0].code, 'negative');
+    });
+
+    /* "Sent" versus "changed": the Edit dialog sends every field every time, so B1–B3 judge what
+       changed from what is stored. A booking saved by 1.13.0 in a shape they now refuse keeps its
+       title, note, attendees and the rest editable — with every stored value and every money
+       column, and every line row, exactly as they were — until its times, instruments or staff are
+       touched; then the whole result must satisfy them, exactly as before. */
+    describe('a booking stored in a shape 1.13.0 allowed (B1–B3) can still be edited', () => {
+      const plant = (title, { start = '', end = '', inst = [], staff = [] }) => {
+        DB.run("INSERT INTO meetings (title, date, start_time, end_time, attendees, subtotal, total_before_tax, total_cost) VALUES (?,?,?,?, 'Alice', 100, 110, 123.45)", [title, FUTURE, start, end]);
+        const id = DB.row('SELECT last_insert_rowid() AS id').id;
+        DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, ids.alice]);
+        inst.forEach(([iid, amount]) => DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,7.5)', [id, iid, amount]));
+        staff.forEach(([pid, st, en]) => DB.run('INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,9.25)', [id, pid, st, en]));
+        return id;
+      };
+      // What the Edit dialog sends: everything it shows, exactly as stored.
+      const dialogState = (id) => {
+        const m = meeting(id); const l = lines(id);
+        return {
+          id, title: m.title, date: m.date, start: m.start_time, end: m.end_time, projectId: m.project_id, grantId: m.grant_id,
+          groupOrg: m.group_org, category: m.category, actions: m.actions, tags: [], attendeeIds: [ids.alice],
+          instruments: l.inst.map((r) => ({ id: r.instrument_id, amount: r.amount })),
+          staff: l.staff.map((r) => ({ id: r.person_id, start: r.start_time, end: r.end_time }))
+        };
+      };
+      // `shape` names instruments by 'scope' / 'prep' and staff by 'sam', resolved after the seed.
+      const CASES = [
+        { label: 'an instrument and no times', shape: { inst: [['scope', 0]] }, touch: (id) => ({ id, instruments: [{ id: ids.scope }, { id: ids.prep, amount: 1 }] }),
+          refused: ['times-required', 'A booking with instruments or facility staff needs a start and an end time'], fix: (id) => ({ id, start: '09:00', end: '10:00' }) },
+        { label: 'a staff member and no times', shape: { staff: [['sam', '', '']] }, touch: (id) => ({ id, staff: [{ id: ids.sam }, { id: ids.dana }] }),
+          refused: ['times-required', 'A booking with instruments or facility staff needs a start and an end time'], fix: (id) => ({ id, start: '09:00', end: '10:00' }) },
+        { label: 'a start with no end', shape: { start: '09:00' }, touch: (id) => ({ id, start: '09:30' }),
+          refused: ['times-incomplete', 'Give both a start and an end time, or neither'], fix: (id) => ({ id, end: '10:00' }) },
+        { label: 'a negative per-unit amount', shape: { start: '09:00', end: '10:00', inst: [['prep', -5]] }, touch: (id) => ({ id, instruments: [{ id: ids.prep, amount: -6 }] }),
+          refused: ['negative', 'Amount for Prep B cannot be negative'], fix: (id) => ({ id, instruments: [{ id: ids.prep, amount: 2 }] }) },
+        { label: 'a staff window with one end', shape: { start: '13:00', end: '14:00', staff: [['sam', '13:30', '']] }, touch: (id) => ({ id, staff: [{ id: ids.sam, start: '13:20', end: '' }] }),
+          refused: ['window-incomplete', "Sam's billing window needs both a start and an end time, or neither to bill the whole booking"], fix: (id) => ({ id, staff: [{ id: ids.sam, start: '13:30', end: '14:00' }] }) },
+        { label: 'a staff window that ends before it starts', shape: { start: '13:00', end: '14:00', staff: [['sam', '13:40', '13:20']] }, touch: (id) => ({ id, staff: [{ id: ids.sam, start: '13:45', end: '13:20' }] }),
+          refused: ['invalid-window', "Sam's billing window must end after it starts"], fix: (id) => ({ id, staff: [{ id: ids.sam, start: '13:10', end: '13:20' }] }) },
+        { label: 'a staff window outside the booking (left behind when it was moved)', shape: { start: '13:00', end: '14:00', staff: [['sam', '12:00', '13:30']] }, touch: (id) => ({ id, end: '14:30' }),
+          refused: ['window-outside-booking', "Sam's billing window must lie inside the booking's 13:00–14:30"], fix: (id) => ({ id, staff: [{ id: ids.sam, start: '13:00', end: '13:30' }], end: '14:30' }) }
+      ];
+      CASES.forEach((c) => {
+        const make = () => plant('Legacy: ' + c.label, {
+          start: c.shape.start, end: c.shape.end,
+          inst: (c.shape.inst || []).map(([n, amount]) => [ids[n], amount]),
+          staff: (c.shape.staff || []).map(([n, st, en]) => [ids[n], st, en])
+        });
+        test(`${c.label}: a title-only save succeeds and moves nothing; the dialog's whole state saves too`, () => {
+          const id = make();
+          const before = { m: strip(meeting(id)), l: lines(id) };
+          const minimal = run('bookings.update', { id, title: 'Renamed' });
+          assert.equal(minimal.ok, true, JSON.stringify(minimal));
+          assert.equal(minimal.data.repriced, false);
+          assert.deepEqual(strip(meeting(id)), Object.assign({}, before.m, { title: 'Renamed' }));
+          assert.deepEqual(lines(id), before.l, 'every line row is untouched');
+          const whole = run('bookings.update', Object.assign(dialogState(id), { title: 'Renamed twice', actions: 'Next', tags: ['legacy'] }));
+          assert.equal(whole.ok, true, JSON.stringify(whole));
+          assert.deepEqual(strip(meeting(id)), Object.assign({}, before.m, { title: 'Renamed twice', actions: 'Next', tags: 'legacy' }));
+          assert.deepEqual(lines(id), before.l);
+          assert.equal(count('meeting_people WHERE meeting_id=?', [id]), 1);
+        });
+        test(`${c.label}: the title, note, date, project, grant and attendees all stay editable`, () => {
+          const id = make();
+          const res = run('bookings.update', { id, title: 'New', note: 'A note', date: '2026-07-02', projectId: ids.live, grantId: ids.grant, attendeeIds: [ids.alice, ids.eve] });
+          assert.equal(res.ok, true, JSON.stringify(res));
+          const m = meeting(id);
+          assert.deepEqual([m.title, m.note, m.date, m.project_id, m.grant_id, m.total_cost], ['New', 'A note', '2026-07-02', ids.live, ids.grant, 123.45]);
+        });
+        test(`${c.label}: changing the part it concerns without fixing it is refused, with the same words as ever, and nothing is stored`, () => {
+          const id = make();
+          const before = { m: strip(meeting(id)), l: lines(id) };
+          const res = run('bookings.update', c.touch(id));
+          assert.deepEqual([res.errors[0].code, res.errors[0].message], c.refused);
+          assert.deepEqual(strip(meeting(id)), before.m);
+          assert.deepEqual(lines(id), before.l);
+        });
+        test(`${c.label}: fixing it saves, and re-prices`, () => {
+          const id = make();
+          const res = run('bookings.update', c.fix(id));
+          assert.equal(res.ok, true, JSON.stringify(res));
+          assert.equal(res.data.repriced, true);
+        });
+        test(`${c.label}: bookings.price lists nothing for an untouched edit, and lists it once the part is changed`, () => {
+          const id = make();
+          const untouched = run('bookings.price', dialogState(id));
+          assert.equal(untouched.ok, true, JSON.stringify(untouched));
+          assert.deepEqual(untouched.data.problems, []);
+          assert.equal(run('bookings.price', { id }).data.problems.length, 0);
+          const touched = run('bookings.price', c.touch(id));
+          if (c.refused[0] === 'negative') assert.equal(touched.errors[0].message, c.refused[1], 'a changed negative amount is refused outright, as ever');
+          else assert.deepEqual(touched.data.problems.map((p) => p.message), [c.refused[1]]);
+        });
+      });
+
+      test('create is unchanged: every one of these shapes is still refused for a NEW booking', () => {
+        assert.equal(run('bookings.create', basic({ start: '', end: '', instruments: [{ id: ids.scope }] })).errors[0].code, 'times-required');
+        assert.equal(run('bookings.create', basic({ end: '' })).errors[0].code, 'times-incomplete');
+        assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.prep, amount: -5 }] })).errors[0].code, 'negative');
+        assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:10' }] })).errors[0].code, 'window-incomplete');
+      });
+
+      test('a booking that already overlaps another, or a grant that has since been deleted, does not block a title edit — only moving the slot or changing the grant does', () => {
+        const a = run('bookings.create', basic({ instruments: [{ id: ids.scope }] })).id;
+        // Planted below the check, as an old release could have left it.
+        DB.run("INSERT INTO meetings (title, date, start_time, end_time, grant_id) VALUES ('Overlapper', ?, '09:30', '10:30', 99)", [FUTURE]);
+        const b = DB.row('SELECT last_insert_rowid() AS id').id;
+        DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount) VALUES (?,?,0)', [b, ids.scope]);
+        assert.equal(run('bookings.update', { id: b, title: 'Overlapper, renamed', grantId: 99, start: '09:30', end: '10:30', instruments: [{ id: ids.scope }] }).ok, true);
+        assert.equal(meeting(b).grant_id, 99, 'the grant that no longer exists is left as it was');
+        assert.match(run('bookings.update', { id: b, end: '10:45' }).errors[0].message, /Scope A is already booked/);
+        assert.equal(run('bookings.update', { id: b, grantId: 98 }).errors[0].code, 'not-found');
+        assert.equal(meeting(a).title, 'Session');
+      });
+
+      test('discounts stored outside 0–100 are written back as stored when nothing priced changed', () => {
+        DB.run("INSERT INTO meetings (title, date, discount_pct, group_discount_pct, total_cost) VALUES ('Odd discounts', ?, 150, -5, 10)", [FUTURE]);
+        const before = strip(meeting(1));
+        assert.equal(run('bookings.update', { id: 1, title: 'Odd, renamed' }).ok, true);
+        assert.deepEqual(strip(meeting(1)), Object.assign({}, before, { title: 'Odd, renamed' }));
+      });
+    });
+
+    describe('bookings.price says whether the booking has started, as bookings.update judges it', () => {
+      test('from the stored date and start time against the command\'s clock — an input date cannot change it', () => {
+        const past = run('bookings.create', basic({ date: PAST })).id;
+        const future = run('bookings.create', basic({ date: FUTURE, start: '11:00', end: '12:00' })).id;
+        assert.equal(run('bookings.price', { id: past }).data.started, true);
+        assert.equal(run('bookings.price', { id: future }).data.started, false);
+        assert.equal(run('bookings.price', { id: past, date: FUTURE }).data.started, true, 'judged on what is stored');
+        assert.equal(run('bookings.price', { id: future, date: PAST }).data.started, false);
+        // The clock is 10:00 on 15 June: 09:59 has started, 10:01 has not.
+        const today = '2026-06-15';
+        const earlier = run('bookings.create', basic({ date: today, start: '09:59', end: '10:30' })).id;
+        const later = run('bookings.create', basic({ date: today, start: '10:01', end: '10:30', title: 'Later' })).id;
+        assert.deepEqual([run('bookings.price', { id: earlier }).data.started, run('bookings.price', { id: later }).data.started], [true, false]);
+        assert.equal(run('bookings.price', { id: earlier }, { now: new Date(2026, 5, 15, 9, 0, 0) }).data.started, false, 'the caller\'s clock, not the wall clock');
+      });
+      test('a booking with no date has not started; a time-less booking counts from 00:00; no id, no answer', () => {
+        DB.run("INSERT INTO meetings (title, date) VALUES ('Dateless', NULL)");
+        assert.equal(run('bookings.price', { id: 1 }).data.started, false);
+        assert.equal(run('bookings.price', basic()).data.started, undefined);
+        const id = run('bookings.create', { title: 'Note', date: '2026-06-15' }).id;
+        assert.equal(run('bookings.price', { id }).data.started, true);
+      });
+      test('a cancelled booking\'s locked quote says it too, and it agrees with the B17 rule update applies', () => {
+        const id = run('bookings.create', basic({ date: PAST, instruments: [{ id: ids.scope }] })).id;
+        run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+        assert.equal(run('bookings.price', { id }).data.started, true);
+        assert.match(run('bookings.update', { id, date: FUTURE }).errors[0].message, /Only Admin Mode can move a booking that has already started/);
+      });
     });
 
     test('G8: editing a booking already on an archived project does not ask; moving one onto it does', () => {

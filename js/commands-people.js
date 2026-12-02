@@ -14,7 +14,7 @@
   // lands in. people.create and people.update both read this, so a field added later cannot be
   // accepted by one and forgotten by the other.
   const FIELDS = {
-    name: { type: 'string', description: 'Full name. Required.' },
+    name: { type: 'string', description: 'Full name. Required when adding a person; an edit cannot make it blank.' },
     type: { type: 'string', description: 'Position / Role — a term from the facility\'s Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank.' },
     organization: { type: 'string', description: 'Lab / Group / Company. Free text; a new name creates a new lab.' },
     department: { type: 'string', description: 'Department. Free text.' },
@@ -45,7 +45,8 @@
     const name = clean(v.name);
     if (!name) h.fail('required', 'Name required', 'name');
     const rate = Number(v.rate) || 0;
-    if (rate < 0) h.fail('negative', 'Rate cannot be negative', 'rate');
+    // Judged on what changed: an older record that already holds a negative rate stays editable.
+    if (rate < 0 && !(current && rate === (Number(current.rate) || 0))) h.fail('negative', 'Rate cannot be negative', 'rate');
     return {
       name,
       type: h.vocab('PERSON_TYPES', clean(v.type), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
@@ -138,7 +139,7 @@
   Commands.define({
     name: 'people.update',
     title: 'Edit Person',
-    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended.',
+    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person\'s lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The person\'s id.' } }, FIELDS), required: ['id'] },
     run(input, h) {
       const before = h.need('people', input.id, 'Person');
@@ -166,7 +167,7 @@
   Commands.define({
     name: 'people.retire',
     title: 'Retire or Delete Person',
-    description: 'Remove a person from active use. A person who appears anywhere in the facility\'s history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled "(Retired)" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Both outcomes need a person\'s confirmation.',
+    description: 'Remove a person from active use. A person who appears anywhere in the facility\'s history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled "(Retired)" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant\'s allowed user does not count as history either and goes with the person. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id.' } }, required: ['id'] },
     run(input, h) {
@@ -224,7 +225,7 @@
       const p = h.need('people', input.id, 'Person');
       if (!p.is_retired) h.fail('not-retired', `${p.name} is not retired`, 'id');
       DB.setRetired('people', input.id, false);
-      return { id: input.id, entity: 'people', message: `${p.name} restored` };
+      return { id: input.id, entity: 'people', message: `${p.name} restored`, data: { outcome: 'restored' } };
     }
   });
 })(window);

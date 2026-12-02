@@ -23,7 +23,7 @@
   // instruments.update both read this, so a field added later cannot be accepted by one and
   // forgotten by the other. The four booking constraints are read by the booking conflict check.
   const FIELDS = {
-    name: { type: 'string', description: 'Instrument name, a single line. Required.' },
+    name: { type: 'string', description: 'Instrument name, a single line. Required when adding an instrument; an edit cannot make it blank.' },
     kind: { type: 'string', description: 'Modality / Technique — a term from the facility\'s Modality list (for example Confocal, SEM, TEM), or blank. An instrument that already holds a value that is no longer on the list keeps it, but it cannot be newly chosen.' },
     status: { type: 'string', description: 'Operational status: Available, In-use, Maintenance or Down. A new instrument is Available unless told otherwise. An instrument that already holds some other status keeps it, but it cannot be newly chosen.' },
     location: { type: 'string', description: 'Where the instrument is, for example a room number. A single line.' },
@@ -58,9 +58,11 @@
   ];
 
   // The checks both create and edit make. Returns the values ready to store. `current` is the
-  // stored row on an edit, null on a create. `sent` is the set of fields the caller actually sent,
-  // so a check that only makes sense for a change can leave a legacy row alone.
-  function validate(v, h, current, sent) {
+  // stored row on an edit, null on a create. The Edit dialog sends every field every time, so a
+  // rule that an older record could already break (a negative price, a fraction of a minute, a
+  // maximum below the minimum) is applied on an edit only when the value it concerns CHANGES from
+  // what is stored — otherwise that record could not have even its location edited.
+  function validate(v, h, current) {
     const name = h.line(v.name);
     if (!name) h.fail('required', 'Instrument name required', 'name');
     const cost = Number(v.cost) || 0;
@@ -69,11 +71,12 @@
     const minGap = Number(v.minGapMins) || 0;
     const minNotice = Number(v.minNoticeHours) || 0;
     // Same order as the dialog, so the same mistake is named first.
-    if (cost < 0) h.fail('negative', 'Cost cannot be negative', 'cost');
-    if (minDuration < 0) h.fail('negative', 'Min Duration cannot be negative', 'minDurationMins');
-    if (maxDuration < 0) h.fail('negative', 'Max Duration cannot be negative', 'maxDurationMins');
-    if (minGap < 0) h.fail('negative', 'Min Gap cannot be negative', 'minGapMins');
-    if (minNotice < 0) h.fail('negative', 'Min Notice cannot be negative', 'minNoticeHours');
+    const negative = (n, column) => n < 0 && !(current && n === (Number(current[column]) || 0));
+    if (negative(cost, 'cost')) h.fail('negative', 'Cost cannot be negative', 'cost');
+    if (negative(minDuration, 'min_duration_mins')) h.fail('negative', 'Min Duration cannot be negative', 'minDurationMins');
+    if (negative(maxDuration, 'max_duration_mins')) h.fail('negative', 'Max Duration cannot be negative', 'maxDurationMins');
+    if (negative(minGap, 'min_gap_mins')) h.fail('negative', 'Min Gap cannot be negative', 'minGapMins');
+    if (negative(minNotice, 'min_notice_hours')) h.fail('negative', 'Min Notice cannot be negative', 'minNoticeHours');
     // Minutes are whole numbers (the form's step is 1). A fraction already stored is let through,
     // so a dialog that sends back what it was given can still save.
     MINUTE_FIELDS.forEach(([field, label, column]) => {
@@ -110,8 +113,7 @@
 
   const currentSupervisors = (id) => DB.rows('SELECT person_id FROM instrument_staff WHERE instrument_id=?', [id]).map((r) => r.person_id);
 
-  function writeSupervisors(h, id, ids, current) {
-    h.assignable('people', ids, { field: 'supervisorIds', label: 'Person', staff: true, current });
+  function writeSupervisors(id, ids) {
     DB.run('DELETE FROM instrument_staff WHERE instrument_id=?', [id]);
     ids.forEach((pid) => DB.run('INSERT OR IGNORE INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [id, pid]));
   }
@@ -123,7 +125,9 @@
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
       const defaults = { kind: '', status: 'Available', location: '', note: '', cost: 0, costUnit: 'time', minDurationMins: 0, maxDurationMins: 0, minGapMins: 0, minNoticeHours: 0 };
-      const v = validate(Object.assign(defaults, input), h, null, new Set(Object.keys(input)));
+      const v = validate(Object.assign(defaults, input), h, null);
+      // Every refusal first, then the question: a person is never asked about a namesake and then
+      // told no.
       const supervisors = input.supervisorIds || [];
       h.assignable('people', supervisors, { field: 'supervisorIds', label: 'Person', staff: true, current: [] });
       h.distinctName('instruments', 'name', v.name, { label: 'instrument' });
@@ -163,7 +167,11 @@
       const id = input.id;
       const patch = Object.assign({}, input);
       delete patch.id; delete patch.supervisorIds; delete patch.tierRates;
-      const v = validate(Object.assign(fromRow(before), patch), h, before, new Set(Object.keys(patch)));
+      const v = validate(Object.assign(fromRow(before), patch), h, before);
+      // Every refusal comes before the one question (the namesake): the supervisors are checked
+      // here, not after it, so a person is never asked and then told no.
+      const supervisorIds = input.supervisorIds;
+      if (supervisorIds) h.assignable('people', supervisorIds, { field: 'supervisorIds', label: 'Person', staff: true, current: currentSupervisors(id) });
 
       const tierRates = input.tierRates || [];
       if (tierRates.length) {
@@ -188,7 +196,7 @@
 
       DB.run('UPDATE instruments SET name=?, kind=?, status=?, location=?, note=?, cost=?, cost_unit=?, min_duration_mins=?, max_duration_mins=?, min_gap_mins=?, min_notice_hours=? WHERE id=?',
         [v.name, v.kind, v.status, v.location, v.note, v.cost, v.costUnit, v.minDuration, v.maxDuration, v.minGap, v.minNotice, id]);
-      if (input.supervisorIds) writeSupervisors(h, id, input.supervisorIds, currentSupervisors(id));
+      if (supervisorIds) writeSupervisors(id, supervisorIds);
       tierRates.forEach((t) => {
         if (t.rate == null) DB.deleteInstrumentTierRate(id, t.tierId);
         else DB.setInstrumentTierRate(id, t.tierId, t.rate);
@@ -254,18 +262,18 @@
       const i = h.need('instruments', input.id, 'Instrument');
       if (!i.is_retired) h.fail('not-retired', `${i.name} is not retired`, 'id');
       DB.setRetired('instruments', input.id, false);
-      return { id: input.id, entity: 'instruments', message: `${i.name} restored` };
+      return { id: input.id, entity: 'instruments', message: `${i.name} restored`, data: { outcome: 'restored' } };
     }
   });
 
   /* ---------------- Instrument training ---------------- */
 
   const TRAINING_FIELDS = {
-    instrumentId: { type: 'integer', description: 'The instrument the person was trained on. Must not be retired (unless the record already points at it).' },
+    instrumentId: { type: 'integer', description: 'The instrument the person was trained on. Required when adding a record; must not be retired (unless the record already points at it).' },
     level: { type: 'string', description: 'Training level: Regular (may run the instrument unsupervised) or Super User (may also train and supervise others). Defaults to Regular on a new record.' },
-    trainedOn: { type: 'string', format: 'date', description: 'The day the training happened, YYYY-MM-DD. Optional on a new record, where it defaults to today; it cannot be blanked.' },
+    trainedOn: { type: 'string', format: 'date', description: 'The day the training happened, YYYY-MM-DD. Optional on a new record, where it defaults to today; it cannot be made blank, although an older record that has none can keep it.' },
     trainerId: { type: ['integer', 'null'], description: 'Id of the person who gave the training, or null for none. Cannot be the person being trained, and must not be retired (unless already recorded).' },
-    expiresOn: { type: ['string', 'null'], format: 'date', description: 'The day the training lapses, YYYY-MM-DD, or blank / null if it does not expire. Cannot be before trainedOn.' },
+    expiresOn: { type: ['string', 'null'], format: 'date', description: 'The day the training lapses, YYYY-MM-DD, or blank / null if it does not expire. Cannot be before trainedOn (an older record that already has it that way can keep it until one of the two dates changes).' },
     note: { type: 'string', description: 'A one-line note.' }
   };
 
@@ -278,21 +286,26 @@
   }
 
   // The checks create and edit share. `cur` is the stored record on an edit, null on a create;
-  // `personId` is the trainee either way; `sent` is the set of fields the caller sent.
-  function validateTraining(v, h, personId, cur, sent) {
+  // `personId` is the trainee either way.
+  function validateTraining(v, h, personId, cur) {
     if (!v.instrumentId) h.fail('required', 'Choose an instrument', 'instrumentId');
     const instrument = h.assignableOne('instruments', v.instrumentId, { field: 'instrumentId', label: 'Instrument', current: cur ? cur.instrument_id : null });
     const level = cur && v.level === cur.level
       ? v.level
       : h.oneOf(v.level, global.CONST.TRAINING_LEVELS, { field: 'level', label: 'level', allowBlank: false });
     const trainedOn = clean(v.trainedOn);
-    if (!trainedOn) h.fail('required', 'Training date required', 'trainedOn');
     const expiresOn = clean(v.expiresOn);
+    // The Edit dialog sends both dates back every time, so the two date rules judge what CHANGED
+    // from what is stored, not what was sent: an old record with no training day, or with an
+    // expiry before it, must stay editable (its note, its trainer) until one of the dates moves.
+    const trainedChanged = !cur || trainedOn !== clean(cur.trained_on);
+    const expiresChanged = !cur || expiresOn !== clean(cur.expires_on);
+    if (!trainedOn && trainedChanged) h.fail('required', 'Training date required', 'trainedOn');
     // Both are real calendar days of the form YYYY-MM-DD, so a plain string comparison is a date
-    // comparison. The error names the field the caller sent: moving only the training date past a
+    // comparison. The error names the date that changed: moving only the training date past a
     // stored expiry is a problem with the training date.
-    if (expiresOn && expiresOn < trainedOn) {
-      h.fail('expiry-before-training', 'Expiry cannot be before the training date', sent.has('trainedOn') && !sent.has('expiresOn') ? 'trainedOn' : 'expiresOn');
+    if ((trainedChanged || expiresChanged) && expiresOn && expiresOn < trainedOn) {
+      h.fail('expiry-before-training', 'Expiry cannot be before the training date', trainedChanged && !expiresChanged ? 'trainedOn' : 'expiresOn');
     }
     const trainerId = v.trainerId == null ? null : v.trainerId;
     // Only a trainer being chosen is checked: a legacy record whose trainer is the trainee can still
@@ -307,7 +320,7 @@
   Commands.define({
     name: 'training.create',
     title: 'Add Training Record',
-    description: 'Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. Returns the new record\'s id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument.',
+    description: 'Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record\'s id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument.',
     input: {
       type: 'object',
       properties: Object.assign({ personId: { type: 'integer', description: 'The person who was trained (the trainee).' } }, TRAINING_FIELDS),
@@ -316,7 +329,7 @@
     run(input, h) {
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person', current: null });
       const defaults = { level: 'Regular', trainedOn: h.today(), trainerId: null, expiresOn: '', note: '' };
-      const v = validateTraining(Object.assign(defaults, input), h, input.personId, null, new Set(Object.keys(input)));
+      const v = validateTraining(Object.assign(defaults, input), h, input.personId, null);
       DB.run('INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,?,?,?,?,?)',
         [person.id, v.instrumentId, v.level, v.trainedOn, v.trainerId, v.expiresOn, v.note]);
       return { id: h.lastId(), entity: 'person_instrument_training', message: 'Training record saved' };
@@ -336,9 +349,11 @@
       const cur = h.need('person_instrument_training', input.id, 'Training record');
       const patch = Object.assign({}, input);
       delete patch.id;
-      const v = validateTraining(Object.assign(trainingFromRow(cur), patch), h, cur.person_id, cur, new Set(Object.keys(patch)));
+      const v = validateTraining(Object.assign(trainingFromRow(cur), patch), h, cur.person_id, cur);
+      // A date that did not change is written back exactly as it is stored (a NULL stays NULL).
+      const keep = (now, stored) => (clean(now) === clean(stored) ? stored : now);
       DB.run('UPDATE person_instrument_training SET instrument_id=?, level=?, trained_on=?, trainer_id=?, expires_on=?, note=? WHERE id=?',
-        [v.instrumentId, v.level, v.trainedOn, v.trainerId, v.expiresOn, v.note, input.id]);
+        [v.instrumentId, v.level, keep(v.trainedOn, cur.trained_on), v.trainerId, keep(v.expiresOn, cur.expires_on), v.note, input.id]);
       return { id: input.id, entity: 'person_instrument_training', message: 'Training record saved' };
     }
   });
@@ -346,7 +361,7 @@
   Commands.define({
     name: 'training.delete',
     title: 'Remove Training Record',
-    description: 'Permanently remove one training record. It cannot be undone, so it needs a person\'s confirmation. Nothing else refers to a training record.',
+    description: 'Permanently remove one training record. It cannot be undone, so it needs a person\'s confirmation. Nothing else refers to a training record. The result says data.outcome "deleted".',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The training record\'s id.' } }, required: ['id'] },
     run(input, h) {
@@ -358,7 +373,7 @@
         confirmText: 'Remove', danger: true
       });
       DB.run('DELETE FROM person_instrument_training WHERE id=?', [input.id]);
-      return { id: input.id, entity: 'person_instrument_training', message: 'Training record removed' };
+      return { id: input.id, entity: 'person_instrument_training', message: 'Training record removed', data: { outcome: 'deleted' } };
     }
   });
 })(window);

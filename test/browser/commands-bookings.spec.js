@@ -40,6 +40,7 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     // message that quotes one proves it is escaped exactly once.
     F = await page.evaluate(() => {
       const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;
+      const demoBookings = DB.rows('SELECT id FROM meetings ORDER BY id').map((r) => r.id); // the demo's own, before any fixture
       const person = (name, org, staff, rate) => {
         DB.run('INSERT INTO people (name, type, organization, is_staff, rate) VALUES (?,?,?,?,?)', [name, staff ? 'Facility Staff' : 'PhD', org, staff ? 1 : 0, rate || 0]);
         return lastId();
@@ -49,6 +50,7 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
         return lastId();
       };
       const f = {
+        demoBookings,
         ann: person("Ann O'Lab <b>", 'Spec Lab'), ben: person('Ben Bench', 'Spec Lab'), rhea: person('Rhea Later', 'Spec Lab'),
         otto: person('Otto Other', 'Other Spec Lab'),
         stan: person('Stan Staff', 'Spec Core', true, 100), sue: person('Sue Staff', 'Spec Core', true, 60),
@@ -534,38 +536,73 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     }
   });
 
-  test('an existing booking that already breaks B1, B2 or B3 cannot be saved until it is put right; the refusal names and marks the field', async () => {
+  test('a booking stored by 1.13.0 in a shape B1, B2 or B3 now refuse opens in Edit Booking and saves a title change with nothing else moved; changing the part it concerns is refused, naming and marking the field, until it is put right', async () => {
     const ids = await page.evaluate((f) => {
       const ins = (title, start, end) => {
-        DB.run("INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees) VALUES (?,?,?,?,?, 'Ben Bench')", [f.live, title, UI.todayPlusDays(63), start, end]);
+        DB.run("INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees, subtotal, total_before_tax, total_cost) VALUES (?,?,?,?,?, 'Ben Bench', 50, 55, 77.5)", [f.live, title, UI.todayPlusDays(63), start, end]);
         const mid = DB.row('SELECT last_insert_rowid() AS id').id;
         DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, f.ben]);
         return mid;
       };
       const noEnd = ins('Spec Legacy No End', '09:00', '');
       const oneSided = ins('Spec Legacy Window', '13:00', '14:00');
-      DB.run("INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time) VALUES (?,?, '13:30', '')", [oneSided, f.stan]);
+      DB.run("INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?, '13:30', '', 11)", [oneSided, f.stan]);
       const negative = ins('Spec Legacy Negative', '15:00', '16:00');
-      DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount) VALUES (?,?,-5)', [negative, f.prep]);
+      DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,-5,0)', [negative, f.prep]);
       return { noEnd, oneSided, negative };
     }, F);
+    const snap = async (id) => { const m = await meeting(id); delete m.updated_at; return { m, l: await lines(id) }; };
 
+    // A start with no end: nothing is listed under the breakdown; a title change saves; only the title moved.
     await openEditFromProject(F.live, ids.noEnd);
+    assert.equal(await text(`${T} #bke-bom-problems`), '', 'an untouched old booking shows no problem');
+    const noEndBefore = await snap(ids.noEnd);
     await page.fill(`${T} #bke-title`, 'Spec Legacy No End (renamed)');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    const noEndAfter = await snap(ids.noEnd);
+    assert.deepEqual(noEndAfter.m, Object.assign({}, noEndBefore.m, { title: 'Spec Legacy No End (renamed)' }), 'nothing but the title moved');
+    assert.deepEqual(noEndAfter.l, noEndBefore.l);
+    // Touching the times without fixing them is refused, with the field marked and nothing stored.
+    await openEditFromProject(F.live, ids.noEnd);
+    await page.fill(`${T} #bke-start`, '09:30');
+    assert.equal(await text(`${T} #bke-bom-problems`), 'Give both a start and an end time, or neither', 'the problem appears as soon as the times are touched');
     await save('bke');
     assert.equal(await lastToast(), 'Give both a start and an end time, or neither');
     assert.equal(await invalid(`${T} #bke-end`), true);
-    assert.equal((await meeting(ids.noEnd)).title, 'Spec Legacy No End', 'nothing saved');
+    assert.equal((await meeting(ids.noEnd)).start_time, '09:00', 'nothing saved');
     await page.fill(`${T} #bke-end`, '10:00');
     await save('bke');
     assert.equal(await lastToast(), 'Booking updated');
 
+    // A staff window with one end.
     await openEditFromProject(F.live, ids.oneSided);
+    assert.equal(await text(`${T} #bke-bom-problems`), '');
+    const windowBefore = await snap(ids.oneSided);
+    await page.fill(`${T} #bke-act`, 'Next steps edited');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    const windowAfter = await snap(ids.oneSided);
+    assert.deepEqual(windowAfter.m, Object.assign({}, windowBefore.m, { actions: 'Next steps edited' }));
+    assert.deepEqual(windowAfter.l, windowBefore.l, 'the one-sided window and its charge are as they were');
+    await openEditFromProject(F.live, ids.oneSided);
+    await page.fill(`${T} .bom-staff-start[data-id="${F.stan}"]`, '13:20');
     await save('bke');
     assert.equal(await lastToast(), "Stan Staff's billing window needs both a start and an end time, or neither to bill the whole booking");
     assert.equal(await invalid(`${T} .bom-staff-end[data-id="${F.stan}"]`), true);
 
+    // A negative amount: the total shows (no refusal in its place); a title change saves; changing the amount is refused.
     await openEditFromProject(F.live, ids.negative);
+    assert.equal(await liveTotal('bke'), '$77.50', 'the saved total, not a refusal');
+    const negBefore = await snap(ids.negative);
+    await page.fill(`${T} #bke-title`, 'Spec Legacy Negative (renamed)');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    const negAfter = await snap(ids.negative);
+    assert.deepEqual(negAfter.m, Object.assign({}, negBefore.m, { title: 'Spec Legacy Negative (renamed)' }));
+    assert.deepEqual(negAfter.l, negBefore.l, 'the -5 is still stored');
+    await openEditFromProject(F.live, ids.negative);
+    await page.fill(`${T} .bom-amount[data-id="${F.prep}"]`, '-6');
     assert.equal(await text(`${T} #bke-bom-summary`), 'Amount for Spec Prep cannot be negative');
     await save('bke');
     assert.equal(await lastToast(), 'Amount for Spec Prep cannot be negative');
@@ -576,17 +613,53 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.equal((await lines(ids.negative)).inst[0].amount, 2);
   });
 
+  test('upgrade check: every booking the demo carries opens in Edit Booking and saves a one-word change to its title, with no refusal and no other change', async () => {
+    assert.ok(F.demoBookings.length >= 10, 'the demo has its bookings');
+    const refused = [];
+    for (const id of F.demoBookings) {
+      const before = await page.evaluate((i) => { const m = DB.row('SELECT * FROM meetings WHERE id=?', [i]); delete m.updated_at; return { m, inst: DB.rows('SELECT * FROM meeting_instruments WHERE meeting_id=? ORDER BY instrument_id', [i]), staff: DB.rows('SELECT * FROM meeting_staff WHERE meeting_id=? ORDER BY person_id', [i]), people: DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=? ORDER BY person_id', [i]) }; }, id);
+      await page.evaluate((i) => {
+        UI.closeAllModals();
+        const b = document.createElement('button');
+        b.dataset.act = 'edit-booking'; b.dataset.id = String(i);
+        document.body.appendChild(b); b.click(); b.remove();
+      }, id);
+      await page.waitForSelector(`${T} #bke-title`);
+      const title = before.m.title + ' ok';
+      await page.fill(`${T} #bke-title`, title);
+      await save('bke');
+      await page.waitForTimeout(60);
+      // A question (an instrument marked Down, an archived project) is not a refusal: say yes.
+      if (await page.locator(`${T} .foot [data-act="yes"]`).count()) await answer('yes');
+      const toast = await lastToast();
+      const after = await page.evaluate((i) => { const m = DB.row('SELECT * FROM meetings WHERE id=?', [i]); delete m.updated_at; return { m, inst: DB.rows('SELECT * FROM meeting_instruments WHERE meeting_id=? ORDER BY instrument_id', [i]), staff: DB.rows('SELECT * FROM meeting_staff WHERE meeting_id=? ORDER BY person_id', [i]), people: DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=? ORDER BY person_id', [i]) }; }, id);
+      if (toast !== 'Booking updated') { refused.push(`#${id} "${before.m.title}": ${toast}`); continue; }
+      // title (trimmed, one line) is the only column that moved: every money column and line is as it was
+      assert.deepEqual(after, Object.assign({}, before, { m: Object.assign({}, before.m, { title: title.trim() }) }), `#${id}: only the title moved`);
+    }
+    assert.deepEqual(refused, []);
+    await page.evaluate(() => UI.closeAllModals());
+  });
+
   /* ------------------------------ Started bookings (B17) and stored dates ------------------------------ */
 
   test('Edit Booking: a booking that has started shows the Admin Mode hint (not with Admin Mode, not for one that has not started); the command still refuses lowering it or moving it forward', async () => {
     const started = await make({ title: 'Spec Started', date: await day(-4), start: '04:00', end: '05:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope, amount: 0 }] });
     const future = await make({ title: 'Spec Not Started', date: await day(70), start: '04:00', end: '05:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope, amount: 0 }] });
     const hint = `${T} #bke-admin-hint`;
+    // The hint is bookings.price's `started` answer — the dialog keeps no second copy of the rule.
+    const startedAnswer = (id) => page.evaluate((i) => Commands.run('bookings.price', { id: i }, { actor: 'ui' }).data.started, id);
+    assert.deepEqual([await startedAnswer(started), await startedAnswer(future)], [true, false]);
     await openEditFromProject(F.live, future);
     assert.equal(await page.locator(hint).count(), 0, 'not started: nothing to say');
 
     await openEditFromProject(F.live, started);
     assert.equal(await text(hint), 'This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.');
+    assert.equal(await page.locator(hint).count(), 1, 'shown once');
+    // What it says follows what the command answers for the stored booking, not what is typed into the form.
+    await page.fill(`${T} #bke-date`, await day(5));
+    assert.equal(await startedAnswer(started), true);
+    await page.fill(`${T} #bke-date`, await day(-4));
     const before = await meeting(started);
     // Lowering the charge (one hour of the scope, cut to half an hour).
     await page.fill(`${T} #bke-end`, '04:30');

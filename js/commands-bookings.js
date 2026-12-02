@@ -56,18 +56,18 @@
     type: 'object',
     properties: {
       id: { type: 'integer', description: 'The facility staff member\'s person id.' },
-      start: { type: 'string', format: 'time', description: 'Start of the time billed for this person (HH:MM). Give both start and end, or neither to bill the whole booking. Must lie inside the booking\'s own start–end.' },
-      end: { type: 'string', format: 'time', description: 'End of the time billed for this person (HH:MM).' }
+      start: { type: ['string', 'null'], format: 'time', description: 'Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking\'s own start–end.' },
+      end: { type: ['string', 'null'], format: 'time', description: 'End of the time billed for this person (HH:MM), or blank / null.' }
     },
     required: ['id'],
     additionalProperties: false
   };
 
   const FIELDS = {
-    title: { type: 'string', description: 'What the session is, for example "Confocal imaging, live cells". Required.' },
-    date: { type: 'string', format: 'date', description: 'The day of the session, YYYY-MM-DD (a local calendar day). Required. Past days are allowed, for logging a session after the fact.' },
-    start: { type: 'string', format: 'time', description: 'Start time, HH:MM (24-hour). Give start and end together or not at all; a booking with any instrument or staff member must have both.' },
-    end: { type: 'string', format: 'time', description: 'End time, HH:MM (24-hour), after the start.' },
+    title: { type: 'string', description: 'What the session is, for example "Confocal imaging, live cells". Required when creating a booking; an edit cannot make it blank.' },
+    date: { type: 'string', format: 'date', description: 'The day of the session, YYYY-MM-DD (a local calendar day). Required when creating a booking; an edit cannot make it blank. Past days are allowed, for logging a session after the fact.' },
+    start: { type: ['string', 'null'], format: 'time', description: 'Start time, HH:MM (24-hour), or blank / null for none. Give start and end together or not at all; a booking with any instrument or staff member must have both.' },
+    end: { type: ['string', 'null'], format: 'time', description: 'End time, HH:MM (24-hour), after the start, or blank / null for none.' },
     projectId: { type: ['integer', 'null'], description: 'The project this session is billed to, or null for facility-wide work. Booking onto an archived project asks for confirmation first.' },
     grantId: { type: ['integer', 'null'], description: 'The grant this session is billed against, or null. A retired grant cannot be newly chosen.' },
     groupOrg: { type: 'string', description: 'The lab / group being billed: blank, or a lab the facility already knows (a lab on someone\'s record, or one on the Labs list). It decides the lab\'s standing group discount and its pricing tier.' },
@@ -83,7 +83,7 @@
   };
   const REPEAT_FIELDS = {
     repeatWeeks: { type: 'integer', description: 'Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil.' },
-    repeatUntil: { type: 'string', format: 'date', description: 'Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created.' }
+    repeatUntil: { type: ['string', 'null'], format: 'date', description: 'Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created. Blank or null means no repeat.' }
   };
   const ID_FIELD = { id: { type: 'integer', description: 'The booking\'s id.' } };
 
@@ -157,17 +157,23 @@
 
   /* Everything the form's pickers and selects prevent (G1), checked on the merged values. `cur` is
      the stored booking on an edit (so its own project, grant, lab, category and assignees stay
-     acceptable even if they would not be offered today), null on create. `locked` skips B3's
-     negative-amount check for a cancelled booking, whose amounts B11 forbids changing anyway.
+     acceptable even if they would not be offered today), null on create. `skipNegatives` skips
+     B3's negative-amount check: for a cancelled booking (B11 forbids changing its amounts
+     anyway) and for an edit that leaves every amount and the instrument list as stored (an old
+     booking that holds a negative amount must stay editable — see changedParts).
      Normalises v.groupOrg, v.category and the instrument amounts in place. */
-  function checkValues(v, h, cur, locked) {
+  function checkValues(v, h, cur, skipNegatives) {
     const s = cur ? cur.row : null;
     // BK-22 / FB-08: the project must exist. Whether it is archived is a confirmation (G8), asked
-    // only after every refusal has had its chance — see askBeforeWriting.
-    if (v.projectId != null) h.need('projects', v.projectId, 'Project', 'projectId');
+    // only after every refusal has had its chance — see askBeforeWriting. The project or grant a
+    // booking already holds is not looked up again: a grant carries no link in the database, so an
+    // old booking can name one that has since been deleted, and that must not block an edit.
+    if (v.projectId != null && !(s && v.projectId === s.project_id)) h.need('projects', v.projectId, 'Project', 'projectId');
     // B7 / BK-23 / BK-24 / FB-09: an existing grant, not retired unless already on this booking.
     // The grant's Allowed Users list restricts nothing (rulings §5).
-    h.assignableOne('grants', v.grantId, { field: 'grantId', label: 'Grant', current: s ? s.grant_id : null });
+    if (!(s && v.grantId != null && v.grantId === s.grant_id)) {
+      h.assignableOne('grants', v.grantId, { field: 'grantId', label: 'Grant', current: s ? s.grant_id : null });
+    }
     // B4 / BK-25 / FB-19: blank, or a lab the Group / Lab select offers (h.labs — the one shared
     // list), or the one already stored. Compared with Commands.fold, so case, accents and stray
     // direction marks do not matter; what is stored is the stored value's own spelling (an edit
@@ -188,7 +194,7 @@
     // it is not used, so it is stored as 0 rather than whatever was typed.
     v.instruments = v.instruments.map((it, i) => {
       const inst = instRows[i];
-      if (!locked && it.amount < 0) h.fail('negative', `Amount for ${inst.name} cannot be negative`, `instruments[${i}].amount`);
+      if (!skipNegatives && it.amount < 0) h.fail('negative', `Amount for ${inst.name} cannot be negative`, `instruments[${i}].amount`);
       return { id: it.id, amount: isTimeBilled(inst) ? 0 : it.amount };
     });
   }
@@ -234,6 +240,31 @@
     const first = timeProblems(v)[0];
     if (first) h.fail(first.code, first.message, first.field);
   }
+
+  /* "Sent" versus "changed" (CLAUDE.md). The Edit dialog sends every field every time, and a
+     booking made by 1.13.0 may hold a shape the rules above now refuse (an instrument with no
+     times, a start with no end, a negative amount, a staff window with one end, backwards or
+     outside the booking). If those rules ran on every save, such a booking could not even have its
+     title changed. So B1–B3 apply to an edit only when the part they check differs from what is
+     stored — the times, the instrument list or any amount, the staff list or any window — and
+     then to the whole merged result. `cur` is the stored booking, `v` the merged values.
+     bookings.price uses the same answer to decide which problems to list, so the dialog never
+     shows a problem the save would not refuse (nor the reverse). */
+  function changedParts(cur, v) {
+    const s = cur.row;
+    const before = priceSnapshot({ start: s.start_time, end: s.end_time }, cur.instruments, cur.staff);
+    const after = priceSnapshot({ start: v.start, end: v.end }, v.instruments, v.staff);
+    const blank = { start: '', end: '', manualPct: 0, groupPct: 0, category: '', groupOrg: '', instruments: [], staff: [] };
+    const only = (snap, keys) => { const o = Object.assign({}, blank); keys.forEach((k) => { o[k] = snap[k]; }); return o; };
+    const differs = (keys) => UI.bookingPricedInputsChanged(only(before, keys), only(after, keys));
+    const parts = { times: differs(['start', 'end']), instruments: differs(['instruments']), staff: differs(['staff']) };
+    parts.any = parts.times || parts.instruments || parts.staff;
+    return parts;
+  }
+  const sameIds = (a, b) => {
+    const x = a.slice().sort((p, q) => p - q); const y = b.slice().sort((p, q) => p - q);
+    return x.length === y.length && x.every((n, i) => n === y[i]);
+  };
 
   /* ---------------- Pricing: the one place money is put together (B16) ----------------
      moved from app.js recomputeBomTotals — the half that resolves rates. The half that paints the
@@ -552,7 +583,7 @@
   // question and then refused anyway. G8 first (a new booking on, or a move onto, an archived
   // project), then B10.
   function askBeforeWriting(h, v, cur, askInstrumentStatus) {
-    if (v.projectId != null) h.project(v.projectId, { current: cur ? cur.row.project_id : undefined });
+    if (v.projectId != null && !(cur && v.projectId === cur.row.project_id)) h.project(v.projectId, { current: cur ? cur.row.project_id : undefined });
     if (askInstrumentStatus) {
       const advisories = instrumentStatusAdvisory(v.instruments.map((it) => it.id));
       if (advisories.length) {
@@ -594,7 +625,7 @@
   }
 
   // bookings.price for a cancelled booking (B11): the stored snapshot, never a re-price.
-  function lockedQuote(cur, v, id) {
+  function lockedQuote(cur, v, id, now) {
     const s = cur.row;
     const lines = savedLines(s.id);
     const refused = pricedInputsChanged(cur, v);
@@ -605,7 +636,7 @@
         ? `This booking is cancelled: its saved total ${money} is locked, and these changes would be refused until it is reinstated`
         : `This booking is cancelled: its saved total ${money} is locked`,
       data: {
-        locked: true, frozen: true, wouldBeRefused: refused,
+        locked: true, frozen: true, wouldBeRefused: refused, started: hasStarted(s.date, s.start_time, now),
         groupOrg: s.group_org || '', groupPct: Number(s.group_discount_pct) || 0, manualPct: Number(s.discount_pct) || 0,
         subtotal: s.subtotal, beforeTax: s.total_before_tax, total: s.total_cost,
         instrumentLines: lines.instrumentLines,
@@ -629,16 +660,20 @@
   Commands.define({
     name: 'bookings.price',
     title: 'Price Booking',
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates; whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent.',
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
       const cur = input.id != null ? loadCurrent(h, input.id) : null;
       const v = overlay(Object.assign({}, input, { note: undefined }), cur, h);
-      checkValues(v, h, cur, !!(cur && cur.row.is_cancelled));
+      // For an edit, what is checked is what the person CHANGED (see changedParts): an old booking
+      // that holds a shape the rules now refuse is quoted, and shows no problem, until its times,
+      // instruments or staff are touched.
+      const parts = cur ? changedParts(cur, v) : null;
+      checkValues(v, h, cur, !!(cur && (cur.row.is_cancelled || !parts.instruments)));
       derivePercents(v, input, cur);
       // B11: a cancelled booking's money is locked, so the only honest quote is what is stored.
-      if (cur && cur.row.is_cancelled) return lockedQuote(cur, v, input.id);
+      if (cur && cur.row.is_cancelled) return lockedQuote(cur, v, input.id, h.now());
       const bom = priceBooking(v);
       const out = breakdown(bom, v.groupOrg);
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
@@ -658,7 +693,13 @@
         };
       // Pricing stays lenient (a half-filled form still gets a total); what a save would refuse
       // about the times and staff hours is listed beside it, from the code the save runs.
-      out.problems = timeProblems(v).map((p) => ({ field: p.field, message: p.message }));
+      // For an edit, only what the person changed is listed (the very rule bookings.update applies):
+      // an untouched old booking shows none.
+      out.problems = !parts || parts.any ? timeProblems(v).map((p) => ({ field: p.field, message: p.message })) : [];
+      // Whether the stored booking has started — judged exactly as bookings.update judges it, from
+      // the stored date and start time against the command's own clock — so the Edit Booking
+      // dialog's "has started" hint is this answer and not a second copy of the rule.
+      if (cur) out.started = hasStarted(cur.row.date, cur.row.start_time, h.now());
       return {
         id: cur ? input.id : undefined,
         message: frozen ? `Saved total ${UI.fmtMoney(cur.row.total_cost)} would be kept` : `Total ${UI.fmtMoney(bom.total)}`,
@@ -678,9 +719,9 @@
     input: {
       type: 'object',
       properties: Object.assign({
-        date: { type: 'string', format: 'date', description: 'The day, YYYY-MM-DD.' },
-        start: { type: 'string', format: 'time', description: 'Start time, HH:MM.' },
-        end: { type: 'string', format: 'time', description: 'End time, HH:MM.' },
+        date: { type: ['string', 'null'], format: 'date', description: 'The day, YYYY-MM-DD, or blank / null for none.' },
+        start: { type: ['string', 'null'], format: 'time', description: 'Start time, HH:MM, or blank / null for none.' },
+        end: { type: ['string', 'null'], format: 'time', description: 'End time, HH:MM, or blank / null for none.' },
         instrumentIds: { type: 'array', items: { type: 'integer' }, uniqueItems: true, description: 'Instrument ids to check.' },
         staffIds: { type: 'array', items: { type: 'integer' }, uniqueItems: true, description: 'Facility staff person ids to check.' },
         category: { type: 'string', description: 'The booking category, for the staff-required warning.' },
@@ -789,7 +830,7 @@
   Commands.define({
     name: 'bookings.update',
     title: 'Edit Booking',
-    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not.',
+    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change.',
     input: { type: 'object', properties: Object.assign({}, ID_FIELD, FIELDS), required: ['id'] },
     run(input, h) {
       const cur = loadCurrent(h, input.id); // G2: a missing booking is 'not-found', not a silent "updated"
@@ -801,7 +842,11 @@
       // BK-01 (the edit dialog's own, different, words), BK-02.
       if (!v.title) h.fail('required', 'Title required', 'title');
       if (!v.date) h.fail('required', 'Date is required', 'date');
-      checkValues(v, h, cur, locked);
+      // B1–B3 judge what was CHANGED, not what was sent (changedParts): a booking made by 1.13.0
+      // in a shape they now refuse stays editable — title, note, attendees and the rest — until
+      // its times, instruments or staff are touched, and then the whole result must satisfy them.
+      const parts = changedParts(cur, v);
+      checkValues(v, h, cur, locked || !parts.instruments);
       derivePercents(v, input, cur);
 
       const changed = pricedInputsChanged(cur, v);
@@ -809,7 +854,7 @@
       if (locked && changed) {
         h.fail('cancelled-locked', 'This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.');
       }
-      if (!locked) checkTimes(v, h);
+      if (!locked && parts.any) checkTimes(v, h);
       gateAdmin(v, h, cur);
 
       // B17 (owner): once a booking has started, its charge stands unless Admin Mode waives it.
@@ -841,17 +886,20 @@
 
       // BK-13: a cancelled booking gave its slot back, so it is not checked against others.
       // BK-12: notice is skipped when neither the date nor the start time moves.
+      // The slot is checked only when it MOVED (date, times, instruments or staff): an old booking
+      // that already overlaps another, or breaks a limit an instrument has since been given, must
+      // still be able to have its title changed.
       const instrumentIds = v.instruments.map((it) => it.id);
-      if (!locked) {
+      const slotMoved = s.date !== v.date || (s.start_time || '') !== v.start || (s.end_time || '') !== v.end ||
+        !sameIds(instrumentIds, cur.instruments.map((it) => it.id)) || !sameIds(staffIds, cur.staff.map((st) => st.id));
+      if (!locked && slotMoved) {
         const skipNotice = s.date === v.date && (s.start_time || '') === v.start;
         const conflicts = findConflicts({ date: v.date, start: v.start, end: v.end, excludeId: id, instrumentIds, staffIds, skipNotice }, h.now());
         if (conflicts.length) h.fail('conflict', conflicts.join('; '));
       }
 
       // B10 / CE-07: on an edit, ask only if the instruments changed or the session is still to come.
-      const storedInst = cur.instruments.map((it) => it.id).sort((a, b) => a - b);
-      const sortedInst = instrumentIds.slice().sort((a, b) => a - b);
-      const instrumentsUnchanged = storedInst.length === sortedInst.length && storedInst.every((x, i) => x === sortedInst[i]);
+      const instrumentsUnchanged = sameIds(instrumentIds, cur.instruments.map((it) => it.id));
       askBeforeWriting(h, v, cur, !instrumentsUnchanged || !hasStarted(v.date, v.start, h.now()));
 
       // B12 / BK-54: re-price only when a priced input changed; otherwise every money column and
@@ -861,7 +909,10 @@
       DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
                 discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
                 tier_id=?, tier_overhead_pct=?, category_staff_pct=?, tags=?, updated_at=datetime('now') WHERE id=?`,
-      [v.title, v.date, v.start, v.end, v.projectId, v.grantId, attendees, v.note, v.actions, bom.manualPct, v.groupOrg, bom.groupPct,
+      // The percents are written as stored unless something priced changed: the pricing clamps them
+      // to 0–100, and an old booking's untouched save must not move a column.
+      [v.title, v.date, v.start, v.end, v.projectId, v.grantId, attendees, v.note, v.actions,
+        changed ? bom.manualPct : v.manualPct, v.groupOrg, changed ? bom.groupPct : v.groupPct,
         changed ? bom.subtotal : s.subtotal,
         changed ? bom.beforeTax : s.total_before_tax,
         changed ? bom.total : s.total_cost,
@@ -984,7 +1035,7 @@
   Commands.define({
     name: 'bookings.reinstate',
     title: 'Reinstate Booking',
-    description: 'Undo a cancellation: the booking holds its instrument and staff time again and its charge counts toward Project Costs as normal. Refused if that time has since been booked by someone else or breaks an instrument\'s booking limits (advance notice is not re-checked). Refuses a booking that is not cancelled.',
+    description: 'Undo a cancellation: the booking holds its instrument and staff time again and its charge counts toward Project Costs as normal. Refused if that time has since been booked by someone else or breaks an instrument\'s booking limits (advance notice is not re-checked). Refuses a booking that is not cancelled. The result says data.outcome "reinstated".',
     input: { type: 'object', properties: Object.assign({}, ID_FIELD), required: ['id'] },
     run(input, h) {
       const mt = h.need('meetings', input.id, 'Booking');
@@ -999,7 +1050,7 @@
       }, h.now());
       if (conflicts.length) h.fail('conflict', 'Cannot reinstate — ' + conflicts.join('; '));
       DB.setBookingCancelled(id, false, false);
-      return { id, entity: 'meetings', message: 'Booking reinstated' };
+      return { id, entity: 'meetings', message: 'Booking reinstated', data: { outcome: 'reinstated' } };
     }
   });
 })(window);

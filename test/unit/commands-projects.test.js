@@ -602,7 +602,7 @@ describe('the commands', () => {
 
     test('it first asks, with the dialog\'s sentence', () => {
       const res = run('projects.duplicate', { id: src });
-      assert.deepEqual([res.confirm.code, res.confirm.title, res.confirm.confirmText], ['duplicate-project', 'Duplicate Project', 'Confirm']);
+      assert.deepEqual([res.confirm.code, res.confirm.title, res.confirm.confirmText], ['duplicate-project', 'Duplicate Project', 'Duplicate']);
       assert.equal(res.confirm.message, 'Create a copy of "Template" as a new template? This copies the project details, team, assigned instruments, custom fields, and milestones (reset to pending, dates cleared). Bookings and files are not copied.');
       assert.equal(count("projects WHERE title='Template (Copy)'"), 0);
     });

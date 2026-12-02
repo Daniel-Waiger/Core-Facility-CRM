@@ -65,7 +65,7 @@
       const value = has(input, 'value') ? h.line(input.value) : h.line(before.value);
       checkKeyValue(key, value, h);
       // Only a rename can create a second field with the same name.
-      if (key.toLowerCase() !== h.line(before.key).toLowerCase()) {
+      if (Commands.fold(key) !== Commands.fold(before.key)) {
         h.distinctName('kv', 'key', key, { label: 'custom field', exceptId: input.id, where: 'project_id=?', params: [before.project_id] });
       }
       DB.run('UPDATE kv SET key=?, value=? WHERE id=?', [key, value, input.id]);
@@ -76,7 +76,7 @@
   Commands.define({
     name: 'customFields.delete',
     title: 'Delete Custom Field',
-    description: 'Permanently delete a custom field from a project. Needs a person\'s confirmation, and cannot be undone.',
+    description: 'Permanently delete a custom field from a project. Needs a person\'s confirmation, and cannot be undone. The result says data.outcome "deleted".',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The custom field\'s id.' } }, required: ['id'] },
     run(input, h) {
@@ -87,7 +87,7 @@
         confirmText: 'Delete', danger: true
       });
       DB.run('DELETE FROM kv WHERE id=?', [input.id]);
-      return { id: input.id, entity: 'kv', message: 'Field deleted' };
+      return { id: input.id, entity: 'kv', message: 'Field deleted', data: { outcome: 'deleted' } };
     }
   });
 
@@ -96,14 +96,14 @@
   // Every editable field of an output: what a caller sends. create and update both read this, so
   // a field added later cannot be accepted by one and forgotten by the other.
   const OUTPUT_FIELDS = {
-    type: { type: 'string', description: 'Output type from the facility\'s Output Type list (publication, acknowledgement, dataset, thesis, software, talk, poster, other, or a type the facility added). Required.' },
-    title: { type: 'string', description: 'Title of the output. Required. Line breaks are removed.' },
+    type: { type: 'string', description: 'Output type from the facility\'s Output Type list (publication, acknowledgement, dataset, thesis, software, talk, poster, other, or a type the facility added). Required when adding an output; an edit cannot change it to blank.' },
+    title: { type: 'string', description: 'Title of the output. Required when adding an output; an edit cannot make it blank. Line breaks are removed.' },
     reference: { type: 'string', description: 'Journal citation, repository / accession, venue, institution — what it means depends on the type. Blank for types that do not use it.' },
     doi: { type: 'string', description: 'DOI, as 10.xxxx/yyyy, "doi:10.xxxx/yyyy" or a doi.org link (stored as 10.xxxx/yyyy). Accepted forms: the bare DOI, the DOI after "doi:", or after https://doi.org/, https://dx.doi.org/ or http://doi.org/. Output types that do not carry a DOI ignore this field.' },
     url: { type: 'string', description: 'A full web address starting with http:// or https://.' },
     authors: { type: 'string', description: 'One author per line, or separated with semicolons.' },
     acknowledgesFacility: { type: 'boolean', description: 'True if the output acknowledges the facility.' },
-    date: { type: 'string', format: 'date', description: 'Date of the output, YYYY-MM-DD. Blank means "the day it was logged".' },
+    date: { type: ['string', 'null'], format: 'date', description: 'Date of the output, YYYY-MM-DD. Blank or null means "the day it was logged".' },
     note: { type: 'string', description: 'Free-text note.' },
     fileId: { type: ['integer', 'null'], description: 'Id of a file already attached to THIS project to link to the output; null unlinks the file. The file itself is never created or deleted here.' }
   };
@@ -128,7 +128,13 @@
   // store. A field the chosen type does not use is stored blank and is NOT validated (ruling O1).
   function validate(v, h, current, edit) {
     const type = h.line(v.type); const title = h.line(v.title);
-    if (!type || !title) h.fail('required', 'Type and title are required', !type ? 'type' : 'title');
+    // Judged on what CHANGED (the Edit dialog sends every field every time): an older output that
+    // has no type, no title, a DOI that is not in the 10.xxxx/yyyy form or a web address that does
+    // not start with http stays editable until that value is changed. Changing it TO blank, or
+    // adding an output with one, is refused as before.
+    const typeMissing = !type && !(current && !h.line(current.type));
+    const titleMissing = !title && !(current && !h.line(current.title));
+    if (typeMissing || titleMissing) h.fail('required', 'Type and title are required', typeMissing ? 'type' : 'title');
     h.vocab('OUTPUT_TYPE', type, { field: 'type', label: 'Type', current: current ? current.type : null });
     const uses = usedFields(type);
 
@@ -146,10 +152,12 @@
     const kk = uses.includes('acknowledges_facility') ? null : keep('ack', 'acknowledges_facility', 'acknowledgesFacility');
     const reference = uses.includes('reference') ? h.line(v.reference) : (kr ? kr.value : '');
     const doiRaw = uses.includes('doi') ? h.line(v.doi) : '';
-    const doi = uses.includes('doi') ? (doiRaw ? UI.normalizeDoi(doiRaw) : '') : (kd ? kd.value : '');
+    const doiKept = !!(current && doiRaw && doiRaw === h.line(current.doi));
+    const doi = uses.includes('doi') ? (doiRaw ? (doiKept ? current.doi : UI.normalizeDoi(doiRaw)) : '') : (kd ? kd.value : '');
     if (doiRaw && !doi) h.fail('invalid-doi', 'Enter a valid DOI, e.g. 10.1000/xyz123', 'doi');
     const url = uses.includes('url') ? h.line(v.url) : (ku ? ku.value : '');
-    if (uses.includes('url') && url && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
+    const urlKept = !!(current && url && url === h.line(current.url));
+    if (uses.includes('url') && url && !urlKept && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
     const authors = uses.includes('authors') ? clean(v.authors) : (ka ? ka.value : '');
     const ack = uses.includes('acknowledges_facility') ? (v.acknowledgesFacility ? 1 : 0) : (kk ? kk.value : 0);
     return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: clean(v.note) };
@@ -205,7 +213,7 @@
   Commands.define({
     name: 'outputs.delete',
     title: 'Delete Research Output',
-    description: 'Permanently delete a research output record. Needs a person\'s confirmation, and cannot be undone. A file linked to the output stays attached to the project.',
+    description: 'Permanently delete a research output record. Needs a person\'s confirmation, and cannot be undone. A file linked to the output stays attached to the project. The result says data.outcome "deleted".',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The output\'s id.' } }, required: ['id'] },
     run(input, h) {
@@ -216,7 +224,7 @@
         confirmText: 'Delete', danger: true
       });
       DB.run('DELETE FROM project_outputs WHERE id=?', [input.id]);
-      return { id: input.id, entity: 'project_outputs', message: 'Output deleted' };
+      return { id: input.id, entity: 'project_outputs', message: 'Output deleted', data: { outcome: 'deleted' } };
     }
   });
 })(window);

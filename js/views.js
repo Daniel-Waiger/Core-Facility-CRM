@@ -1776,7 +1776,7 @@
           // How far this chip could stretch before it would overlap the NEXT one — the rest of
           // the day column (100% - leftPct) when this is the last chip of the day. Two bookings
           // starting at the exact same instant (a rare tie: normally only possible when one of
-          // them is cancelled, since findBookingConflicts blocks real overlaps) leave zero room —
+          // them is cancelled, since the clash check in js/commands-bookings.js blocks real overlaps) leave zero room —
           // there is no width that avoids overlapping there, so this floors out at (near) 0
           // rather than reintroduce the ~3px overlap MIN_W used to cause for the common case.
           const next = sortedTimed[i + 1];

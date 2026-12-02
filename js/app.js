@@ -2223,7 +2223,7 @@
         <div class="grid cols-2">
           <div class="field"><label>Level</label>
             <select class="input" id="tr-level">
-              ${C.TRAINING_LEVELS.map((lv) => `<option value="${lv}" ${(cur ? cur.level : 'Regular') === lv ? 'selected' : ''}>${lv}</option>`).join('')}
+              ${(cur && cur.level && !C.TRAINING_LEVELS.includes(cur.level) ? C.TRAINING_LEVELS.concat([cur.level]) : C.TRAINING_LEVELS).map((lv) => `<option value="${esc(lv)}" ${(cur ? cur.level : 'Regular') === lv ? 'selected' : ''}>${esc(lv)}</option>`).join('')}
             </select>
           </div>
           <div class="field"><label>Trained On *</label><input type="date" class="input" id="tr-trained-on" value="${cur ? esc(cur.trained_on) : UI.today()}"${cur ? dateStored(cur.trained_on) : ''} /></div>
@@ -3697,13 +3697,15 @@
     refresh();
   }
 
-  // Display only, for the Edit Booking hint: has this booking's start already passed (a missing
-  // start time counts as 00:00)? The rule that refuses the edit is bookings.update's own.
-  function bookingStartedForHint(date, startTime) {
-    if (!date) return false;
-    const t = /^\d{1,2}:\d{2}$/.test(startTime || '') ? startTime : '00:00';
-    const dt = new Date(date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
-    return !isNaN(dt.getTime()) && dt.getTime() <= Date.now();
+  // The Edit Booking hint: this booking has started, so two edits need Admin Mode. Whether it has
+  // started is bookings.price's answer (`started`, judged exactly as bookings.update judges it) —
+  // the dialog keeps no copy of that rule. Shown only with Admin Mode off, once, under the title.
+  function showBookingStartedHint(m, id, adminOn) {
+    if (adminOn) return;
+    const quote = Commands.run('bookings.price', { id: Number(id) }, { actor: 'ui' });
+    if (!quote.ok || !quote.data.started) return;
+    const field = m.querySelector('#bke-title') && m.querySelector('#bke-title').closest('.field');
+    if (field) field.insertAdjacentHTML('afterend', '<div class="hint" id="bke-admin-hint">This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</div>');
   }
 
   function editBooking(id) {
@@ -3719,8 +3721,6 @@
       <div class="head"><span class="modal-title">${ic('edit')} Edit Booking</span></div>
       <div class="body"><div class="stack">
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
-        ${!adminOn && bookingStartedForHint(mt.date, mt.start_time)
-          ? '<div class="hint" id="bke-admin-hint">This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</div>' : ''}
         <div class="grid cols-3">
           <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
           <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
@@ -3762,20 +3762,24 @@
         <button class="btn btn-secondary" data-act="email-attendees" data-id="${mt.id}">${ic('mail')} Email Attendees</button>
         <button class="btn btn-secondary" data-act="close">Close</button>
         <button class="btn btn-primary" data-act="booking-edit-save" data-id="${mt.id}">Save Changes</button>
-      </div>`, (m) => mountBookingModal(m, {
-        noteId: 'bke-note', owners: currentOwners,
-        insts: currentInstDetails.map((r) => r.instrument_id), staffIds: currentStaffDetails.map((r) => r.person_id),
-        instrumentDetails: currentInstDetails, staffDetails: currentStaffDetails,
-        note: mt.note, groupOrg: mt.group_org || '', locked: !!mt.is_cancelled,
-        ids: { prefix: 'bke', start: 'bke-start', end: 'bke-end', date: 'bke-date', project: 'bke-project', group: 'bke-group', category: 'bke-category', allLabs: 'bke-all-labs', excludeId: mt.id }
-      }));
+      </div>`, (m) => {
+        mountBookingModal(m, {
+          noteId: 'bke-note', owners: currentOwners,
+          insts: currentInstDetails.map((r) => r.instrument_id), staffIds: currentStaffDetails.map((r) => r.person_id),
+          instrumentDetails: currentInstDetails, staffDetails: currentStaffDetails,
+          note: mt.note, groupOrg: mt.group_org || '', locked: !!mt.is_cancelled,
+          ids: { prefix: 'bke', start: 'bke-start', end: 'bke-end', date: 'bke-date', project: 'bke-project', group: 'bke-group', category: 'bke-category', allLabs: 'bke-all-labs', excludeId: mt.id }
+        });
+        showBookingStartedHint(m, mt.id, adminOn);
+      });
   }
 
   /* Save Changes → bookings.update. The dialog sends its whole state (minus what a cancelled
      booking locks, B11); the command decides whether the booking keeps its saved total (nothing
      priced changed, B12) or is re-priced at today's rates, and enforces everything bookingSave's
-     note lists — so an existing booking that already breaks B1–B3 is refused, with the field
-     named and marked, until it is put right. */
+     note lists. An existing booking that already breaks B1–B3 is refused, with the field named and
+     marked, only once its times, instruments or staff are changed: until then it saves like any
+     other (see changedParts in js/commands-bookings.js). */
   async function bookingEditSave(id) {
     const m = UI.topModal();
     const input = Object.assign({ id: Number(id) }, readBookingForm(m, 'bke'));
@@ -4964,7 +4968,7 @@
         </div>
         <div class="grid cols-3">
           <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
-          ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || 'hour', placeholder: '-- Select Unit --' })}
+          ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || '', placeholder: '-- Select Unit --' })}
           <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
         ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}

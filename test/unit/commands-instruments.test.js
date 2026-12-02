@@ -897,3 +897,86 @@ describe('every instrument and training change is logged; a refusal is not', () 
     );
   });
 });
+
+/* ============ "Sent" versus "changed": an old record stays editable ============
+   The Edit dialogs send every field every time, so a rule on an edit judges what CHANGED from what
+   is stored. Each test plants an old record that breaks a rule, sends its stored values back with
+   one unrelated change, and proves nothing else moved — then proves the rule still bites the moment
+   the value it concerns is changed. */
+describe('an instrument stored with an old shape stays editable', () => {
+  const STORED = (id) => {
+    const r = inst(id);
+    return {
+      id, name: r.name, kind: r.kind || '', status: r.status, location: r.location || '', note: r.note || '', cost: r.cost, costUnit: r.cost_unit,
+      minDurationMins: r.min_duration_mins, maxDurationMins: r.max_duration_mins, minGapMins: r.min_gap_mins, minNoticeHours: r.min_notice_hours
+    };
+  };
+  test('a negative price or minute count already stored is sent back unchanged; changing it to another negative is refused', () => {
+    DB.run('UPDATE instruments SET cost=-5, min_gap_mins=-2, min_notice_hours=-1 WHERE id=?', [ids.scopeA]);
+    const before = inst(ids.scopeA);
+    const res = run('instruments.update', Object.assign(STORED(ids.scopeA), { location: 'Room 9' }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(inst(ids.scopeA), Object.assign({}, before, { location: 'Room 9' }));
+    assert.equal(run('instruments.update', { id: ids.scopeA, cost: -6 }).errors[0].message, 'Cost cannot be negative');
+    assert.equal(run('instruments.update', { id: ids.scopeA, minGapMins: -3 }).errors[0].message, 'Min Gap cannot be negative');
+    assert.equal(run('instruments.update', { id: ids.prepB, cost: -5 }).errors[0].message, 'Cost cannot be negative', 'an otherwise identical instrument with no stored negative');
+  });
+});
+
+describe('every refusal comes before any question: instruments', () => {
+  test('a namesake AND a supervisor who is not facility staff is refused as not-staff, never asked first (update and create)', () => {
+    const upd = run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.nate] });
+    assert.deepEqual([upd.ok, upd.confirm, upd.errors[0].code, upd.errors[0].field], [false, undefined, 'not-staff', 'supervisorIds[0]']);
+    const cre = run('instruments.create', { name: 'prep B', supervisorIds: [ids.nate] });
+    assert.deepEqual([cre.ok, cre.confirm, cre.errors[0].code], [false, undefined, 'not-staff']);
+    // with a supervisor who is allowed, the question is asked, and a yes completes it
+    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.tess] }).confirm.code, 'duplicate-name');
+    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.tess] }, { confirmed: ['duplicate-name'] }).ok, true);
+    assert.deepEqual(supervisors(ids.scopeA), [ids.tess]);
+  });
+  test('a retired supervisor and a tier rate refused without Admin Mode are also refused before the namesake question', () => {
+    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.rita] }).errors[0].code, 'retired');
+    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', tierRates: [{ tierId: ids.academic, rate: 5 }] }).errors[0].code, 'admin-required');
+  });
+});
+
+describe('a training record stored with odd dates stays editable (until a date changes)', () => {
+  const STORED = (t) => ({ id: t.id, instrumentId: t.instrument_id, level: t.level, trainedOn: t.trained_on || '', trainerId: t.trainer_id, expiresOn: t.expires_on || '', note: t.note || '' });
+  test('a blank training day: a note-only edit sends the stored dates back and saves; the dates stay as stored', () => {
+    DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,'Regular','',?, '', 'old')", [ids.alice, ids.scopeA, ids.sam]);
+    const t = DB.row('SELECT * FROM person_instrument_training WHERE id=1');
+    const res = run('training.update', Object.assign(STORED(t), { note: 'edited' }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(trainingRow(1), Object.assign({}, t, { note: 'edited' }));
+    assert.equal(run('training.update', { id: 1, note: 'again' }).ok, true, 'and when the dates are not sent at all');
+    // changing a date: a new day is accepted; blanking a date that was set is refused as before
+    assert.equal(run('training.update', { id: 1, trainedOn: '2026-05-01' }).ok, true);
+    assert.equal(run('training.update', { id: 1, trainedOn: '' }).errors[0].message, 'Training date required');
+  });
+  test('an expiry before the training day: a note-only edit saves; changing either date without fixing the pair is refused', () => {
+    DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,'Regular','2026-05-01',NULL,'2026-01-01','old')", [ids.alice, ids.scopeA]);
+    const t = DB.row('SELECT * FROM person_instrument_training WHERE id=1');
+    const res = run('training.update', Object.assign(STORED(t), { note: 'edited' }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(trainingRow(1), Object.assign({}, t, { note: 'edited' }));
+    const moved = run('training.update', { id: 1, trainedOn: '2026-06-01' });
+    assert.deepEqual([moved.errors[0].code, moved.errors[0].field], ['expiry-before-training', 'trainedOn']);
+    const expiry = run('training.update', { id: 1, expiresOn: '2025-12-31' });
+    assert.deepEqual([expiry.errors[0].code, expiry.errors[0].field], ['expiry-before-training', 'expiresOn']);
+    assert.deepEqual(trainingRow(1), Object.assign({}, t, { note: 'edited' }), 'a refusal changes nothing');
+    assert.equal(run('training.update', { id: 1, expiresOn: '2026-12-31' }).ok, true, 'fixing the pair saves');
+  });
+  test('a NEW record still needs a training day and an ordered pair', () => {
+    assert.equal(run('training.create', { personId: ids.alice, instrumentId: ids.scopeA, trainedOn: '' }).errors[0].message, 'Training date required');
+    assert.equal(run('training.create', { personId: ids.alice, instrumentId: ids.scopeA, trainedOn: '2026-05-01', expiresOn: '2026-01-01' }).errors[0].code, 'expiry-before-training');
+  });
+});
+
+describe('what a cancel, delete or restore says it did (data.outcome)', () => {
+  test('training.delete says deleted; instruments.restore says restored', () => {
+    const t = run('training.create', { personId: ids.alice, instrumentId: ids.scopeA }).id;
+    assert.equal(run('training.delete', { id: t }, { confirmed: ['delete'] }).data.outcome, 'deleted');
+    DB.run('UPDATE instruments SET is_retired=1 WHERE id=?', [ids.scopeA]);
+    assert.equal(run('instruments.restore', { id: ids.scopeA }).data.outcome, 'restored');
+  });
+});
