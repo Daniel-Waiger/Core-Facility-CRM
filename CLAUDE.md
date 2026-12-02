@@ -51,7 +51,8 @@ calculator (including the 490 / 546.25 / 589.95 figures a seeded booking must re
 local-calendar-day date rules, the database invariants described under "Cascading deletes" and
 "History is preserved" below, the Reports aggregations agreeing with the booking modal, and the
 `data-act`/icon/version wiring this app is assembled from. The browser group covers the demo
-sandbox isolation guarantee, every screen rendering without a JavaScript error, the note
+sandbox isolation guarantee, every screen rendering without a JavaScript error, Settings'
+cancellation rules needing Admin Mode (`settings-admin.spec.js`), the note
 sanitizer (which needs a real `DOMParser`, so it cannot run under Node), and one spec per domain
 proving that each dialog hands its command the right fields and shows what it answers (see "The
 command layer" below). The browser group is fully green: the four tag-picker failures that
@@ -183,7 +184,18 @@ reaches a person. A command's description may therefore never tell a caller it c
 A dialog that must show a stored value it cannot offer (a status or priority no longer on the
 list, a flag, a grant that is gone) renders it as a selected option or chip rather than dropping
 it: an Edit dialog that cannot display a stored value sends something else in its place, and the
-edit silently overwrites it.
+edit silently overwrites it. The helpers that do this are `priorityOptions`, `msStatusOptions`,
+`instrumentStatusOptions`, `vocabField` (a stored term not on the list is appended and selected)
+and `grantSelectField(id, selected, { keepMissing: true })` (a grant id with no grant behind it
+is shown as "Grant no longer on record"); `editProject` also renders a stored flag that is not in
+`C.FLAGS` as a selected chip. See "History is preserved" for the rule they share.
+
+**A person registered from inside another dialog does not open a second copy of it.** The "New
+Person" / "New Member" buttons in Add Team Member and Edit Project call `addPerson` with a callback
+that runs `injectPersonOption` on the still-open form (the `<select>` gets the new person,
+selected), so everything typed stays and nothing is saved until the form's own Save. Capture the
+form with `UI.topModal()` *before* calling `addPerson`, and the callback must do nothing if that
+form has been closed meanwhile (`injectPersonOption` checks).
 
 **The shared helpers (`h.*` in `commands.js`) and when each is mandatory.**
 
@@ -222,6 +234,25 @@ edit silently overwrites it.
 - **Order matters: every refusal comes before any question**, so a person is never asked something
   and then told no. A command that asks the same code twice (a namesake project title and a
   namesake new PI) needs that code confirmed twice — the core counts them.
+
+**The live booking dialog never disagrees with Save.** The New / Edit Booking dialog asks two
+read-only commands on every change and shows their answers, so each must be built from the code
+create/update refuse with, not from a second copy:
+
+- `bookings.price` returns the figures and also `problems`: what a save would refuse about the
+  times and staff hours, collected by `timeProblems` (the one place those rules are written;
+  `checkTimes` throws the first of them). Pricing stays lenient, so a half-filled form still gets a
+  total and the dialog lists the problems under it. It also returns the saved lines in `saved`
+  (`instrumentLines`, `staffLines`, from `savedLines`) whenever a saved total is kept, so a frozen
+  price shows the amounts it was saved with, not today's re-priced lines, which would not add up.
+- `bookings.conflicts` accepts `repeatUntil` / `repeatWeeks` and checks **every occurrence** of a
+  repeating booking (`planRepeat`, `occurrenceConflicts`), returning the very sentence create
+  refuses with ("Conflicts on N date(s) — …"); a repeat that cannot be created comes back as
+  `repeatAdvisory`, not an error. The reason: a screen that previews only the first date tells a
+  person all is well and then Save refuses.
+- A booking edit sends its note only if the editor's content changed since the dialog opened
+  (`readBookingForm` compares with `noteAtOpen`): the editor re-serialises a stored plain-text note,
+  so sending it back untouched would rewrite it.
 
 **Schema rules.** `input` is a JSON Schema *subset*: `type`, `enum`, `minimum`/`maximum`,
 `minLength`/`maxLength`, `format` (`date` — a real calendar day — and `time`, zero-padded 24-hour
@@ -353,6 +384,15 @@ from that record on the next save. `editMilestone` and `editProject` therefore k
 is the one already assigned, and `mountTokenPicker` keeps retired entries in `items` (so an
 existing badge still renders) while excluding them from the dropdown via `it.retired`.
 
+The same idea covers a stored value the form's *widget* cannot show, not only a retired record:
+an Edit dialog marks a date `<input>` with what is stored (`dateStored`), and `putDate` /
+`dateSent` leave the date unsent when the box is empty only because the stored text (malformed
+or blank) could not be displayed in it; and the select helpers named in "The command layer"
+(`priorityOptions`, `msStatusOptions`, `instrumentStatusOptions`, `vocabField`, `grantSelectField`
+with `keepMissing`) keep an off-list priority, status or grant id as the selected option. Any new
+Edit form with a select or date must do the same, and a browser spec should open it on such a
+stored value and save an unrelated change.
+
 Lists hide retired/archived rows behind a "Show retired/archived (N)" toggle held in
 `views.js`'s `peopleFilter` / `instrumentFilter` / `projectFilter` state; the dashboard's counters
 and overdue feeds are scoped to `is_archived=0`.
@@ -369,7 +409,15 @@ or a record (→ cancelled, code `cancel`).
 (default 0 — dropped) and `cancel_after_start_charge` (default 1 — kept), read with
 `DB.getConfigNum` inside `bookings.cancel` and edited on the Cancellation Billing Rules card
 (`saveCancellationRules`). The confirmation's sentence is built from whichever applies, so it can
-never describe a rule that is not being applied. (An older version of this file said before-start
+never describe a rule that is not being applied. **Changing the two settings needs Admin Mode**
+(owner's rulings B13/B17/S4): were it open, setting the after-start rule to "dropped" would waive
+every started booking's charge without Admin Mode. It is enforced in `app.js`, not in a command,
+because Settings writes `DB.setConfig` directly: `views.js` renders the card's two selects and its
+Save button `disabled` with the hint "Turn on Admin Mode to change these rules." when Admin Mode is
+off, and `saveCancellationRules` refuses with a toast regardless, because a disabled control can
+be switched back on from the page (`test/browser/settings-admin.spec.js`). The other Settings
+billing cards (rates and tax, pricing tiers, category billing) are not gated — see
+`docs/plans/1.14.0-command-layer/fix-list.md`. (An older version of this file said before-start
 always drops and after-start always keeps; that was only the factory default.)
 
 - Whether the booking has *started* is `hasStarted` inside `commands-bookings.js`, measured against

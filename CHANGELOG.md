@@ -26,14 +26,22 @@ This project uses [Semantic Versioning](https://semver.org/).
 - **A retired person cannot be newly trained** on an instrument, and a person's profile no longer offers Add Training once they are retired.
 - **A project's PI cannot be removed from its team,** and the team list no longer shows a remove button beside them. Change the PI in Edit Project instead; the PI role cannot be given in Add Team Member.
 - **Removing a team member or an assigned instrument from a project asks first,** naming who or what is being removed.
+- **Changing the cancellation rules needs Admin Mode.** On Settings, the two selects and the Save Cancellation Rules button on the Cancellation Billing Rules card are disabled with a hint while Admin Mode is off, and saving refuses with a message even if a disabled control is switched back on. Otherwise setting "Cancelling After Start Time" to Charge Dropped would have waived every started booking's charge without Admin Mode.
+- **The clash advisory in New Booking checks every date of a repeating booking.** It names each date that clashes, in the very sentence Save then refuses with, and a repeat that cannot be created (an end date before the booking date, or too many bookings) is explained there instead of being passed over.
+- **Problems with a booking's times and staff hours are listed under the Cost & Time Breakdown before you press Save,** in the words Save would refuse with, while the total is still shown.
+- **Registering a person from Add Team Member returns to Add Team Member with that person chosen,** and from inside Edit Project adds them to the PI list of the same open form and chooses them. Neither opens a second Edit Project dialog any more, and nothing already typed is lost.
 - **Duplicating a project leaves out retired people and retired instruments** (as team members, PI, milestone owners and milestone instruments) and says how many it left out.
 - **A research output keeps no fields its type does not use.** A thesis, talk or poster is no longer refused for a DOI it never shows; a value for a field its type does not use is stored blank.
 
 ### Fixed
 - **Opening Edit Booking and saving without changing anything could re-price the booking.** The dialog wiped a per-unit instrument's saved amount and a staff member's saved billing hours when it opened, so an unchanged save re-priced the booking. A save that changes nothing that affects price now keeps every saved figure.
 - **A service entry's total could move on an edit of its description alone.** The total is now recalculated only when quantity or rate actually changes, and the Edit dialog shows the stored total until you change one.
-- **Edit dialogs could overwrite a value they could not display.** A malformed or blank stored date on a project, milestone, training record, booking, service entry or output, an instrument's status that is not on the list, and a project's priority, flag or missing grant or a milestone's status that is not on its list were silently replaced on an edit of something else. Each is now kept unless you change it.
+- **Edit dialogs could overwrite a value they could not display.** A malformed or blank stored date on a project, milestone, training record, booking, service entry or output, an instrument's status that is not on the list, and a project's priority, flag, status or missing grant or a milestone's status that is not on its list were silently replaced on an edit of something else. Each is now kept unless you change it; the milestone status picker shows such a status as the current one.
 - **Leaving a screen with a confirmation open froze saving.** Navigating away while a question was showing left every save refusing to start until the page was reloaded.
+- **Saving Edit Booking could rewrite a note you had not touched.** A plain-text note was stored back in escaped form (`a < b` became `a &lt; b`). The note is now sent only if you changed it.
+- **A booking that keeps its saved price showed today's line amounts** under the breakdown, which did not add up to the saved total. It now shows the saved amount of each line.
+- **Today's Agenda showed old statuses and titles** after a milestone or booking was changed from a dialog opened on top of it. It now updates in place.
+- **A milestone status and a booking category name containing markup were printed raw** on Today's Agenda and in the Remove Category question. They are now shown as text.
 - **The Edit Booking dialog showed 0 for a booking's stored manual discount** (Admin Mode only); it shows the saved figure.
 
 ## [1.13.0] — 2026-09-17

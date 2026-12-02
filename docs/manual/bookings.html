@@ -152,7 +152,7 @@
         <p><strong>🔍 Why it's all-or-nothing.</strong> Before anything is saved, the app checks every single date in the schedule for a conflict — the same check described in <a href="#conflicts">Conflicts</a> below, including any per-instrument booking limit. If even one date in the run clashes with something already on the calendar, <strong>nothing is saved</strong> — not even the dates that were fine. That way you never end up with a partial series where three of ten weeks quietly went missing.</p>
       </div>
       <div class="callout warn">
-        <p><strong>⚠️ Careful, two things.</strong> A repeat schedule is capped at <strong>52 occurrences</strong> — a backstop against an "until" date typed decades out by mistake, not a real limit on how long a recurring booking can run in practice. And the as-you-type conflict warning on the form (see <a href="#conflicts">Conflicts</a>) only ever looks at your <em>first</em> date — a clash on week 6 of a ten-week schedule won't show up until you actually try to Save, at which point the all-or-nothing check above still catches it.</p>
+        <p><strong>⚠️ Careful, two things.</strong> A repeat schedule is capped at <strong>52 occurrences</strong> — a backstop against an "until" date typed decades out by mistake, not a real limit on how long a recurring booking can run in practice. And the as-you-type conflict warning on the form (see <a href="#conflicts">Conflicts</a>) checks <em>every</em> date in the schedule, and says which dates clash, in the same words Save would refuse with — so a clash on week 6 of a ten-week schedule shows up while you are still typing, and the all-or-nothing check above remains the hard stop at Save.</p>
       </div>
       <div class="callout tip">
         <p><strong>💡 Tip.</strong> Repeat only exists on the New Booking form. Once a series is created, each date is its own independent booking — editing one to change its time, its attendees, or anything else never touches the others.</p>
@@ -320,6 +320,8 @@
         <figcaption>The cost panel updates live as you add instruments, staff, and change the booking's times.</figcaption>
       </figure>
       <p>This chapter won't repeat the arithmetic behind it — every line item, the discount, overhead, and tax are explained with full worked numbers in <a href="costs-math.html#worked-example">How Costs Are Calculated</a>, and the same rules are what you'll see reflected here live.</p>
+      <p><strong>Problems are listed before you save.</strong> If the times or a staff member's billing hours are wrong — a start time with no end time, an instrument or staff member on a booking with no times, an end before the start, or a staff member's billing hours that have only one end, run backwards or fall outside the booking — the panel still shows a total, and lists each problem under it in the words Save would refuse with. Fix them and the list disappears.</p>
+      <p><strong>A kept price shows its saved lines.</strong> When you open an existing booking and change nothing that affects the price, the panel keeps showing the amount each instrument and staff line was saved with, so the lines add up to the saved total even if rates have changed since. If rates have moved since, the rate column shows a dash, because today's rate is not what produced the saved amount.</p>
       <div class="callout tip">
         <p><strong>💡 Tip.</strong> Whatever total you see in this panel the moment you save is frozen into the booking as a permanent record — later changes to rates, overhead, or tax elsewhere in the app won't rewrite it. See <a href="big-ideas.html#cost-snapshots">The Big Ideas</a>.</p>
       </div>
@@ -371,7 +373,7 @@
         <p><strong>🔍 Why it works this way.</strong> This is a hard rule, not a suggestion — it stops the same microscope, or the same technician, from being double-booked to two sessions at once. If you need to free up a slot that's blocking you, cancelling the booking that's in the way frees it immediately: <strong>a cancelled booking never blocks a conflict check</strong>, even if it hasn't been deleted. See <a href="cancelling.html#decision-table">Cancelling & Billing Rules</a> for how cancelling works.</p>
       </div>
       <div class="callout warn">
-        <p><strong>⚠️ Careful with a repeating booking.</strong> The as-you-type box only ever checks your booking's <em>first</em> date — it has no way to preview every date in a Repeat schedule at once. A clash on a later occurrence still surfaces at Save, where the all-or-nothing check described in <a href="#repeat-a-booking">Repeating a booking</a> catches it before anything is written.</p>
+        <p><strong>💡 With a repeating booking</strong> the as-you-type box checks <em>every</em> date in the Repeat schedule, not just the first. If some dates clash it names each one, starting "Conflicts on 2 date(s) —", and that is exactly the sentence Save would refuse with; change the Repeat weeks or until date and it re-checks. If the schedule itself cannot be created — the until date is before the booking date, or it would make more than 52 bookings — the box says so, and only the first date is checked until you fix it. The all-or-nothing check described in <a href="#repeat-a-booking">Repeating a booking</a> still runs at Save.</p>
       </div>
     </section>
 

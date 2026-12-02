@@ -173,6 +173,7 @@
       <h2 id="cancellation-billing-rules">Cancellation Billing Rules</h2>
       <p>When a booking is cancelled, two independent choices decide whether its cost still counts toward a project's <strong>Project Costs</strong> card: one for a cancellation before the booking's scheduled start time, one for after it.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (below) if it isn't already on. While it is off, the two choices and the Save button are greyed out and the card says <em>Turn on Admin Mode to change these rules.</em></li>
         <li>Open <strong>Settings</strong> and find <strong>Cancellation Billing Rules</strong>.</li>
         <li>Set <strong>Cancelling Before Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
         <li>Set <strong>Cancelling After Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
@@ -185,15 +186,17 @@
 
       <div class="callout warn"><p><strong>⚠️ Careful — the cancel dialog reads these settings, it doesn't have its own opinion.</strong> Whatever the confirmation message says when someone actually cancels a booking is generated from exactly what's set here — it can never describe a rule the app isn't applying. If you set Before Start Time to "Charge Kept," the dialog for a not-yet-started booking will say so plainly, not the old "charge dropped" wording.</p></div>
 
+      <p>Changing these two rules needs Admin Mode, because a rule of "Charge Dropped" after the start time would quietly waive every started booking's charge, which is exactly what only Admin Mode may do for a single booking. Pressing Save with Admin Mode off changes nothing and says so. Reading the rules, and cancelling a booking under them, needs nothing.</p>
+
       <p>Admin Mode can still step in for one specific after-start cancellation: with Admin Mode on, cancelling a started booking that has a cost offers a three-way choice — keep the booking as scheduled, cancel and waive the charge, or cancel and keep the charge — regardless of what's set here. A before-start cancellation never gets that per-booking override; it always follows the rule above automatically, since nothing was held to begin with.</p>
     </section>
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Pricing Tiers, Category Billing, Grants and Cancellation Billing Rules themselves are not behind Admin Mode — anyone can open those cards and change them without turning it on.</p>
+      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Changing the two Cancellation Billing Rules is behind Admin Mode as well. Pricing Tiers, Category Billing, the billing rates and Grants themselves are not — anyone can open those cards and change them without turning it on.</p>
       <ol class="steps">
         <li>Open <strong>Settings</strong> and find the <strong>Admin Mode</strong> toggle.</li>
-        <li>Turn it on to reveal the Group Discounts editor and the extra billing controls elsewhere in the app.</li>
+        <li>Turn it on to reveal the Group Discounts editor, let you change the Cancellation Billing Rules, and show the extra billing controls elsewhere in the app.</li>
         <li>Turn it off again once you're done — the controls disappear, but nothing you set with it on is undone.</li>
       </ol>
 
