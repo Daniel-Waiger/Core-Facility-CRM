@@ -375,8 +375,19 @@
         const o = opts || {};
         const options = o.options || [];
         if (given != null && given !== '') {
-          if (!options.some((op) => op.value === given)) {
+          const picked = options.find((op) => op.value === given);
+          if (!picked) {
             stop('invalid-value', `${field} must be one of: ${options.map((op) => op.value).join(', ')}`, field);
+          }
+          // A choice is a decision reserved for a person (keep a charge or waive it). In the app
+          // the person made it by pressing a button. An outside caller can only have filled the
+          // field in itself — so its answer is put to a person before anything is written.
+          if (ctx.actor === 'ai') {
+            h.confirm(`choice-${field}-${given}`, {
+              title: o.title || 'Please Confirm',
+              message: `${o.message || ''} The assistant chose: ${picked.label || given}.`.trim(),
+              confirmText: picked.label || 'Confirm'
+            });
           }
           return given;
         }

@@ -623,6 +623,32 @@ describe('Commands.runExternal: an outside caller is believed about nothing but 
     assert.equal(res.ok, true);
   });
 
+  test('a choice the outside caller fills in itself is put to a person before anything is written', async () => {
+    Commands.define({
+      name: 'test.billing', title: 'T', description: 'D',
+      input: { type: 'object', properties: { billing: { type: 'string' } } },
+      run(input, h) {
+        const billing = h.choice('billing', { title: 'Cancel Entry', message: 'Keep the charge or waive it?', options: [{ value: 'keep', label: 'Keep Charge' }, { value: 'waive', label: 'Waive Charge' }] });
+        DB.run("INSERT INTO people (name, type, note) VALUES ('x', 'PI', ?)", [billing]);
+        return { message: billing };
+      }
+    });
+    // In the app the person pressed the button: no second question.
+    assert.equal(Commands.run('test.billing', { billing: 'waive' }, { admin: true }).ok, true);
+    // From outside, even with Admin Mode on in the app, a person is asked — and told what was chosen.
+    const asked = [];
+    const no = await Commands.runExternal('test.billing', { billing: 'waive' }, {}, { admin: true, approve: async (c) => { asked.push(c); return false; } });
+    assert.equal(no.errors[0].code, 'declined');
+    assert.equal(asked[0].message, 'Keep the charge or waive it? The assistant chose: Waive Charge.');
+    assert.equal(asked[0].confirmText, 'Waive Charge');
+    assert.equal(count('people'), 1, 'only the in-app run wrote');
+    const yes = await Commands.runExternal('test.billing', { billing: 'waive' }, {}, { admin: true, approve: async () => true });
+    assert.equal(yes.ok, true);
+    // With the field left out, the choice itself goes back to the caller.
+    const open = await Commands.runExternal('test.billing', {}, {}, { admin: true, approve: async () => true });
+    assert.deepEqual(open.choice.options.map((x) => x.value), ['keep', 'waive']);
+  });
+
   test('a dry run asks nobody, writes nothing, and reports every confirmation the real run would need', async () => {
     defineGuardedDelete();
     let asked = 0;

@@ -40,6 +40,11 @@ describe('people.create', () => {
     );
   });
 
+  test('a line break cannot be stored in a field the dialog shows as a single-line box', () => {
+    const p = person(run('people.create', { name: 'Dana\nLevi', email: 'd@x\r\n.org', note: 'a\nb' }).id);
+    assert.deepEqual([p.name, p.email, p.note], ['DanaLevi', 'd@x.org', 'ab']);
+  });
+
   test('a name alone is enough; everything else defaults to blank, not staff, rate 0', () => {
     const p = person(run('people.create', { name: 'Solo' }).id);
     assert.deepEqual([p.type, p.organization, p.email, p.is_staff, p.rate], ['', '', '', 0, 0]);

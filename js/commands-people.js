@@ -26,7 +26,9 @@
     rate: { type: 'number', description: 'Hourly rate, used only for facility staff. Cannot be negative.' }
   };
 
-  const clean = (v) => String(v == null ? '' : v).trim();
+  // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
+  // loses any line break a caller put in it (a box like that cannot hold one).
+  const clean = (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, '').trim();
 
   // Stored row → the same shape a caller sends, so an edit can overlay "what was sent" on "what is
   // stored" and validate the whole record, not just the changed part.
