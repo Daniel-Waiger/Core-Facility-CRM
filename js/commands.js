@@ -59,7 +59,7 @@
  *     h.lastId()                         id of the row the last INSERT created
  *     h.clean(v)                         trimmed text ('' for null/undefined)
  *     h.line(v)                          the same, with line breaks removed — for single-line fields
- *     h.admin(message)                   refuse unless Admin Mode is on
+ *     h.admin(message, {coveredByChoice})  refuse unless Admin Mode is on; an outside caller's use is asked of a person (skipped when that field's choice is asked in this run)
  *     h.need(table, id, label, field)    the stored row, or refuse with "not-found"
  *     h.vocab(category, value, {field, label, current})
  *                                        a value from a managed list, or refuse
@@ -310,6 +310,23 @@
 
   /* ---------------- run ---------------- */
 
+  const MAX_TEXT_CHARS = 20000;
+  const MAX_LIST_ITEMS = 500;
+  // The first string or list in an outside caller's input that is too big, at any depth, or null.
+  function tooLarge(v, path) {
+    const at = path || 'input';
+    if (typeof v === 'string' && v.length > MAX_TEXT_CHARS) {
+      return { code: 'too-large', message: `${at} is too long: ${v.length.toLocaleString('en-US')} characters, at most ${MAX_TEXT_CHARS.toLocaleString('en-US')} are accepted. Send less text.`, field: at };
+    }
+    if (Array.isArray(v)) {
+      if (v.length > MAX_LIST_ITEMS) return { code: 'too-large', message: `${at} has too many entries: ${v.length}, at most ${MAX_LIST_ITEMS} are accepted. Send fewer.`, field: at };
+      for (let i = 0; i < v.length; i++) { const r = tooLarge(v[i], `${path || ''}[${i}]`); if (r) return r; }
+    } else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) { const r = tooLarge(v[k], path ? `${path}.${k}` : k); if (r) return r; }
+    }
+    return null;
+  }
+
   const shownKey = (c) => [c.code, c.title, c.message].join('\u0000');
 
   function normalizeCtx(ctx) {
@@ -421,13 +438,16 @@
       // Admin Mode gates billing decisions (a manual discount, revoking a lab's discount, waiving
       // a charge, per-tier rates). The caller's ctx says whether it is on; a command never reads
       // browser storage itself.
-      admin(message) {
+      admin(message, opts) {
         const text = message || 'Only Admin Mode can do this';
         if (!ctx.admin) stop('admin-required', text);
         // In the app, the person who switched Admin Mode on is the one pressing the button. An
         // outside caller is not that person: Admin Mode being on must not let an assistant give
         // a discount or lower a charge unseen, so each such decision is put to a person.
-        if (ctx.actor === 'ai') {
+        // `coveredByChoice: field` — this same run puts that field's choice to a person, and the
+        // question already says what the assistant chose, so asking twice would be noise.
+        const covered = opts && opts.coveredByChoice && input[opts.coveredByChoice] != null && input[opts.coveredByChoice] !== '';
+        if (ctx.actor === 'ai' && !covered) {
           h.confirm('admin-decision', {
             title: 'Admin Mode Decision',
             message: `The assistant is asking for a billing change that needs Admin Mode. ${text}. Allow it?`,
@@ -591,6 +611,12 @@
 
     const schemaErrors = checkInput(data, def.input);
     if (schemaErrors.length) return { ok: false, command: name, errors: schemaErrors };
+
+    // An outside caller's input is bounded; a dialog's is not (a note can be long).
+    if (c.actor === 'ai') {
+      const big = tooLarge(data, '');
+      if (big) return { ok: false, command: name, errors: [big] };
+    }
 
     // A second tab on the same database may look things up but not change them. Said as a plain
     // refusal here — a dry run included — rather than as an exception from deep inside a write.

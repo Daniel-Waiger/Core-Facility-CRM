@@ -309,7 +309,7 @@
       let retained = false;
 
       if (total > 0) {
-        if (input.billing === 'waive') h.admin('Only Admin Mode can waive the charge on a cancelled service entry');
+        if (input.billing === 'waive') h.admin('Only Admin Mode can waive the charge on a cancelled service entry', { coveredByChoice: 'billing' });
         if (h.ctx.admin) {
           // moved from app.js chooseServiceEntryCancelBilling
           retained = h.choice('billing', {

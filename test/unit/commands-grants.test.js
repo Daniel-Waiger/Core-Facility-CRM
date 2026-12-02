@@ -824,11 +824,11 @@ describe('serviceEntries.cancel', () => {
 
   test('an outside caller that fills in `billing` itself is put to a person by the core before anything is written', () => {
     const ask = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai' });
-    // Two questions for an outside caller: the Admin Mode decision itself, then the choice it made.
-    assert.equal(ask.confirm.code, 'admin-decision');
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['admin-decision'] }).confirm.code, 'choice-billing-waive');
+    // One question, not two: the choice's own question already says what the assistant chose.
+    assert.equal(ask.confirm.code, 'choice-billing-waive');
+    assert.match(ask.confirm.message, /The assistant chose: Cancel & Waive Charge/);
     assert.deepEqual(state(paid), [0, 0]);
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['admin-decision', 'choice-billing-waive'] }).data.billingRetained, false);
+    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['choice-billing-waive'] }).data.billingRetained, false);
     assert.deepEqual(state(paid), [1, 0]);
   });
 

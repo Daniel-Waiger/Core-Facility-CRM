@@ -762,3 +762,70 @@ describe('Commands.runExternal: an outside caller is believed about nothing but 
     assert.equal(count('change_log'), 0);
   });
 });
+
+describe('size limits for an outside caller', () => {
+  function defineEcho() {
+    Commands.define({
+      name: 'test.echo', title: 'T', description: 'D',
+      input: { type: 'object', properties: { note: { type: 'string' }, list: { type: 'array', items: { type: 'object', additionalProperties: true } } } },
+      run(input) { return { message: 'ok' }; }
+    });
+  }
+  const long = 'x'.repeat(20001);
+
+  test('refuses a string over 20,000 characters and a list over 500 items, at any depth, naming the field', async () => {
+    defineEcho();
+    let r = await Commands.runExternal('test.echo', { note: long }, {}, {});
+    assert.deepEqual([r.ok, r.errors[0].code, r.errors[0].field], [false, 'too-large', 'note']);
+    r = await Commands.runExternal('test.echo', { list: [{ deep: { text: long } }] }, {}, {});
+    assert.equal(r.errors[0].code, 'too-large');
+    assert.equal(r.errors[0].field, '[0].deep.text'.replace(/^/, 'list'));
+    r = await Commands.runExternal('test.echo', { list: new Array(501).fill({}) }, {}, {});
+    assert.deepEqual([r.errors[0].code, r.errors[0].field], ['too-large', 'list']);
+  });
+
+  test('the limits themselves are accepted', async () => {
+    defineEcho();
+    const r = await Commands.runExternal('test.echo', { note: 'x'.repeat(20000), list: new Array(500).fill({}) }, {}, {});
+    assert.equal(r.ok, true);
+  });
+
+  test('a person in the app is not limited', () => {
+    defineEcho();
+    assert.equal(Commands.run('test.echo', { note: long, list: new Array(600).fill({}) }, { actor: 'ui' }).ok, true);
+  });
+});
+
+describe('an assistant\'s Admin Mode billing choice is one question', () => {
+  function defineWaive() {
+    Commands.define({
+      name: 'test.waive', title: 'T', description: 'D',
+      input: { type: 'object', properties: { billing: { type: 'string', enum: ['keep', 'waive'] }, discount: { type: 'number' } } },
+      run(input, h) {
+        if (input.billing === 'waive') h.admin('Only Admin Mode can waive', { coveredByChoice: 'billing' });
+        if (input.discount) h.admin('Only Admin Mode can discount');
+        h.choice('billing', { title: 'Waive', message: 'Waive the charge?', options: [{ value: 'keep', label: 'Keep' }, { value: 'waive', label: 'Waive' }] });
+        return { message: 'done' };
+      }
+    });
+  }
+
+  test('asks the choice question only, and still refuses without Admin Mode', async () => {
+    defineWaive();
+    const asked = [];
+    const approve = async (c) => { asked.push(c.code); return true; };
+    const r = await Commands.runExternal('test.waive', { billing: 'waive' }, {}, { admin: true, approve });
+    assert.equal(r.ok, true);
+    assert.deepEqual(asked, ['choice-billing-waive']);
+    const no = await Commands.runExternal('test.waive', { billing: 'waive' }, {}, { admin: false, approve });
+    assert.equal(no.errors[0].code, 'admin-required');
+  });
+
+  test('a decision with no choice behind it still asks admin-decision', async () => {
+    defineWaive();
+    const asked = [];
+    const r = await Commands.runExternal('test.waive', { billing: 'keep', discount: 10 }, {}, { admin: true, approve: async (c) => { asked.push(c.code); return true; } });
+    assert.equal(r.ok, true);
+    assert.deepEqual(asked, ['admin-decision', 'choice-billing-keep']);
+  });
+});

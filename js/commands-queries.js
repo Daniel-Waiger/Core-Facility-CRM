@@ -377,10 +377,19 @@
   Commands.define({
     name: 'projects.get',
     title: 'Get Project',
-    description: 'Everything about one project, by the id from projects.find: its details, PI, team with roles, linked instruments, milestones (with owners, status, due date and whether each is overdue today), custom fields, research outputs, grant, and a cost summary of the bookings and service entries billed to it. The cost summary counts every booking and service entry except those cancelled with the charge waived. Team, instruments, milestones, custom fields and outputs each show at most 100 entries, with their own total and truncated flag. Works for archived projects too, flagged as archived.',
+    description: 'Everything about one project, by the id from projects.find: its details, PI, team with roles, linked instruments, milestones (with owners, status, due date and whether each is overdue today), custom fields, research outputs, grant, and a cost summary of the bookings and service entries billed to it. The cost summary counts every booking and service entry except those cancelled with the charge waived; with from and/or to (days included) it covers only bookings and service entries dated in that range, and says which range it covers. Team, instruments, milestones, custom fields and outputs each show at most 100 entries, with their own total and truncated flag. Works for archived projects too, flagged as archived.',
     readOnly: true,
-    input: { type: 'object', properties: { id: { type: 'integer', description: 'The project\'s id, from projects.find.' } }, required: ['id'] },
+    input: {
+      type: 'object',
+      properties: {
+        id: { type: 'integer', description: 'The project\'s id, from projects.find.' },
+        from: OPT_DATE('Cost summary only: count bookings and service entries on or after this day, YYYY-MM-DD.'),
+        to: OPT_DATE('Cost summary only: count bookings and service entries on or before this day, YYYY-MM-DD.')
+      },
+      required: ['id']
+    },
     run(input, h) {
+      checkRange(h, input.from, input.to, 0);
       const p = h.need('projects', input.id, 'Project');
       const today = h.today();
       const pi = p.pi_id == null ? null : DB.row('SELECT id, name, is_retired FROM people WHERE id=?', [p.pi_id]);
@@ -433,9 +442,20 @@
         s.total = UI.round2(s.total);
         return s;
       };
-      const bk = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM meetings WHERE project_id=? ORDER BY date, id', [p.id]));
-      const se = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM service_entries WHERE project_id=? ORDER BY date, id', [p.id]));
+      const dated = (col) => {
+        let w = ''; const prm = [p.id];
+        if (input.from) { w += ` AND ${col} >= ?`; prm.push(input.from); }
+        if (input.to) { w += ` AND ${col} <= ?`; prm.push(input.to); }
+        return { w, prm };
+      };
+      const bq = dated('date'); const sq = dated('date');
+      const bk = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM meetings WHERE project_id=?' + bq.w + ' ORDER BY date, id', bq.prm));
+      const se = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM service_entries WHERE project_id=?' + sq.w + ' ORDER BY date, id', sq.prm));
       const cost = { bookings: bk, serviceEntries: se, total: UI.round2(bk.total + se.total) };
+      cost.range = { from: input.from || null, to: input.to || null };
+      cost.covers = (input.from || input.to)
+        ? `Only bookings and service entries dated ${input.from ? 'from ' + input.from : ''}${input.from && input.to ? ' ' : ''}${input.to ? 'to ' + input.to : ''}.`
+        : 'All bookings and service entries of the project, whatever their date.';
 
       const project = {
         id: p.id, code: p.code, title: p.title, status: p.status || '', priority: p.priority || '', funding: p.funding || '',
@@ -547,7 +567,7 @@
   Commands.define({
     name: 'serviceEntries.list',
     title: 'List Service Entries',
-    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true.' + PAGING,
+    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching entries that count toward costs, not just this page: a cancelled entry whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -565,6 +585,10 @@
       if (input.from) { where.push('se.date >= ?'); params.push(input.from); }
       if (input.to) { where.push('se.date <= ?'); params.push(input.to); }
       if (input.projectId != null) { where.push('se.project_id = ?'); params.push(input.projectId); }
+      // The money summary spans every matching entry, cancelled or not, under the Project Costs rule.
+      const moneyRows = DB.rows(`SELECT se.is_cancelled, se.billing_retained, se.total_cost FROM service_entries se WHERE ${where.join(' AND ')}`, params);
+      const countedRows = moneyRows.filter(counts);
+      const summary = { countedTotal: UI.round2(countedRows.reduce((t, r) => t + (Number(r.total_cost) || 0), 0)), countedEntries: countedRows.length };
       if (!input.includeCancelled) where.push('COALESCE(se.is_cancelled,0) = 0');
       const res = page({
         select: `SELECT se.*, p.code AS project_code, p.title AS project_title, pe.name AS person_name, pe.is_retired AS person_retired,
@@ -579,7 +603,29 @@
         grant: link(e.grant_id, e.grant_name, e.grant_retired),
         isCancelled: bool(e.is_cancelled), billingRetained: bool(e.billing_retained), countsTowardCosts: counts(e)
       }));
+      res.summary = summary;
       return listResult(res, ['service entry', 'service entries']);
+    }
+  });
+
+  /* ================================================================ now */
+
+  Commands.define({
+    name: 'facility.now',
+    title: 'Today\'s Date and Time',
+    description: 'Today\'s date, the weekday, the current local time and time zone, and the dates and weekdays of the next 7 days. Call it before using any relative date ("today", "tomorrow", "Thursday", "next week"), so the date you send is a real calendar day and not a guess.',
+    readOnly: true,
+    input: { type: 'object', properties: {} },
+    run(input, h) {
+      const now = h.now();
+      const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+      const dayOf = (offset) => { const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12); return { date: UI.ymd(d), weekday: WEEKDAYS[d.getDay()] }; };
+      let zone = '';
+      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (_) { zone = ''; }
+      const today = h.today();
+      const next = []; for (let i = 1; i <= 7; i++) next.push(dayOf(i));
+      const time = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      return { message: `${WEEKDAYS[now.getDay()]} ${today}, ${time}`, data: { today, weekday: WEEKDAYS[now.getDay()], time, timeZone: zone, next7Days: next } };
     }
   });
 
@@ -656,7 +702,7 @@
   Commands.define({
     name: 'changes.list',
     title: 'Recent Changes',
-    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true.' + PAGING,
+    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -666,10 +712,13 @@
         command: { type: 'string', maxLength: 100, description: 'Only changes made by this command, for example "people.create". Must be a real command name.' },
         entity: { type: 'string', enum: Object.keys(ENTITIES), description: 'Only changes to this kind of record.' },
         entityId: { type: 'integer', description: 'Only changes to the record with this id (best combined with entity).' },
+        since: { type: ['string', 'null'], format: 'date', description: 'Only changes made on or after this local calendar day, YYYY-MM-DD.' },
+        until: { type: ['string', 'null'], format: 'date', description: 'Only changes made on or before this local calendar day, YYYY-MM-DD.' },
         includeInput: { type: 'boolean', description: 'True to include the details that were sent with each change. Default false.' }
       }
     },
     run(input, h) {
+      if (input.since && input.until && input.since > input.until) h.fail('invalid-range', 'since must not be after until', 'since');
       const where = ['1=1']; const params = [];
       if (input.actor) { where.push('actor = ?'); params.push(input.actor); }
       if (input.command != null && input.command.trim()) {
@@ -679,19 +728,33 @@
       }
       if (input.entity) { where.push('entity = ?'); params.push(ENTITIES[input.entity]); }
       if (input.entityId != null) { where.push('entity_id = ?'); params.push(input.entityId); }
-      const res = page({
-        select: 'SELECT *', from: 'FROM change_log', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC'
-      }, input, (c) => {
+      // `at` is a UTC instant; a day filter is about the LOCAL calendar day, so each row's instant
+      // is converted before it is compared (never compared as text).
+      const localOf = (at) => {
+        const d = new Date(at);
+        if (isNaN(d.getTime())) return { day: '', time: '' };
+        return { day: UI.ymd(d), time: String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') };
+      };
+      const mapRow = (c) => {
+        const lt = localOf(c.at);
         // Reported under the same word the `entity` filter takes ('bookings', not the stored
         // 'meetings'), so what a caller reads back can be used to filter again.
-        const row = { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: ENTITY_WORDS[c.entity] || c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '' };
+        const row = { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: ENTITY_WORDS[c.entity] || c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '', localDay: lt.day, localTime: lt.time };
         if (input.includeInput) {
           let inp = c.input;
           try { inp = JSON.parse(c.input); } catch (_) { /* keep the stored text */ }
           row.input = inp;
         }
         return row;
-      });
+      };
+      let res;
+      if (input.since || input.until) {
+        const all = DB.rows('SELECT * FROM change_log WHERE ' + where.join(' AND ') + ' ORDER BY id DESC', params)
+          .filter((c) => { const d = localOf(c.at).day; return d && (!input.since || d >= input.since) && (!input.until || d <= input.until); });
+        res = pageJs(all, input, mapRow);
+      } else {
+        res = page({ select: 'SELECT *', from: 'FROM change_log', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC' }, input, mapRow);
+      }
       return listResult(res, 'change');
     }
   });
