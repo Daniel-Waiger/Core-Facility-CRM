@@ -148,7 +148,7 @@
       <p>A grant records one funding source — a name, an optional grant number, and a free-text note — so it can be picked on a project or on a booking and later reconciled against everything billed to it.</p>
       <ol class="steps">
         <li>Open <strong>Settings</strong> and find <strong>Grants</strong>, then click <strong>Add Grant</strong>.</li>
-        <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>.</li>
+        <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>. If another grant already has that name, the app asks whether to continue.</li>
         <li>Build the <strong>Allowed Users</strong> list — your record of who is authorised to spend this grant. It shows as a count in the Grants table. Be aware that the app does <em>not</em> enforce it: the grant stays pickable on any project or booking regardless of who is on the list. Treat it as a note to yourself, not a lock.</li>
         <li>Save. The grant is now selectable from the Grant field on a project and on a booking.</li>
       </ol>
@@ -190,7 +190,7 @@
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, and the option to waive a charge when cancelling a booking that already started. Pricing Tiers, Category Billing, Grants and Cancellation Billing Rules themselves are not behind Admin Mode — anyone can open those cards and change them without turning it on.</p>
+      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Pricing Tiers, Category Billing, Grants and Cancellation Billing Rules themselves are not behind Admin Mode — anyone can open those cards and change them without turning it on.</p>
       <ol class="steps">
         <li>Open <strong>Settings</strong> and find the <strong>Admin Mode</strong> toggle.</li>
         <li>Turn it on to reveal the Group Discounts editor and the extra billing controls elsewhere in the app.</li>

@@ -26,8 +26,19 @@ requirement for the first group.
 | `labels.test.js` | Display helpers that must never alter stored values — money, billing units, milestone statuses, retired names, escaping, and the link guard |
 | `schema.test.js` | Database invariants: the `foreign_keys` pragma `db.export()` silently clears, every cascade, the `projects.pi_id` gap cascade cannot cover, retire/archive, cancellation billing, and the denormalized attendee string staying in step with its join table |
 | `aggregation.test.js` | Reports agrees with the booking modal: cancelled bookings free the slot, waived charges stop counting, a blank staff window is the whole window, project-less bookings are not dropped |
+| `commands-core.test.js` | The contract every command relies on (`js/commands.js`), using throwaway commands so a failure is the core's and not a domain's: the registry and its refusal of a schema keyword that is not enforced, closed objects, the input checker (real calendar days, zero-padded times), `run()` outcomes (ok / errors / confirm / choice, one yes per question, dry run rolled back, read-only enforced), `change_log` (one row per real change, newest 2,000 kept, input blanked on a permanent delete), `Commands.runExternal` believing an outside caller about nothing but its input and `dryRun`, and a source lint that no command file touches the page |
+| `commands-people.test.js` | People commands: validation, position list, retire-or-delete with its two confirmation codes and explicit child cleanup, restore, the rename refreshing booking attendee names, and the owner's rule that people are told apart by email and mobile (namesake and shared-contact questions) |
+| `commands-bookings.test.js` | Booking commands: pricing (the 490 / 546.25 / 589.95 figures through `bookings.price`), clash and instrument-limit checks, create with repeats (all or nothing), edit (frozen price unless a priced input changed), cancel and reinstate, and one named test per ruling that changed today's behaviour: times go together, staff windows inside the booking, discounts and Admin Mode, a cancelled booking locked for money, a started booking's charge needing Admin Mode to undo. Its parity group against the old dialog code passed before the rewire and was then deleted |
+| `commands-projects.test.js` | Project and milestone commands: create (with a new PI in the same step), edit, the PI kept in step with the team, archive-or-delete, duplicate (leaving retired people and instruments out), team and instrument links, milestone owners and instruments, namesake titles, project codes, and an end date before the start |
+| `commands-instruments.test.js` | Instrument commands (cost, limits, a maximum below the minimum, a stored legacy status surviving an edit, per-tier rates behind Admin Mode, retire-or-delete) and training commands (trainer is not the trainee, expiry not before the training day, a retired person or instrument not newly chosen) |
+| `commands-grants.test.js` | Grant commands (namesake names, retire-or-delete) and service entry commands (total worked out by the command, no negative amounts, cancel with keep or waive where only Admin Mode can waive, a cancelled entry's quantity and rate locked, lowering a charge needing Admin Mode, archived projects asking first) |
+| `commands-outputs.test.js` | Custom field and research output commands: namesake keys, a DOI or URL that is not valid, a field the output's type does not use being stored blank, a note-only edit leaving a stored DOI alone, a linked file belonging to the same project |
+| `commands-queries.test.js` | The read-only lookups (`people.find`, `instruments.schedule`, `bookings.list`, `projects.get`, `lists.get`, `changes.list`, …): each fixture pair differs in one dimension (retired, cancelled, in range, staff), accent-aware matching, bounded lists, nothing written, and the project cost summary agreeing with `js/reports.js` |
+| `cancellation.test.js` | Cancelling a booking through the real dialog function and the command: has it started, the keep-or-waive decision table, the Admin Mode choice, the Settings rules (`cancel_before_start_charge`, `cancel_after_start_charge`) |
+| `conflicts.test.js`, `recurring.test.js` | The clash and instrument-limit rules, and the dates a repeating booking creates (across a month boundary and a daylight-saving change), both run through the real commands (`bookings.conflicts`, `bookings.create` as a dry run) |
+| `delete-paths.test.js` | The explicit child cleanup every delete path keeps beside cascade, run through the real commands and dialog functions, and that retiring or archiving never touches a join table |
 | `wiring.test.js` | Every `data-act` has a handler and every handler an emitter; every icon name resolves; no file reintroduces the UTC date bug; every file parses |
-| `versions.test.js` | The cache-busting strings in `index.html`, `sw.js`, `js/consts.js` and `CHANGELOG.md` stay in step — a mismatch leaves the service worker unable to serve an asset |
+| `versions.test.js` | The cache-busting strings in `index.html`, `sw.js`, `js/consts.js` and `CHANGELOG.md` stay in step — a mismatch leaves the service worker unable to serve an asset. The number of `js/` files is read from the folder: `index.html` must load every one, with `commands.js` after `ui.js`, every `commands-*.js` before `views.js`, and `app.js` last |
 
 ## What they do **not** cover
 
@@ -50,6 +61,22 @@ a `[hidden]` attribute the stylesheet overrides would pass any source-text check
 becomes visible on focus, typing and Enter selects/creates chips, removing a chip updates the
 stored value, and an edit dialog seeds its chips from the booking's existing tags.
 
+**One spec per domain proves the dialogs** that call the command layer. The rules are proven in
+the matching unit file; these show what only a browser can: that each dialog hands its command the
+right fields (and only the fields it is showing), that a refusal leaves the dialog open with the
+field marked and nothing stored, that a confirmation appears with a name escaped exactly once and
+the red button on Cancel for a destructive one, and that the screens re-render with what was saved.
+Any `pageerror` fails the test it happened in.
+
+| File | Dialogs |
+|---|---|
+| `commands-people.spec.js` | Add / Edit Person, retire and restore; also that navigating away from an open confirmation does not leave saving frozen |
+| `commands-instruments.spec.js` | Add / Edit Instrument (a stored legacy status stays selectable), retire and restore, Add / Edit Training |
+| `commands-grants.spec.js` | Grants and Service Entries: Admin Mode alone waives a charge, a cancelled entry's quantity and rate are locked, archived projects and namesake grants ask first |
+| `commands-outputs.spec.js` | Custom Fields and Research Outputs, including a PDF dropped on the card opening Add Output with the file attached |
+| `commands-projects.spec.js` | New / Edit Project, duplicate, archive, team and instrument links, milestones; answering one question does not answer the next |
+| `commands-bookings.spec.js` | New / Edit Booking (the live Cost & Time Breakdown shows the very total a save stores), cancel and reinstate, a cancelled booking's form locked for money |
+
 Playwright is not a dependency of this repo. The suites find it from a local or global install, or
 from `PLAYWRIGHT_MODULE`; set `CHROMIUM_PATH` if a browser is present that Playwright did not
 install itself. Without Playwright they **skip** rather than fail.
@@ -62,6 +89,16 @@ install itself. Without Playwright they **skip** rather than fail.
 - A test name states the rule, so a failure reads as a sentence.
 - Never weaken an assertion to make it pass. If behaviour and `CLAUDE.md` disagree, that is a
   finding: leave it failing and say so.
+- **Boot the command layer once per file.** Every `DB.boot()` claims an sql.js (asm.js) heap that
+  Node never gets back, and a process runs out of memory after roughly 50 of them. A test file
+  that exercises commands calls `sharedCommands()` from `unit/helpers/commands.js` once, in
+  `before`, and `reset()` in `beforeEach` (every table emptied, id counters rewound, the command
+  files re-evaluated so a throwaway command defined by one test is gone for the next). `app_config`
+  and `category_policies` are seeded at boot and are left alone, so a test that changes a rate, a
+  policy or a cancellation rule must put it back itself. `freshCommands()` is one boot, for a file
+  that needs only one. Never write a test that boots per case.
+- When a ruling changes behaviour, name the test after it and assert the new behaviour; do not
+  keep a parity test against code that no longer exists — it would compare a command with itself.
 - The helpers under `unit/helpers/` load the app's browser IIFEs into Node against a minimal
   stub, and boot a real in-memory database via the app's own never-persisting mode. Nothing is
   mocked — tests run the shipped schema, the shipped migrations, and the shipped functions.

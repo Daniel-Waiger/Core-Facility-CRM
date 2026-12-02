@@ -31,6 +31,7 @@
       <ul>
         <li>Add a new person to the directory, with the right role, lab, and contact details.</li>
         <li>Understand the <strong>Facility Staff</strong> flag — who it applies to, and why it controls billing.</li>
+        <li>Understand how the app tells two people apart, and what it asks when you add someone who looks like a person already on record.</li>
         <li>Add a new lab or department on the fly, and fix a typo or merge duplicate labs with the rename tool.</li>
         <li>Retire a person who has left, without losing any history they're part of.</li>
         <li>Filter the People directory to find who you're looking for.</li>
@@ -55,6 +56,18 @@
         <div class="ph">Snapshot pending — ../screenshots/11-people-labs.png</div>
         <figcaption>The People directory — every person's role, lab, and staff status at a glance.</figcaption>
       </figure>
+    </section>
+
+    <section>
+      <h2 id="telling-people-apart">Telling two people apart: email and mobile, not name</h2>
+      <p>Two different people can share a name, so a name alone doesn't say who someone is. Their <strong>email address</strong> and <strong>mobile number</strong> do. So whenever you add a person — or change a person's name, email or mobile — the app compares them with everyone already on record, <em>retired people included</em>, and asks before saving if anything matches:</p>
+      <ul>
+        <li><strong>Same name</strong> — you get a <strong>Duplicate Name</strong> question that lists each person with that name along with their lab, email and mobile, so you can see whether this is someone new. If one of them also has the same email or mobile, the question says this looks like the same person. If one of them is retired, it suggests restoring them instead of adding a new record.</li>
+        <li><strong>Same email or mobile under a different name</strong> — you get a <strong>Possible Duplicate</strong> question. A person entered twice under a married name, a nickname or a typo splits their history across two records, which is what this guards against.</li>
+      </ul>
+      <p>Names and email addresses are compared ignoring capital letters (accented ones included, so <em>Émilie</em> and <em>émilie</em> match) and stray spaces. Mobile numbers are compared by their digits alone, so <code>050-123 4567</code> and <code>0501234567</code> count as the same number; a number shorter than seven digits is too short to identify anyone and is never compared. Answering <strong>Continue</strong> saves the person anyway — the question is a guard, not a block.</p>
+      <div class="callout tip"><p><strong>💡 Tip.</strong> Fill in the email and mobile whenever you have them. A record with neither can only be told apart by name, and the app can't warn you about a duplicate it has nothing to compare.</p></div>
+      <div class="callout tip"><p><strong>💡 Tip.</strong> Editing a person for some other reason never starts asking: the question only comes up when the name, email or mobile itself changes.</p></div>
     </section>
 
     <section>
@@ -180,6 +193,7 @@
     <section>
       <h2 id="instrument-training">Instrument training records</h2>
       <p>A person's profile can carry a training record for each instrument they've been signed off on. Training is recorded at one of two levels: <strong>Regular</strong>, for day-to-day independent use, and <strong>Super User</strong>, for someone trusted to help others or handle more advanced operation. Each record also carries the date trained, who trained them, and an optional expiry date after which it's shown as expired.</p>
+      <p>A retired person cannot be newly trained: their profile no longer offers <strong>Add Training</strong>, and the instrument they are trained on, and the trainer, must not be retired either (a record that already names a retired trainer or instrument can still be edited). A trainer also can't be the person being trained, and a training record's expiry can't be before the day of the training.</p>
       <p>If your facility recorded levels before this naming existed, every record is kept — an older record saved as "User" is renamed to <strong>Regular</strong> the next time the app opens or a backup is restored, so it reads the same as a new one. Separately, a person's profile header now shows a single pill next to their name in place of the two it used to show: it reads their Role / Position, and it is green when the Facility Staff checkbox is ticked — the checkbox (with its hourly rate) is still the only thing that makes someone billable; choosing "Facility Staff" as a job title alone does not.</p>
     </section>
 

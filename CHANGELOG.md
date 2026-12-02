@@ -3,6 +3,39 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **A command layer under every dialog.** The rules for people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs now live in one place, and the dialogs only read what you typed and ask it to make the change. Nothing you do in a dialog works differently because of this on its own; the point is that the groundwork is laid for assistant tools (not part of this release, and nothing here lets an assistant connect yet) to make the same changes under exactly the same rules a person meets at the screen.
+- **A change history.** Every change made through a dialog to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs is now recorded (Settings changes such as billing rates and pricing tiers are not): when it happened, that it was made in the app (rather than by an assistant), which action it was, and a one-line summary. The newest 2,000 changes are kept, and when a record is deleted for good, what was typed into it (an email address, a phone number, a note) is blanked from the history while the line saying that it happened stays. There is no screen for the history in this release.
+- **Read-only lookups for that same groundwork**: finding people, instruments, projects and grants by name, listing bookings in a date range, seeing what an instrument has booked, summarising a project, and reading the change history. They change nothing, and no screen uses them yet.
+- **A hint on Edit Booking and Edit Service Entry** that lowering a charge, or moving a booking that has started to a time that has not started yet, needs Admin Mode.
+
+### Changed
+- **Adding new work to an archived project asks first.** A new booking, service entry, milestone, team member, instrument link, custom field or research output on an archived project, or moving an existing one onto it, now asks whether to add it anyway, because an archived project is off the Dashboard and easy to lose things in. Editing something already on that project does not ask.
+- **Only Admin Mode can waive a service entry's charge.** Cancelling a service entry that has a charge now keeps the charge unless Admin Mode is on, where you choose to keep or waive it; without Admin Mode the confirmation says the charge stays.
+- **A cancelled booking or service entry is locked for money.** Its times, instruments, staff, discounts, lab and category (booking) or quantity and rate (service entry) cannot be changed until it is reinstated; titles, notes, tags, dates, project, grant and attendees can.
+- **Once a booking has started, undoing its charge needs Admin Mode.** Moving a started booking to a date or start time that has not arrived yet, or changing it so its total goes down, is refused without Admin Mode. Corrections within the past, raising the total, and every edit of a booking that has not started are unaffected.
+- **Lowering a service entry's charge needs Admin Mode.** Raising it, or leaving it, does not.
+- **People are told apart by email address and mobile number, not by name.** Adding a person who shares a name with someone already on record asks first and shows each namesake's lab, email and mobile; adding or editing someone so that they share an email address or mobile number with a person of a different name asks too, because two records for one person split their history. Retired people count.
+- **Duplicate names ask first.** Adding or renaming an instrument, grant, project or custom field (within its project) to a name that already exists asks whether to continue; the question quotes the existing name as it is spelled.
+- **Booking times go together.** A start time needs an end time and the other way round, a booking with any instrument or facility staff member needs both, and a booking with neither (a note) may have no times. A staff member's billing hours must have both a start and an end and sit inside the booking.
+- **Negative amounts are refused** — an instrument amount, a service entry's quantity or rate, an instrument's cost and booking limits, a person's hourly rate. A manual discount outside 0–100 is refused, not clamped.
+- **An instrument's maximum booking length cannot be shorter than its minimum.** An older instrument already stored that way can still be edited for other things.
+- **A project's end date cannot be before its start date.**
+- **A retired person cannot be newly trained** on an instrument, and a person's profile no longer offers Add Training once they are retired.
+- **A project's PI cannot be removed from its team,** and the team list no longer shows a remove button beside them. Change the PI in Edit Project instead; the PI role cannot be given in Add Team Member.
+- **Removing a team member or an assigned instrument from a project asks first,** naming who or what is being removed.
+- **Duplicating a project leaves out retired people and retired instruments** (as team members, PI, milestone owners and milestone instruments) and says how many it left out.
+- **A research output keeps no fields its type does not use.** A thesis, talk or poster is no longer refused for a DOI it never shows; a value for a field its type does not use is stored blank.
+
+### Fixed
+- **Opening Edit Booking and saving without changing anything could re-price the booking.** The dialog wiped a per-unit instrument's saved amount and a staff member's saved billing hours when it opened, so an unchanged save re-priced the booking. A save that changes nothing that affects price now keeps every saved figure.
+- **A service entry's total could move on an edit of its description alone.** The total is now recalculated only when quantity or rate actually changes, and the Edit dialog shows the stored total until you change one.
+- **Edit dialogs could overwrite a value they could not display.** A malformed or blank stored date on a project, milestone, training record, booking, service entry or output, an instrument's status that is not on the list, and a project's priority, flag or missing grant or a milestone's status that is not on its list were silently replaced on an edit of something else. Each is now kept unless you change it.
+- **Leaving a screen with a confirmation open froze saving.** Navigating away while a question was showing left every save refusing to start until the page was reloaded.
+- **The Edit Booking dialog showed 0 for a booking's stored manual discount** (Admin Mode only); it shows the saved figure.
+
 ## [1.13.0] — 2026-09-17
 
 ### Added

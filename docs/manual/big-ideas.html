@@ -36,6 +36,7 @@
         <li>Understand why old bills don't change when you update today's rates</li>
         <li>Recognize the two roles a person can play in a booking, and why the difference matters for cost</li>
         <li>Know what Admin Mode actually protects — and what it doesn't</li>
+        <li>Know when the app asks a question before saving, and what the change history is</li>
       </ul>
     </section>
 
@@ -96,8 +97,15 @@
 
     <section>
       <h2 id="admin-mode">Admin Mode is a billing switch, not a lock on the app</h2>
-      <p>Admin Mode is a toggle in Settings that unlocks a handful of billing-sensitive controls: group discount editing, per-booking manual discounts, and the option to waive a charge when cancelling a started booking. See <a href="settings-admin.html#admin-mode">Settings, Admin Mode &amp; Discounts</a>.</p>
+      <p>Admin Mode is a toggle in Settings that unlocks a handful of billing-sensitive controls: group discount editing, per-booking manual discounts, the option to waive a charge when cancelling a started booking or a service entry, and the edits that would otherwise undo a charge that already stands. See <a href="settings-admin.html#admin-mode">Settings, Admin Mode &amp; Discounts</a>.</p>
       <div class="callout warn"><p><strong>⚠️ Careful.</strong> Admin Mode is <em>not</em> a login or a security feature — there are no accounts or passwords anywhere in this app. It's a convenience switch that anyone sitting at that browser can turn on or off. Treat it as "am I currently doing billing admin work," not as access control.</p></div>
+    </section>
+
+    <section>
+      <h2 id="asks-first">The app asks before it guesses — and keeps a record of changes</h2>
+      <p>Where a change is probably a slip but might be deliberate, the app doesn't block you; it asks. Adding new work to an <a href="projects.html#archive-restore">archived project</a>, adding a person who looks like someone already on record (<a href="people-labs.html#telling-people-apart">same name, or the same email or mobile</a>), and giving an instrument, grant, project or custom field a name that already exists each put a question to you, and answering <strong>Continue</strong> (or <strong>Add Anyway</strong>) goes ahead.</p>
+      <p>Every change you make to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs is also written to a <strong>change history</strong> kept alongside your data (Settings changes such as billing rates and pricing tiers are not part of it yet): when it happened, that it was made in the app, which action it was, and a one-line summary. The newest 2,000 changes are kept, and if a record is deleted for good, what was typed into it (an email address, a note) is wiped from the history while the line saying it happened stays. There is no screen for the change history yet, and it cannot undo anything — see <a href="rough-edges.html#no-undo">No undo</a>.</p>
+      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> For those records, every rule now lives in one place that every dialog goes through, rather than being repeated in each one. That is what makes the change history possible, and it is the groundwork for assistant tools that could one day make changes under exactly the same rules as the dialogs. No such tool is part of this app today.</p></div>
     </section>
 
     <section>
