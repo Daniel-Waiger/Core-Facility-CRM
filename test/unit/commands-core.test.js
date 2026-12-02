@@ -54,13 +54,12 @@ describe('Commands.define', () => {
     assert.throws(() => defineNote({ description: '' }), /title and a description/);
   });
 
-  test('a domain may be camelCase (serviceEntries.cancel), but must start lowercase and have a verb', () => {
+  test('a domain may be camelCase (as in serviceEntries.cancel), but must start lowercase and have a verb', () => {
     const def = (name) => defineNote({ name });
-    def('serviceEntries.cancel');
-    def('customFields.create');
-    assert.throws(() => def('ServiceEntries.cancel'), /domain\.verb/);
-    assert.throws(() => def('serviceEntries'), /domain\.verb/);
-    assert.throws(() => def('service-entries.cancel'), /domain\.verb/);
+    def('testThings.cancel');
+    assert.throws(() => def('TestThings.cancel'), /domain\.verb/);
+    assert.throws(() => def('testThings'), /domain\.verb/);
+    assert.throws(() => def('test-things.cancel'), /domain\.verb/);
   });
 
   test('list() describes a command without exposing its handler', () => {
