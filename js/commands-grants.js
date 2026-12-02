@@ -50,11 +50,11 @@
     description: 'Add a grant that bookings, projects and service entries can be billed against. Returns the new grant\'s id. If a grant with the same name already exists, it asks for confirmation before adding a second one.',
     input: { type: 'object', properties: GRANT_FIELDS, required: ['name'] },
     run(input, h) {
-      const name = h.clean(input.name);
+      const name = h.line(input.name);
       if (!name) h.fail('required', 'Grant name required', 'name');
       const users = allowedUsers(input.userIds, h, []);
       h.distinctName('grants', 'name', name, { label: 'grant' });
-      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, h.clean(input.number), h.clean(input.note)]);
+      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, h.line(input.number), h.line(input.note)]);
       const id = h.lastId();
       users.forEach((u) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [id, u.id]));
       return { id, entity: 'grants', message: 'Grant added' };
@@ -68,7 +68,7 @@
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The grant\'s id.' } }, GRANT_FIELDS), required: ['id'] },
     run(input, h) {
       const before = h.need('grants', input.id, 'Grant');
-      const name = input.name !== undefined ? h.clean(input.name) : h.clean(before.name);
+      const name = input.name !== undefined ? h.line(input.name) : h.clean(before.name);
       if (!name) h.fail('required', 'Grant name required', 'name');
       let users = null;
       if (input.userIds !== undefined) {
@@ -76,9 +76,9 @@
         users = allowedUsers(input.userIds, h, current);
       }
       // Only a rename can create a namesake; an edit of anything else must not start asking.
-      if (name.toLowerCase() !== h.clean(before.name).toLowerCase()) h.distinctName('grants', 'name', name, { label: 'grant', exceptId: input.id });
-      const number = input.number !== undefined ? h.clean(input.number) : (before.number || '');
-      const note = input.note !== undefined ? h.clean(input.note) : (before.note || '');
+      if (Commands.fold(name) !== Commands.fold(before.name)) h.distinctName('grants', 'name', name, { label: 'grant', exceptId: input.id });
+      const number = input.number !== undefined ? h.line(input.number) : (before.number || '');
+      const note = input.note !== undefined ? h.line(input.note) : (before.note || '');
       DB.run('UPDATE grants SET name=?, number=?, note=? WHERE id=?', [name, number, note, input.id]);
       if (users) writeAllowedUsers(input.id, users.map((u) => u.id));
       return { id: input.id, entity: 'grants', message: 'Grant updated' };
@@ -88,7 +88,7 @@
   Commands.define({
     name: 'grants.retire',
     title: 'Retire or Delete Grant',
-    description: 'Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled "(Retired)" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. Both outcomes need a person\'s confirmation.',
+    description: 'Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled "(Retired)" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person\'s confirmation.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The grant\'s id.' } }, required: ['id'] },
     run(input, h) {
@@ -194,12 +194,13 @@
     description: 'Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person\'s own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry\'s id and its total. If the project is archived, it asks for confirmation first.',
     input: { type: 'object', properties: ENTRY_FIELDS, required: ['description'] },
     run(input, h) {
-      const description = h.clean(input.description);
+      const description = h.line(input.description);
       if (!description) h.fail('required', 'Description required', 'description');
       const qty = input.qty !== undefined ? input.qty : 1;
       const staff = entryStaff(input.staffId, h, null);
       // What the form prefills when a staff member is picked (people.rate); nothing picked is 0.
-      const rate = input.rate !== undefined ? input.rate : (staff ? (Number(staff.rate) || 0) : 0);
+      // A legacy row with a negative stored rate is not the caller's mistake: it defaults to 0.
+      const rate = input.rate !== undefined ? input.rate : (staff ? Math.max(0, Number(staff.rate) || 0) : 0);
       const total = checkAmounts(qty, rate, h);
       const unit = entryUnit(input.unit, h, null);
       const instrument = entryInstrument(input.instrumentId, h, null);
@@ -233,7 +234,7 @@
         if (has('rate') && input.rate !== storedRate) h.fail('cancelled-locked', locked, 'rate');
       }
 
-      const description = has('description') ? h.clean(input.description) : h.clean(before.description);
+      const description = has('description') ? h.line(input.description) : h.clean(before.description);
       if (!description) h.fail('required', 'Description required', 'description');
       const qty = has('qty') ? input.qty : storedQty;
       const rate = has('rate') ? input.rate : storedRate;
@@ -268,7 +269,7 @@
   Commands.define({
     name: 'serviceEntries.cancel',
     title: 'Cancel Service Entry',
-    description: 'Cancel a service entry. It is never deleted: it stays on the record. An entry with a charge normally KEEPS that charge counting toward Project Costs; only Admin Mode can waive it. In Admin Mode, leave out `billing` and the command asks which to do (keep or waive); `billing: "waive"` without Admin Mode is refused. An entry with no charge needs only a plain confirmation. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until the entry is reinstated. data.billingRetained says whether the charge still counts.',
+    description: 'Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. The charge normally stays counted toward Project Costs; waiving it needs Admin Mode, and whether to keep or waive is a decision for the person, not for the caller: without Admin Mode the charge is kept and `billing: "waive"` is refused, and in Admin Mode the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.billingRetained says whether the charge still counts.',
     destructive: true,
     input: {
       type: 'object',

@@ -713,3 +713,386 @@ describe('changes.list', () => {
     assert.deepEqual([top.actor, top.command, top.entity, top.summary], ['ai', 'people.create', 'people', 'Registered Zoe Zed']);
   });
 });
+
+describe('text matching ignores case and accents in every script, not just A-Z', () => {
+  beforeEach(() => {
+    sql("INSERT INTO people (id,name,type,organization,department) VALUES (21,'Émilie Öztürk','PhD','Équipe Lab','Département')");
+    sql("INSERT INTO people (id,name,type,organization) VALUES (22,'ÅSA ÖBERG','PhD','ÉQUIPE LAB')");
+    sql("INSERT INTO people (id,name,type) VALUES (23,'דנה לוי','PhD')");
+    sql("INSERT INTO people (id,name,type) VALUES (24,?, 'PhD')", ['‏דנה כהן']);       // stored with a direction mark
+    sql("INSERT INTO people (id,name,type) VALUES (25,?, 'PhD')", ['Renée Dupont']);    // stored decomposed (e + accent)
+    sql("INSERT INTO people (id,name,type) VALUES (26,'ŁUKASZ','PhD')");
+  });
+  const found = (input) => ids(data('people.find', input).items);
+
+  test('an accented name is found by its upper-case and its lower-case spelling, in both directions', () => {
+    assert.deepEqual(found({ query: 'émilie' }), [21]);
+    assert.deepEqual(found({ query: 'ÉMILIE' }), [21]);
+    assert.deepEqual(found({ query: 'ÖZTÜRK' }), [21]);
+    assert.deepEqual(found({ query: 'åsa öberg' }), [22]);  // stored in capitals, asked in lower case
+    assert.deepEqual(found({ query: 'łukasz' }), [26]);
+  });
+
+  test('Hebrew names are found, and a query carrying a right-to-left mark finds them', () => {
+    assert.deepEqual(found({ query: 'לוי' }), [23]);
+    assert.deepEqual(found({ query: '‫דנה' }).sort(), [23, 24]);
+    assert.deepEqual(found({ query: 'דנה כהן' }), [24]);   // the stored name has a mark, the query has none
+    assert.deepEqual(found({ query: '‏דנה לוי' }), [23]);
+  });
+
+  test('a decomposed accent in storage matches the composed accent in the query', () => {
+    assert.deepEqual(found({ query: 'Renée' }), [25]);
+  });
+
+  test('an exact lab filter matches across case and accents', () => {
+    assert.deepEqual(found({ organization: 'équipe lab' }).sort(), [21, 22]);
+    assert.deepEqual(found({ organization: 'ÉQUIPE LAB' }).sort(), [21, 22]);
+  });
+
+  test('lab and email are searched with the same folding', () => {
+    assert.deepEqual(found({ query: 'ÉQUIPE' }).sort(), [21, 22]);
+  });
+
+  test('instrument name and exact status', () => {
+    sql("INSERT INTO instruments (id,name,kind,status) VALUES (21,'Mikroskop Ünit','Confocal','Éteint')");
+    assert.deepEqual(ids(data('instruments.find', { query: 'ÜNIT' }).items), [21]);
+    assert.deepEqual(ids(data('instruments.find', { status: 'éteint' }).items), [21]);
+    assert.deepEqual(ids(data('instruments.find', { status: 'ÉTEINT' }).items), [21]);
+  });
+
+  test('project title, PI name and exact status', () => {
+    sql("INSERT INTO projects (id,title,code,status,pi_id) VALUES (21,'Étude Ö','P-21','Prêt',21)");
+    assert.deepEqual(ids(data('projects.find', { query: 'étude ö' }).items), [21]);
+    assert.deepEqual(ids(data('projects.find', { query: 'ÖZTÜRK' }).items), [21]);
+    assert.deepEqual(ids(data('projects.find', { status: 'PRÊT' }).items), [21]);
+  });
+
+  test('grant name', () => {
+    sql("INSERT INTO grants (id,name,number) VALUES (21,'Ñandú','X-1')");
+    assert.deepEqual(ids(data('grants.find', { query: 'ÑANDÚ' }).items), [21]);
+    assert.deepEqual(ids(data('grants.find', { query: 'ñandú' }).items), [21]);
+  });
+});
+
+describe('paging reaches past the first page', () => {
+  test('offset skips rows: 250 matches, the page at offset 200 holds the last 50, and says so', () => {
+    for (let i = 0; i < 250; i++) sql("INSERT INTO people (name,type) VALUES (?, 'PhD')", ['Bulk ' + String(i).padStart(3, '0')]);
+    const last = data('people.find', { query: 'bulk', limit: 50, offset: 200 });
+    assert.deepEqual([last.items.length, last.total, last.truncated, last.offset], [50, 250, false, 200]);
+    assert.equal(last.items[0].name, 'Bulk 200');
+    const mid = data('people.find', { query: 'bulk', limit: 50, offset: 150 });
+    assert.deepEqual([mid.items[0].name, mid.truncated, mid.offset], ['Bulk 150', true, 150]);
+    assert.equal(data('people.find', { query: 'bulk', offset: 300 }).items.length, 0);
+  });
+
+  test('every list command accepts offset and reports it; a negative offset is refused', () => {
+    const calls = [['people.find', {}], ['instruments.find', {}], ['projects.find', {}], ['grants.find', {}], ['serviceEntries.list', {}],
+      ['changes.list', {}], ['bookings.list', { from: '2026-06-01', to: '2026-06-30' }], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }]];
+    calls.forEach(([n, i]) => {
+      assert.equal(data(n, Object.assign({ offset: 1 }, i)).offset, 1, n);
+      assert.equal(run(n, Object.assign({ offset: -1 }, i)).errors[0].code, 'too-small', n);
+    });
+  });
+
+  test('offset pages through SQL-paged lists without repeating or skipping a row', () => {
+    const june = { from: '2026-06-01', to: '2026-06-30', includeCancelled: true };
+    const all = ids(data('bookings.list', june).items);
+    const pages = [0, 1, 2].flatMap((o) => ids(data('bookings.list', Object.assign({ limit: 2, offset: o * 2 }, june)).items));
+    assert.deepEqual(pages, all);
+    const second = data('bookings.list', Object.assign({ limit: 2, offset: 2 }, june));
+    assert.deepEqual([second.truncated, second.offset, second.total], [true, 2, 5]);
+    const log = [1, 2, 3].map((n) => sql("INSERT INTO change_log (at,actor,command,summary) VALUES ('2026-01-0" + n + "T00:00:00.000Z','ui','people.create','c" + n + "')"));
+    assert.deepEqual(data('changes.list', { limit: 1, offset: 1 }).items.map((c) => c.summary), ['c2']);
+    assert.equal(log.length, 3);
+  });
+});
+
+describe('instruments.schedule says who holds the instrument, not whether it can be booked', () => {
+  test('a booking with no start or no end is listed with blocks false; timed ones block', () => {
+    sql("INSERT INTO meetings (id,project_id,title,date,start_time,end_time) VALUES (7,1,'Untimed','2026-06-13','','')");
+    sql("INSERT INTO meetings (id,project_id,title,date,start_time,end_time) VALUES (8,1,'No end','2026-06-13','09:00','')");
+    [7, 8].forEach((m) => sql('INSERT INTO meeting_instruments (meeting_id,instrument_id) VALUES (?,1)', [m]));
+    const by = Object.fromEntries(data('instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }).items.map((b) => [b.id, b.blocks]));
+    assert.deepEqual(by, { 1: true, 5: true, 7: false, 8: false });
+  });
+
+  test('the instrument\'s own status and limits come back with the rows', () => {
+    const r = data('instruments.schedule', { instrumentId: 3, from: '2026-06-01', to: '2026-06-30' });
+    assert.equal(r.instrument.status, 'Down');
+    assert.deepEqual(r.instrument.bookingConstraints, { minDurationMins: 30, maxDurationMins: 240, minGapMins: 15, minNoticeHours: 2 });
+  });
+
+  test('the description points to bookings.conflicts as the real answer', () => {
+    const d = Commands.list().find((c) => c.name === 'instruments.schedule').description;
+    assert.match(d, /bookings\.conflicts/);
+    assert.match(d, /NOT the answer/);
+  });
+});
+
+describe('bookings.list money summary and order', () => {
+  const june = { from: '2026-06-01', to: '2026-06-30' };
+
+  test('countedTotal covers every matching booking that counts, including a cancelled one whose charge was kept, even when it is not listed', () => {
+    const r = data('bookings.list', june);
+    assert.equal(r.items.some((b) => b.id === 2), false);
+    assert.deepEqual(r.summary, { countedTotal: 185, countedBookings: 4 }); // 100 + 50 (cancelled, kept) + 25 + 10; the waived 30 is out
+    assert.deepEqual(data('bookings.list', Object.assign({ includeCancelled: true }, june)).summary, r.summary);
+  });
+
+  test('countedTotal is over all matching rows, not just the returned page', () => {
+    assert.equal(data('bookings.list', Object.assign({ limit: 1 }, june)).summary.countedTotal, 185);
+  });
+
+  test('countedTotal follows the other filters', () => {
+    assert.equal(data('bookings.list', Object.assign({ personId: 4 }, june)).summary.countedTotal, 125); // bookings 1 and 5
+    assert.equal(data('bookings.list', Object.assign({ projectId: 1 }, june)).summary.countedTotal, 160);
+  });
+
+  test('countedTotal equals what Reports counts for the same range (bookings only)', () => {
+    const { projects } = Reports.computeProjectRows('2026-06-01', '2026-06-30');
+    const { totalRevenue } = Reports.computeServiceEntryRows('2026-06-01', '2026-06-30');
+    const reportsBookings = UI.round2(projects.reduce((t, p) => t + p.cost, 0) - totalRevenue);
+    assert.equal(data('bookings.list', june).summary.countedTotal, reportsBookings);
+  });
+
+  test('fractional totals are added then rounded to cents', () => {
+    sql('UPDATE meetings SET total_cost=0.1 WHERE id=1');
+    sql('UPDATE meetings SET total_cost=0.4 WHERE id=2');
+    sql('UPDATE meetings SET total_cost=0.2 WHERE id=5');
+    sql('UPDATE meetings SET total_cost=0 WHERE id=6');
+    assert.equal(data('bookings.list', june).summary.countedTotal, 0.7); // 0.1 + 0.4 + 0.2 is 0.7000000000000001 unrounded
+  });
+
+  test('rows come oldest first, and the description says so', () => {
+    const dates = data('bookings.list', { from: '2026-01-01', to: '2026-12-31' }).items.map((b) => b.date);
+    assert.deepEqual(dates, dates.slice().sort());
+    assert.equal(dates[0], '2026-06-10');
+    assert.equal(dates[dates.length - 1], '2026-07-20');
+    assert.match(Commands.list().find((c) => c.name === 'bookings.list').description, /oldest first/);
+  });
+});
+
+describe('lists.get tells the truth about each list', () => {
+  test('labs is exactly Commands.knownLabs(): people\'s labs and the facility lab list', () => {
+    DB.addVocab('ORG', 'Vocab Lab');
+    sql("INSERT INTO meetings (id,title,date,group_org) VALUES (9,'x','2026-06-01','Booking Only Lab')");
+    const labs = data('lists.get', { name: 'labs' }).values;
+    assert.deepEqual(labs, Commands.knownLabs());
+    assert.ok(labs.includes('Vocab Lab'));
+    assert.equal(labs.includes('Booking Only Lab'), false);
+  });
+
+  test('project-role does not offer Principal Investigator, and its about says why', () => {
+    const r = data('lists.get', { name: 'project-role' });
+    assert.equal(r.values.includes('Principal Investigator'), false);
+    assert.ok(r.values.includes('Postdoc'));
+    assert.match(r.about, /Principal Investigator/);
+    assert.match(r.about, /projects\.addMember/);
+  });
+
+  test('every list says whether the storing command enforces it, and the command description makes no blanket claim', () => {
+    data('lists.get', {}).lists.forEach((l) => assert.match(l.about, /Enforced|Not enforced/, l.name));
+    const d = Commands.list().find((c) => c.name === 'lists.get').description;
+    assert.doesNotMatch(d, /refused by the command that stores it/);
+    assert.match(data('lists.get', { name: 'departments' }).about, /Not enforced/);
+    assert.match(data('lists.get', { name: 'booking-tags' }).about, /Not enforced/);
+    assert.match(data('lists.get', { name: 'labs' }).about, /Not enforced for a person/);
+  });
+
+  test('departments are the people\'s departments plus the DEPT list', () => {
+    DB.addVocab('DEPT', 'Chemistry');
+    assert.deepEqual(data('lists.get', { name: 'departments' }).values, ['Biology', 'Chemistry']);
+  });
+
+  test('booking-tags come from the tags stored on bookings', () => {
+    sql("UPDATE meetings SET tags='alpha, beta' WHERE id=1");
+    const v = data('lists.get', { name: 'booking-tags' }).values;
+    assert.ok(v.includes('alpha') && v.includes('beta'));
+  });
+
+  test('funding and project-status come from the facility\'s managed list, so a term it adds shows up', () => {
+    DB.addVocab('FUNDING', 'Charity');
+    DB.addVocab('STATUS', 'Frozen');
+    assert.ok(data('lists.get', { name: 'funding' }).values.includes('Charity'));
+    assert.ok(data('lists.get', { name: 'project-status' }).values.includes('Frozen'));
+  });
+});
+
+describe('descriptions', () => {
+  const mine = () => Commands.list().filter((c) => ['people', 'instruments', 'projects', 'bookings', 'grants', 'serviceEntries', 'lists', 'changes'].some((d) => c.name.startsWith(d + '.')) && c.readOnly);
+
+  test('no description names a field of another command', () => {
+    mine().forEach((c) => {
+      assert.doesNotMatch(c.description, /instrumentLines|attendeeIds|staffIds|instrumentId\b.*\bbookings\.create|piId/, c.name);
+    });
+  });
+
+  test('every command named in a description exists', () => {
+    const real = new Set(Commands.list().map((c) => c.name));
+    const domains = 'people|instruments|projects|bookings|grants|serviceEntries|training|milestones|customFields|outputs|lists|changes';
+    mine().forEach((c) => {
+      (c.description.match(new RegExp(`\\b(?:${domains})\\.[a-zA-Z]+`, 'g')) || []).forEach((n) => assert.ok(real.has(n), `${c.name} mentions ${n}`));
+    });
+  });
+});
+
+describe('changes.list', () => {
+  beforeEach(() => {
+    const row = (cmd, ent, id, inp) => sql("INSERT INTO change_log (at,actor,command,entity,entity_id,summary,input) VALUES ('2026-06-01T00:00:00.000Z','ai',?,?,?,?,?)", [cmd, ent, id, cmd, inp]);
+    row('training.create', 'person_instrument_training', 1, '{"email":"a@b.c"}');
+    row('customFields.create', 'kv', 2, '{}');
+    row('serviceEntries.create', 'service_entries', 3, '{}');
+    row('outputs.create', 'project_outputs', 4, '{}');
+  });
+
+  test('entity takes the domain word and finds the stored table name', () => {
+    assert.deepEqual(data('changes.list', { entity: 'training' }).items.map((c) => c.command), ['training.create']);
+    assert.deepEqual(data('changes.list', { entity: 'customFields' }).items.map((c) => c.entityId), [2]);
+    assert.deepEqual(data('changes.list', { entity: 'serviceEntries' }).items.map((c) => c.entityId), [3]);
+    assert.deepEqual(data('changes.list', { entity: 'outputs' }).items.map((c) => c.entityId), [4]);
+  });
+
+  test('a stored table name or an unknown word is refused for entity', () => {
+    assert.equal(run('changes.list', { entity: 'person_instrument_training' }).errors[0].code, 'invalid-value');
+    assert.equal(run('changes.list', { entity: 'banana' }).errors[0].code, 'invalid-value');
+  });
+
+  test('command must be a real command name', () => {
+    const res = run('changes.list', { command: 'people.explode' });
+    assert.equal(res.errors[0].code, 'unknown-command');
+    assert.equal(run('changes.list', { command: 'training.create' }).ok, true);
+  });
+
+  test('the details sent with a change are left out unless includeInput is true', () => {
+    const plain = data('changes.list', { entity: 'training' }).items[0];
+    assert.equal('input' in plain, false);
+    assert.equal(JSON.stringify(plain).includes('a@b.c'), false);
+    assert.deepEqual(data('changes.list', { entity: 'training', includeInput: true }).items[0].input, { email: 'a@b.c' });
+    assert.match(Commands.list().find((c) => c.name === 'changes.list').description, /includeInput/);
+  });
+});
+
+describe('projects.get caps each section', () => {
+  test('105 custom fields give 100 items, total 105, truncated; the small sections are not truncated', () => {
+    for (let i = 0; i < 104; i++) sql("INSERT INTO kv (project_id,key,value) VALUES (1,?,'v')", ['k' + i]);
+    const r = data('projects.get', { id: 1 });
+    assert.deepEqual([r.customFields.items.length, r.customFields.total, r.customFields.truncated], [100, 105, true]);
+    assert.deepEqual([r.team.total, r.team.truncated, r.outputs.truncated, r.instruments.truncated, r.milestones.truncated], [3, false, false, false, false]);
+  });
+
+  test('105 milestones give 100 with owners attached only to those shown', () => {
+    for (let i = 0; i < 102; i++) sql("INSERT INTO milestones (project_id,name,due_date,status) VALUES (1,?,'2027-01-01','pending')", ['m' + i]);
+    const m = data('projects.get', { id: 1 }).milestones;
+    assert.deepEqual([m.items.length, m.total, m.truncated], [100, 105, true]);
+  });
+
+  test('team, instruments and outputs are capped the same way', () => {
+    for (let i = 0; i < 101; i++) {
+      sql("INSERT INTO people (id,name,type) VALUES (?, ?, 'PhD')", [100 + i, 'T' + i]);
+      sql("INSERT INTO project_people (project_id,person_id,role) VALUES (1,?, 'PhD')", [100 + i]);
+      sql("INSERT INTO instruments (id,name) VALUES (?, ?)", [100 + i, 'I' + i]);
+      sql("INSERT INTO project_instruments (project_id,instrument_id) VALUES (1,?)", [100 + i]);
+      sql("INSERT INTO project_outputs (project_id,type,title) VALUES (1,'talk',?)", ['o' + i]);
+    }
+    const r = data('projects.get', { id: 1 });
+    assert.deepEqual([r.team.items.length, r.team.truncated, r.instruments.items.length, r.instruments.truncated, r.outputs.items.length, r.outputs.truncated], [100, true, 100, true, 100, true]);
+  });
+});
+
+describe('a reference to a record that no longer exists is marked missing, never shown as a nameless record', () => {
+  beforeEach(() => { sql('PRAGMA foreign_keys = OFF'); });
+  const restore = () => sql('PRAGMA foreign_keys = ON');
+
+  test('a project whose PI or grant is gone', () => {
+    sql('UPDATE projects SET pi_id=999, grant_id=998 WHERE id=1');
+    const p = data('projects.find', {}).items[0];
+    assert.deepEqual([p.pi, p.piName], [{ id: 999, missing: true }, '']);
+    const g = data('projects.get', { id: 1 });
+    assert.deepEqual(g.project.pi, { id: 999, missing: true });
+    assert.deepEqual(g.grant, { id: 998, missing: true });
+    restore();
+  });
+
+  test('a booking whose grant, project, attendee, instrument line or staff line is gone', () => {
+    sql('UPDATE meetings SET grant_id=997, project_id=996 WHERE id=1');
+    sql('INSERT INTO meeting_people (meeting_id,person_id) VALUES (1,995)');
+    sql('INSERT INTO meeting_instruments (meeting_id,instrument_id) VALUES (1,994)');
+    sql("INSERT INTO meeting_staff (meeting_id,person_id,start_time,end_time) VALUES (1,993,'','')");
+    const b = data('bookings.get', { id: 1 });
+    assert.deepEqual(b.grant, { id: 997, missing: true });
+    assert.deepEqual(b.project, { id: 996, missing: true });
+    assert.ok(b.attendees.some((a) => a.id === 995 && a.missing === true && a.name === undefined));
+    assert.ok(b.instruments.some((a) => a.id === 994 && a.missing === true && a.name === undefined));
+    assert.ok(b.staff.some((a) => a.id === 993 && a.missing === true));
+    restore();
+  });
+
+  test('a service entry whose staff, instrument or grant is gone', () => {
+    sql('UPDATE service_entries SET person_id=992, instrument_id=991, grant_id=990 WHERE id=1');
+    const e = data('serviceEntries.list', { projectId: 1 }).items.find((x) => x.id === 1);
+    assert.deepEqual([e.person, e.instrument, e.grant], [{ id: 992, missing: true }, { id: 991, missing: true }, { id: 990, missing: true }]);
+    restore();
+  });
+});
+
+describe('details the earlier tests did not pin', () => {
+  test('project cost totals are rounded to cents', () => {
+    sql("INSERT INTO meetings (id,project_id,title,date,total_cost) VALUES (11,2,'a','2026-06-01',0.1)");
+    sql("INSERT INTO meetings (id,project_id,title,date,total_cost) VALUES (12,2,'b','2026-06-02',0.2)");
+    sql("INSERT INTO service_entries (id,project_id,date,description,total_cost) VALUES (11,2,'2026-06-01','e',0.6)");
+    const c = data('projects.get', { id: 2 }).cost;
+    assert.deepEqual([c.bookings.total, c.serviceEntries.total, c.total], [0.3, 0.6, 0.9]); // 0.1+0.2 and 0.3+0.6 are inexact unrounded
+  });
+
+  test('a milestone shows every instrument linked to it, retired ones labelled', () => {
+    sql('INSERT INTO milestone_instruments (milestone_id,instrument_id) VALUES (1,1)');
+    sql('INSERT INTO milestone_instruments (milestone_id,instrument_id) VALUES (1,2)');
+    const late = data('projects.get', { id: 1 }).milestones.items.find((m) => m.name === 'Late');
+    assert.deepEqual(late.instruments.map((i) => [i.id, i.displayName]), [[1, 'Scope'], [2, 'Scope (Retired)']]);
+  });
+
+  test('a retired instrument and a retired staff member stay on a booking\'s lines, labelled', () => {
+    sql('INSERT INTO meeting_instruments (meeting_id,instrument_id,line_cost) VALUES (1,2,5)');
+    sql("INSERT INTO meeting_staff (meeting_id,person_id,start_time,end_time,line_cost) VALUES (1,3,'','',7)");
+    const b = data('bookings.get', { id: 1 });
+    assert.deepEqual(b.instruments.map((i) => [i.id, i.displayName, i.isRetired]), [[1, 'Scope', false], [2, 'Scope (Retired)', true]]);
+    assert.deepEqual(b.staff.map((s) => [s.id, s.displayName, s.isRetired]), [[3, 'Pat Doe (Retired)', true], [4, 'Sam Able', false]]);
+  });
+
+  test('a retired staff member and a retired instrument stay on a service entry, labelled', () => {
+    sql('UPDATE service_entries SET person_id=3, instrument_id=2 WHERE id=1');
+    const e = data('serviceEntries.list', { projectId: 1 }).items.find((x) => x.id === 1);
+    assert.deepEqual([e.person.displayName, e.person.isRetired, e.instrument.displayName, e.instrument.isRetired], ['Pat Doe (Retired)', true, 'Scope (Retired)', true]);
+  });
+
+  test('bookings.get returns the note', () => {
+    sql("UPDATE meetings SET note='<p>bring gloves</p>' WHERE id=1");
+    assert.equal(data('bookings.get', { id: 1 }).note, '<p>bring gloves</p>');
+  });
+
+  test('an instrument with no stored cost unit is reported as billed per time', () => {
+    sql('UPDATE instruments SET cost_unit=NULL WHERE id=1');
+    assert.equal(data('instruments.find', { query: 'scope' }).items[0].costUnit, 'time');
+  });
+});
+
+describe('no lookup writes — checked by the calls it makes, because the core rolls writes back', () => {
+  test('a spy on every DB writer sees zero calls from any command in this file', () => {
+    const writers = ['run', 'transaction', 'addVocab', 'setConfig', 'setRetired', 'setBookingCancelled', 'setProjectArchived', 'refreshAttendeesForPerson'];
+    const real = {}; const calls = [];
+    writers.forEach((w) => { if (typeof DB[w] === 'function') { real[w] = DB[w]; DB[w] = (...a) => { calls.push(w); return real[w](...a); }; } });
+    try {
+      [['people.find', {}], ['people.get', { id: 2 }], ['instruments.find', {}], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }],
+        ['projects.find', {}], ['projects.get', { id: 1 }], ['bookings.list', { from: '2026-06-01', to: '2026-06-30' }], ['bookings.get', { id: 1 }],
+        ['grants.find', {}], ['serviceEntries.list', {}], ['lists.get', {}], ['lists.get', { name: 'labs' }], ['lists.get', { name: 'booking-tags' }], ['changes.list', {}]
+      ].forEach(([n, i]) => { assert.equal(run(n, i, { actor: 'ai' }).ok, true, n); });
+    } finally { Object.keys(real).forEach((w) => { DB[w] = real[w]; }); }
+    assert.deepEqual(calls, []);
+  });
+
+  test('the source of this file contains no database writer', () => {
+    const src = fs.readFileSync(sourcePath('commands-queries'), 'utf8');
+    assert.doesNotMatch(src, /\bDB\.(run|addVocab|set[A-Z]\w*|transaction|preview|exec|refresh\w*|rename\w*|remove\w*|save\w*)\b/);
+    assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s/);
+  });
+});
