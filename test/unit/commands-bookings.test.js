@@ -782,6 +782,13 @@ describe('the Bookings commands on their own', () => {
       assert.deepEqual(moved.data.conflicts, ['Scope A requires at least 48 hours advance notice']);
     });
 
+    test('advance notice is measured from the caller\'s now, not the wall clock', () => {
+      DB.run('UPDATE instruments SET min_notice_hours=48 WHERE id=?', [ids.scope]);
+      const probe = { date: '2030-01-02', start: '09:00', end: '10:00', instrumentIds: [ids.scope] };
+      assert.deepEqual(run('bookings.conflicts', probe, { now: new Date(2030, 0, 1, 10, 0) }).data.conflicts, ['Scope A requires at least 48 hours advance notice']);
+      assert.deepEqual(run('bookings.conflicts', probe, { now: new Date(2029, 11, 1, 10, 0) }).data.conflicts, []);
+    });
+
     test('an id that does not exist is refused rather than reported as free', () => {
       assert.deepEqual(run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [999] }).errors,
         [{ code: 'not-found', message: 'Instrument 999 was not found', field: 'instrumentIds[0]' }]);
@@ -991,6 +998,8 @@ describe('the Bookings commands on their own', () => {
     test('B5: on an edit, keeping the stored manual discount needs nothing; changing it needs Admin Mode', () => {
       const id = run('bookings.create', basic({ manualDiscountPct: 20 }), { admin: true }).id;
       assert.equal(run('bookings.update', { id, manualDiscountPct: 20, title: 'Same discount' }).ok, true);
+      assert.equal(run('bookings.update', { id, title: 'Discount not sent' }).ok, true, 'an edit that does not send the discount keeps it');
+      assert.equal(meeting(id).discount_pct, 20);
       assert.deepEqual(run('bookings.update', { id, manualDiscountPct: 0 }).errors,
         [{ code: 'admin-required', message: 'Only Admin Mode can change a booking\'s manual discount' }]);
       assert.equal(meeting(id).discount_pct, 20);
@@ -1150,6 +1159,18 @@ describe('the Bookings commands on their own', () => {
       });
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.deepEqual([meeting(id).title, meeting(id).date, meeting(id).is_cancelled, meeting(id).billing_retained], ['T', '2026-07-02', 1, 1]);
+      // BK-13: it gave its slot back, so someone else's booking there now does not block its edits.
+      assert.equal(run('bookings.create', basic({ title: 'Taker', date: '2026-07-02', instruments: [{ id: ids.scope }] })).ok, true);
+      assert.equal(run('bookings.update', { id, note: 'Still editable' }).ok, true);
+    });
+
+    test('B11: a cancelled booking whose stored times or amounts break B1–B3 can still have its notes edited', () => {
+      // An old row the new rules would refuse: an instrument with a start but no end, and a negative amount.
+      DB.run("INSERT INTO meetings (title, date, start_time, end_time, total_cost, is_cancelled) VALUES ('Old', ?, '09:00', '', 50, 1)", [PAST]);
+      DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount) VALUES (1, ?, -5)', [ids.prep]);
+      assert.equal(run('bookings.update', { id: 1, note: 'Annotated' }).ok, true);
+      DB.run('UPDATE meetings SET is_cancelled=0 WHERE id=1');
+      assert.equal(run('bookings.update', { id: 1, note: 'Annotated' }).errors[0].code, 'negative', 'an active booking must be put right first');
     });
 
     test('G8: editing a booking already on an archived project does not ask; moving one onto it does', () => {
@@ -1223,6 +1244,12 @@ describe('the Bookings commands on their own', () => {
       const after = run('bookings.cancel', { id }, { now: new Date(2026, 5, 15, 9, 0) }).confirm.message;
       assert.match(before, /hasn't started yet/);
       assert.match(after, /start time has passed/);
+    });
+
+    test('a started booking with no charge keeps nothing, whatever the rule says', () => {
+      const id = booked(PAST); // an attendee, no lines, no cost
+      assert.deepEqual(run('bookings.cancel', { id }, { confirmed: ['cancel'] }).data, { outcome: 'cancelled', billingRetained: false });
+      assert.equal(meeting(id).billing_retained, 0);
     });
 
     test('confirmed, the flag and the retained charge are written', () => {
