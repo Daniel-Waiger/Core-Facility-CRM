@@ -71,6 +71,9 @@
  *     h.project(id, {field, current})    the project row; asks first if it is archived
  *     h.distinctName(table, column, value, {label, exceptId, where, params})
  *                                        asks first if another record has this name
+ *     h.labs()                           the labs the facility knows (the Lab / Group pickers' list)
+ *     Commands.fold(text)                text as it should be compared: accents, case and
+ *                                        direction marks handled — never compare names with SQL LOWER()
  *
  *   A thrown Error that is not one of the above is a bug or a database failure: the transaction
  *   rolls back and the error propagates to the caller unchanged.
@@ -312,6 +315,28 @@
     };
   }
 
+  /* Text as it should be COMPARED, never as it is stored: Unicode-normalised, invisible
+     direction marks removed (a name pasted from a right-to-left document can carry one), trimmed
+     and lower-cased by JavaScript, which — unlike SQLite's LOWER() and LIKE — folds É, Ö, Ł and
+     every other non-ASCII capital. Anything that asks "is this the same name?" or "does this
+     name contain that text?" must compare fold(a) with fold(b). */
+  function fold(v) {
+    return String(v == null ? '' : v).normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase();
+  }
+
+  /* The labs / groups the facility knows: every lab a person belongs to, plus every lab on the
+     facility's own Lab / Group list that nobody has been assigned to yet. This is exactly the
+     list the app's Lab / Group pickers offer (orgNames in app.js) — one definition, so the list a
+     lookup reports and the list a booking accepts cannot differ. */
+  function knownLabs() {
+    const DB = global.DB;
+    const fromPeople = DB.rows("SELECT DISTINCT organization AS v FROM people WHERE organization IS NOT NULL AND TRIM(organization) != '' ORDER BY organization").map((r) => r.v);
+    const seen = new Set(fromPeople.map((v) => v.toLowerCase()));
+    const out = fromPeople.slice();
+    DB.vocabList('ORG').forEach((v) => { if (v !== 'Other' && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); } });
+    return out.sort((x, y) => x.localeCompare(y));
+  }
+
   function makeHelpers(input, ctx, now) {
     const DB = global.DB;
     const stop = (code, message, field) => {
@@ -464,18 +489,24 @@
            opts { label: 'person', exceptId, where: 'project_id=?', params: [..] } */
       distinctName(table, column, value, opts) {
         const o = opts || {};
-        let sql = `SELECT id FROM ${table} WHERE LOWER(TRIM(${column})) = LOWER(?)`;
-        const params = [String(value).trim()];
+        // Compared in JavaScript, not with SQL LOWER(): SQLite only folds A–Z, so 'Émilie' and
+        // 'émilie' would pass as two different names and the namesake would go unnoticed.
+        let sql = `SELECT id, ${column} AS v FROM ${table} WHERE 1=1`;
+        const params = [];
         if (o.exceptId != null) { sql += ' AND id <> ?'; params.push(o.exceptId); }
         if (o.where) { sql += ` AND ${o.where}`; (o.params || []).forEach((x) => params.push(x)); }
-        if (DB.row(sql, params)) {
+        const wanted = fold(value);
+        if (DB.rows(sql, params).some((r) => fold(r.v) === wanted)) {
           h.confirm('duplicate-name', {
             title: 'Duplicate Name',
             message: `There is already ${/^[aeiou]/i.test(o.label || 'record') ? 'an' : 'a'} ${o.label || 'record'} named "${String(value).trim()}". Continue anyway?`,
             confirmText: 'Continue'
           });
         }
-      }
+      },
+
+      // The labs the facility knows — see knownLabs below.
+      labs: knownLabs
     };
     return h;
   }
@@ -596,5 +627,5 @@
     throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
   }
 
-  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay };
+  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay, fold, knownLabs };
 })(window);

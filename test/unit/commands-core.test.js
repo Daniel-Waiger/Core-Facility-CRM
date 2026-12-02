@@ -391,6 +391,21 @@ describe('shared rule helpers', () => {
     assert.equal(Commands.run('test.probe', { value: 'Alice' }, { confirmed: ['duplicate-name'] }).data, 'ok');
   });
 
+  test('distinctName sees through accents\' case and a pasted direction mark, which SQL LOWER() does not', () => {
+    DB.run("INSERT INTO people (name, type) VALUES ('Émilie Durand', 'PhD'), ('דנה לוי', 'PhD')");
+    probe((input, h) => { h.distinctName('people', 'name', input.value, { label: 'person' }); return 'ok'; });
+    assert.equal(Commands.run('test.probe', { value: 'émilie durand' }).confirm.code, 'duplicate-name');
+    assert.equal(Commands.run('test.probe', { value: 'ÉMILIE DURAND' }).confirm.code, 'duplicate-name');
+    assert.equal(Commands.run('test.probe', { value: '\u202bדנה לוי' }).confirm.code, 'duplicate-name');
+    assert.equal(Commands.run('test.probe', { value: 'Emilie Durand' }).data, 'ok', 'a different spelling is a different name');
+  });
+
+  test('labs: everyone\'s lab plus the facility\'s own list, without the "Other" button', () => {
+    DB.addVocab('ORG', 'Vocab Only Lab');
+    DB.run("INSERT INTO group_discounts (org, percent) VALUES ('Discount Only Lab', 10)");
+    assert.deepEqual(Commands.knownLabs(), ['Bio Lab', 'Core', 'Vocab Only Lab']);
+  });
+
   test('admin: refused unless Admin Mode is on', () => {
     probe((input, h) => { h.admin('Only Admin Mode can waive a charge'); return 'ok'; });
     assert.deepEqual(Commands.run('test.probe', {}).errors, [{ code: 'admin-required', message: 'Only Admin Mode can waive a charge' }]);
