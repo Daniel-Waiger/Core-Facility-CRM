@@ -2278,6 +2278,16 @@
     </div>`;
   }
 
+  // The four built-in statuses, plus the one this instrument already holds if it is not among
+  // them (older data). Without that option the select would silently show the first status, and
+  // saving any other field would overwrite the stored one — the same reason vocabField keeps a
+  // record's current value in its list.
+  function instrumentStatusOptions(current) {
+    const list = C.INSTRUMENT_STATUS.slice();
+    if (current && !list.includes(current)) list.push(current);
+    return list.map((s) => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  }
+
   function editInstrument(id) {
     const inst = DB.row('SELECT * FROM instruments WHERE id=?', [id]);
     if (!inst) return;
@@ -2289,7 +2299,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Instrument Name *</label><input class="input" id="ie-name" value="${esc(inst.name)}" /></div>
         ${vocabField({ category: 'MODALITY', id: 'ie-kind', label: 'Modality / Technique', selected: inst.kind })}
-        <div class="field"><label>Operational Status</label><select class="input" id="ie-status">${C.INSTRUMENT_STATUS.map((s) => `<option value="${s}" ${s === inst.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <div class="field"><label>Operational Status</label><select class="input" id="ie-status">${instrumentStatusOptions(inst.status)}</select></div>
         <div class="grid cols-2">
           <div class="field"><label>Location</label><input class="input" id="ie-location" value="${esc(inst.location || '')}" /></div>
           <div class="field"><label>Configuration Notes</label><input class="input" id="ie-note" value="${esc(inst.note || '')}" /></div>

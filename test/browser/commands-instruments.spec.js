@@ -446,4 +446,22 @@ describe('Instrument and training dialogs save through the command layer', { ski
     assert.equal(await page.locator('[data-act="training-add"]').count(), 0);
     assert.deepEqual(errors, []);
   });
+
+  test('an instrument whose stored status is not one of the four built-in ones keeps it through an unrelated edit', async () => {
+    const id = await page.evaluate(() => {
+      DB.run("INSERT INTO instruments (name, status, cost_unit) VALUES ('Old Status Scope', 'Decommissioning', 'time')");
+      const row = DB.row("SELECT id FROM instruments WHERE name='Old Status Scope'");
+      App.route('dashboard'); App.route('instruments');
+      return row.id;
+    });
+    await page.waitForTimeout(200);
+    await page.evaluate((i) => document.querySelector(`[data-act="edit-instrument"][data-id="${i}"]`).click(), id);
+    await page.waitForSelector('.modal #ie-status');
+    assert.equal(await page.inputValue('.modal #ie-status'), 'Decommissioning', 'the edit form shows the stored status');
+    await page.fill('.modal #ie-location', 'Basement');
+    await page.click('.modal [data-act="i-edit-save"]');
+    await page.waitForTimeout(200);
+    const row = await page.evaluate((i) => DB.row('SELECT status, location FROM instruments WHERE id=?', [i]), id);
+    assert.deepEqual(row, { status: 'Decommissioning', location: 'Basement' });
+  });
 });
