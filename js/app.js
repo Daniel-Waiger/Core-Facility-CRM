@@ -117,8 +117,11 @@
     const opts = DB.vocabList(category);
     // A record's current value may predate this vocab list (older data, or a value entered
     // before this category existed) — always render it as a selectable option so saving the
-    // form again can't silently blank the field out just because it's an "unknown" term.
-    if (selected && selected !== 'Other' && !opts.includes(selected)) opts.push(selected);
+    // form again can't silently blank the field out just because it's an "unknown" term. That
+    // includes a stored "Other" on a list that has no such term (Status has none): the record
+    // holds it, so the select must too. Showing it selected does not trigger the "+ Add New"
+    // flow — that runs only when the person changes the select to "Other".
+    if (selected && !opts.includes(selected)) opts.push(selected);
     return `
     <div class="field">
       <div class="field-vocab-head">
@@ -4574,12 +4577,18 @@
   function grantSelectOptions(currentId) {
     return DB.rows('SELECT id, name, number, is_retired FROM grants WHERE is_retired=0 OR id=? ORDER BY is_retired, name', [currentId || 0]);
   }
-  function grantSelectField(id, selected) {
+  // `keepMissing` (Edit Project): a record can hold a grant id whose grant no longer exists
+  // (projects.grant_id has no link to the grants table). Without an option for it the select
+  // would show "No Grant" and an unrelated save would clear the id, so it stays selected, labelled
+  // as missing so the person can see what it is.
+  function grantSelectField(id, selected, { keepMissing = false } = {}) {
     const opts = grantSelectOptions(selected);
+    const missing = keepMissing && selected != null && selected !== '' && !opts.some((g) => g.id === selected);
     return `<div class="field">
       <label>Grant</label>
       <select class="input" id="${id}">
         <option value="">-- No Grant --</option>
+        ${missing ? `<option value="${esc(selected)}" selected>Grant no longer on record</option>` : ''}
         ${opts.map((g) => `<option value="${g.id}" ${g.id === selected ? 'selected' : ''}>${esc(UI.retiredName(DB.grantLabel(g), g.is_retired))}</option>`).join('')}
       </select>
     </div>`;
