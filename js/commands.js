@@ -287,6 +287,14 @@
     const DB = global.DB;
     let text = JSON.stringify(input);
     if (text.length > MAX_LOG_INPUT) text = text.slice(0, MAX_LOG_INPUT) + '…';
+    // Opening an edit dialog and pressing Save without changing anything sends exactly what the
+    // last save sent. Logging it again says nothing new and, with the cap below, pushes real
+    // history out — so a command that repeats the latest line for the same record, to the
+    // letter, is not logged twice. (The first such save is: it records the state as it stands.)
+    if (out.entity && out.id != null) {
+      const last = DB.row('SELECT actor, command, input FROM change_log WHERE entity=? AND entity_id=? ORDER BY id DESC LIMIT 1', [out.entity, out.id]);
+      if (last && last.command === def.name && last.actor === ctx.actor && last.input === text) return;
+    }
     DB.run(
       'INSERT INTO change_log (at, actor, command, entity, entity_id, summary, input) VALUES (?,?,?,?,?,?,?)',
       [now.toISOString(), ctx.actor, def.name, out.entity || '', out.id != null ? out.id : null, out.message || '', text]

@@ -559,6 +559,26 @@ describe('review fixes: the core cannot be talked round', () => {
 });
 
 describe('change_log stays small and forgets what was deleted', () => {
+  test('pressing Save again with nothing changed is not logged twice; a real change, or another actor, is', () => {
+    defineNote();
+    Commands.define({
+      name: 'test.rename', title: 'T', description: 'D',
+      input: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+      run(input) { DB.run('UPDATE people SET name=? WHERE id=?', [input.name, input.id]); return { id: input.id, entity: 'people', message: 'Person updated' }; }
+    });
+    const id = Commands.run('test.addPerson', { name: 'Dana' }).id;
+    const lines = () => DB.rows('SELECT actor, command, input FROM change_log WHERE entity_id=? ORDER BY id', [id]).map((r) => `${r.actor} ${r.command} ${r.input}`);
+    Commands.run('test.rename', { id, name: 'Dana' });
+    Commands.run('test.rename', { id, name: 'Dana' });
+    Commands.run('test.rename', { id, name: 'Dana' });
+    assert.equal(lines().length, 2, 'the create, and ONE untouched save');
+    Commands.run('test.rename', { id, name: 'Dana L.' });
+    Commands.run('test.rename', { id, name: 'Dana' });
+    assert.equal(lines().length, 4, 'changing it and changing it back are both real changes');
+    Commands.run('test.rename', { id, name: 'Dana' }, { actor: 'ai' });
+    assert.equal(lines().length, 5, 'the same save by the assistant is a different line');
+  });
+
   test('a long input is cut', () => {
     defineNote();
     Commands.run('test.addPerson', { name: 'x'.repeat(10000) });
