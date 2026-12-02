@@ -41,10 +41,29 @@ function scrapeVParams(src) {
 describe('index.html cache-busters', () => {
   const versions = scrapeVParams(indexHtml);
 
-  test('index.html has exactly 8 ?v= cache-busters (1 css + 7 js), all naming the same version', () => {
-    assert.equal(versions.length, 8, `expected 8 "?v=" tags in index.html, found ${versions.length}: ${versions.join(', ')}`);
+  // The expected count is read off the js/ folder rather than typed in: the command layer adds a
+  // file per domain (js/commands-<domain>.js), and a script that exists on disk but is missing
+  // from index.html is exactly the mistake this is here to catch — a fixed number would have to
+  // be hand-edited in step with every new file, and would say nothing about WHICH one is missing.
+  const jsFiles = fs.readdirSync(path.join(REPO, 'js')).filter((f) => f.endsWith('.js')).sort();
+
+  test('index.html has one ?v= cache-buster per js/ file plus one for the stylesheet, all naming the same version', () => {
+    const expected = jsFiles.length + 1;
+    assert.equal(versions.length, expected, `expected ${expected} "?v=" tags in index.html (1 css + ${jsFiles.length} js), found ${versions.length}: ${versions.join(', ')}`);
     const distinct = new Set(versions);
     assert.equal(distinct.size, 1, `index.html mixes multiple ?v= versions: ${[...distinct].join(', ')}`);
+  });
+
+  test('every js/ file is loaded by index.html, and the command layer loads between ui.js and views.js', () => {
+    const loaded = [...indexHtml.matchAll(/<script src="js\/([^"?]+)\?v=/g)].map((m) => m[1]);
+    assert.deepEqual([...loaded].sort(), jsFiles, 'index.html <script> tags and the files in js/ disagree');
+    const at = (f) => loaded.indexOf(f);
+    assert.ok(at('ui.js') < at('commands.js'), 'commands.js must load after ui.js');
+    loaded.filter((f) => /^commands-/.test(f)).forEach((f) => {
+      assert.ok(at('commands.js') < at(f), `${f} must load after commands.js, which creates window.Commands`);
+      assert.ok(at(f) < at('views.js'), `${f} must load before views.js`);
+    });
+    assert.equal(loaded[loaded.length - 1], 'app.js', 'app.js boots the app and must load last');
   });
 
   const appVersion = versions[0];

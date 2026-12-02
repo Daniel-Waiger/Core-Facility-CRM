@@ -1,0 +1,223 @@
+/* commands-people.test.js — the People commands (js/commands-people.js).
+ *
+ * Each test states a rule an outside caller must not be able to get around. The dialogs in app.js
+ * call these same commands, so a rule proven here holds for a person clicking Save and for an AI
+ * sending JSON alike.
+ */
+'use strict';
+
+const { test, describe, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { freshCommands } = require('./helpers/commands');
+const { seedFixture } = require('./helpers/sqlite');
+
+let Commands; let DB; let ids;
+const run = (name, input, ctx) => Commands.run(name, input, ctx);
+const person = (id) => DB.row('SELECT * FROM people WHERE id=?', [id]);
+const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
+
+beforeEach(async () => {
+  const app = await freshCommands();
+  Commands = app.Commands;
+  DB = app.DB;
+  ids = seedFixture(DB); // alice (PI on two projects), sam (staff, no history)
+});
+
+describe('people.create', () => {
+  test('stores every field trimmed and returns the new id', () => {
+    const res = run('people.create', {
+      name: '  Dana Levi ', type: 'PhD', organization: ' Bio Lab ', department: 'Life Sciences', email: ' dana@example.org ',
+      mobile: '050-1234567', campus: 'Main', note: ' STORM ', isStaff: true, rate: 120
+    });
+    assert.equal(res.ok, true);
+    assert.equal(res.message, 'Registered Dana Levi');
+    const p = person(res.id);
+    assert.deepEqual(
+      [p.name, p.type, p.organization, p.department, p.email, p.mobile, p.campus, p.note, p.is_staff, p.rate, p.is_retired],
+      ['Dana Levi', 'PhD', 'Bio Lab', 'Life Sciences', 'dana@example.org', '050-1234567', 'Main', 'STORM', 1, 120, 0]
+    );
+  });
+
+  test('a name alone is enough; everything else defaults to blank, not staff, rate 0', () => {
+    const p = person(run('people.create', { name: 'Solo' }).id);
+    assert.deepEqual([p.type, p.organization, p.email, p.is_staff, p.rate], ['', '', '', 0, 0]);
+  });
+
+  test('a blank name is refused with the dialog\'s own wording, and nothing is stored', () => {
+    const before = count('people');
+    const res = run('people.create', { name: '   ' });
+    assert.deepEqual(res.errors, [{ code: 'required', message: 'Name required', field: 'name' }]);
+    assert.equal(count('people'), before);
+  });
+
+  test('a negative rate is refused', () => {
+    const res = run('people.create', { name: 'Dana', rate: -5 });
+    assert.deepEqual(res.errors, [{ code: 'negative', message: 'Rate cannot be negative', field: 'rate' }]);
+  });
+
+  test('a Position / Role that is not on the list is refused — the form only ever offers the list', () => {
+    const res = run('people.create', { name: 'Dana', type: 'Wizard' });
+    assert.equal(res.errors[0].code, 'invalid-value');
+    assert.equal(res.errors[0].field, 'type');
+    assert.match(res.errors[0].message, /PhD/);
+  });
+
+  test('"Other" is the form\'s add-a-term button, not a role that can be stored', () => {
+    assert.equal(run('people.create', { name: 'Dana', type: 'Other' }).errors[0].code, 'invalid-value');
+  });
+
+  test('a role the facility added to its own list is accepted', () => {
+    DB.addVocab('PERSON_TYPES', 'Visiting Scientist');
+    assert.equal(run('people.create', { name: 'Dana', type: 'Visiting Scientist' }).ok, true);
+  });
+});
+
+describe('people.update', () => {
+  test('changes only the fields that were sent', () => {
+    const before = person(ids.sam);
+    const res = run('people.update', { id: ids.sam, email: 'sam@core.example' });
+    assert.equal(res.message, 'Person updated');
+    const after = person(ids.sam);
+    assert.equal(after.email, 'sam@core.example');
+    assert.deepEqual(
+      [after.name, after.type, after.organization, after.is_staff, after.rate],
+      [before.name, before.type, before.organization, before.is_staff, before.rate]
+    );
+  });
+
+  test('an unknown id is refused', () => {
+    assert.equal(run('people.update', { id: 999, email: 'x' }).errors[0].code, 'not-found');
+  });
+
+  test('clearing the name is refused', () => {
+    assert.equal(run('people.update', { id: ids.sam, name: '' }).errors[0].message, 'Name required');
+    assert.equal(person(ids.sam).name, 'Sam');
+  });
+
+  test('a role that predates the list survives an edit of another field, but cannot be newly chosen', () => {
+    DB.run("UPDATE people SET type='Legacy Role' WHERE id=?", [ids.sam]);
+    assert.equal(run('people.update', { id: ids.sam, email: 'a@b' }).ok, true);
+    assert.equal(person(ids.sam).type, 'Legacy Role');
+    assert.equal(run('people.update', { id: ids.alice, type: 'Legacy Role' }).errors[0].code, 'invalid-value');
+  });
+
+  test('a rename rewrites the attendee names shown on every booking that person attended', () => {
+    DB.run("INSERT INTO meetings (title, date, attendees) VALUES ('Session', '2026-03-05', 'Alice, Sam')");
+    DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (1, ?), (1, ?)', [ids.alice, ids.sam]);
+    run('people.update', { id: ids.alice, name: 'Alice Cohen' });
+    assert.equal(DB.row('SELECT attendees FROM meetings WHERE id=1').attendees, 'Alice Cohen, Sam');
+  });
+
+  test('an edit that is not a rename leaves a booking\'s stored attendee text untouched', () => {
+    // Deliberately out of step with the join table: only a rename may trigger the rebuild.
+    DB.run("INSERT INTO meetings (title, date, attendees) VALUES ('Session', '2026-03-05', 'as typed')");
+    DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (1, ?)', [ids.alice]);
+    run('people.update', { id: ids.alice, email: 'alice@example.org' });
+    assert.equal(DB.row('SELECT attendees FROM meetings WHERE id=1').attendees, 'as typed');
+  });
+});
+
+describe('people.retire: a person with history is retired, never deleted', () => {
+  test('it first asks, saying where the person appears', () => {
+    const res = run('people.retire', { id: ids.alice });
+    assert.equal(res.confirm.code, 'retire');
+    assert.equal(res.confirm.title, 'Retire Person');
+    assert.equal(res.confirm.confirmText, 'Retire');
+    assert.equal(res.confirm.danger, undefined);
+    assert.match(res.confirm.message, /^"Alice" is PI on 2 projects, on 2 project teams\. /);
+    assert.equal(person(ids.alice).is_retired, 0);
+  });
+
+  test('confirmed, it sets the flag and touches no link', () => {
+    const links = count('project_people WHERE person_id=?', [ids.alice]);
+    const res = run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
+    assert.equal(res.message, 'Alice retired');
+    assert.equal(res.data.outcome, 'retired');
+    assert.equal(person(ids.alice).is_retired, 1);
+    assert.equal(count('project_people WHERE person_id=?', [ids.alice]), links);
+    assert.equal(DB.row('SELECT pi_id FROM projects WHERE id=?', [ids.liveProject]).pi_id, ids.alice);
+  });
+
+  test('a "delete" confirmation cannot be used to delete someone who has history', () => {
+    const res = run('people.retire', { id: ids.alice }, { confirmed: ['delete'] });
+    assert.equal(res.confirm.code, 'retire');
+    assert.ok(person(ids.alice), 'Alice must still exist');
+  });
+
+  test('an already retired person is refused rather than re-stamped', () => {
+    run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
+    const stamp = person(ids.alice).retired_at;
+    const res = run('people.retire', { id: ids.alice }, { confirmed: ['retire', 'delete'] });
+    assert.equal(res.errors[0].code, 'already-retired');
+    assert.equal(person(ids.alice).retired_at, stamp);
+  });
+});
+
+describe('people.retire: a person nothing refers to is deleted', () => {
+  test('it first asks, as a danger confirmation', () => {
+    const res = run('people.retire', { id: ids.sam });
+    assert.deepEqual(
+      [res.confirm.code, res.confirm.title, res.confirm.confirmText, res.confirm.danger],
+      ['delete', 'Delete Person', 'Delete', true]
+    );
+    assert.ok(person(ids.sam));
+  });
+
+  test('a "retire" confirmation does not authorise the delete', () => {
+    const res = run('people.retire', { id: ids.sam }, { confirmed: ['retire'] });
+    assert.equal(res.confirm.code, 'delete');
+    assert.ok(person(ids.sam));
+  });
+
+  test('confirmed, it removes the person and every current assignment, and keeps training they gave', () => {
+    DB.run('INSERT INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [ids.scopeA, ids.sam]);
+    DB.run("INSERT INTO grants (name) VALUES ('G')");
+    DB.run('INSERT INTO grant_users (grant_id, person_id) VALUES (1, ?)', [ids.sam]);
+    DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, trainer_id) VALUES (?,?,?)", [ids.alice, ids.scopeA, ids.sam]);
+
+    const res = run('people.retire', { id: ids.sam }, { confirmed: ['delete'] });
+    assert.equal(res.message, 'Person deleted');
+    assert.equal(res.data.outcome, 'deleted');
+    assert.equal(person(ids.sam), null);
+    assert.equal(count('instrument_staff WHERE person_id=?', [ids.sam]), 0);
+    assert.equal(count('grant_users WHERE person_id=?', [ids.sam]), 0);
+    const training = DB.row('SELECT person_id, trainer_id FROM person_instrument_training');
+    assert.deepEqual(training, { person_id: ids.alice, trainer_id: null }, "Alice's training record survives with its trainer cleared");
+  });
+
+  test('a dry run of the confirmed delete removes nothing', () => {
+    const res = run('people.retire', { id: ids.sam }, { confirmed: ['delete'], dryRun: true });
+    assert.equal(res.dryRun, true);
+    assert.equal(res.data.outcome, 'deleted');
+    assert.ok(person(ids.sam));
+  });
+});
+
+describe('people.restore', () => {
+  test('clears the flag and the timestamp', () => {
+    run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
+    const res = run('people.restore', { id: ids.alice });
+    assert.equal(res.message, 'Alice restored');
+    assert.deepEqual([person(ids.alice).is_retired, person(ids.alice).retired_at], [0, '']);
+  });
+
+  test('someone who is not retired is refused', () => {
+    assert.equal(run('people.restore', { id: ids.alice }).errors[0].code, 'not-retired');
+  });
+});
+
+describe('every People change is logged; a refusal is not', () => {
+  test('one line per change, naming the actor and the command', () => {
+    const made = run('people.create', { name: 'Dana' }, { actor: 'ai' });
+    run('people.create', { name: '' }, { actor: 'ai' });
+    run('people.retire', { id: ids.alice });                       // stops at the confirmation
+    run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
+    assert.deepEqual(
+      DB.rows('SELECT actor, command, entity, entity_id, summary FROM change_log ORDER BY id'),
+      [
+        { actor: 'ai', command: 'people.create', entity: 'people', entity_id: made.id, summary: 'Registered Dana' },
+        { actor: 'ui', command: 'people.retire', entity: 'people', entity_id: ids.alice, summary: 'Alice retired' }
+      ]
+    );
+  });
+});

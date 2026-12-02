@@ -256,6 +256,17 @@
   );
   CREATE INDEX IF NOT EXISTS ix_pit_person ON person_instrument_training(person_id);
   CREATE INDEX IF NOT EXISTS ix_pit_instrument ON person_instrument_training(instrument_id);
+  CREATE TABLE IF NOT EXISTS change_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'ui',
+    command TEXT NOT NULL,
+    entity TEXT DEFAULT '',
+    entity_id INTEGER,
+    summary TEXT DEFAULT '',
+    input TEXT DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS ix_change_log_at ON change_log(at);
   CREATE INDEX IF NOT EXISTS ix_milestones_project ON milestones(project_id);
   CREATE INDEX IF NOT EXISTS ix_meetings_project ON meetings(project_id);
   CREATE INDEX IF NOT EXISTS ix_files_project ON files(project_id);
@@ -669,6 +680,27 @@
     // reads back with the current vocabulary.
     try { db.exec("UPDATE person_instrument_training SET level='Regular' WHERE level='User'"); } catch (_) {}
     // --- 1.13 end ---
+    // --- 1.14 begin ---
+    // change_log: one row per change made through the command layer (js/commands.js) — when, who
+    // (the app's own dialogs or the AI connector), which command, and what it was asked to do.
+    // Deliberately carries no REFERENCES: it must outlive the record it describes, since "who
+    // deleted this?" is exactly the question a deleted record's log line answers.
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS change_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          actor TEXT NOT NULL DEFAULT 'ui',
+          command TEXT NOT NULL,
+          entity TEXT DEFAULT '',
+          entity_id INTEGER,
+          summary TEXT DEFAULT '',
+          input TEXT DEFAULT ''
+        );
+        CREATE INDEX IF NOT EXISTS ix_change_log_at ON change_log(at);
+      `);
+    } catch (_) {}
+    // --- 1.14 end ---
   }
 
   // Seeds the four built-in categories' default policies exactly once (idempotent: no-ops once
@@ -2714,12 +2746,13 @@
       DELETE FROM person_instrument_training;
       DELETE FROM people;
       DELETE FROM instruments;
+      DELETE FROM change_log;
     `);
     try {
       // Reset AUTOINCREMENT counters so re-seeding starts IDs from 1 again;
       // otherwise seedSampleData's hardcoded cross-references (e.g. milestone.project_id)
       // point at IDs that no longer match once counters have advanced past a prior seed/clear.
-      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training')");
+      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training','change_log')");
     } catch (_) { /* sqlite_sequence doesn't exist yet on a brand-new, never-inserted-into database */ }
     // M9: every attachment blob this database ever held is now orphaned (its `files` row is
     // gone above) — without this they lingered in IndexedDB forever and kept shipping inside

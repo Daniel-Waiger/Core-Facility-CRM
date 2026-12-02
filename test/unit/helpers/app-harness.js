@@ -32,6 +32,7 @@ const fs = require('fs');
 const path = require('path');
 const { installDomStubs } = require('./stub-dom');
 const { sourcePath, REPO } = require('./load-module');
+const { commandModules } = require('./commands');
 
 function injectAppInternals(src) {
   const marker = '\n})(window);';
@@ -138,7 +139,9 @@ async function freshApp({ search = '', store = {}, confirm = true } = {}) {
 
   globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
 
-  const MODULE_ORDER = ['consts', 'db', 'ui', 'views', 'reports', 'exports'];
+  // The command layer loads right after ui.js, exactly as index.html orders it — app.js's dialogs
+  // call into it, so it has to exist before app.js is evaluated.
+  const MODULE_ORDER = ['consts', 'db', 'ui', 'commands', ...commandModules(), 'views', 'reports', 'exports'];
   for (const name of MODULE_ORDER) {
     new Function(fs.readFileSync(sourcePath(name), 'utf8'))();
   }

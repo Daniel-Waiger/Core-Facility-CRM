@@ -1307,6 +1307,43 @@
     UI.toast('Something went wrong and nothing was saved: ' + message, 'error');
   }
 
+  /* Every dialog that saves through the command layer (js/commands.js) goes through here. The
+     command holds the rule; this holds the conversation with the person: show a refusal as a
+     toast, ask a confirmation the command says it needs, and call again once it's answered.
+     Resolves to the command's result on success, or null if it was refused or the person backed
+     out — so a caller reads `if (!res) return;` and leaves its dialog open.
+
+       opts.onError(error)   mark the offending field; error.field is the command's field name
+       opts.choose(choice)   answer a `choice` (resolve to one of choice.options' values, or null)
+
+     Command messages are plain text. UI.toast sets textContent, so a toast needs nothing;
+     UI.confirmModal takes HTML, so title and message are escaped here, in the one place. */
+  async function runCommand(name, input, opts = {}) {
+    const confirmed = [];
+    let data = input;
+    for (;;) {
+      const res = Commands.run(name, data, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1', confirmed });
+      if (res.ok) return res;
+      if (res.confirm) {
+        const c = res.confirm;
+        const ok = await UI.confirmModal(esc(c.title), esc(c.message), { danger: !!c.danger, confirmText: c.confirmText, cancelText: c.cancelText || 'Cancel' });
+        if (!ok) return null;
+        confirmed.push(c.code);
+        continue;
+      }
+      if (res.choice) {
+        const value = opts.choose ? await opts.choose(res.choice) : null;
+        if (value == null) return null;
+        data = Object.assign({}, data, { [res.choice.field]: value });
+        continue;
+      }
+      const error = res.errors[0];
+      UI.toast(error.message, 'error');
+      if (opts.onError) opts.onError(error);
+      return null;
+    }
+  }
+
   function handleAct(act, el) {
     switch (act) {
       case 'toggle-sidebar': return toggleSidebar();
@@ -2171,34 +2208,36 @@
       </div>`);
   }
 
-  function pSave() {
+  // Reads the open Add/Edit Person dialog into the shape people.create / people.update take.
+  // `prefix` is 'p' for the add dialog and 'pe' for the edit one — same fields, different ids.
+  function readPersonForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return {
+      name: val('name'), type: val('type'), organization: val('org'), department: val('dept'),
+      email: val('email'), mobile: val('mobile'), campus: val('campus'), note: val('note'),
+      isStaff: m.querySelector(`#${prefix}-is-staff`).checked,
+      rate: Number(val('rate')) || 0
+    };
+  }
+  // The command names the field ('name'); the dialog knows which input that is.
+  function markPersonField(m, prefix) {
+    return (error) => { if (error.field === 'name') m.querySelector(`#${prefix}-name`).classList.add('is-invalid'); };
+  }
+
+  async function pSave() {
     // addPerson() can be opened stacked on another modal (e.g. the booking form) — operate on
     // the TOPMOST modal, not the first one in the DOM.
     const m = UI.topModal();
-    const name = m.querySelector('#p-name').value.trim();
-    if (!name) { UI.toast('Name required', 'error'); m.querySelector('#p-name').classList.add('is-invalid'); return; }
-    const type = m.querySelector('#p-type').value;
-    const org = m.querySelector('#p-org').value.trim();
-    const dept = m.querySelector('#p-dept').value.trim();
-    const email = m.querySelector('#p-email').value.trim();
-    const mobile = m.querySelector('#p-mobile').value.trim();
-    const campus = m.querySelector('#p-campus').value.trim();
-    const note = m.querySelector('#p-note').value.trim();
-    const isStaff = m.querySelector('#p-is-staff').checked ? 1 : 0;
-    const rate = Number(m.querySelector('#p-rate').value) || 0;
-    if (rejectNegative(rate, 'Rate')) return;
-
-    DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)', [name, type, org, dept, email, note, isStaff, rate, mobile, campus]);
-    const newPerson = DB.row('SELECT last_insert_rowid() as id');
-    const newPersonId = newPerson ? newPerson.id : null;
+    const res = await runCommand('people.create', readPersonForm(m, 'p'), { onError: markPersonField(m, 'p') });
+    if (!res) return;
 
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast(`Registered ${name}`);
+    UI.toast(res.message);
 
     if (_personSavedCallback) {
       const cb = _personSavedCallback;
       _personSavedCallback = null;
-      cb(newPersonId);
+      cb(res.id);
     } else {
       refresh();
     }
@@ -2237,41 +2276,12 @@
       </div>`);
   }
 
-  function pEditSave(id) {
+  async function pEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#pe-name').value.trim();
-    if (!name) { UI.toast('Name required', 'error'); m.querySelector('#pe-name').classList.add('is-invalid'); return; }
-    const type = m.querySelector('#pe-type').value;
-    const org = m.querySelector('#pe-org').value.trim();
-    const dept = m.querySelector('#pe-dept').value.trim();
-    const email = m.querySelector('#pe-email').value.trim();
-    const mobile = m.querySelector('#pe-mobile').value.trim();
-    const campus = m.querySelector('#pe-campus').value.trim();
-    const note = m.querySelector('#pe-note').value.trim();
-    const isStaff = m.querySelector('#pe-is-staff').checked ? 1 : 0;
-    const rateVal = m.querySelector('#pe-rate').value;
-    const rate = Number(rateVal) || 0;
-    if (rate < 0) { UI.toast('Rate cannot be negative', 'error'); return; }
-
-    // The denormalized meetings.attendees display string (CLAUDE.md: "keep both in sync on every
-    // save") is only ever built from a name, so only a rename can leave it stale — read the name
-    // as stored BEFORE this write to tell a real rename apart from an email/note/rate-only edit.
-    const before = DB.row('SELECT name FROM people WHERE id=?', [id]);
-    // G1: the name/field update and the attendees-string refresh across every meeting this person
-    // is on are one save — otherwise a throw partway through the refresh loop would leave some
-    // meetings.attendees strings updated to the new name and others still showing the old one.
-    DB.transaction(() => {
-      DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?', [name, type, org, dept, email, note, isStaff, rate, mobile, campus, id]);
-      // people.name may have just changed — meetings.attendees is a denormalized copy of it, so
-      // every meeting this person is on must be recomputed from meeting_people or it goes stale.
-      // Gated on an actual rename (not just called unconditionally): a person with a long booking
-      // history costs one query per meeting they've ever attended, which is real work for zero
-      // benefit on an email/note/rate-only edit, where the attendees string could not have gone
-      // stale in the first place.
-      if (before && before.name !== name) DB.refreshAttendeesForPerson(id);
-    });
+    const res = await runCommand('people.update', Object.assign({ id: Number(id) }, readPersonForm(m, 'pe')), { onError: markPersonField(m, 'pe') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Person updated');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2282,72 +2292,20 @@
      and they simply stop being offered when assigning new work. It is reversible.
 
      The one case where a real delete is offered is a record nothing references at all — a
-     typo or a duplicate — where there is no history to protect and no way to tidy up otherwise. */
+     typo or a duplicate — where there is no history to protect and no way to tidy up otherwise.
+     Which of the two happens, and the explicit child-row cleanup a delete does, is decided in
+     the people.retire command (js/commands-people.js); this only asks and reports. */
   async function retirePerson(id) {
-    const p = DB.row('SELECT name, is_staff FROM people WHERE id=?', [id]);
-    if (!p) return;
-    const refs = DB.countPersonRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Person',
-        `"${esc(p.name)}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // instrument_staff/grant_users aren't counted in countPersonRefs (supervising an instrument
-      // or being an allowed user on a grant is a current assignment, not history — see db.js), so
-      // a person with zero "real" refs can still hold either. Cascade would catch this too, but
-      // the explicit delete is the belt-and-suspenders convention every other delete path here
-      // follows.
-      // G1: wrapped so a throw partway through can't leave the person row gone with dangling
-      // instrument_staff/grant_users rows still pointing at the now-deleted id, or vice versa.
-      DB.transaction(() => {
-        DB.run('DELETE FROM instrument_staff WHERE person_id=?', [id]);
-        DB.run('DELETE FROM grant_users WHERE person_id=?', [id]);
-        // service_entries.person_id is a soft link (no REFERENCES) like instrument_staff/grant_users
-        // above — a person with zero "real" refs (countPersonRefs now counts entries too, so this
-        // branch is only reached when there genuinely are none) can't hold one, but the explicit
-        // clear is the same belt-and-suspenders convention every delete path here follows.
-        DB.run('UPDATE service_entries SET person_id=NULL WHERE person_id=?', [id]);
-        DB.run('DELETE FROM person_instrument_training WHERE person_id=?', [id]);
-        // trainer_id is a SET NULL soft link not counted by countPersonRefs (same belt-and-
-        // suspenders convention as the soft links above) — a training record where this person
-        // was the trainer, not the trainee, must not be deleted, only have the reference cleared.
-        DB.run('UPDATE person_instrument_training SET trainer_id=NULL WHERE trainer_id=?', [id]);
-        DB.run('DELETE FROM people WHERE id=?', [id]);
-      });
-      UI.toast('Person deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.pi) where.push('PI on ' + plural(refs.pi, 'project'));
-    if (refs.projects) where.push('on ' + plural(refs.projects, 'project team'));
-    if (refs.milestones) where.push('owner of ' + plural(refs.milestones, 'milestone'));
-    if (refs.bookings) where.push('an attendee on ' + plural(refs.bookings, 'booking'));
-    if (refs.staffed) where.push('billable staff on ' + plural(refs.staffed, 'booking'));
-    if (refs.entries) where.push('performing staff on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.training) where.push('trained on ' + plural(refs.training, 'instrument'));
-
-    const ok = await UI.confirmModal(
-      'Retire Person',
-      `"${esc(p.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are — retiring only labels them "(Retired)" and stops them being offered for new work. Nothing is deleted, and you can restore them at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('people', id, true);
-    UI.toast(`${p.name} retired`);
+    const res = await runCommand('people.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restorePerson(id) {
-    const p = DB.row('SELECT name FROM people WHERE id=?', [id]);
-    if (!p) return;
-    DB.setRetired('people', id, false);
-    UI.toast(`${p.name} restored`);
+  async function restorePerson(id) {
+    const res = await runCommand('people.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
