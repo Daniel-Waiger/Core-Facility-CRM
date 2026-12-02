@@ -856,7 +856,7 @@
   {
     "name": "grants.create",
     "title": "Add Grant",
-    "description": "Add a grant that bookings, projects and service entries can be billed against. Returns the new grant's id. If a grant with the same name already exists, it asks for confirmation before adding a second one.",
+    "description": "Add a grant that bookings, projects and service entries can be billed against. Returns the new grant's id. If a grant with the same name already exists, it asks for confirmation before adding a second one. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -925,7 +925,7 @@
   {
     "name": "grants.restore",
     "title": "Restore Grant",
-    "description": "Undo a retirement: the grant is offered for new work again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves.",
+    "description": "Undo a retirement: the grant is offered for new work again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -945,7 +945,7 @@
   {
     "name": "grants.retire",
     "title": "Retire or Delete Grant",
-    "description": "Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled \"(Retired)\" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person's confirmation.",
+    "description": "Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled \"(Retired)\" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person's confirmation. Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -965,7 +965,7 @@
   {
     "name": "grants.update",
     "title": "Edit Grant",
-    "description": "Change a grant's name, number, note or Allowed Users list. Send the id and only the fields that change; everything else is left as it is. A retired grant can still be edited. Renaming a grant onto a name another grant already has asks for confirmation first.",
+    "description": "Change a grant's name, number, note or Allowed Users list. Send the id and only the fields that change; everything else is left as it is. A retired grant can still be edited. Renaming a grant onto a name another grant already has asks for confirmation first. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1005,7 +1005,7 @@
   {
     "name": "instruments.create",
     "title": "Add Instrument",
-    "description": "Register a new core instrument with its price, booking constraints and supervising staff. Returns the new instrument's id. If an instrument with the same name already exists, it asks for confirmation before adding a second one. Per-tier rate overrides cannot be set here; add them afterwards with instruments.update.",
+    "description": "Register a new core instrument with its price, booking constraints and supervising staff. Returns the new instrument's id. If an instrument with the same name already exists, it asks for confirmation before adding a second one. Per-tier rate overrides cannot be set here; add them afterwards with instruments.update. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1131,7 +1131,7 @@
   {
     "name": "instruments.restore",
     "title": "Restore Instrument",
-    "description": "Undo a retirement: the instrument is offered for new bookings again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves. Refused if the instrument is not retired.",
+    "description": "Undo a retirement: the instrument is offered for new bookings again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves. Refused if the instrument is not retired. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1151,7 +1151,7 @@
   {
     "name": "instruments.retire",
     "title": "Retire or Delete Instrument",
-    "description": "Take an instrument out of use. An instrument that appears anywhere in the facility's history (a project, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, billing line items included, it is labelled \"(Retired)\" and stops being offered for new bookings, and instruments.restore undoes it. Only an instrument nothing refers to — a typo or a duplicate — is deleted permanently, together with its supervisors and per-tier rates. Both outcomes need a person's confirmation; the result says which happened.",
+    "description": "Take an instrument out of use. An instrument that appears anywhere in the facility's history (a project, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, billing line items included, it is labelled \"(Retired)\" and stops being offered for new bookings, and instruments.restore undoes it. Only an instrument nothing refers to — a typo or a duplicate — is deleted permanently, together with its supervisors and per-tier rates. Both outcomes need a person's confirmation; the result says which happened. Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -1216,7 +1216,7 @@
   {
     "name": "instruments.update",
     "title": "Edit Instrument",
-    "description": "Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides and needs Admin Mode to be on (without it, any tierRates entry, including a removal, is refused): each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier's override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with.",
+    "description": "Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides: each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier's override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1280,7 +1280,7 @@
         },
         "tierRates": {
           "type": "array",
-          "description": "Per-tier rate overrides, Admin Mode only. Each entry names a pricing tier and the rate that tier pays for this instrument (0 is a real override: free). A rate of null removes the override. Only the tiers listed change.",
+          "description": "Per-tier rate overrides. Each entry names a pricing tier and the rate that tier pays for this instrument (0 is a real override: free). A rate of null removes the override. Only the tiers listed change.",
           "items": {
             "type": "object",
             "properties": {
@@ -1662,7 +1662,7 @@
   {
     "name": "people.create",
     "title": "Add Person",
-    "description": "Register a new person: a researcher, lab member or facility staff member. Returns the new person's id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person's lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known.",
+    "description": "Register a new person: a researcher, lab member or facility staff member. Returns the new person's id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person's lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1780,7 +1780,7 @@
   {
     "name": "people.restore",
     "title": "Restore Person",
-    "description": "Undo a retirement: the person is offered for new work again and loses the \"(Retired)\" label. Their history was never changed, so nothing else moves.",
+    "description": "Undo a retirement: the person is offered for new work again and loses the \"(Retired)\" label. Their history was never changed, so nothing else moves. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1800,7 +1800,7 @@
   {
     "name": "people.retire",
     "title": "Retire or Delete Person",
-    "description": "Remove a person from active use. A person who appears anywhere in the facility's history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled \"(Retired)\" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant's allowed user does not count as history either and goes with the person. Both outcomes need a person's confirmation; the result says which happened in data.outcome.",
+    "description": "Remove a person from active use. A person who appears anywhere in the facility's history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled \"(Retired)\" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant's allowed user does not count as history either and goes with the person. Both outcomes need a person's confirmation; the result says which happened in data.outcome. Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -1820,7 +1820,7 @@
   {
     "name": "people.update",
     "title": "Edit Person",
-    "description": "Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person's lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed.",
+    "description": "Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person's lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1933,7 +1933,7 @@
   {
     "name": "projects.archive",
     "title": "Archive or Delete Project",
-    "description": "Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person's confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser's storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted.",
+    "description": "Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person's confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser's storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted. Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -1953,7 +1953,7 @@
   {
     "name": "projects.create",
     "title": "Create Project",
-    "description": "Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project's team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id.",
+    "description": "Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project's team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2063,7 +2063,7 @@
   {
     "name": "projects.duplicate",
     "title": "Duplicate Project",
-    "description": "Create a copy of a project as a new template, titled \"<title> (Copy)\" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a \"(Copy)\" title that already exists asks again. Works on an archived project; the copy is active.",
+    "description": "Create a copy of a project as a new template, titled \"<title> (Copy)\" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a \"(Copy)\" title that already exists asks again. Works on an archived project; the copy is active. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2207,7 +2207,7 @@
   {
     "name": "projects.restore",
     "title": "Restore Project",
-    "description": "Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome \"restored\".",
+    "description": "Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome \"restored\". Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2346,7 +2346,7 @@
   {
     "name": "serviceEntries.cancel",
     "title": "Cancel Service Entry",
-    "description": "Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. The charge normally stays counted toward Project Costs; waiving it needs Admin Mode, and whether to keep or waive is a decision for the person, not for the caller: without Admin Mode the charge is kept and `billing: \"waive\"` is refused, and in Admin Mode the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is \"cancelled\" and data.billingRetained says whether the charge still counts.",
+    "description": "Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. Whether the charge stays counted toward Project Costs or is waived is a decision for the person, not for the caller: the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is \"cancelled\" and data.billingRetained says whether the charge still counts. Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -2362,7 +2362,7 @@
             "keep",
             "waive"
           ],
-          "description": "Only for an entry with a charge: \"keep\" leaves the charge counting toward Project Costs, \"waive\" drops it (Admin Mode only)."
+          "description": "Only for an entry with a charge: \"keep\" leaves the charge counting toward Project Costs, \"waive\" drops it."
         }
       },
       "required": [
@@ -2374,7 +2374,7 @@
   {
     "name": "serviceEntries.create",
     "title": "Add Service Entry",
-    "description": "Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person's own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry's id and its total. If the project is archived, it asks for confirmation first.",
+    "description": "Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person's own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry's id and its total. If the project is archived, it asks for confirmation first. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2490,7 +2490,7 @@
   {
     "name": "serviceEntries.reinstate",
     "title": "Reinstate Service Entry",
-    "description": "Undo a cancellation: the entry is active again and its charge counts toward Project Costs as normal. Only a cancelled entry can be reinstated. Its quantity and rate can be changed again afterwards.",
+    "description": "Undo a cancellation: the entry is active again and its charge counts toward Project Costs as normal. Only a cancelled entry can be reinstated. Its quantity and rate can be changed again afterwards. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2510,7 +2510,7 @@
   {
     "name": "serviceEntries.update",
     "title": "Edit Service Entry",
-    "description": "Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Lowering the total needs Admin Mode; raising it does not. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first.",
+    "description": "Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2582,7 +2582,7 @@
   {
     "name": "training.create",
     "title": "Add Training Record",
-    "description": "Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record's id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument.",
+    "description": "Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record's id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2634,7 +2634,7 @@
   {
     "name": "training.delete",
     "title": "Remove Training Record",
-    "description": "Permanently remove one training record. It cannot be undone, so it needs a person's confirmation. Nothing else refers to a training record. The result says data.outcome \"deleted\".",
+    "description": "Permanently remove one training record. It cannot be undone, so it needs a person's confirmation. Nothing else refers to a training record. The result says data.outcome \"deleted\". Needs Admin Mode.",
     "readOnly": false,
     "destructive": true,
     "inputSchema": {
@@ -2654,7 +2654,7 @@
   {
     "name": "training.update",
     "title": "Edit Training Record",
-    "description": "Change an existing training record. Send the id and only the fields that change; everything else is left as it is. The person who was trained cannot be changed — delete the record and add a new one instead.",
+    "description": "Change an existing training record. Send the id and only the fields that change; everything else is left as it is. The person who was trained cannot be changed — delete the record and add a new one instead. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {

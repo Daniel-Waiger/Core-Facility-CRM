@@ -12,7 +12,8 @@ const { sharedCommands } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 
 let Commands; let DB; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// People are the facility's side: every command needs Admin Mode (owner's ruling A1), so the wrapper turns it on; a test that checks the refusal passes { admin: false }.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ admin: true }, ctx));
 const person = (id) => DB.row('SELECT * FROM people WHERE id=?', [id]);
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
 
@@ -355,8 +356,8 @@ describe('people.restore', () => {
 
 describe('every People change is logged; a refusal is not', () => {
   test('one line per change, naming the actor and the command', () => {
-    const made = run('people.create', { name: 'Dana' }, { actor: 'ai' });
-    run('people.create', { name: '' }, { actor: 'ai' });
+    const made = run('people.create', { name: 'Dana' }, { actor: 'ai', confirmed: ['admin-decision'] });
+    run('people.create', { name: '' }, { actor: 'ai', confirmed: ['admin-decision'] });
     run('people.retire', { id: ids.alice });                       // stops at the confirmation
     run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
     assert.deepEqual(
@@ -373,7 +374,7 @@ describe('the People dialogs call the commands (js/app.js runCommand)', () => {
   const { freshApp } = require('./helpers/app-harness');
 
   test('two retire clicks handled in the same turn act once; a later one acts normally', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: { 'admin-mode': '1' } });
     const { DB: db, internals } = app;
     db.run("INSERT INTO people (name, type) VALUES ('One', 'PhD'), ('Two', 'PhD'), ('Three', 'PhD')");
     const first = internals.retirePerson(1);

@@ -12,11 +12,13 @@
 
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { freshCommands } = require('./helpers/commands');
+const { freshCommands, withAdmin } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 
 let Commands; let DB; let CONST; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// Creating, archiving, restoring and duplicating a project need Admin Mode (owner's ruling A1); editing one does not.
+// withAdmin() turns it on for the first group only, so the open commands run exactly as a person without Admin Mode would.
+const run = (name, input, ctx) => Commands.run(name, input, withAdmin(name, ctx));
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
 const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;
 const proj = (id) => DB.row('SELECT * FROM projects WHERE id=?', [id]);
@@ -1130,8 +1132,9 @@ describe('the commands', () => {
   /* =========================================================================================== */
   describe('every Projects change is logged; a refusal is not', () => {
     test('one line per change, naming the actor, the command and the record', () => {
-      const made = run('projects.create', { title: 'Logged' }, { actor: 'ai' });
-      run('projects.create', { title: '' }, { actor: 'ai' });
+      const asked = { actor: 'ai', confirmed: ['admin-decision'] };   // an outside caller's use of Admin Mode is put to a person
+      const made = run('projects.create', { title: 'Logged' }, asked);
+      run('projects.create', { title: '' }, asked);
       run('projects.archive', { id: ids.liveProject });                       // stops at the confirmation
       const m = run('milestones.create', { projectId: made.id, name: 'M' }, { actor: 'ai' });
       assert.deepEqual(

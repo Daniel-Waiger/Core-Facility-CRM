@@ -166,12 +166,13 @@
   Commands.define({
     name: 'projects.create',
     title: 'Create Project',
-    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id.',
+    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({}, PROJECT_FIELDS, { piId: PI_FIELD, newPi: NEW_PI_SCHEMA })
     },
     run(input, h) {
+      h.admin('Only Admin Mode can create a project');
       const v = validateProject(overlay({ title: '', status: 'Initiated', priority: 'Medium', flags: [] }, input), h, null, 'Project title is required', true);
 
       if (input.piId != null && input.newPi) h.fail('pi-conflict', 'Choose an existing person as PI or register a new one, not both', 'piId');
@@ -326,10 +327,11 @@
   Commands.define({
     name: 'projects.archive',
     title: 'Archive or Delete Project',
-    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser\'s storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted.',
+    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser\'s storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted. Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can archive or delete a project');
       const p = h.need('projects', input.id, 'Project');
       const pid = input.id;
       if (p.is_archived) h.fail('already-archived', `"${p.title}" is already archived`, 'id');
@@ -387,9 +389,10 @@
   Commands.define({
     name: 'projects.restore',
     title: 'Restore Project',
-    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome "restored".',
+    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome "restored". Needs Admin Mode.',
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can restore a project');
       const p = h.need('projects', input.id, 'Project');
       if (!p.is_archived) h.fail('not-archived', `"${p.title}" is not archived`, 'id');
       DB.setProjectArchived(input.id, false);
@@ -402,9 +405,10 @@
   Commands.define({
     name: 'projects.duplicate',
     title: 'Duplicate Project',
-    description: 'Create a copy of a project as a new template, titled "<title> (Copy)" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a "(Copy)" title that already exists asks again. Works on an archived project; the copy is active.',
+    description: 'Create a copy of a project as a new template, titled "<title> (Copy)" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a "(Copy)" title that already exists asks again. Works on an archived project; the copy is active. Needs Admin Mode.',
     input: { type: 'object', properties: { id: ID('The id of the project to copy.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can duplicate a project');
       const src = h.need('projects', input.id, 'Project');
       h.confirm('duplicate-project', {
         title: 'Duplicate Project',

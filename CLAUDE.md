@@ -52,7 +52,7 @@ local-calendar-day date rules, the database invariants described under "Cascadin
 "History is preserved" below, the Reports aggregations agreeing with the booking modal, and the
 `data-act`/icon/version wiring this app is assembled from. The browser group covers the demo
 sandbox isolation guarantee, every screen rendering without a JavaScript error, Settings'
-cancellation rules needing Admin Mode (`settings-admin.spec.js`), the note
+Admin Mode gating the facility's side (`admin-gate.spec.js`, `settings-admin.spec.js`), the note
 sanitizer (which needs a real `DOMParser`, so it cannot run under Node), and one spec per domain
 proving that each dialog hands its command the right fields and shows what it answers (see "The
 command layer" below). The browser group is fully green: the four tag-picker failures that
@@ -131,6 +131,44 @@ commands first. The reason is a later connector for AI assistants (not part of 1
 and that is only true if there is exactly one place each rule is written. The decisions behind the
 rules, with the facility owner's marked, are in `docs/plans/1.14.0-command-layer/rulings.md` —
 where it and an older comment disagree, it wins.
+
+**Admin Mode is the permission level** (owner's ruling A1). Without Admin Mode a person can only
+create, edit, cancel and reinstate bookings, and work inside an existing project: edit its details
+and status, its milestones, team members, instrument links, custom fields, research outputs and
+files. Everything on the facility's side needs it: people (including a staff member's rate),
+instruments, training records, grants, service entries, creating / archiving / restoring /
+duplicating a project, every Settings change (rates and tax, pricing tiers, category billing,
+group discounts and lab tiers, cancellation rules, list terms, category and lab renames, the grant
+display option), Restore Backup, Clear All Data and resetting the demo sandbox. Every screen,
+report and export, Export Backup, the theme, the tour and the Admin Mode switch itself stay open.
+There is no login, so this is a safeguard on one browser, not access control; it is the permission
+level the app will use when users are managed later. It is held in three places, in this order:
+
+1. **The command** — `h.admin('Only Admin Mode can <verb phrase>')` is the FIRST statement of the
+   handler, before any other refusal, so a person without Admin Mode is told that and not asked to
+   fix a field. This is what binds an outside caller: the assistant bridge always runs with Admin
+   Mode off, so it gets exactly a normal user's reach (and `h.admin` would put even an Admin Mode
+   *on* to a person as an "Admin Mode Decision"). Each gated command's description ends "Needs
+   Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
+   `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
+   `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
+   **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
+   forces the choice: it fails for any command in neither `ADMIN_COMMANDS`
+   (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
+   gated ones refuse `admin-required` first with nothing written, open ones still work.
+2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
+   list terms, renames, backup restore, clearing data). One helper, one toast
+   ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
+   gated is listed in `ADMIN_ACTS`, which `handleAct` consults first, so a control switched back on
+   from the page still does nothing; the guided tour opens these dialogs by calling their
+   functions directly, which is not a change and is not refused. The demo sandbox's own seeding at
+   boot is the app's action, not a person's, and is not refused.
+3. **The screen** — a control that would always be refused is drawn disabled with its reason as a
+   tooltip (`Views.adminGate`, `data-admin-gate="<what>"`), cards that were hidden are
+   visible-but-disabled, and the always-visible Admin Mode switch in the top bar (`paintAdminMode`)
+   flips the state and redraws the screen. Admin Mode stays off by default, including on an empty
+   installation, so the empty states and the welcome dialog say how to turn it on.
 
 **Where does a new rule go?** In the command, never in the dialog. A rule that exists only
 because a picker hides a record, a select offers certain values, or an input has `min="0"` is not
@@ -238,10 +276,10 @@ form has been closed meanwhile (`injectPersonOption` checks).
 - `h.line(v)` versus `h.clean(v)` — `line` for a field the dialog shows as a single-line box
   (removes line breaks, then trims), `clean` (trim only) for a textarea or the rich-text note. A
   caller must not be able to store a line break no dialog could.
-- `h.admin(message)` — mandatory for a billing decision (a manual discount that differs from the
-  stored one, revoking or re-applying a lab's discount, waiving a charge, per-tier rate
-  overrides, and the two "undo a standing charge" rules, B17 and S4). Refuses `admin-required`.
-  A command never reads browser storage.
+- `h.admin(message)` — mandatory as the FIRST line of every facility-side command (see "Admin
+  Mode is the permission level") and for a billing decision inside an open one (a manual discount
+  that differs from the stored one, revoking or re-applying a lab's discount, and the booking
+  rule B17). Refuses `admin-required`. A command never reads browser storage.
 - `h.vocab(category, value, …)` / `h.oneOf(value, list, …)` — a value from a managed list or a
   fixed list, with the record's own stored value always allowed (so a legacy value survives an
   edit of something else). `Other` is the list's "add a new term" escape, never storable.
@@ -488,9 +526,8 @@ every started booking's charge without Admin Mode. It is enforced in `app.js`, n
 because Settings writes `DB.setConfig` directly: `views.js` renders the card's two selects and its
 Save button `disabled` with the hint "Turn on Admin Mode to change these rules." when Admin Mode is
 off, and `saveCancellationRules` refuses with a toast regardless, because a disabled control can
-be switched back on from the page (`test/browser/settings-admin.spec.js`). The other Settings
-billing cards (rates and tax, pricing tiers, category billing) are not gated — see
-`docs/plans/1.14.0-command-layer/fix-list.md`. (An older version of this file said before-start
+be switched back on from the page (`test/browser/settings-admin.spec.js`). Since ruling A1 every
+other Settings card is gated the same way — see "Admin Mode is the permission level". (An older version of this file said before-start
 always drops and after-start always keeps; that was only the factory default.)
 
 - Whether the booking has *started* is `hasStarted` inside `commands-bookings.js`, measured against
@@ -523,9 +560,10 @@ always drops and after-start always keeps; that was only the factory default.)
 - Project Costs sums `is_cancelled && !billing_retained` rows as 0, and the XLSX/DOCX/PDF exports
   carry the status so a total reconciles against its rows.
 - Service entries follow the same shape, with one difference: `serviceEntries.cancel` has no start
-  time to consult, so a charge above zero is kept unless **Admin Mode** waives it (a `choice` in
-  Admin Mode, a plain confirmation saying the charge stays otherwise). Its quantity and rate are
-  locked while it is cancelled (S3), and lowering a live entry's charge needs Admin Mode (S4).
+  time to consult, so a charge above zero is kept unless a person in **Admin Mode** waives it (a
+  `choice`). Its quantity and rate are locked while it is cancelled (S3). Since ruling A1 every
+  service-entry command needs Admin Mode, which is why lowering a live entry's charge (S4) and
+  waiving one have no separate check of their own and the no-Admin-Mode wording is gone.
 
 ### Dates are local calendar days, never UTC instants
 

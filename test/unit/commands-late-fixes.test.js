@@ -13,6 +13,7 @@ const { seedFixture } = require('./helpers/sqlite');
 
 let shared; let Commands; let DB; let ids;
 const NOW = new Date(2026, 5, 15, 10, 0, 0); // 15 June 2026, 10:00 local
+// Service entries are the facility's side and need Admin Mode (owner's ruling A1); bookings do not, and their tests here pass nothing.
 const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, ctx || {}));
 const meeting = (id) => DB.row('SELECT * FROM meetings WHERE id=?', [id]);
 
@@ -96,10 +97,10 @@ describe('an old service entry with no quantity or rate recorded', () => {
     const id = DB.row('SELECT MAX(id) AS id FROM service_entries').id;
     const row = () => DB.row('SELECT description, qty, rate, total_cost FROM service_entries WHERE id=?', [id]);
     // The Edit dialog shows a blank figure as 0 and sends that back.
-    assert.equal(run('serviceEntries.update', { id, description: 'Touched', qty: 0, rate: 0 }).ok, true);
+    assert.equal(run('serviceEntries.update', { id, description: 'Touched', qty: 0, rate: 0 }, { admin: true }).ok, true);
     assert.deepEqual(row(), { description: 'Touched', qty: null, rate: null, total_cost: 50 });
     DB.run('UPDATE service_entries SET is_cancelled=1, billing_retained=1 WHERE id=?', [id]);
-    assert.equal(run('serviceEntries.update', { id, description: 'Touched again', qty: 0, rate: 0 }).ok, true);
+    assert.equal(run('serviceEntries.update', { id, description: 'Touched again', qty: 0, rate: 0 }, { admin: true }).ok, true);
     assert.deepEqual(row(), { description: 'Touched again', qty: null, rate: null, total_cost: 50 });
   });
 });

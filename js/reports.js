@@ -1839,7 +1839,7 @@
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('tag')} Service Entries</span></div>
         <span class="mono font-medium">${fmtMoney(svc.totalRevenue)} total</span>
-        <button class="btn btn-primary btn-sm" data-act="add-service-entry" title="Log standalone billable work outside any booking">${ic('plus')} Service Entry</button>
+        <button class="btn btn-primary btn-sm" data-act="add-service-entry"${global.Views.adminGate('add a service entry', 'Log standalone billable work outside any booking')}>${ic('plus')} Service Entry</button>
       </div>
       ${!svc.rows.length ? global.Views.emptyState('tag', 'No service entries in this range', 'Log standalone billable work — technician time, sample prep, per-unit items — outside any booking.') : `
       <div class="tbl-wrap">
@@ -1859,10 +1859,10 @@
                 <td class="small">${esc(r.unit || '—')}</td>
                 <td class="mono small" style="text-align:right">${fmtMoney(r.countedCost)}</td>
                 <td style="text-align:right">
-                  <button class="btn btn-ghost btn-xs" data-act="edit-service-entry" data-id="${r.id}" title="Edit Entry">${ic('edit')}</button>
+                  <button class="btn btn-ghost btn-xs" data-act="edit-service-entry" data-id="${r.id}"${global.Views.adminGate('edit a service entry', 'Edit Entry')}>${ic('edit')}</button>
                   ${r.is_cancelled
-                    ? `<button class="btn btn-ghost btn-xs" data-act="se-reinstate" data-id="${r.id}" title="Reinstate">${ic('rocket')}</button>`
-                    : `<button class="btn btn-ghost btn-xs" data-act="se-cancel" data-id="${r.id}" title="Cancel Entry">${ic('archive')}</button>`}
+                    ? `<button class="btn btn-ghost btn-xs" data-act="se-reinstate" data-id="${r.id}"${global.Views.adminGate('reinstate a service entry', 'Reinstate')}>${ic('rocket')}</button>`
+                    : `<button class="btn btn-ghost btn-xs" data-act="se-cancel" data-id="${r.id}"${global.Views.adminGate('cancel a service entry', 'Cancel Entry')}>${ic('archive')}</button>`}
                 </td>
               </tr>`; }).join('')}
           </tbody>

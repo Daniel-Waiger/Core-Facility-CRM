@@ -21,7 +21,7 @@
  *
  *   ctx = {
  *     actor:     'ui' | 'ai'      who is asking (recorded in change_log)
- *     admin:     boolean          Admin Mode — billing decisions are refused without it
+ *     admin:     boolean          Admin Mode — the facility's side and billing decisions are refused without it
  *     dryRun:    boolean          run every check and every write, then undo the writes
  *     confirmed: ['code', ...]    confirmations the caller has already obtained from a person
  *     now:       Date             "now", injectable so time-dependent rules are testable
@@ -435,9 +435,10 @@
         throw new Stop('choice', { field, title: o.title || 'Please Choose', message: o.message || '', options });
       },
 
-      // Admin Mode gates billing decisions (a manual discount, revoking a lab's discount, waiving
-      // a charge, per-tier rates). The caller's ctx says whether it is on; a command never reads
-      // browser storage itself.
+      // Admin Mode gates the facility's side — people, instruments, grants, service entries,
+      // creating and archiving projects — and every billing decision (a manual discount, revoking
+      // a lab's discount, waiving a charge). The caller's ctx says whether it is on; a command
+      // never reads browser storage itself.
       admin(message, opts) {
         const text = message || 'Only Admin Mode can do this';
         if (!ctx.admin) stop('admin-required', text);
@@ -450,7 +451,7 @@
         if (ctx.actor === 'ai' && !covered) {
           h.confirm('admin-decision', {
             title: 'Admin Mode Decision',
-            message: `The assistant is asking for a billing change that needs Admin Mode. ${text}. Allow it?`,
+            message: `The assistant is asking for a change that needs Admin Mode. ${text}. Allow it?`,
             confirmText: 'Allow'
           });
         }

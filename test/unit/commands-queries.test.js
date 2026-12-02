@@ -717,7 +717,7 @@ describe('changes.list', () => {
   });
 
   test('a real command that writes shows up here, attributed to its actor', () => {
-    run('people.create', { name: 'Zoe Zed' }, { actor: 'ai' });
+    run('people.create', { name: 'Zoe Zed' }, { actor: 'ai', admin: true, confirmed: ['admin-decision'] });
     const top = data('changes.list', {}).items[0];
     assert.deepEqual([top.actor, top.command, top.entity, top.summary], ['ai', 'people.create', 'people', 'Registered Zoe Zed']);
   });

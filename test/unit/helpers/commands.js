@@ -58,4 +58,24 @@ async function sharedCommands(opts) {
   return { app, reset };
 }
 
-module.exports = { freshCommands, sharedCommands, commandModules };
+/* Owner's ruling A1: Admin Mode is the permission level. These are the commands that are the
+ * facility's side and are refused without it. test/unit/commands-admin-gate.test.js owns the two
+ * lists (it fails if a command is in neither); a test file that mostly exercises other rules and
+ * calls a gated command only to set something up wraps its `run` with withAdmin(), which turns
+ * Admin Mode on for exactly these and leaves every other command as the test sends it. */
+const ADMIN_COMMANDS = [
+  'people.create', 'people.update', 'people.retire', 'people.restore',
+  'instruments.create', 'instruments.update', 'instruments.retire', 'instruments.restore',
+  'training.create', 'training.update', 'training.delete',
+  'grants.create', 'grants.update', 'grants.retire', 'grants.restore',
+  'serviceEntries.create', 'serviceEntries.update', 'serviceEntries.cancel', 'serviceEntries.reinstate',
+  'projects.create', 'projects.archive', 'projects.restore', 'projects.duplicate'
+];
+
+// ctx for `name`, with Admin Mode on when the command needs it and the test said nothing about it.
+function withAdmin(name, ctx) {
+  const given = ctx || {};
+  return ADMIN_COMMANDS.includes(name) && given.admin === undefined ? Object.assign({ admin: true }, given) : given;
+}
+
+module.exports = { freshCommands, sharedCommands, commandModules, ADMIN_COMMANDS, withAdmin };

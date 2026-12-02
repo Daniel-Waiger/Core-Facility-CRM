@@ -18,13 +18,14 @@
 
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { sharedCommands } = require('./helpers/commands');
+const { sharedCommands, withAdmin } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 const { installNoteSanitizerStubs } = require('./helpers/app-harness');
 
 const NOW = new Date(2026, 5, 15, 10, 0, 0);
 let Commands; let DB; let ids; let shared;
-const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, ctx));
+// The facility's side needs Admin Mode (owner's ruling A1): withAdmin() turns it on for those commands only.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, withAdmin(name, ctx)));
 const ok = (name, input, ctx) => { const r = run(name, input, ctx); assert.equal(r.ok, true, `${name} ${JSON.stringify(input)} → ${JSON.stringify(r)}`); return r; };
 const row = (table, id) => DB.row(`SELECT * FROM ${table} WHERE id=?`, [id]);
 const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;

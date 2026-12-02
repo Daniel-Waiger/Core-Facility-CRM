@@ -126,9 +126,10 @@
   Commands.define({
     name: 'people.create',
     title: 'Add Person',
-    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person\'s lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known.',
+    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person\'s lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known. Needs Admin Mode.',
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
+      h.admin('Only Admin Mode can add a person');
       const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', isStaff: false, rate: 0 }, input), h, null);
       askAboutLookAlikes(v, h, null, { name: true, contact: true });
       DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -140,9 +141,10 @@
   Commands.define({
     name: 'people.update',
     title: 'Edit Person',
-    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person\'s lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed.',
+    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person\'s lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The person\'s id.' } }, FIELDS), required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can edit a person');
       const before = h.need('people', input.id, 'Person');
       const patch = Object.assign({}, input);
       delete patch.id;
@@ -175,10 +177,11 @@
   Commands.define({
     name: 'people.retire',
     title: 'Retire or Delete Person',
-    description: 'Remove a person from active use. A person who appears anywhere in the facility\'s history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled "(Retired)" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant\'s allowed user does not count as history either and goes with the person. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome.',
+    description: 'Remove a person from active use. A person who appears anywhere in the facility\'s history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled "(Retired)" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant\'s allowed user does not count as history either and goes with the person. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can retire or delete a person');
       const p = h.need('people', input.id, 'Person');
       const id = input.id;
       if (p.is_retired) h.fail('already-retired', `${p.name} is already retired`, 'id');
@@ -227,9 +230,10 @@
   Commands.define({
     name: 'people.restore',
     title: 'Restore Person',
-    description: 'Undo a retirement: the person is offered for new work again and loses the "(Retired)" label. Their history was never changed, so nothing else moves.',
+    description: 'Undo a retirement: the person is offered for new work again and loses the "(Retired)" label. Their history was never changed, so nothing else moves. Needs Admin Mode.',
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can restore a person');
       const p = h.need('people', input.id, 'Person');
       if (!p.is_retired) h.fail('not-retired', `${p.name} is not retired`, 'id');
       DB.setRetired('people', input.id, false);

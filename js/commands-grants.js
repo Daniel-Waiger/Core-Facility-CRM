@@ -47,9 +47,10 @@
   Commands.define({
     name: 'grants.create',
     title: 'Add Grant',
-    description: 'Add a grant that bookings, projects and service entries can be billed against. Returns the new grant\'s id. If a grant with the same name already exists, it asks for confirmation before adding a second one.',
+    description: 'Add a grant that bookings, projects and service entries can be billed against. Returns the new grant\'s id. If a grant with the same name already exists, it asks for confirmation before adding a second one. Needs Admin Mode.',
     input: { type: 'object', properties: GRANT_FIELDS, required: ['name'] },
     run(input, h) {
+      h.admin('Only Admin Mode can add a grant');
       const name = h.line(input.name);
       if (!name) h.fail('required', 'Grant name required', 'name');
       const users = allowedUsers(input.userIds, h, []);
@@ -64,9 +65,10 @@
   Commands.define({
     name: 'grants.update',
     title: 'Edit Grant',
-    description: 'Change a grant\'s name, number, note or Allowed Users list. Send the id and only the fields that change; everything else is left as it is. A retired grant can still be edited. Renaming a grant onto a name another grant already has asks for confirmation first.',
+    description: 'Change a grant\'s name, number, note or Allowed Users list. Send the id and only the fields that change; everything else is left as it is. A retired grant can still be edited. Renaming a grant onto a name another grant already has asks for confirmation first. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The grant\'s id.' } }, GRANT_FIELDS), required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can edit a grant');
       const before = h.need('grants', input.id, 'Grant');
       const name = input.name !== undefined ? h.line(input.name) : h.clean(before.name);
       if (!name) h.fail('required', 'Grant name required', 'name');
@@ -88,10 +90,11 @@
   Commands.define({
     name: 'grants.retire',
     title: 'Retire or Delete Grant',
-    description: 'Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled "(Retired)" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person\'s confirmation.',
+    description: 'Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled "(Retired)" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person\'s confirmation. Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The grant\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can retire or delete a grant');
       const g = h.need('grants', input.id, 'Grant');
       const id = input.id;
       if (g.is_retired) h.fail('already-retired', `${g.name} is already retired`, 'id');
@@ -133,9 +136,10 @@
   Commands.define({
     name: 'grants.restore',
     title: 'Restore Grant',
-    description: 'Undo a retirement: the grant is offered for new work again and loses the "(Retired)" label. Its history was never changed, so nothing else moves.',
+    description: 'Undo a retirement: the grant is offered for new work again and loses the "(Retired)" label. Its history was never changed, so nothing else moves. Needs Admin Mode.',
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The grant\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can restore a grant');
       const g = h.need('grants', input.id, 'Grant');
       if (!g.is_retired) h.fail('not-retired', `${g.name} is not retired`, 'id');
       DB.setRetired('grants', input.id, false);
@@ -191,9 +195,10 @@
   Commands.define({
     name: 'serviceEntries.create',
     title: 'Add Service Entry',
-    description: 'Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person\'s own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry\'s id and its total. If the project is archived, it asks for confirmation first.',
+    description: 'Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person\'s own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry\'s id and its total. If the project is archived, it asks for confirmation first. Needs Admin Mode.',
     input: { type: 'object', properties: ENTRY_FIELDS, required: ['description'] },
     run(input, h) {
+      h.admin('Only Admin Mode can add a service entry');
       const description = h.line(input.description);
       if (!description) h.fail('required', 'Description required', 'description');
       const qty = input.qty !== undefined ? input.qty : 1;
@@ -219,9 +224,10 @@
   Commands.define({
     name: 'serviceEntries.update',
     title: 'Edit Service Entry',
-    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Lowering the total needs Admin Mode; raising it does not. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first.',
+    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The service entry\'s id.' } }, ENTRY_FIELDS), required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can edit a service entry');
       const before = h.need('service_entries', input.id, 'Service entry');
       const has = (key) => input[key] !== undefined;
       const storedQty = Number(before.qty) || 0;
@@ -252,13 +258,10 @@
       // (A cancelled entry whose figures change was refused above.)
       if (qty !== storedQty || rate !== storedRate) {
         const worked = checkAmounts(qty, rate, h);
-        if (!before.is_cancelled) {
-          // S4 (owner): lowering a charge is a billing decision, like waiving one — Admin Mode.
-          // Without it, anyone could set the quantity to 0 and then cancel, and the charge would
-          // be gone with no admin involved. Raising a charge, or leaving it, needs nothing.
-          if (worked < (Number(before.total_cost) || 0)) h.admin("Only Admin Mode can lower a service entry's charge");
-          total = worked;
-        }
+        // S4 (owner): lowering a charge is a billing decision, like waiving one. It needs Admin
+        // Mode, and since A1 so does every service-entry command, so the check at the top of this
+        // handler already covers it — there is no second one to keep in step.
+        if (!before.is_cancelled) total = worked;
       }
 
       // A blank unit stays blank unless the person picks one: the dialog's select would otherwise
@@ -292,39 +295,32 @@
   Commands.define({
     name: 'serviceEntries.cancel',
     title: 'Cancel Service Entry',
-    description: 'Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. The charge normally stays counted toward Project Costs; waiving it needs Admin Mode, and whether to keep or waive is a decision for the person, not for the caller: without Admin Mode the charge is kept and `billing: "waive"` is refused, and in Admin Mode the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is "cancelled" and data.billingRetained says whether the charge still counts.',
+    description: 'Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. Whether the charge stays counted toward Project Costs or is waived is a decision for the person, not for the caller: the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is "cancelled" and data.billingRetained says whether the charge still counts. Needs Admin Mode.',
     destructive: true,
     input: {
       type: 'object',
       properties: {
         id: { type: 'integer', description: 'The service entry\'s id.' },
-        billing: { type: 'string', enum: ['keep', 'waive'], description: 'Only for an entry with a charge: "keep" leaves the charge counting toward Project Costs, "waive" drops it (Admin Mode only).' }
+        billing: { type: 'string', enum: ['keep', 'waive'], description: 'Only for an entry with a charge: "keep" leaves the charge counting toward Project Costs, "waive" drops it.' }
       },
       required: ['id']
     },
     run(input, h) {
+      h.admin('Only Admin Mode can cancel a service entry');
       const e = h.need('service_entries', input.id, 'Service entry');
       if (e.is_cancelled) h.fail('already-cancelled', `"${e.description}" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.`, 'id');
       const total = Number(e.total_cost) || 0;
       let retained = false;
 
       if (total > 0) {
-        if (input.billing === 'waive') h.admin('Only Admin Mode can waive the charge on a cancelled service entry', { coveredByChoice: 'billing' });
-        if (h.ctx.admin) {
-          // moved from app.js chooseServiceEntryCancelBilling
-          retained = h.choice('billing', {
-            title: 'Cancel Service Entry',
-            message: `"${e.description}" stays on the record either way — does its ${UI.fmtMoney(total)} charge still count toward Project Costs?`,
-            options: [{ value: 'keep', label: 'Cancel & Keep Charge' }, { value: 'waive', label: 'Cancel & Waive Charge' }]
-          }) === 'keep';
-        } else {
-          h.confirm('cancel', {
-            title: 'Cancel Service Entry',
-            message: `Cancel "${e.description}"? It stays on the record, and its ${UI.fmtMoney(total)} charge still counts toward Project Costs. Only Admin Mode can waive it.`,
-            confirmText: 'Cancel Entry', cancelText: 'Keep Entry'
-          });
-          retained = true;
-        }
+        // Every service-entry command needs Admin Mode (A1), so a person is always the one
+        // choosing here: keep the charge or waive it. An outside caller's own `billing` is put to
+        // a person as a confirmation by h.choice.
+        retained = h.choice('billing', {
+          title: 'Cancel Service Entry',
+          message: `"${e.description}" stays on the record either way — does its ${UI.fmtMoney(total)} charge still count toward Project Costs?`,
+          options: [{ value: 'keep', label: 'Cancel & Keep Charge' }, { value: 'waive', label: 'Cancel & Waive Charge' }]
+        }) === 'keep';
       } else {
         h.confirm('cancel', {
           title: 'Cancel Service Entry',
@@ -345,9 +341,10 @@
   Commands.define({
     name: 'serviceEntries.reinstate',
     title: 'Reinstate Service Entry',
-    description: 'Undo a cancellation: the entry is active again and its charge counts toward Project Costs as normal. Only a cancelled entry can be reinstated. Its quantity and rate can be changed again afterwards.',
+    description: 'Undo a cancellation: the entry is active again and its charge counts toward Project Costs as normal. Only a cancelled entry can be reinstated. Its quantity and rate can be changed again afterwards. Needs Admin Mode.',
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The service entry\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can reinstate a service entry');
       const e = h.need('service_entries', input.id, 'Service entry');
       if (!e.is_cancelled) h.fail('not-cancelled', `"${e.description}" is not cancelled`, 'id');
       DB.setServiceEntryCancelled(input.id, false, false);
