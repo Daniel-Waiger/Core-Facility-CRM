@@ -45,13 +45,19 @@ Pass the glob, not the directory — `node --test test/unit/` tries to *execute*
 Node 22 rather than searching it. Run under a UTC+ timezone: this app's date bugs are invisible at
 UTC, which is exactly how issue #14 shipped. CI runs both jobs at `Asia/Jerusalem`.
 
-`test/README.md` lists what each file guards. In short, the unit group covers the billing
+`test/README.md` lists what each file guards. In short, the unit group covers the command layer
+(the core contract in `commands-core.test.js`, then one file per domain), the billing
 calculator (including the 490 / 546.25 / 589.95 figures a seeded booking must reproduce), the
 local-calendar-day date rules, the database invariants described under "Cascading deletes" and
 "History is preserved" below, the Reports aggregations agreeing with the booking modal, and the
 `data-act`/icon/version wiring this app is assembled from. The browser group covers the demo
-sandbox isolation guarantee, every screen rendering without a JavaScript error, and the note
-sanitizer (which needs a real `DOMParser`, so it cannot run under Node).
+sandbox isolation guarantee, every screen rendering without a JavaScript error, Settings'
+cancellation rules needing Admin Mode (`settings-admin.spec.js`), the note
+sanitizer (which needs a real `DOMParser`, so it cannot run under Node), and one spec per domain
+proving that each dialog hands its command the right fields and shows what it answers (see "The
+command layer" below). The browser group is fully green: the four tag-picker failures that
+lingered through 1.13 were a fault in the test (it clicked the middle of a calendar cell, which on
+some days holds a booking chip, so Edit Booking opened instead of New Booking), not in the app.
 
 **What the suite does not do is prove the app loads.** The screens are template strings assembled
 at render time, so a mistake in one surfaces only when that screen is visited. `node --check
@@ -67,16 +73,27 @@ that are stay true.
 
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
-`db.js` (`DB`) → `ui.js` (`UI`) → `views.js` (`Views`) → `reports.js` (`Reports`) →
-`exports.js` (`Exports`) → `app.js` (`App`, boots last).
+`db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
+commands to `Commands` and exports nothing of its own) → `views.js` (`Views`) → `reports.js`
+(`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
+use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
+what another has stops and moves the shared piece into `commands.js` (see "The command layer").
 Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`, `UI.toast`,
 `Views.*`); there is no module system, so a file can only use what's already loaded before it.
 
 - `js/db.js` — the SQL schema (a single `CREATE TABLE` string), sql.js engine init,
   IndexedDB persistence + debounced autosave, migrations, the seed/demo dataset, backup/restore.
-- `js/app.js` — routing, the central action dispatcher, and all CRUD modal logic (by far the
-  largest file; organized into commented sections per entity — Projects, Milestones, People,
-  Instruments, Bookings/Meetings, etc.).
+  `DB.transaction` (a real change, committed) and `DB.preview` (the same code, always rolled back —
+  what dry runs and read-only lookups use).
+- `js/commands.js` and `js/commands-<domain>.js` — every rule and every write for people,
+  bookings, projects, milestones, instruments, training, grants, service entries, custom fields
+  and research outputs. `commands-people`, `-bookings`, `-projects` (projects and milestones),
+  `-instruments` (instruments and training), `-grants` (grants and service entries), `-outputs`
+  (custom fields and research outputs), and `-queries` (read-only lookups). They touch no page.
+- `js/app.js` — routing, the central action dispatcher, and the dialogs: each reads its fields,
+  calls a command through `runCommand`, and shows what comes back (by far the largest file;
+  organized into commented sections per entity — Projects, Milestones, People, Instruments,
+  Bookings/Meetings, etc.). It no longer holds the rules.
 - `js/views.js` — pure(ish) HTML-string renderers per screen (Dashboard, Projects, Project
   Detail, People, Instruments, Calendar, Settings).
 - `js/reports.js` — the Reports & Utilization screen and every aggregation behind it. Its
@@ -94,7 +111,277 @@ UI actions are wired declaratively: buttons/elements carry `data-act="some-actio
 `data-id`, etc. as needed), and a single delegated click handler in `app.js` switches on
 `el.dataset.act` to call the right function. To add a new button, add a `data-act` value in
 the HTML string (`views.js` or an `app.js`-built modal) and a matching `case` in that switch —
-there is no separate registration step.
+there is no separate registration step. A `data-act` that saves or deletes a record does not
+contain the rule: its handler reads the dialog and calls a command (next section).
+
+### The command layer: rules live in commands, dialogs only ask
+
+Since 1.14.0, **every rule that decides whether a change is allowed, and every database write
+that carries it out, for people, bookings, projects, milestones, instruments, training, grants,
+service entries, custom fields and research outputs, lives in a command** in
+`js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
+is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
+tiers, category billing, the two cancellation rules, group discounts, vocabulary lists), including
+`DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
+`meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
+and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
+and `importOutputFile` in `app.js`). A connector would have to leave those alone or give them
+commands first. The reason is a later connector for AI assistants (not part of 1.14.0, and no code calls
+`Commands.runExternal` yet): it has to make the same changes under the same rules as the dialogs,
+and that is only true if there is exactly one place each rule is written. The decisions behind the
+rules, with the facility owner's marked, are in `docs/plans/1.14.0-command-layer/rulings.md` —
+where it and an older comment disagree, it wins.
+
+**Where does a new rule go?** In the command, never in the dialog. A rule that exists only
+because a picker hides a record, a select offers certain values, or an input has `min="0"` is not
+a rule: a caller that never sees the form can send what the form never would. A command enforces
+everything the form prevents (ruling G1). The dialog may *also* hint (the Edit Booking dialog's
+"needs Admin Mode" line), but the command is what refuses.
+
+**The contract** (the header of `js/commands.js` is the full text). `Commands.run(name, input,
+ctx)` returns exactly one of:
+
+- `{ ok: true, command, message, id?, data?, dryRun? }` — done (or, with `ctx.dryRun`, would be done);
+- `{ ok: false, command, errors: [{ code, message, field? }] }` — refused, nothing written;
+- `{ ok: false, command, confirm: { code, title, message, confirmText, cancelText?, danger? } }` — a
+  person must say yes first; the caller asks, then calls again with that `code` in `ctx.confirmed`;
+- `{ ok: false, command, choice: { field, title, message, options } }` — a value only a person
+  should pick (keep or waive a charge); the caller calls again with `input[field]` set.
+
+`command` is the name that was run, on every shape. `runExternal` returns the same four and, on a
+dry run that passed through questions, adds `wouldAsk: [confirm, …]` (the questions a real run
+would put to a person).
+
+`ctx` is `{ actor: 'ui'|'ai', admin, dryRun, confirmed: [codes], now }`. A handler is
+**synchronous** and never opens a transaction (`run` wraps it in one, so a command is
+all-or-nothing and a dry run is the real code path rolled back), and never touches the page (no
+`document`, toast, dialog or `refresh()` — `commands-core.test.js` greps for it). Messages are
+plain text; whoever renders them escapes. Wording a dialog used to have is kept verbatim.
+
+**`Commands.run` versus `Commands.runExternal`.** `run` takes a `ctx` it *believes*: the app's
+own dialogs build it, so it must never be handed anything that came from outside. `runExternal`
+is for a caller outside the app (the future connector). It believes only the command's input and
+`dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
+assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
+a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`. A `confirm` is
+**never handed back as a code to send again** (the caller could simply send it): `runExternal`
+awaits `trusted.approve(confirm, …)`, which asks the person in the app, and only their yes
+continues — with no `approve` the command is refused (`approval-unavailable`), and a no is
+`declined`. The yes is bound to **the exact question the person read** (code, title and message
+together, not the code alone): if the record changes while they decide so that the question would
+now read differently, they are asked again. `runExternal` takes one private copy of the input
+before the first question and runs that copy every time, and hands `approve` copies too, so
+nothing the caller does to its own object mid-question changes what is run. A dry run writes
+nothing, so it walks through every confirmation without asking and reports them as `wouldAsk`.
+**A create or an edit that asks no question runs with no person's yes at all**: `approve` is
+called only when a command asks, so whether an outside caller may add or change a record
+unattended is for the connector to decide, not this layer. A `choice` does go back to the caller (it is an ordinary field), but
+`h.choice` routes an outside caller's own answer through a confirmation too, so the decision still
+reaches a person. A command's description may therefore never tell a caller it can pass `admin`,
+`now`, `actor` or confirmations (ruling G19).
+
+**How a dialog calls a command.** Three pieces, all in `app.js`:
+
+- `runCommand(name, input, { onError, choose })` — runs the command as `actor: 'ui'` with Admin
+  Mode read from storage, shows a refusal as a toast, asks a `confirm` with `UI.confirmModal`
+  (title and message escaped here, once) and calls again, answers a `choice` through `choose`
+  (a function resolving to one of the options' values, or null), and resolves to the result or
+  `null`. So a caller reads `if (!res) return;` and leaves its dialog open. One command runs at
+  a time (`commandBusy`); `UI.closeAllModals` runs each dialog's own dismissal handler so a
+  confirmation abandoned by navigating away still settles — before that fix, it left the guard
+  held and every save dead until reload.
+- A `read<Thing>Form(m, prefix)` helper (`readPersonForm`, `readProjectForm`, `readBookingForm`,
+  …) turns the open dialog into the command's input. One helper serves the New and Edit dialogs
+  (the `prefix` is the id prefix). It sends what the dialog *shows*: ids as numbers, "none" as
+  `null`, a locked input (quantity on a cancelled service entry) not at all. Dates go through
+  `putDate`/`dateStored`: an Edit dialog marks each date input with what is stored, and the date
+  is left unsent when the box is empty because the stored value could not be shown in it
+  (otherwise an unrelated edit overwrites a malformed or blank stored date).
+- `onError(error)` — `error.field` is the command's own field name; a `mark<Thing>Field` helper
+  maps it to the input to put `is-invalid` on.
+
+A dialog that must show a stored value it cannot offer (a status or priority no longer on the
+list, a flag, a grant that is gone) renders it as a selected option or chip rather than dropping
+it: an Edit dialog that cannot display a stored value sends something else in its place, and the
+edit silently overwrites it. The helpers that do this are `priorityOptions`, `msStatusOptions`,
+`instrumentStatusOptions`, `vocabField` (a stored term not on the list is appended and selected)
+and `grantSelectField(id, selected, { keepMissing: true })` (a grant id with no grant behind it
+is shown as "Grant no longer on record"); `editProject` also renders a stored flag that is not in
+`C.FLAGS` as a selected chip. See "History is preserved" for the rule they share.
+
+**A person registered from inside another dialog does not open a second copy of it.** The "New
+Person" / "New Member" buttons in Add Team Member and Edit Project call `addPerson` with a callback
+that runs `injectPersonOption` on the still-open form (the `<select>` gets the new person,
+selected), so everything typed stays and nothing is saved until the form's own Save. Capture the
+form with `UI.topModal()` *before* calling `addPerson`, and the callback must do nothing if that
+form has been closed meanwhile (`injectPersonOption` checks).
+
+**The shared helpers (`h.*` in `commands.js`) and when each is mandatory.**
+
+- `h.assignable(table, ids, { current, staff, field, label })` / `h.assignableOne` — **this is
+  now the "selectable = not retired OR already selected here" rule** (see "History is preserved").
+  Mandatory for every person, instrument or grant a command assigns. `current` is what the record
+  already holds: an id in it is always accepted (a retired attendee must survive an edit of
+  something else); a new id must exist, must not be retired, and with `staff: true` must be
+  facility staff. A missing id is `not-found`, never silently dropped.
+- `h.project(id, { current })` — mandatory for anything that adds *new work* to a project: asks
+  (`archived-project`) first if it is archived. Pass `current` when editing a record that already
+  belongs to it: that is not asked, only adding to or moving onto one is.
+- `h.distinctName(table, column, value, { exceptId, where, params, label })` — asks
+  (`duplicate-name`) when another record has the same name. Used for instruments, grants, projects
+  and a custom field's key within one project; people have their own, stronger rule (email and
+  mobile, in `commands-people.js`). On an edit call it only when the name actually changes.
+- `Commands.fold(text)` — text as it should be *compared*: accent-aware, case and invisible
+  direction marks handled. **Never compare names with SQL `LOWER()` or `LIKE`:** SQLite folds only
+  A–Z, so `Émilie` and `émilie` would pass as two names. Fetch the rows and compare `fold(a)` with
+  `fold(b)` in JavaScript.
+- `h.line(v)` versus `h.clean(v)` — `line` for a field the dialog shows as a single-line box
+  (removes line breaks, then trims), `clean` (trim only) for a textarea or the rich-text note. A
+  caller must not be able to store a line break no dialog could.
+- `h.admin(message)` — mandatory for a billing decision (a manual discount that differs from the
+  stored one, revoking or re-applying a lab's discount, waiving a charge, per-tier rate
+  overrides, and the two "undo a standing charge" rules, B17 and S4). Refuses `admin-required`.
+  A command never reads browser storage.
+- `h.vocab(category, value, …)` / `h.oneOf(value, list, …)` — a value from a managed list or a
+  fixed list, with the record's own stored value always allowed (so a legacy value survives an
+  edit of something else). `Other` is the list's "add a new term" escape, never storable.
+- `h.call(name, input)` — run another command as a step of this one (New Project with a brand-new
+  PI runs `people.create`), inside the same transaction; its refusals and questions become this
+  command's. Both are logged, each on its own line under its own record (the step first, under the
+  record it made, then the outer command). The outer command should return `logInput`, its input
+  with the step's part replaced by the id the step produced, so that what was typed for the step
+  is recorded once, on the step: the person's lines are blanked if they are later deleted for good.
+- `h.confirm`, `h.choice`, `h.fail`, `h.need(table, id, label, field)` (existence → `not-found`),
+  `h.now()` / `h.today()` (never `new Date()`; see "Dates"), `h.labs()`.
+- **Order matters: every refusal comes before any question**, so a person is never asked something
+  and then told no. That includes a refusal that only a later step would find (`instruments.update`
+  checks the supervisors before it asks about a namesake). **One yes answers one question.** A
+  command that asks the same code twice (a namesake project title and a namesake new PI) needs that
+  code confirmed twice — the core counts them — and for an outside caller each yes is for that
+  exact question, as described above.
+
+**The live booking dialog never disagrees with Save.** The New / Edit Booking dialog asks two
+read-only commands on every change and shows their answers, so each must be built from the code
+create/update refuse with, not from a second copy:
+
+- `bookings.price` returns the figures and also `problems`: what a save would refuse about the
+  times and staff hours, collected by `timeProblems` (the one place those rules are written;
+  `checkTimes` throws the first of them). Pricing stays lenient, so a half-filled form still gets a
+  total and the dialog lists the problems under it. It also returns the saved lines in `saved`
+  (`instrumentLines`, `staffLines`, from `savedLines`) whenever a saved total is kept, so a frozen
+  price shows the amounts it was saved with, not today's re-priced lines, which would not add up.
+  For an edit (`id` sent) it returns `started` too — whether the stored booking has begun, judged
+  by `hasStarted` against the command's own clock — and the Edit Booking dialog's "has started"
+  hint (`showBookingStartedHint`) is that answer, so the dialog keeps no copy of the rule.
+- `bookings.conflicts` accepts `repeatUntil` / `repeatWeeks` and checks **every occurrence** of a
+  repeating booking (`planRepeat`, `occurrenceConflicts`), returning the very sentence create
+  refuses with ("Conflicts on N date(s) — …"); a repeat that cannot be created comes back as
+  `repeatAdvisory`, not an error. The reason: a screen that previews only the first date tells a
+  person all is well and then Save refuses.
+- A booking edit sends its note only if the editor's content changed since the dialog opened
+  (`readBookingForm` compares with `noteAtOpen`): the editor re-serialises a stored plain-text note,
+  so sending it back untouched would rewrite it.
+
+**Schema rules.** `input` is a JSON Schema *subset*: `type`, `enum`, `minimum`/`maximum`,
+`minLength`/`maxLength`, `format` (`date` — a real calendar day — and `time`, zero-padded 24-hour
+only), `items`, `minItems`/`maxItems`, `uniqueItems`, `properties`, `required`,
+`additionalProperties`, and the annotations `title`/`description`/`default`. `define()` **refuses
+any other keyword** (`pattern`, `oneOf`, `format: 'email'`): a schema is a promise to an AI
+caller, so it may only contain rules that are enforced. Every object level is **closed** unless
+it says `additionalProperties: true`, so a misspelled key anywhere is refused rather than ignored.
+Domain rules (does this id exist? is that person retired?) are never schema, and neither is a
+rule whose refusal a dialog words itself: `minLength`/`minimum` would replace "Name required"
+with the schema's generic text, so those stay in the handler. Descriptions are written for an AI
+choosing a tool and use no developer words (schema, join table, transaction).
+
+**"Sent" versus "changed" — a rule fires when a value CHANGES, not when it is merely sent.** An
+Edit dialog sends *every* field every time, so a rule on an edit must compare the new value with
+the **stored** one; asking "was this field sent?" cannot tell an edit of the location from an edit
+of the limits. The general rule: **a record stored in a shape an older version allowed must stay
+editable**, and a time, amount, date, range or required-value rule applies only to the part the
+person changed. This bit real bugs in 1.14.0: an instrument stored with a maximum booking length
+below its minimum could not be edited at all (the check now runs only when one of the two numbers
+changes); a service entry's total moved on a description-only edit (it is recomputed only when
+quantity or rate differs); a project's code and title and a person's name, email and mobile are
+re-checked for duplicates only when they change; and an untouched Edit Project rewrote the PI's team
+row (it now runs only when the PI actually changes). The same reasoning is why a patch overlays on
+the stored record and the whole result is validated, why a *list* that is sent replaces the whole
+set (an omitted list is unchanged), and why the stored value of a list-backed field is always
+allowed. The biggest instance is bookings: a booking made by 1.13.0 may hold an instrument with no
+times, a start without an end, a negative amount or a staff window with one end. `changedParts`
+(`js/commands-bookings.js`) compares the stored times, instrument list and amounts, and staff list
+and windows with the new ones, and the time and staff-hour rules (B1–B3) apply when one of those
+parts differs **or when anything else re-prices the booking** (its lab, its category, a discount),
+and then to the whole merged result — pricing a forbidden shape again would store a nonsense total
+(twelve staff hours on a two-hour booking), so only an edit that leaves the price alone may leave
+the shape alone. That second condition was missing at first and an independent review found it:
+**when you gate a rule on "changed", list every other path that consumes what the rule protects.**
+`bookings.price` lists problems by the same answer, so the dialog never shows one the save would
+not refuse. The clash check runs only when the
+date, times, instruments or staff move; a project or grant the booking already holds is not looked
+up again; the stored discount percents are written back unless a priced input changed. Service
+entries, training records, outputs, people and instruments do the same in their own files, and
+`test/unit/commands-legacy-rows.test.js` plants each old shape and edits something else. Any new
+rule on an edit needs a case there.
+
+**Adding a command.** Add it to the domain's file (or a new `js/commands-<domain>.js`, which also
+needs a `<script>` tag and a `sw.js` entry — `versions.test.js` checks the folder against both),
+with `name: '<domain>.<verb>'`, a `title`, a `description`, `readOnly` or `destructive` where true,
+a closed `input`, and a handler that returns `{ id, entity, message, data? }` (`entity` names the
+table for `change_log`). State changes are their own commands and never toggles: cancelling a
+cancelled booking is `already-cancelled`, not a reinstate. Retire-or-delete is one command whose
+two branches use *different* confirmation codes (`delete` and `retire`/`archive`), so a caller
+holding one can never trigger the other. Every delete branch removes child rows explicitly (see
+"Cascading deletes"). Then:
+
+1. Unit tests in `test/unit/commands-<domain>.test.js`: each refusal with its exact code and
+   message, each confirmation, each ruling by name. The file boots the database **once**, through
+   `sharedCommands()` in `test/unit/helpers/commands.js`, and calls `reset()` before each test —
+   every `DB.boot()` claims an sql.js heap that is never given back, and a process runs out of
+   memory after roughly 50 boots. `freshCommands()` is a single boot, for a file that needs one.
+2. A browser spec per dialog in `test/browser/commands-<domain>.spec.js`: the dialog hands the
+   command the right fields, a refusal leaves it open with the field marked and nothing stored,
+   a confirmation appears with its text escaped exactly once.
+3. Rewiring a dialog deletes the old save logic from `app.js`; a parity test that compared the
+   command with that logic must skip itself once it is gone (ruling G18), or it compares the
+   command with itself and passes for nothing.
+
+**`change_log`.** One row per **successful write command**, inside the same transaction: `at` (a
+full timestamp — one of the few legitimate `toISOString()` uses), `actor` (`ui` for the dialogs,
+`ai` for an outside caller), `command`, `entity`, `entity_id`, a one-line `summary`, and the
+`input` as JSON (cut at 4,000 characters; a command may return `logInput` to record something else,
+see `h.call`). A step run through `h.call` also gets its own row under its own record. **A save
+that changed nothing is logged too.** Skipping "repeats" of the same input was tried and withdrawn
+within this release: the same input can change a record differently each time it is sent
+(re-applying a lab's discount after the lab's rate moved, a blank project code that is regenerated,
+a blank date that means today), so a skipped line can be a real change — one of those moves money.
+Do not reintroduce it without detecting that the command wrote nothing. A dry run, a read-only
+lookup and a refusal write nothing. The newest 2,000 rows are
+kept (the database is rewritten on every autosave, so the log cannot grow without bound). When a
+record is deleted for good, its rows stay (when, who, which command) but their `input` is blanked,
+so an email or a note does not outlive it. The log blanks a record's typed input only if the
+command's name ends in `.delete`, or it returned `data.outcome` `'deleted'` (or `forget: true`)
+together with `entity` and `id`; a new delete path must do one of those. The table has no
+`REFERENCES`: it must outlive the record it describes. **There is no screen for it in 1.14.0**; the
+only reader is the `changes.list` lookup.
+
+**Adding a seventh domain (or a new kind of record).** The things that are easy to get wrong:
+
+- Add the record's table to the `ENTITIES` map in `js/commands-queries.js` (`changes.list` reports
+  and filters a record kind by that word), and to the `LISTS` table that `lists.get` reads wherever
+  the kind has a managed list. Add a table that boot seeds to `SEEDED_TABLES` in
+  `test/unit/helpers/commands.js`, or `reset()` empties it between tests.
+- Return `data.outcome` from every cancel, delete, retire, archive, reinstate and restore
+  (`'deleted'`, `'retired'`, `'archived'`, `'cancelled'`, `'reinstated'`, `'restored'`), because a
+  caller cannot tell the branches of a retire-or-delete apart from the message, and the log uses it.
+- A helper two domains need goes into `js/commands.js`, added by whoever owns it; never copy it
+  into two domain files, and never call one domain's file from another.
+- Every refusal comes before any question, and one yes answers one question (see the helpers).
+- A rule compares with the **stored** value (previous section), never "was it sent".
+- `null` means *none* for an optional id, date or time, exactly as blank does, so declare such a
+  field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
+- Under `runExternal`, a command that asks nothing runs with no person's yes at all. If a new
+  create or edit should not run unattended, that is the connector's gate to add, not the command's.
 
 ### The database is relational, but display strings are denormalized alongside it
 
@@ -103,8 +390,10 @@ many-to-many join table — e.g. `meetings.attendees` is a comma-joined list of 
 for display, while `meeting_people` (meeting_id, person_id) is the actual relational link. The
 denormalized column is convenient for rendering a list view without a join, but **any feature
 that needs real per-attendee data (email, role, etc.) must query the join table**, not parse the
-display string. Keep both in sync on every save (see `bookingSave`/`bookingEditSave` in
-`app.js`, which rebuild the join rows and recompute the display string together).
+display string. Keep both in sync on every save (see `bookings.create`/`bookings.update` in
+`js/commands-bookings.js`, which rebuild the join rows and recompute the display string together,
+and `people.update`, which refreshes the display string on every booking a renamed person
+attended).
 
 This split bit a real bug during the "Email Attendees" feature build: the seed/demo dataset
 populated `meetings.attendees` (names) but never inserted the corresponding `meeting_people`
@@ -124,10 +413,14 @@ their joins, `project_people`, …) and `ON DELETE SET NULL` fires for `meetings
 A database reopened from exported bytes starts with the pragma OFF (standard SQLite
 per-connection behavior); `db.js` re-sets it on boot and restore.
 
-Despite cascade working, the remaining delete paths in `app.js` (`deleteMeetingRaw`, and the
-zero-reference delete branches of `archiveProject`/`retirePerson`/`retireInstrument`) delete
-dependent join-table/child rows explicitly as a
-defensive belt-and-suspenders measure: if any future code path ever calls `db.export()` directly
+Despite cascade working, every delete path deletes dependent join-table/child rows explicitly as a
+defensive belt-and-suspenders measure. Those paths now live in the commands: the empty-booking
+branch of `bookings.cancel` (it replaced `deleteMeetingRaw`, which no longer exists), and the
+zero-reference delete branches of `projects.archive`, `people.retire`, `instruments.retire` and
+`grants.retire`, plus `milestones.delete` (`msDel` in `app.js` now only calls it). (`archiveProject`, `retirePerson` and `retireInstrument` still exist in
+`app.js`, but only as the dialog half: they call the command and report. Three delete paths are
+still outside the command layer and so are not logged: retiring or deleting a pricing tier, and a
+project's file delete (`deleteFile`; `importOutputFile` also removes a file row whose upload failed).) The reason holds: if any future code path ever calls `db.export()` directly
 without the pragma reassert, cascades would silently stop firing and only the explicit deletes
 would keep data consistent. Follow the same pattern in any new delete path. Note two things
 cascade can never handle here: `projects.pi_id` carries no `REFERENCES` clause (a deleted
@@ -145,19 +438,33 @@ those three are never deleted while anything references them:
 - `DB.countPersonRefs` / `countInstrumentRefs` / `countProjectRefs` report how much history a
   record carries. **Zero references is the only case where a real delete is offered** (a typo or
   duplicate, with nothing to protect); anything else retires/archives instead.
-- `DB.setRetired('people'|'instruments', id, bool)` and `DB.setProjectArchived(id, bool)` are the
-  only writers of those flags. Retiring/archiving never touches a join table.
+- `DB.setRetired('people'|'instruments'|'grants'|'pricing_tiers', id, bool)` and
+  `DB.setProjectArchived(id, bool)` are the only writers of those flags. (Grants and pricing tiers
+  use the same `is_retired`/`retired_at` pair; the people, instrument and grant writers are the
+  retire/restore commands, the pricing-tier one is still in `app.js`.) Retiring/archiving never touches a join table.
 - Display only: `UI.retiredName(name, isRetired)` appends " (Retired)"; the stored name is never
   modified, so historical records read back exactly as entered. SQL that renders a concatenated
   list (milestone owners, exports) appends the same suffix with a `CASE WHEN ... is_retired`.
 
 **The rule for any picker or form that assigns work: "selectable = not retired OR already
-selected here."** This is not cosmetic. `msEditSave`, `bookingSave`/`bookingEditSave` and the
-project PI form all rebuild their join rows from whatever the form currently renders, so a
-retired assignee that is filtered out of the form is silently deleted from that record on the
-next save. `editMilestone` and `editProject` therefore keep a retired record in the list when it
+selected here."** The commands now enforce it, through `h.assignable` / `h.assignableOne` (see
+"The command layer"): a retired person, instrument or grant that is already on the record is
+always accepted, and a new one is refused (`retired`), whoever sends it. The pickers and forms
+still apply it too, because the rule is not cosmetic: a *list* sent to a command replaces the
+whole set, and `msEditSave`, `bookingEditSave` and the project PI form send whatever the form
+currently renders, so a retired assignee that is filtered out of the form is silently deleted
+from that record on the next save. `editMilestone` and `editProject` therefore keep a retired record in the list when it
 is the one already assigned, and `mountTokenPicker` keeps retired entries in `items` (so an
 existing badge still renders) while excluding them from the dropdown via `it.retired`.
+
+The same idea covers a stored value the form's *widget* cannot show, not only a retired record:
+an Edit dialog marks a date `<input>` with what is stored (`dateStored`), and `putDate` /
+`dateSent` leave the date unsent when the box is empty only because the stored text (malformed
+or blank) could not be displayed in it; and the select helpers named in "The command layer"
+(`priorityOptions`, `msStatusOptions`, `instrumentStatusOptions`, `vocabField`, `grantSelectField`
+with `keepMissing`) keep an off-list priority, status or grant id as the selected option. Any new
+Edit form with a select or date must do the same, and a browser spec should open it on such a
+stored value and save an unrelated change.
 
 Lists hide retired/archived rows behind a "Show retired/archived (N)" toggle held in
 `views.js`'s `peopleFilter` / `instrumentFilter` / `projectFilter` state; the dashboard's counters
@@ -166,21 +473,59 @@ and overdue feeds are scoped to `is_archived=0`.
 ### Bookings are cancelled, not deleted
 
 `meetings.is_cancelled` / `cancelled_at` / `billing_retained`, written only by
-`DB.setBookingCancelled(id, cancelled, retained)`. `DB.countBookingRefs(id)` decides whether a
-booking is an empty note (no attendees, line items or cost → deletable) or a record (→ cancelled).
+`DB.setBookingCancelled(id, cancelled, retained)`, which only `bookings.cancel` and
+`bookings.reinstate` (in `js/commands-bookings.js`) call. `DB.countBookingRefs(id)` decides whether
+a booking is an empty note (no attendees, line items or cost → deleted, confirmation code `delete`)
+or a record (→ cancelled, code `cancel`).
 
-Two rules drive `billing_retained`, both in `cancelBooking`:
-- **Before the start time** → nothing was held, charge dropped (`retained = 0`).
-- **After the start time** → the slot was held, charge stands (`retained = 1`). Admin Mode
-  (`UI.storage.getItem('admin-mode') === '1'`) offers `chooseCancelBilling`, a three-way dialog
-  to waive it instead. Without Admin Mode the charge stands — billing decisions are admin-gated
-  here exactly as the group-discount Revoke/Apply control is.
+**The cancellation rule is two Settings values, not a fixed rule:** `cancel_before_start_charge`
+(default 0 — dropped) and `cancel_after_start_charge` (default 1 — kept), read with
+`DB.getConfigNum` inside `bookings.cancel` and edited on the Cancellation Billing Rules card
+(`saveCancellationRules`). The confirmation's sentence is built from whichever applies, so it can
+never describe a rule that is not being applied. **Changing the two settings needs Admin Mode**
+(owner's rulings B13/B17/S4): were it open, setting the after-start rule to "dropped" would waive
+every started booking's charge without Admin Mode. It is enforced in `app.js`, not in a command,
+because Settings writes `DB.setConfig` directly: `views.js` renders the card's two selects and its
+Save button `disabled` with the hint "Turn on Admin Mode to change these rules." when Admin Mode is
+off, and `saveCancellationRules` refuses with a toast regardless, because a disabled control can
+be switched back on from the page (`test/browser/settings-admin.spec.js`). The other Settings
+billing cards (rates and tax, pricing tiers, category billing) are not gated — see
+`docs/plans/1.14.0-command-layer/fix-list.md`. (An older version of this file said before-start
+always drops and after-start always keeps; that was only the factory default.)
 
-`bookingHasStarted()` compares `date` + `start_time` (missing time ⇒ `00:00`) against now.
-A cancelled booking stops blocking its slot: `findBookingConflicts` filters on `m.is_cancelled = 0`.
-`reinstateBooking` therefore re-runs that conflict check before clearing the flag, since the
-booking starts holding its slot again. Project Costs sums `is_cancelled && !billing_retained`
-rows as 0, and the XLSX/DOCX/PDF exports carry the status so a total reconciles against its rows.
+- Whether the booking has *started* is `hasStarted` inside `commands-bookings.js`, measured against
+  `h.now()`: `date` + `start_time` (missing time ⇒ `00:00`; a missing date has not started). The
+  Edit Booking hint does not copy it: `showBookingStartedHint` in `app.js` asks `bookings.price`,
+  whose `started` is this very answer. `bookingHasStarted` no longer exists.
+- Only **Admin Mode** (`ctx.admin`, which the dialogs read from
+  `UI.storage.getItem('admin-mode') === '1'`) can override the rule, and only for a booking that
+  has started and carries a charge: `bookings.cancel` then returns a `choice` (`billing`: `keep` or
+  `waive`), which the dialog answers with `chooseCancelBilling`. Without Admin Mode `billing` may
+  only repeat what the rule gives; asking for the other is `admin-required`. An outside caller's
+  `billing` is put to a person as a confirmation too (see `runExternal`).
+- `cancelBooking(id)` and `reinstateBooking(id)` in `app.js` are the dialog half: they call
+  `runCommand('bookings.cancel' | 'bookings.reinstate')`. `bookings.delete` does not exist — the
+  empty-note delete is the first branch of `bookings.cancel`.
+- A cancelled booking stops blocking its slot: the clash check inside `commands-bookings.js`
+  (`findConflicts`, exposed as the read-only `bookings.conflicts`; the old `app.js` function of
+  another name no longer exists) filters on `m.is_cancelled = 0`. `bookings.reinstate` re-runs it before clearing the flag
+  (advance notice skipped), since the booking starts holding its slot again.
+- **B11 — a cancelled booking is locked for money.** `bookings.update` refuses
+  (`cancelled-locked`) any edit that would change start, end, instruments or amounts, staff or
+  windows, either discount, the lab or the category; title, note, actions, tags, date, project,
+  grant and attendees stay editable, and a cancelled booking is not clash-checked. The edit dialog
+  disables the locked controls (`setBookingLocked`) and reinstating from inside it unlocks them.
+- **B17 — once a booking has started its charge stands unless Admin Mode waives it, so the two
+  edits that could undo it need Admin Mode too:** moving a booking that has started (cancelled or
+  not) to a date or start time that has not arrived yet, and any change that lowers the total of a
+  live booking that has started. Moving it within the past, raising its total, and every edit of
+  a booking that has not started are unaffected. "Started" is judged on what is *stored*.
+- Project Costs sums `is_cancelled && !billing_retained` rows as 0, and the XLSX/DOCX/PDF exports
+  carry the status so a total reconciles against its rows.
+- Service entries follow the same shape, with one difference: `serviceEntries.cancel` has no start
+  time to consult, so a charge above zero is kept unless **Admin Mode** waives it (a `choice` in
+  Admin Mode, a plain confirmation saying the charge stays otherwise). Its quantity and rate are
+  locked while it is cancelled (S3), and lowering a live entry's charge needs Admin Mode (S4).
 
 ### Dates are local calendar days, never UTC instants
 
@@ -201,7 +546,10 @@ every cell was captioned with one day and filled with the previous day's booking
 form, reading the DB string directly, showed the truth. It was invisible at UTC and UTC−, so
 **test any date change under a UTC+ timezone** (`TZ='Asia/Jerusalem'`), not just locally. Full
 timestamps (`created_at`, backup filenames, `last-auto-backup-at`) are a different thing and
-legitimately use `toISOString()`.
+legitimately use `toISOString()`. Inside a command, "today" and "now" are `h.today()` and
+`h.now()` (built on `UI.ymd` and an injectable clock), never `new Date()` or `UI.today()`, so a
+rule that depends on whether a booking has started can be tested at a fixed instant and an outside
+caller cannot move it.
 
 Booking durations are minute arithmetic on `'HH:MM'` strings on a single day — no `Date` objects
 involved. `UI.timeToMinutes`, `UI.hoursBetween` and `UI.billableStaffHours` (the 1-hour floor,
@@ -217,7 +565,7 @@ exported figure can never drift from the on-screen one. Two rules it encodes, bo
 elsewhere in the app and both worth restating in any new aggregation:
 
 - **Occupancy excludes all cancelled bookings** (`is_cancelled = 1`) — a cancellation frees the
-  slot (see `findBookingConflicts`), so the instrument was never held.
+  slot (see `findConflicts` in `js/commands-bookings.js`), so the instrument was never held.
 - **Money follows the Project Costs rule**: a row counts unless `is_cancelled && !billing_retained`.
 
 Two data-model traps: `meeting_staff.start_time = ''` means *the whole booking window*, not zero
@@ -274,7 +622,11 @@ non-declarative behavior (e.g. token pickers, rich-text editors) after insertion
 `?v=X.Y.Z` cache-busting query strings on every `<script>`/`<link>` tag in `index.html`, mirrored
 in `sw.js` (`CACHE_VERSION` and `PRECACHE_URLS`), must be bumped together on **any** JS/CSS
 change — otherwise the service worker keeps serving stale cached assets and changes won't appear
-without a hard refresh. This version string is **independent** from `window.APP_VERSION` in
+without a hard refresh. The number of `js/` files is not typed anywhere: `test/unit/versions.test.js` reads the folder and
+requires `index.html` to carry one `?v=` tag per file plus one for the stylesheet, every file to be
+loaded, `commands.js` after `ui.js`, every `commands-*.js` after it and before `views.js`, and
+`app.js` last — so a new `js/` file needs its `<script>` tag and its `sw.js` entry or that test
+fails. This version string is **independent** from `window.APP_VERSION` in
 `js/consts.js`, which drives the "Version:" text shown in the app's own Settings screen — bump
 both, and add a `CHANGELOG.md` entry (this project's convention: one `## [X.Y.Z] — date` section
 per version, with `### Added`/`Changed`/`Fixed` subsections) matching whichever version

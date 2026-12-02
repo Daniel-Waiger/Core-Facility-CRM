@@ -32,6 +32,7 @@ const fs = require('fs');
 const path = require('path');
 const { installDomStubs } = require('./stub-dom');
 const { sourcePath, REPO } = require('./load-module');
+const { commandModules } = require('./commands');
 
 function injectAppInternals(src) {
   const marker = '\n})(window);';
@@ -40,10 +41,6 @@ function injectAppInternals(src) {
   const expose = `
   global.__TEST_APP_INTERNALS__ = {
     ctx: ctx,
-    findBookingConflicts: findBookingConflicts,
-    computeRecurringDates: computeRecurringDates,
-    bookingHasStarted: bookingHasStarted,
-    deleteMeetingRaw: deleteMeetingRaw,
     cancelBooking: cancelBooking,
     reinstateBooking: reinstateBooking,
     archiveProject: archiveProject,
@@ -138,7 +135,9 @@ async function freshApp({ search = '', store = {}, confirm = true } = {}) {
 
   globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
 
-  const MODULE_ORDER = ['consts', 'db', 'ui', 'views', 'reports', 'exports'];
+  // The command layer loads right after ui.js, exactly as index.html orders it — app.js's dialogs
+  // call into it, so it has to exist before app.js is evaluated.
+  const MODULE_ORDER = ['consts', 'db', 'ui', 'commands', ...commandModules(), 'views', 'reports', 'exports'];
   for (const name of MODULE_ORDER) {
     new Function(fs.readFileSync(sourcePath(name), 'utf8'))();
   }
@@ -204,4 +203,4 @@ function fakeBookingModal({ prefix, title = '', date = '', start = '', end = '',
   return modal;
 }
 
-module.exports = { freshApp, fakeBookingModal, installFileReaderStub };
+module.exports = { freshApp, fakeBookingModal, installFileReaderStub, installNoteSanitizerStubs };

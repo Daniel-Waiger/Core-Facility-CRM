@@ -137,9 +137,18 @@
   // app navigates out from under an open modal (hashchange, a nested `data-goto`) — a draft in a
   // modal is deliberately abandoned in that case, since the record it was bound to may no longer
   // be the one on screen.
+  // Closing a dialog this way (navigating away, a tab turning read-only) is a dismissal, exactly
+  // like Esc or a click outside it — so the dialog's own dismissal handler must run. A
+  // confirmation settles its promise there; without it, whatever was awaiting the answer waits
+  // forever, and the one-command-at-a-time guard in app.js's runCommand never lets go, leaving
+  // every save dead until the page is reloaded.
   function closeAllModals() {
     const dims = [...document.querySelectorAll('.modal-dim')];
-    for (let i = dims.length - 1; i >= 0; i--) closeDim(dims[i]);
+    for (let i = dims.length - 1; i >= 0; i--) {
+      const onDismiss = dims[i]._onDismiss;
+      closeDim(dims[i]);
+      if (onDismiss) onDismiss();
+    }
   }
 
   // Elements a modal can usefully move focus to/trap Tab between. Excludes disabled controls and

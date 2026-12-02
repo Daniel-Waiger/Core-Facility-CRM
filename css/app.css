@@ -432,7 +432,10 @@ body {
    `[data-out-field]` wrappers, toggled by applyOutputTypeFields in js/app.js) still renders. */
 .field[hidden] { display: none; }
 .field label { font-size: 12px; font-weight: 600; color: var(--text-muted); }
-.field .hint { font-size: 11px; color: var(--text-faint); }
+/* A hint is quiet helper text wherever it sits — inside a field, or on its own line under a
+   group of controls (the "locked" and "needs Admin Mode" notes in the booking and service-entry
+   dialogs sit outside any .field, and rendered as ordinary body text until this covered them). */
+.hint, .field .hint { font-size: 11px; color: var(--text-faint); }
 /* vocabField's (and any other field's) "label + Add New button" header shares this row so
    its rendered height stays pinned to a plain <label>-only field header (18px = 12px font x
    this app's 1.5 body line-height) — the button is a flex sibling, not overlaid via absolute
@@ -1053,7 +1056,7 @@ textarea.input { resize: vertical; min-height: 74px; }
   .badge .dot { width: 8px; height: 8px; }
 
   .field label { font-size: 14.5px; }
-  .field .hint { font-size: 13.5px; }
+  .hint, .field .hint { font-size: 13.5px; }
   .input, select.input, textarea.input {
     font-size: 16.5px; padding: 10px 14px; border-radius: 10px;
   }

@@ -43,9 +43,9 @@
       <h2 id="create-a-project">Creating a project</h2>
       <ol class="steps">
         <li>Click <strong>New Project</strong> — it's available from the sidebar footer and from the top of the Projects registry.</li>
-        <li>Type a <strong>Title</strong>. This is the only field that's required.</li>
+        <li>Type a <strong>Title</strong>. This is the only field that's required. If another project already has the same title, the app asks whether to continue — two projects with one title are easy to mix up, but sometimes that is what you want.</li>
         <li>Choose the <strong>PI</strong> (Principal Investigator) from the existing list of people, or register a brand-new one right there — see <a href="#inline-pi">Registering a new PI inline</a> below.</li>
-        <li>Fill in whatever else applies: modality, funding source, sample type (each a dropdown built from existing values, plus "+ Add New" — see <a href="big-ideas.html#add-new">"Other" really means "Add New"</a>), a grant to bill it against (picked from the grants you've set up in <a href="settings-admin.html">Settings</a> — leave it as "No Grant" if there isn't one yet), flags such as At-risk / Blocked / Needs-review, start and end dates, tags, and notes.</li>
+        <li>Fill in whatever else applies: modality, funding source, sample type (each a dropdown built from existing values, plus "+ Add New" — see <a href="big-ideas.html#add-new">"Other" really means "Add New"</a>), a grant to bill it against (picked from the grants you've set up in <a href="settings-admin.html">Settings</a> — leave it as "No Grant" if there isn't one yet), flags such as At-risk / Blocked / Needs-review, start and end dates (the end date can't be before the start date), tags, and notes.</li>
         <li>Click <strong>Save</strong>. The project appears in the registry immediately, with an auto-generated project code.</li>
       </ol>
 
@@ -65,11 +65,11 @@
       <ol class="steps">
         <li>On the New Project form, open the PI picker.</li>
         <li>Choose the option to register a new person instead of picking an existing one.</li>
-        <li>Type their first and last name and save — they're added to your People directory on the spot.</li>
+        <li>Type their first and last name, and optionally their position, lab and email, and save — they're added to your People directory on the spot. (If someone with that name is already registered, the app first asks whether this is really a different person — see <a href="people-labs.html#telling-people-apart">Telling two people apart</a>.)</li>
         <li>Continue filling out the rest of the project as normal.</li>
       </ol>
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A brand-new project is often exactly when you meet a brand-new PI — requiring you to go create their person record first, then come back to the project form, would just be a detour. The PI you register or pick here is automatically added to the project's team with the role "Principal Investigator," so you don't have to add them a second time in <a href="#team">Team</a>.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> This inline registration only fills in a name. To add the PI's lab, email, or hourly rate, open their full record afterward from <a href="people-labs.html#add-a-person">People &amp; Labs</a>.</p></div>
+      <div class="callout tip"><p><strong>💡 Tip.</strong> This inline registration only covers name, position, lab and email. To add the PI's mobile number, department, or hourly rate, open their full record afterward from <a href="people-labs.html#add-a-person">People &amp; Labs</a>.</p></div>
     </section>
 
     <section>
@@ -156,6 +156,7 @@
         <li>Click to add a field, type a label (the key) and its value, and save.</li>
         <li>To change one later, edit it in place; to remove one, delete it — you'll be asked to confirm first.</li>
       </ol>
+      <p>A project can't quietly hold two fields with the same label: adding or renaming one to a label the project already has asks whether to continue. Both a label and a value are required.</p>
 
       <figure class="shot">
         <img src="../screenshots/39-delete-custom-field-confirm.png" alt="Confirmation dialog before deleting a custom field, with a plain neutral confirm button" loading="lazy"
@@ -173,9 +174,10 @@
       <p>A project's team is the roster of people working on it, each with a role (the PI you picked or registered when creating the project is added here automatically as "Principal Investigator").</p>
       <ol class="steps">
         <li>Open a project's detail page and find its <strong>Team</strong> section.</li>
-        <li>Click to add a member: pick an existing person from People &amp; Labs and type their role on this project.</li>
-        <li>To remove someone from the team, use the remove action next to their row — this only takes them off <em>this project's</em> team, it does not touch their person record or any other project.</li>
+        <li>Click to add a member: pick an existing person from People &amp; Labs and type their role on this project. If they are not in the directory yet, click <strong>New Person</strong> in that dialog: you register them, come straight back to Add Team Member with them already chosen, and the role you typed is still there.</li>
+        <li>To remove someone from the team, use the remove action next to their row and confirm — this only takes them off <em>this project's</em> team, it does not touch their person record, their milestones, or any other project. The same goes for an instrument you unassign from the project: you are asked to confirm first.</li>
       </ol>
+      <div class="callout warn"><p><strong>⚠️ The PI is the exception.</strong> The project's PI has no remove action in the Team list, and cannot be given as a team role in Add Team Member. The PI is changed only in <strong>Edit Project</strong> — pick a different PI there (or click <strong>New Member</strong> beside the PI list to register one without closing the form — they appear in the list, chosen, and nothing you already typed is lost) and the team follows (the previous PI is taken off the team, the new one is added as Principal Investigator). A retired person cannot be newly added to a team, and neither can someone who is already on it.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/07-team-collaborators.png" alt="Team section of a project listing members and their roles" loading="lazy"
@@ -203,7 +205,7 @@
       </ul>
       <ol class="steps">
         <li>Open a project's detail page and find its <strong>Research Outputs</strong> card.</li>
-        <li>Click <strong>Add Output</strong> and choose a <strong>Type</strong> — the dialog then shows the fields that fit it: DOI, authors and journal for a publication; institution and degree for a thesis; a repository link for a dataset or piece of software; venue for a talk or poster. A <strong>Title</strong> is always required, and a checkbox records whether the facility was acknowledged in the output.</li>
+        <li>Click <strong>Add Output</strong> and choose a <strong>Type</strong> — the dialog then shows the fields that fit it: DOI, authors and journal for a publication; institution and degree for a thesis; a repository link for a dataset or piece of software; venue for a talk or poster. A <strong>Title</strong> is always required, and a checkbox records whether the facility was acknowledged in the output. Only the fields the dialog is showing are checked and kept: a thesis, talk or poster has no DOI box, so it is never refused for one, and if you change an output's type to one that doesn't use a field, that field is cleared. If you add an output to an archived project, you are asked first.</li>
         <li>Save. Clicking anywhere on an output's row opens its read-only details; clicking its type tag instead opens the edit dialog directly. To remove an output, delete it — you'll be asked to confirm first.</li>
         <li>To start an output from a paper you already have, drop its PDF onto the Research Outputs card — or click <strong>Attach PDF</strong> and choose the file — and a new output opens with the title read from the file itself (falling back to the file's name if it has none), the PDF already attached.</li>
       </ol>
@@ -258,8 +260,8 @@
           <thead><tr><th>Copied to the new project</th><th>Deliberately NOT copied</th></tr></thead>
           <tbody>
             <tr><td>Basic fields (funding, modality, sample type, notes, tags)</td><td>Meetings / bookings</td></tr>
-            <tr><td>Team roster</td><td>Files and attachments</td></tr>
-            <tr><td>Assigned instruments</td><td>Start/end dates (cleared)</td></tr>
+            <tr><td>Team roster (minus anyone retired)</td><td>Files and attachments</td></tr>
+            <tr><td>Assigned instruments (minus any retired)</td><td>Start/end dates (cleared)</td></tr>
             <tr><td>Custom fields</td><td>Grant</td></tr>
             <tr><td>Milestones (statuses reset to pending, due dates cleared)</td><td>Research outputs</td></tr>
             <tr><td></td><td>Service entries</td></tr>
@@ -267,6 +269,7 @@
         </table>
       </div>
       <p>The new copy always starts with the status "Initiated," regardless of what the original's status was.</p>
+      <p>A <strong>retired</strong> person or instrument is never carried into the copy — a new project shouldn't start with someone who has left. That covers the team, the PI, and the owners and instruments on each milestone. The app tells you how many it left out ("Project duplicated (2 retired assignees left out)"). If a project titled "<em>original title</em> (Copy)" already exists, you are asked whether to continue.</p>
 
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Duplicating is meant for reusing a project's <em>setup</em> — its team, its milestone plan, its instrument list — for a new round of similar work, not for cloning its history. Bookings and files are specific to what already happened on the original project, so copying them into a brand-new project would misrepresent history that belongs only to the original. That's the same reasoning behind <a href="big-ideas.html#cost-snapshots">why costs are frozen</a> and <a href="big-ideas.html#cancelled-vs-deleted">why bookings are cancelled, not deleted</a> — history stays with the record it actually happened on.</p></div>
 
@@ -275,6 +278,7 @@
 
     <section>
       <h2 id="archive-restore">Archiving and restoring a project</h2>
+      <p>An archived project is closed, and off the dashboard and its overdue lists — so something added to it is easy to lose. For that reason, whenever you <strong>add new work</strong> to an archived project — a booking, a service entry, a milestone, a team member, an assigned instrument, a custom field or a research output — or move an existing booking or service entry onto one, the app first asks <em>"&hellip; is archived. Add this to it anyway?"</em> Answer <strong>Add Anyway</strong> to go ahead. Editing something that is already on the project doesn't ask.</p>
       <ol class="steps">
         <li>Open the project you want to archive and find its <strong>Archive</strong> action.</li>
         <li>Read the dialog carefully: if the project has any history at all — team members, instruments, milestones, bookings, service entries, files, custom fields, or research outputs — it lists everything the project holds, including its total billed amount, before you confirm.</li>

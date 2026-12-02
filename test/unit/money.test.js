@@ -229,7 +229,7 @@ describe('money: item 8 (second review) — overheadPct and staffPctFactor are c
 });
 
 describe('money: UI.round2 is the one shared 2dp rounding helper', () => {
-  // js/app.js's service-entry savers (seSave/seEditSave) round `qty * rate` through UI.round2
+  // The service-entry commands (js/commands-grants.js) round `qty * rate` through UI.round2
   // before storing it, rather than storing the raw float — the same rounding fmtMoney applies at
   // display time, so a stored total and its displayed figure never disagree. CLAUDE.md requires
   // exactly one copy of shared money arithmetic; this pins UI.round2 as that copy so a future

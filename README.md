@@ -131,7 +131,7 @@ flowchart TB
   - **Per-category staff billing:** each booking category sets what percent of a Facility Staff member's normal rate it bills — a consult can bill **0%** while the staff member stays properly assigned to the session — and whether that category requires a staff assignee before it can be saved.
   - **Grants:** name, number, note and an allowed-users list; pickable on projects and bookings, shown by name *or* by number facility-wide via one Settings toggle, and carried into Project Costs and the project and facility-wide exports for reconciliation (on the Reports workbook it rides along on the Service Entries sheet).
   - **Standalone service entries:** technician time, sample prep or per-unit items billed outside any booking (quantity × rate into a frozen cost snapshot), counted into Project Costs, the reports and the exports alongside bookings.
-  - **Configurable cancellation rules:** whether a before-start or an after-start cancellation's charge still counts toward Project Costs is a per-facility setting, defaulting to the app's original behaviour (before = dropped, after = kept).
+  - **Configurable cancellation rules:** whether a before-start or an after-start cancellation's charge still counts toward Project Costs is a per-facility setting, defaulting to the app's original behaviour (before = dropped, after = kept); changing it needs Admin Mode.
 - **Reports & Utilization:** A date-ranged reporting screen answering the questions a facility actually gets asked — instrument hours and revenue, facility-staff time per instrument, spend per project and per lab, consults per instrument and month, standalone service entries, an **instrument stewardship scorecard** grouped by supervising staff (bookings, hours, revenue, distinct and new users, projects served, facility-wide sessions, consults), **breadth** (how many labs and people you serve, and how many are new, with per-lab consult attribution behind an off-by-default toggle) and an **activity mix** splitting facility hours by whichever categories are tagged on bookings, plus a **consult-to-output funnel** with a conversion rate at every stage and two medians — time from project created to first booking, and from first booking to first research output. Two rules hold everywhere: booked hours exclude cancelled bookings (a cancellation releases the slot, so the instrument was never occupied), and money follows the Project Costs rule — a cancelled booking's charge counts only if it was retained. Staff time is reported both as hours actually worked and as hours billed, since billing rounds up to whole hours.
 - **Charts, and a Custom Report Generator:** Utilization, funnel and activity-mix cards each carry an inline SVG chart (hand-drawn, no chart library, themed light/dark) that reads the exact same numbers as the table beneath it. A **Custom Report** builder lets you pick an entity, the columns you want and a date range, preview it live, and export precisely that — driven from the same aggregation code as the screen, so a figure you exported and a figure you read off a card can never disagree. (One entity, the row-level Bookings listing, exists only inside the custom builder — it has no card of its own.)
 - **Multi-Format Report Export:**
@@ -141,6 +141,7 @@ flowchart TB
 - **Single-File Backup & Recovery:** Export your entire facility database (including attached files) into a self-contained `.json` backup file and restore it on any machine anytime. An automatic backup also runs roughly once every 24 hours while the app is open (toggleable in Settings), so you're never relying solely on browser storage — in Chrome/Edge, point it at the app's folder once and it writes silently into a `backups/` subfolder there with no download prompts; otherwise it falls back to a normal file download.
 - **Modern SaaS Minimalist UI:** Hand-written CSS design system with Dark/Light theme switching, toast feedback, custom brand favicon, and guided onboarding tour.
 - **History Is Never Destroyed:** People and instruments are **retired**, projects are **archived**, and bookings are **cancelled** — never deleted — so who attended a session, which instrument ran it, who was PI, and the billing behind every cost snapshot all survive. Retired and archived records are labelled wherever they appear, drop out of the pickers for new work, stay put on everything they already belong to, and can be restored at any time. A cancelled booking stays logged with its line items and frees its instrument slot; whether its charge still counts toward Project Costs depends on whether it had already started, with Admin Mode able to waive a late cancellation's charge. Only records nothing references at all can still be deleted outright.
+- **A Change History, and Groundwork for Assistant Tools:** Every change to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs is now recorded in a change history kept in the same database — when it happened, that it was made in the app, which action it was, and a one-line summary — with the newest 2,000 kept, and what was typed into a record wiped from the history if that record is later deleted for good. There is no screen for the history yet. Behind it, all of these rules now live in one place that every dialog goes through, so that an assistant tool could one day make changes under exactly the same rules as the dialogs (asking you first wherever a dialog would). No assistant connector ships in this release.
 
 ---
 
@@ -311,11 +312,14 @@ Core-Facility-CRM/
 │   ├── consts.js         # Shared vocabularies (modalities, statuses, priorities)
 │   ├── db.js             # sql.js engine, schema, IndexedDB persistence, sample dataset & clear
 │   ├── ui.js             # Toasts, dialogs, theme switcher, icons, interactive tour engine
+│   ├── commands.js       # The command layer's core: every rule lives behind a command, run under one contract
+│   ├── commands-*.js     # The commands themselves, one file per area (people, bookings, projects, instruments,
+│   │                     #   grants & service entries, outputs) plus read-only lookups
 │   ├── views.js          # Screen renderers (Dashboard, Projects, Detail, People, Instruments, Calendar, Settings)
 │   ├── reports.js        # Reports & Utilization (utilization, staff time, project/lab spend, consults,
 │   │                     #   service entries, stewardship, breadth, activity mix, funnel, charts, custom reports)
 │   ├── exports.js        # Multi-page PDF, DOCX, and XLSX export engines
-│   └── app.js            # Routing, startup welcome dialog, action dispatcher, create/edit/delete modal logic
+│   └── app.js            # Routing, startup welcome dialog, action dispatcher, and the dialogs (they call the commands)
 ├── libs/
 │   ├── sql-asm.js        # SQLite engine compiled to JS (asm.js, file:// compatible)
 │   ├── xlsx.full.min.js  # SheetJS spreadsheet export engine
@@ -342,9 +346,10 @@ TZ='Asia/Jerusalem' node --test 'test/unit/*.test.js'      # fast checks, no ins
 TZ='Asia/Jerusalem' node --test 'test/browser/*.spec.js'   # needs Playwright; skips without it
 ```
 
-The fast checks cover the billing calculation, the date handling, the database rules, and whether
-every button is wired to something. The browser checks confirm the demo sandbox cannot reach real
-records and that every screen still loads. See [`test/README.md`](test/README.md) for what each
+The fast checks cover the billing calculation, the date handling, the database rules, every rule
+in the command layer, and whether every button is wired to something. The browser checks confirm
+the demo sandbox cannot reach real records, that every screen still loads, and that each dialog
+hands its command the right fields and shows what it answers. See [`test/README.md`](test/README.md) for what each
 file guards — and for what they deliberately do not prove.
 
 ---

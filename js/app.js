@@ -117,8 +117,11 @@
     const opts = DB.vocabList(category);
     // A record's current value may predate this vocab list (older data, or a value entered
     // before this category existed) — always render it as a selectable option so saving the
-    // form again can't silently blank the field out just because it's an "unknown" term.
-    if (selected && selected !== 'Other' && !opts.includes(selected)) opts.push(selected);
+    // form again can't silently blank the field out just because it's an "unknown" term. That
+    // includes a stored "Other" on a list that has no such term (Status has none): the record
+    // holds it, so the select must too. Showing it selected does not trigger the "+ Add New"
+    // flow — that runs only when the person changes the select to "Other".
+    if (selected && !opts.includes(selected)) opts.push(selected);
     return `
     <div class="field">
       <div class="field-vocab-head">
@@ -554,7 +557,7 @@
     }
   }
 
-  function refresh() { renderView(); }
+  function refresh() { renderView(); refreshTodayAgenda(); }
 
   /* ---------------- Startup Welcome Modal ---------------- */
   // afterChoice (optional): runs once the user has made a choice here (or dismissed this modal),
@@ -1242,6 +1245,13 @@
     // fixing it, rather than leaving a red border on a field they've already corrected.
     document.addEventListener('input', (e) => {
       if (e.target.classList && e.target.classList.contains('is-invalid')) e.target.classList.remove('is-invalid');
+      // "Max below min" marks only Max Duration, but fixing it by changing Min is just as good: editing
+      // either of the pair clears both markers.
+      const pair = /^(ie?)-(min|max)-duration$/.exec(e.target.id || '');
+      if (pair) {
+        const other = document.getElementById(`${pair[1]}-${pair[2] === 'min' ? 'max' : 'min'}-duration`);
+        if (other) other.classList.remove('is-invalid');
+      }
     });
 
     // Editable vocabulary dropdowns: picking "Other" is a trigger, not a real value — open
@@ -1305,6 +1315,57 @@
     console.error('Action failed:', err);
     const message = (err && err.message) ? err.message : String(err);
     UI.toast('Something went wrong and nothing was saved: ' + message, 'error');
+  }
+
+  /* Every dialog that saves through the command layer (js/commands.js) goes through here. The
+     command holds the rule; this holds the conversation with the person: show a refusal as a
+     toast, ask a confirmation the command says it needs, and call again once it's answered.
+     Resolves to the command's result on success, or null if it was refused or the person backed
+     out — so a caller reads `if (!res) return;` and leaves its dialog open.
+
+       opts.onError(error)   mark the offending field; error.field is the command's field name
+       opts.choose(choice)   answer a `choice` (resolve to one of choice.options' values, or null)
+
+     Command messages are plain text. UI.toast sets textContent, so a toast needs nothing;
+     UI.confirmModal takes HTML, so title and message are escaped here, in the one place. */
+  let commandBusy = false;
+  async function runCommand(name, input, opts = {}) {
+    // One command at a time. The command itself runs before this function's first `await`
+    // yields, but its caller only closes the dialog once the promise settles — so a second click
+    // handled in the same turn (or while a confirmation is open) would run the save again. The
+    // flag is held until this call settles, which is after that second click has been turned away.
+    if (commandBusy) return null;
+    commandBusy = true;
+    try {
+      return await runCommandLoop(name, input, opts);
+    } finally {
+      commandBusy = false;
+    }
+  }
+  async function runCommandLoop(name, input, opts) {
+    const confirmed = [];
+    let data = input;
+    for (;;) {
+      const res = Commands.run(name, data, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1', confirmed });
+      if (res.ok) return res;
+      if (res.confirm) {
+        const c = res.confirm;
+        const ok = await UI.confirmModal(esc(c.title), esc(c.message), { danger: !!c.danger, confirmText: c.confirmText, cancelText: c.cancelText || 'Cancel' });
+        if (!ok) return null;
+        confirmed.push(c.code);
+        continue;
+      }
+      if (res.choice) {
+        const value = opts.choose ? await opts.choose(res.choice) : null;
+        if (value == null) return null;
+        data = Object.assign({}, data, { [res.choice.field]: value });
+        continue;
+      }
+      const error = res.errors[0];
+      UI.toast(error.message, 'error');
+      if (opts.onError) opts.onError(error);
+      return null;
+    }
   }
 
   function handleAct(act, el) {
@@ -1413,7 +1474,8 @@
       case 'np-save': return npSave();
       case 'edit-project': return editProject(el.dataset.id || ctx.project);
       case 'ep-save': return epSave(el.dataset.id);
-      case 'ep-add-person': return editProjectAddPerson(el.dataset.projectId);
+      case 'ep-add-person': return editProjectAddPerson();
+      case 'app-add-person': return addProjectPersonRegister();
       case 'set-project-status': return setProjectStatus(el.dataset.status);
       case 'duplicate-project': return duplicateProject(el.dataset.id || ctx.project);
       case 'archive-project': return archiveProject();
@@ -1497,8 +1559,8 @@
       case 'edit-booking': return editBooking(el.dataset.id);
       case 'booking-edit-save': return bookingEditSave(el.dataset.id);
       case 'meeting-cancel': return cancelBooking(el.dataset.id);
-      case 'booking-reinstate': return reinstateBooking(el.dataset.id);
-      case 'booking-del': return deleteBookingFromModal(el.dataset.id);
+      case 'booking-reinstate': return reinstateBooking(el.dataset.id, el);
+      case 'booking-del': return deleteBookingFromModal(el.dataset.id, el);
       case 'email-attendees': return emailAttendees(el.dataset.id);
       case 'email-open-blank': return void (window.location.href = 'mailto:');
       case 'bom-group-revoke': return handleGroupRevoke(el.closest('.modal'), el.closest('.modal')._bomIds);
@@ -1534,20 +1596,6 @@
       case 'download-file': return downloadFile(el.dataset.id, el.dataset.name);
       case 'file-del': return deleteFile(el.dataset.id);
     }
-  }
-
-  /* ---------------- Helper: Generate Unique Project Code ---------------- */
-  function generateProjectCode() {
-    const d = new Date();
-    const prefix = 'PRJ-' + d.getFullYear().toString().slice(2) + (d.getMonth() + 1).toString().padStart(2, '0');
-    const existing = DB.rows('SELECT code FROM projects WHERE code LIKE ?', [prefix + '-%']);
-    let maxSeq = 0;
-    for (const r of existing) {
-      const m = /-(\d+)$/.exec(r.code);
-      if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
-    }
-    const seq = (maxSeq + 1).toString().padStart(3, '0');
-    return `${prefix}-${seq}`;
   }
 
   /* ---------------- Project Creation with Inline Person Adding ---------------- */
@@ -1622,81 +1670,107 @@
     });
   }
 
-  function npSave() {
-    const m = UI.topModal();
-    const title = m.querySelector('#np-title').value.trim();
-    if (!title) { UI.toast('Project title is required', 'error'); m.querySelector('#np-title').classList.add('is-invalid'); return; }
+  /* A date input can only show a real YYYY-MM-DD day; a stored '2026/11/05' or a blank renders as
+     an empty box. An edit dialog that reads that empty box back and sends it would overwrite the
+     stored value with nothing (or, for a service entry, with today) on an unrelated edit. So an
+     edit dialog marks each date input with what is stored (`dateStored`), and the reader
+     (`dateSent`) returns undefined — "do not send this field" — when the box is empty, something
+     non-empty was stored, and the box could not have shown it. A stored value the box DID show,
+     then cleared by the person, is sent as the empty value. A BLANK stored value that is still
+     blank is sent as before, except where the command would turn a blank into something else
+     (a service entry's blank becomes today): there `keepBlank` leaves it unsent too. */
+  function isShowableDate(v) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return false;
+    const [y, mo, d] = v.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  }
+  function dateStored(stored) { return ` data-stored="${esc(stored == null ? '' : String(stored))}"`; }
+  function dateSent(el, keepBlank) {
+    if (!el) return undefined;
+    const stored = (el.dataset || {}).stored; // a bare stand-in input in a unit test has no dataset
+    if (el.value !== '' || stored === undefined) return el.value;
+    if (stored === '') return keepBlank ? undefined : el.value;
+    return isShowableDate(stored) ? el.value : undefined;
+  }
+  // Sets input[key] only when the date input says it should be sent.
+  function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
 
-    // Check if new person is specified inline
-    let piId = m.querySelector('#np-pi').value ? Number(m.querySelector('#np-pi').value) : null;
-    const pFirst = m.querySelector('#np-p-first').value.trim();
-    const pLast = m.querySelector('#np-p-last').value.trim();
-
-    const fullName = `${pFirst} ${pLast}`.trim();
-    const pType = m.querySelector('#np-p-type').value;
-    const pOrg = m.querySelector('#np-p-org').value.trim();
-    const pEmail = m.querySelector('#np-p-email').value.trim();
-
-    const code = generateProjectCode();
-    const status = m.querySelector('#np-status').value;
-    const priority = m.querySelector('#np-priority').value;
-    const modality = m.querySelector('#np-modality').value;
-    const funding = m.querySelector('#np-funding').value;
-    const sample = m.querySelector('#np-sample').value;
-    const grantVal = (m.querySelector('#np-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const flags = [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag).join(',');
-    const start = m.querySelector('#np-start').value || null;
-    const end = m.querySelector('#np-end').value || null;
-    const tags = m.querySelector('#np-tags').value.trim();
-    const notes = m.querySelector('#np-notes').value.trim();
-
-    // G1: the inline "register a new person" insert, the project insert, and the new PI's
-    // project_people row are one save — if the project insert fails (e.g. a duplicate code), the
-    // person just registered above must not stick around as an orphan with no project attached to
-    // it. One transaction makes that atomic: any throw below rolls back every INSERT that ran so
-    // far, including the person, and leaves the database exactly as it was before Save was clicked.
-    let inserted, registeredPerson = false;
-    try {
-      DB.transaction(() => {
-        if (pFirst || pLast) {
-          DB.run('INSERT INTO people (name, type, organization, email) VALUES (?,?,?,?)', [fullName, pType, pOrg, pEmail]);
-          const newPerson = DB.row('SELECT last_insert_rowid() as id');
-          if (newPerson) {
-            piId = newPerson.id;
-            registeredPerson = true;
-          }
-        }
-        DB.run(`
-          INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [title, code, status, priority, piId, grantId, modality, funding, sample, flags, start, end, tags, notes]
-        );
-        inserted = DB.row('SELECT id FROM projects WHERE code=?', [code]);
-        if (piId && inserted) {
-          DB.run('INSERT OR IGNORE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [inserted.id, piId, 'Principal Investigator']);
-        }
-      });
-    } catch (e) {
-      UI.toast('Could not create project: ' + (e.message || 'unknown error'), 'error');
-      return;
-    }
-
-    if (registeredPerson) UI.toast(`Registered ${fullName} (${pType})`);
-    UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Project created successfully');
-    route('project', inserted ? inserted.id : null);
+  // Reads the open New Project / Edit Project dialog into the shape projects.create / .update
+  // take. `prefix` is 'np' for the new dialog and 'ep' for the edit one — same fields, different ids.
+  function readProjectForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    const grantEl = m.querySelector(`#${prefix}-grant`);
+    const input = {
+      title: val('title'), status: val('status'), priority: val('priority'),
+      piId: val('pi') ? Number(val('pi')) : null,
+      modality: val('modality'), funding: val('funding'), sample: val('sample'),
+      grantId: grantEl && grantEl.value ? Number(grantEl.value) : null,
+      flags: [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag),
+      tags: val('tags'), notes: val('notes')
+    };
+    putDate(input, 'startDate', m.querySelector(`#${prefix}-start`));
+    putDate(input, 'endDate', m.querySelector(`#${prefix}-end`));
+    return input;
+  }
+  // The command names the field; the dialog knows which input that is. The new-person fields are
+  // the people.create step inside projects.create, which names its own fields (name, type, ...).
+  function markProjectField(m, prefix) {
+    const inputs = {
+      title: 'title', code: 'code', status: 'status', priority: 'priority', piId: 'pi', grantId: 'grant',
+      modality: 'modality', funding: 'funding', sample: 'sample', startDate: 'start', endDate: 'end',
+      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', organization: 'p-org'
+    };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
   }
 
-  function editProject(id, selectPersonId = null) {
+  async function npSave() {
+    const m = UI.topModal();
+    const input = readProjectForm(m, 'np');
+    // A person typed into the inline "register new" form becomes the PI instead of the select's
+    // choice; the command refuses both at once, so only one of the two is sent.
+    const val = (id) => m.querySelector(`#np-${id}`).value;
+    if (val('p-first').trim() || val('p-last').trim()) {
+      delete input.piId;
+      input.newPi = { firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'), email: val('p-email') };
+    }
+    const res = await runCommand('projects.create', input, { onError: markProjectField(m, 'np') });
+    if (!res) return;
+
+    if (res.data && res.data.person) UI.toast(`Registered ${res.data.person.name} (${res.data.person.type})`);
+    UI.closeDim(m.closest('.modal-dim'));
+    UI.toast(res.message);
+    route('project', res.id);
+  }
+
+  // Priority <select> options for Edit Project: the three on the list, plus whatever the project
+  // already holds if it is not one of them (older data) — and a blank choice only when the stored
+  // priority is itself blank. Without that the select would show the first option and an unrelated
+  // save would overwrite the stored value (the same reason vocabField keeps a stored term).
+  function priorityOptions(current) {
+    const list = C.PRIORITY.slice();
+    const stored = current == null ? '' : String(current);
+    const extra = stored && !list.includes(stored) ? `<option value="${esc(stored)}" selected>${esc(stored)}</option>` : '';
+    const blank = stored === '' ? '<option value="" selected>-- Not Set --</option>' : '';
+    return blank + extra + list.map((pr) => `<option value="${pr}" ${pr === stored ? 'selected' : ''}>${pr}</option>`).join('');
+  }
+
+  // One line of a person <option>, shared by the pickers that inject a freshly registered person.
+  function personOptionHtml(pe, selected) {
+    return `<option value="${pe.id}" ${selected ? 'selected' : ''}>${esc(UI.retiredName(pe.name, pe.is_retired))} (${esc(pe.type)}${pe.organization ? ' • ' + esc(pe.organization) : ''})</option>`;
+  }
+
+  function editProject(id) {
     const p = DB.row('SELECT * FROM projects WHERE id=?', [id]);
     if (!p) return;
     const currentFlags = (p.flags || '').split(',').filter(Boolean);
-    const activePiId = selectPersonId !== null ? selectPersonId : p.pi_id;
+    // A flag the project holds that is not on the chip list (older data) still gets a selected
+    // chip, so saving the form sends it back instead of removing it.
+    const otherFlags = currentFlags.filter((fl) => !C.FLAGS.includes(fl));
     // A retired person stays listed only if they are this project's current PI — otherwise
     // re-saving the form would quietly drop the PI this project historically had.
     const pis = DB.rows('SELECT id, name, type, organization, is_retired FROM people ORDER BY name')
-      .filter((pe) => !pe.is_retired || pe.id === activePiId);
+      .filter((pe) => !pe.is_retired || pe.id === p.pi_id);
 
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('edit')} Edit Project Details</span></div>
@@ -1705,18 +1779,18 @@
         <div class="grid cols-3">
           <div class="field"><label>Project Code</label><input class="input" id="ep-code" value="${esc(p.code)}" /></div>
           ${vocabField({ category: 'STATUS', id: 'ep-status', label: 'Status', selected: p.status, placeholder: '-- Select Status --' })}
-          <div class="field"><label>Priority</label><select class="input" id="ep-priority">${C.PRIORITY.map((pr) => `<option value="${pr}" ${pr === p.priority ? 'selected' : ''}>${pr}</option>`).join('')}</select></div>
+          <div class="field"><label>Priority</label><select class="input" id="ep-priority">${priorityOptions(p.priority)}</select></div>
         </div>
         
         <div class="grid cols-2">
           <div class="field">
             <div class="field-vocab-head">
               <label>Principal Investigator (PI)</label>
-              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person" data-project-id="${p.id}" data-tooltip="Register new researcher or PI">${ic('plus')} New Member</button>
+              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person" data-tooltip="Register new researcher or PI">${ic('plus')} New Member</button>
             </div>
             <select class="input" id="ep-pi">
               <option value="">-- Select or None --</option>
-              ${pis.map((pe) => `<option value="${pe.id}" ${pe.id === activePiId ? 'selected' : ''}>${esc(UI.retiredName(pe.name, pe.is_retired))} (${esc(pe.type)}${pe.organization ? ' • ' + esc(pe.organization) : ''})</option>`).join('')}
+              ${pis.map((pe) => personOptionHtml(pe, pe.id === p.pi_id)).join('')}
             </select>
           </div>
           ${vocabField({ category: 'MODALITY', id: 'ep-modality', label: 'Modality / Technique', selected: p.modality, placeholder: '-- Select Modality --' })}
@@ -1724,17 +1798,18 @@
         <div class="grid cols-3">
           ${vocabField({ category: 'FUNDING', id: 'ep-funding', label: 'Funding Source', selected: p.funding, placeholder: '-- Select Funding --' })}
           ${vocabField({ category: 'SAMPLE', id: 'ep-sample', label: 'Sample Type', selected: p.sample, placeholder: '-- Select Sample --' })}
-          ${grantSelectField('ep-grant', p.grant_id)}
+          ${grantSelectField('ep-grant', p.grant_id, { keepMissing: true })}
         </div>
         <div class="field">
           <label>Risk / Status Flags</label>
           <div class="chips">
             ${C.FLAGS.map((fl) => `<span class="chip ${currentFlags.includes(fl) ? 'on' : ''}" data-flag="${fl}">${fl}</span>`).join('')}
+            ${otherFlags.map((fl) => `<span class="chip on" data-flag="${esc(fl)}">${esc(fl)}</span>`).join('')}
           </div>
         </div>
         <div class="grid cols-2">
-          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${p.start_date || ''}" /></div>
-          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${p.end_date || ''}" /></div>
+          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${p.start_date || ''}"${dateStored(p.start_date)} /></div>
+          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${p.end_date || ''}"${dateStored(p.end_date)} /></div>
         </div>
         <div class="field"><label>Tags (comma-separated)</label><input class="input" id="ep-tags" value="${esc(p.tags || '')}" /></div>
         <div class="field"><label>Project Notes &amp; Scope</label><textarea class="input" id="ep-notes">${esc(p.notes || '')}</textarea></div>
@@ -1747,221 +1822,95 @@
     });
   }
 
-  function editProjectAddPerson(projectId) {
-    addPerson((newPersonId) => {
-      editProject(projectId, newPersonId);
-    });
+  // "New Member" beside the PI select of an open Edit Project dialog. The person is registered in
+  // a dialog on top of it; when that saves, the new person joins the PI select of the SAME open
+  // form and is selected there — everything already typed stays, and nothing is saved until the
+  // person presses Save Changes.
+  function editProjectAddPerson() {
+    const form = UI.topModal();
+    addPerson((newPersonId) => injectPersonOption(form, '#ep-pi', newPersonId));
   }
 
-  function epSave(id) {
+  // Adds the person just registered to the <select> `selector` inside the still-open `form` and
+  // selects them. Does nothing if that form has been closed in the meantime.
+  function injectPersonOption(form, selector, personId) {
+    const sel = form && document.body.contains(form) ? form.querySelector(selector) : null;
+    const pe = DB.row('SELECT id, name, type, organization, is_retired FROM people WHERE id=?', [personId]);
+    if (!sel || !pe) return null;
+    // The "nobody to choose" placeholder of Add Team Member has an empty value; it goes once
+    // there is somebody to choose.
+    if (sel.id === 'app-person-id') [...sel.options].forEach((o) => { if (o.value === '') o.remove(); });
+    sel.insertAdjacentHTML('beforeend', personOptionHtml(pe, true));
+    sel.value = String(pe.id);
+    return sel;
+  }
+
+  async function epSave(id) {
     const m = UI.topModal();
-    const title = m.querySelector('#ep-title').value.trim();
-    if (!title) { UI.toast('Title is required', 'error'); m.querySelector('#ep-title').classList.add('is-invalid'); return; }
-
-    const priorPiId = (DB.row('SELECT pi_id FROM projects WHERE id=?', [id]) || {}).pi_id;
-    const code = m.querySelector('#ep-code').value.trim() || generateProjectCode();
-    const status = m.querySelector('#ep-status').value;
-    const priority = m.querySelector('#ep-priority').value;
-    const piId = m.querySelector('#ep-pi').value ? Number(m.querySelector('#ep-pi').value) : null;
-    const modality = m.querySelector('#ep-modality').value;
-    const funding = m.querySelector('#ep-funding').value;
-    const sample = m.querySelector('#ep-sample').value;
-    const grantVal = (m.querySelector('#ep-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const flags = [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag).join(',');
-    const start = m.querySelector('#ep-start').value || null;
-    const end = m.querySelector('#ep-end').value || null;
-    const tags = m.querySelector('#ep-tags').value.trim();
-    const notes = m.querySelector('#ep-notes').value.trim();
-
-    // G1: the project row update and the two project_people rewrites below (clearing the old PI's
-    // role, upserting the new one) are one save — wrapped so a failure partway (say the UPDATE
-    // succeeds but a later step throws) can never leave the project record and its PI role rows
-    // disagreeing about who the PI is.
-    try {
-      DB.transaction(() => {
-        DB.run(`
-          UPDATE projects
-          SET title=?, code=?, status=?, priority=?, pi_id=?, grant_id=?, modality=?, funding=?, sample=?, flags=?, start_date=?, end_date=?, tags=?, notes=?, updated_at=datetime('now')
-          WHERE id=?`,
-          [title, code, status, priority, piId, grantId, modality, funding, sample, flags, start, end, tags, notes, id]
-        );
-
-        // The PI is tracked in two places: projects.pi_id (just written above) and a
-        // project_people row carrying the 'Principal Investigator' role. If the PI changed, the OLD
-        // PI's role row must be cleared — but only the role, not the person: if they hold some other
-        // role on this project too (added via "Add Team Member"), that membership stays. If the new
-        // PI was already a team member under a different role, an upsert (not INSERT OR IGNORE) is
-        // required or their role would silently stay whatever it was instead of becoming PI.
-        if (priorPiId && priorPiId !== piId) {
-          const oldRow = DB.row('SELECT role FROM project_people WHERE project_id=? AND person_id=?', [id, priorPiId]);
-          if (oldRow && oldRow.role === 'Principal Investigator') {
-            DB.run('DELETE FROM project_people WHERE project_id=? AND person_id=?', [id, priorPiId]);
-          }
-        }
-        if (piId) {
-          DB.run(`INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'Principal Investigator')
-                  ON CONFLICT(project_id, person_id) DO UPDATE SET role='Principal Investigator'`, [id, piId]);
-        }
-      });
-    } catch (e) {
-      UI.toast('Could not save project: ' + (e.message || 'unknown error'), 'error');
-      return;
-    }
+    // The PI is always sent (null when the select is blank): the command re-syncs the PI's team
+    // row only when it is sent, and this dialog always has shown who the PI is.
+    const input = Object.assign({ id: Number(id), code: m.querySelector('#ep-code').value }, readProjectForm(m, 'ep'));
+    const res = await runCommand('projects.update', input, { onError: markProjectField(m, 'ep') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Project updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  function setProjectStatus(status) {
+  async function setProjectStatus(status) {
     if (!ctx.project) return;
-    DB.run("UPDATE projects SET status=?, updated_at=datetime('now') WHERE id=?", [status, ctx.project]);
-    UI.toast(`Status updated to ${status}`);
+    const res = await runCommand('projects.setStatus', { id: ctx.project, status });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
   /* Archiving, not deleting. A project is the thread tying together who worked on it, which
      instruments ran, and what was billed — deleting it would destroy the facility's record of
      work it actually did and money it actually charged. Archiving keeps every one of those
-     records (title, team, instruments, milestones, files, custom fields, and every booking with
-     its cost snapshot) and only takes the project out of the day-to-day registry. Reversible.
+     records and only takes the project out of the day-to-day registry. Reversible.
 
      As with people and instruments, an empty project nothing references — a mistyped entry —
-     can still be deleted outright, since there is no history to protect. */
+     can still be deleted outright. Which of the two happens, the wording of the question and the
+     explicit child-row cleanup are all in projects.archive (js/commands-projects.js); this only
+     asks, reports and navigates. */
   async function archiveProject() {
-    const pid = ctx.project;
-    const p = DB.row('SELECT title, is_archived FROM projects WHERE id=?', [pid]);
-    if (!p) return;
-    const refs = DB.countProjectRefs(pid);
+    if (!ctx.project) return;
+    const res = await runCommand('projects.archive', { id: ctx.project });
+    if (!res) return;
 
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Project',
-        `"${esc(p.title)}" has no team, instruments, milestones, bookings, files or custom fields recorded against it, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // service_entries.project_id normally carries ON DELETE SET NULL, but countProjectRefs now
-      // counts entries too, so this branch only runs when there are none anyway — the explicit
-      // delete is the same belt-and-suspenders convention every other delete path here follows.
-      // project_outputs carries a real ON DELETE CASCADE, but this branch only runs when
-      // countProjectRefs already counted zero of them, so the explicit delete here is a no-op in
-      // practice and purely the same belt-and-suspenders convention as the line above.
-      // Same for files/uploads (M9): refs.total===0 already implies refs.files===0, so this is a
-      // no-op today too, but reads the same as every other belt-and-suspenders delete here — and
-      // it's what actually cleans up if a future path ever lets refs.total be 0 with files present.
-      const uploadPaths = DB.rows("SELECT path FROM files WHERE project_id=? AND kind='upload'", [pid]).map((r) => r.path);
-      // G1: the explicit child-row cleanup and the project row itself are one delete — see the
-      // belt-and-suspenders comments above for why these DELETEs exist at all even with cascade
-      // verified working.
-      DB.transaction(() => {
-        DB.run('DELETE FROM files WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM service_entries WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM project_outputs WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM projects WHERE id=?', [pid]);
-      });
-      // Awaited AFTER the transaction commits (blob cleanup isn't part of the SQL transaction and
-      // must never run inside DB.transaction()) — and awaited, not fire-and-forget, so a failure
-      // here is reported rather than silently assumed away by the "deleted" toast below.
-      if (uploadPaths.length) {
-        try {
-          await DB.deleteUploads(uploadPaths);
-        } catch (e) {
-          console.error('deleteUploads failed', e);
-          UI.toast('Project deleted, but some of its attached files could not be fully cleared from local storage.', 'error');
-          route('projects');
-          return;
-        }
+    // Uploaded files are blobs in the browser's storage, not rows, so clearing them is not part
+    // of the command's database save: the command names them, and this clears them once the
+    // delete is done — awaited, so a failure is reported rather than assumed away.
+    const uploadPaths = (res.data && res.data.uploadPaths) || [];
+    if (res.data && res.data.outcome === 'deleted' && uploadPaths.length) {
+      try {
+        await DB.deleteUploads(uploadPaths);
+      } catch (e) {
+        console.error('deleteUploads failed', e);
+        UI.toast('Project deleted, but some of its attached files could not be fully cleared from local storage.', 'error');
+        route('projects');
+        return;
       }
-      UI.toast('Project deleted');
-      route('projects');
-      return;
     }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const holds = [];
-    if (refs.team) holds.push(plural(refs.team, 'team member'));
-    if (refs.instruments) holds.push(plural(refs.instruments, 'assigned instrument'));
-    if (refs.milestones) holds.push(plural(refs.milestones, 'milestone'));
-    if (refs.bookings) holds.push(plural(refs.bookings, 'booking'));
-    if (refs.entries) holds.push(refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.files) holds.push(plural(refs.files, 'file'));
-    if (refs.fields) holds.push(plural(refs.fields, 'custom field'));
-    if (refs.outputs) holds.push(plural(refs.outputs, 'research output'));
-    const billed = refs.billed > 0 ? ` It carries ${fmtMoney(refs.billed)} of billing (bookings and service entries), which stays on the record.` : '';
-
-    const ok = await UI.confirmModal(
-      'Archive Project',
-      `"${esc(p.title)}" holds ${holds.join(', ')}.${billed} Archiving keeps all of it exactly as it is and only takes the project out of the active registry — nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Archive' }
-    );
-    if (!ok) return;
-    DB.setProjectArchived(pid, true);
-    UI.toast('Project archived');
+    UI.toast(res.message);
     route('projects');
   }
 
-  function restoreProject(id) {
-    const pid = id || ctx.project;
-    const p = DB.row('SELECT title FROM projects WHERE id=?', [pid]);
-    if (!p) return;
-    DB.setProjectArchived(pid, false);
-    UI.toast(`${p.title} restored`);
+  async function restoreProject(id) {
+    const res = await runCommand('projects.restore', { id: id ? Number(id) : ctx.project });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  // Clone a project as a starting template: copies the project fields, team, instruments,
-  // custom metadata, and milestones (reset to pending, dates cleared). Meetings and files
-  // are historical/one-off, so they are intentionally NOT copied. Reuses generateProjectCode()
-  // and the same insert + last_insert_rowid() pattern used elsewhere in this file.
+  // Clone a project as a starting template. What is copied, what is left out (retired assignees
+  // included) and the "(Copy)" title question are all in projects.duplicate; this opens the copy.
   async function duplicateProject(id) {
-    const src = DB.row('SELECT * FROM projects WHERE id=?', [id]);
-    if (!src) { UI.toast('Project not found', 'error'); return; }
-
-    const ok = await UI.confirmModal(
-      'Duplicate Project',
-      `Create a copy of "${esc(src.title)}" as a new template? This copies the project details, team, assigned instruments, custom fields, and milestones (reset to pending, dates cleared). Bookings and files are not copied.`
-    );
-    if (!ok) return;
-
-    const newCode = generateProjectCode();
-    try {
-      DB.run(`
-        INSERT INTO projects (title, code, status, priority, pi_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [src.title + ' (Copy)', newCode, 'Initiated', src.priority, src.pi_id, src.modality, src.funding, src.sample, src.flags, null, null, src.tags, src.notes]
-      );
-    } catch (e) {
-      UI.toast('Could not duplicate project: ' + (e.message || 'unknown error'), 'error');
-      return;
-    }
-
-    const created = DB.row('SELECT id FROM projects WHERE code=?', [newCode]);
-    if (!created) { UI.toast('Could not duplicate project', 'error'); return; }
-    const newId = created.id;
-
-    // Associations
-    DB.rows('SELECT person_id, role FROM project_people WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT OR IGNORE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [newId, r.person_id, r.role]));
-    DB.rows('SELECT instrument_id FROM project_instruments WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT OR IGNORE INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [newId, r.instrument_id]));
-    DB.rows('SELECT key, value FROM kv WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT INTO kv (project_id, key, value) VALUES (?,?,?)', [newId, r.key, r.value]));
-
-    // Milestones — reset status to pending and clear due dates; carry over owners/instruments.
-    DB.rows('SELECT * FROM milestones WHERE project_id=? ORDER BY id ASC', [id]).forEach((m) => {
-      DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)', [newId, m.name, null, 'pending', m.note]);
-      const nm = DB.row('SELECT last_insert_rowid() as id');
-      if (!nm) return;
-      const newMid = nm.id;
-      DB.rows('SELECT person_id FROM milestone_owners WHERE milestone_id=?', [m.id]).forEach((o) =>
-        DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [newMid, o.person_id]));
-      DB.rows('SELECT instrument_id FROM milestone_instruments WHERE milestone_id=?', [m.id]).forEach((mi) =>
-        DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [newMid, mi.instrument_id]));
-    });
-
-    UI.toast('Project duplicated');
-    route('project', newId);
+    const res = await runCommand('projects.duplicate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
+    route('project', res.id);
   }
 
   /* ---------------- Milestone Modals & Status Toggle ---------------- */
@@ -1990,41 +1939,44 @@
     });
   }
 
-  function msSave() {
-    const m = UI.topModal();
-    const name = m.querySelector('#ms-name').value.trim();
-    if (!name) { UI.toast('Milestone title required', 'error'); m.querySelector('#ms-name').classList.add('is-invalid'); return; }
+  // Reads the Add / Edit Milestone dialog into the shape milestones.create / .update take. `prefix`
+  // is 'ms' for the add dialog and 'mse' for the edit one. Both lists are sent whole, as the chips
+  // show them: the chips of an edit dialog include a retired assignee already on the milestone.
+  function readMilestoneForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    const input = {
+      name: val('name'), status: val('status'), note: val('note'),
+      ownerIds: [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner)),
+      instrumentIds: [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst))
+    };
+    return putDate(input, 'dueDate', m.querySelector(`#${prefix}-due`));
+  }
+  function markMilestoneField(m, prefix) {
+    const inputs = { name: 'name', dueDate: 'due', status: 'status', note: 'note' };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+  }
 
+  async function msSave() {
+    const m = UI.topModal();
     // Bound to whichever project was current when this modal was OPENED, not whatever ctx.project
     // reads now — the route can only have changed away since then if the modal survived navigation,
     // and it can't (hashchange closes every open modal; see onHashChange).
-    const pid = Number(m.querySelector('[data-act="ms-save"]').dataset.projectId) || ctx.project;
-    const due = m.querySelector('#ms-due').value || null;
-    const status = m.querySelector('#ms-status').value;
-    const note = m.querySelector('#ms-note').value.trim();
-
-    // G1: the milestone insert and its owner/instrument join rows are one save — if an owner or
-    // instrument insert throws partway (e.g. a stale chip referencing a since-deleted id), the
-    // milestone row itself must not survive half-assigned.
-    DB.transaction(() => {
-      DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)', [pid, name, due, status, note]);
-      // DB.q1 reads back via stmt.getArray(), a method the bundled sql.js build's Statement
-      // prototype never exposes (only .get/.getAsObject/...) — it throws the moment it's called,
-      // which meant "Add Milestone" (like "Add Instrument" below) silently failed after the INSERT
-      // and before the owner/instrument join rows or the modal's own close ever ran. DB.row(...).id
-      // is the same last_insert_rowid() lookup every OTHER saver in this file already uses.
-      const mid = DB.row('SELECT last_insert_rowid() as id').id;
-
-      const owners = [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner));
-      const insts = [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst));
-
-      owners.forEach((oid) => DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [mid, oid]));
-      insts.forEach((iid) => DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [mid, iid]));
-    });
-
+    const projectId = Number(m.querySelector('[data-act="ms-save"]').dataset.projectId) || ctx.project;
+    const res = await runCommand('milestones.create', Object.assign({ projectId }, readMilestoneForm(m, 'ms')), { onError: markMilestoneField(m, 'ms') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Milestone added');
+    UI.toast(res.message);
     refresh();
+  }
+
+  // Edit Milestone's Status options: pending / in-progress / done, plus the status the milestone
+  // already holds when it is not one of them (older data; blank counts) — selected, so an
+  // unrelated save sends it back instead of turning it into "pending".
+  function msStatusOptions(current) {
+    const stored = current == null ? '' : String(current);
+    const known = C.MS_STATUS.includes(stored);
+    const extra = known ? '' : `<option value="${esc(stored)}" selected>${esc(stored === '' ? '-- Not Set --' : UI.msStatusLabel(stored))}</option>`;
+    return extra + C.MS_STATUS.map((s) => `<option value="${s}" ${s === stored ? 'selected' : ''}>${esc(UI.msStatusLabel(s))}</option>`).join('');
   }
 
   function editMilestone(id) {
@@ -2046,8 +1998,8 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Milestone Title *</label><input class="input" id="mse-name" value="${esc(m.name)}" /></div>
         <div class="grid cols-2">
-          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}" /></div>
-          <div class="field"><label>Status</label><select class="input" id="mse-status">${C.MS_STATUS.map((s) => `<option value="${s}" ${s === m.status ? 'selected' : ''}>${esc(UI.msStatusLabel(s))}</option>`).join('')}</select></div>
+          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}"${dateStored(m.due_date)} /></div>
+          <div class="field"><label>Status</label><select class="input" id="mse-status">${msStatusOptions(m.status)}</select></div>
         </div>
         <div class="field"><label>Notes / Deliverables</label><input class="input" id="mse-note" value="${esc(m.note || '')}" /></div>
         <div class="field"><label>Assign Responsible People</label><div class="chips">${ppl.map((r) => `<span class="chip ${currentOwners.includes(r.id) ? 'on' : ''}" data-owner="${r.id}">${esc(UI.retiredName(r.name, r.is_retired))} (${esc(r.type)}${r.organization ? ' • ' + esc(r.organization) : ''})</span>`).join('')}</div></div>
@@ -2062,33 +2014,12 @@
     });
   }
 
-  function msEditSave(id) {
+  async function msEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#mse-name').value.trim();
-    if (!name) { UI.toast('Milestone title required', 'error'); m.querySelector('#mse-name').classList.add('is-invalid'); return; }
-
-    const due = m.querySelector('#mse-due').value || null;
-    const status = m.querySelector('#mse-status').value;
-    const note = m.querySelector('#mse-note').value.trim();
-
-    // G1: the update and the owner/instrument rebuild are one save — without this, a throw after
-    // the DELETEs but before every re-INSERT (e.g. a bad id from a stale chip) would leave the
-    // milestone with NO owners/instruments rather than either its old set or its new one.
-    DB.transaction(() => {
-      DB.run("UPDATE milestones SET name=?, due_date=?, status=?, note=?, updated_at=datetime('now') WHERE id=?", [name, due, status, note, id]);
-
-      DB.run('DELETE FROM milestone_owners WHERE milestone_id=?', [id]);
-      DB.run('DELETE FROM milestone_instruments WHERE milestone_id=?', [id]);
-
-      const owners = [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner));
-      const insts = [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst));
-
-      owners.forEach((oid) => DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [id, oid]));
-      insts.forEach((iid) => DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [id, iid]));
-    });
-
+    const res = await runCommand('milestones.update', Object.assign({ id: Number(id) }, readMilestoneForm(m, 'mse')), { onError: markMilestoneField(m, 'mse') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Milestone updated');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2103,6 +2034,10 @@
       <div class="body"><div class="stack">
         <div class="faint small mb-8">Set milestone status</div>
         <div class="stack" style="gap:6px">
+          ${C.MS_STATUS.includes(m.status) ? '' : `
+            <button type="button" class="btn btn-primary ms-status-current" disabled style="justify-content:flex-start;gap:8px">
+              ${ic('check')}<span>${esc(m.status ? UI.msStatusLabel(m.status) : 'Not Set')}</span>
+            </button>`}
           ${C.MS_STATUS.map((s) => `
             <button type="button" class="btn ${s === m.status ? 'btn-primary' : 'btn-secondary'} ms-status-choice" data-status="${esc(s)}" style="justify-content:flex-start;gap:8px">
               ${s === m.status ? ic('check') : ''}<span>${esc(UI.msStatusLabel(s))}</span>
@@ -2113,10 +2048,11 @@
         <button class="btn btn-secondary" data-act="close">Cancel</button>
       </div>`, (modalEl, dim) => {
       modalEl.querySelectorAll('.ms-status-choice').forEach((btn) => {
-        btn.onclick = () => {
-          DB.run("UPDATE milestones SET status=?, updated_at=datetime('now') WHERE id=?", [btn.dataset.status, id]);
+        btn.onclick = async () => {
+          const res = await runCommand('milestones.setStatus', { id: Number(id), status: btn.dataset.status });
+          if (!res) return;
           UI.closeDim(dim);
-          UI.toast(`Milestone marked ${btn.dataset.status}`);
+          UI.toast(res.message);
           refresh();
         };
       });
@@ -2124,17 +2060,9 @@
   }
 
   async function msDel(id) {
-    const ms = DB.row('SELECT name FROM milestones WHERE id=?', [id]);
-    if (!ms) return;
-    const ok = await UI.confirmModal('Delete Milestone', `Delete milestone "${esc(ms.name)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    // Defensive explicit cleanup as a belt-and-suspenders guard even though cascade is
-    // verified working (see CLAUDE.md's cascading-deletes section).
-    DB.run('DELETE FROM milestone_owners WHERE milestone_id=?', [id]);
-    DB.run('DELETE FROM milestone_instruments WHERE milestone_id=?', [id]);
-    DB.run('DELETE FROM milestones WHERE id=?', [id]);
-    UI.toast('Milestone removed');
+    const res = await runCommand('milestones.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2171,34 +2099,36 @@
       </div>`);
   }
 
-  function pSave() {
+  // Reads the open Add/Edit Person dialog into the shape people.create / people.update take.
+  // `prefix` is 'p' for the add dialog and 'pe' for the edit one — same fields, different ids.
+  function readPersonForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return {
+      name: val('name'), type: val('type'), organization: val('org'), department: val('dept'),
+      email: val('email'), mobile: val('mobile'), campus: val('campus'), note: val('note'),
+      isStaff: m.querySelector(`#${prefix}-is-staff`).checked,
+      rate: Number(val('rate')) || 0
+    };
+  }
+  // The command names the field ('name'); the dialog knows which input that is.
+  function markPersonField(m, prefix) {
+    return (error) => { if (error.field === 'name') m.querySelector(`#${prefix}-name`).classList.add('is-invalid'); };
+  }
+
+  async function pSave() {
     // addPerson() can be opened stacked on another modal (e.g. the booking form) — operate on
     // the TOPMOST modal, not the first one in the DOM.
     const m = UI.topModal();
-    const name = m.querySelector('#p-name').value.trim();
-    if (!name) { UI.toast('Name required', 'error'); m.querySelector('#p-name').classList.add('is-invalid'); return; }
-    const type = m.querySelector('#p-type').value;
-    const org = m.querySelector('#p-org').value.trim();
-    const dept = m.querySelector('#p-dept').value.trim();
-    const email = m.querySelector('#p-email').value.trim();
-    const mobile = m.querySelector('#p-mobile').value.trim();
-    const campus = m.querySelector('#p-campus').value.trim();
-    const note = m.querySelector('#p-note').value.trim();
-    const isStaff = m.querySelector('#p-is-staff').checked ? 1 : 0;
-    const rate = Number(m.querySelector('#p-rate').value) || 0;
-    if (rejectNegative(rate, 'Rate')) return;
-
-    DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)', [name, type, org, dept, email, note, isStaff, rate, mobile, campus]);
-    const newPerson = DB.row('SELECT last_insert_rowid() as id');
-    const newPersonId = newPerson ? newPerson.id : null;
+    const res = await runCommand('people.create', readPersonForm(m, 'p'), { onError: markPersonField(m, 'p') });
+    if (!res) return;
 
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast(`Registered ${name}`);
+    UI.toast(res.message);
 
     if (_personSavedCallback) {
       const cb = _personSavedCallback;
       _personSavedCallback = null;
-      cb(newPersonId);
+      cb(res.id);
     } else {
       refresh();
     }
@@ -2237,41 +2167,12 @@
       </div>`);
   }
 
-  function pEditSave(id) {
+  async function pEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#pe-name').value.trim();
-    if (!name) { UI.toast('Name required', 'error'); m.querySelector('#pe-name').classList.add('is-invalid'); return; }
-    const type = m.querySelector('#pe-type').value;
-    const org = m.querySelector('#pe-org').value.trim();
-    const dept = m.querySelector('#pe-dept').value.trim();
-    const email = m.querySelector('#pe-email').value.trim();
-    const mobile = m.querySelector('#pe-mobile').value.trim();
-    const campus = m.querySelector('#pe-campus').value.trim();
-    const note = m.querySelector('#pe-note').value.trim();
-    const isStaff = m.querySelector('#pe-is-staff').checked ? 1 : 0;
-    const rateVal = m.querySelector('#pe-rate').value;
-    const rate = Number(rateVal) || 0;
-    if (rate < 0) { UI.toast('Rate cannot be negative', 'error'); return; }
-
-    // The denormalized meetings.attendees display string (CLAUDE.md: "keep both in sync on every
-    // save") is only ever built from a name, so only a rename can leave it stale — read the name
-    // as stored BEFORE this write to tell a real rename apart from an email/note/rate-only edit.
-    const before = DB.row('SELECT name FROM people WHERE id=?', [id]);
-    // G1: the name/field update and the attendees-string refresh across every meeting this person
-    // is on are one save — otherwise a throw partway through the refresh loop would leave some
-    // meetings.attendees strings updated to the new name and others still showing the old one.
-    DB.transaction(() => {
-      DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?', [name, type, org, dept, email, note, isStaff, rate, mobile, campus, id]);
-      // people.name may have just changed — meetings.attendees is a denormalized copy of it, so
-      // every meeting this person is on must be recomputed from meeting_people or it goes stale.
-      // Gated on an actual rename (not just called unconditionally): a person with a long booking
-      // history costs one query per meeting they've ever attended, which is real work for zero
-      // benefit on an email/note/rate-only edit, where the attendees string could not have gone
-      // stale in the first place.
-      if (before && before.name !== name) DB.refreshAttendeesForPerson(id);
-    });
+    const res = await runCommand('people.update', Object.assign({ id: Number(id) }, readPersonForm(m, 'pe')), { onError: markPersonField(m, 'pe') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Person updated');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2282,72 +2183,20 @@
      and they simply stop being offered when assigning new work. It is reversible.
 
      The one case where a real delete is offered is a record nothing references at all — a
-     typo or a duplicate — where there is no history to protect and no way to tidy up otherwise. */
+     typo or a duplicate — where there is no history to protect and no way to tidy up otherwise.
+     Which of the two happens, and the explicit child-row cleanup a delete does, is decided in
+     the people.retire command (js/commands-people.js); this only asks and reports. */
   async function retirePerson(id) {
-    const p = DB.row('SELECT name, is_staff FROM people WHERE id=?', [id]);
-    if (!p) return;
-    const refs = DB.countPersonRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Person',
-        `"${esc(p.name)}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // instrument_staff/grant_users aren't counted in countPersonRefs (supervising an instrument
-      // or being an allowed user on a grant is a current assignment, not history — see db.js), so
-      // a person with zero "real" refs can still hold either. Cascade would catch this too, but
-      // the explicit delete is the belt-and-suspenders convention every other delete path here
-      // follows.
-      // G1: wrapped so a throw partway through can't leave the person row gone with dangling
-      // instrument_staff/grant_users rows still pointing at the now-deleted id, or vice versa.
-      DB.transaction(() => {
-        DB.run('DELETE FROM instrument_staff WHERE person_id=?', [id]);
-        DB.run('DELETE FROM grant_users WHERE person_id=?', [id]);
-        // service_entries.person_id is a soft link (no REFERENCES) like instrument_staff/grant_users
-        // above — a person with zero "real" refs (countPersonRefs now counts entries too, so this
-        // branch is only reached when there genuinely are none) can't hold one, but the explicit
-        // clear is the same belt-and-suspenders convention every delete path here follows.
-        DB.run('UPDATE service_entries SET person_id=NULL WHERE person_id=?', [id]);
-        DB.run('DELETE FROM person_instrument_training WHERE person_id=?', [id]);
-        // trainer_id is a SET NULL soft link not counted by countPersonRefs (same belt-and-
-        // suspenders convention as the soft links above) — a training record where this person
-        // was the trainer, not the trainee, must not be deleted, only have the reference cleared.
-        DB.run('UPDATE person_instrument_training SET trainer_id=NULL WHERE trainer_id=?', [id]);
-        DB.run('DELETE FROM people WHERE id=?', [id]);
-      });
-      UI.toast('Person deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.pi) where.push('PI on ' + plural(refs.pi, 'project'));
-    if (refs.projects) where.push('on ' + plural(refs.projects, 'project team'));
-    if (refs.milestones) where.push('owner of ' + plural(refs.milestones, 'milestone'));
-    if (refs.bookings) where.push('an attendee on ' + plural(refs.bookings, 'booking'));
-    if (refs.staffed) where.push('billable staff on ' + plural(refs.staffed, 'booking'));
-    if (refs.entries) where.push('performing staff on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.training) where.push('trained on ' + plural(refs.training, 'instrument'));
-
-    const ok = await UI.confirmModal(
-      'Retire Person',
-      `"${esc(p.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are — retiring only labels them "(Retired)" and stops them being offered for new work. Nothing is deleted, and you can restore them at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('people', id, true);
-    UI.toast(`${p.name} retired`);
+    const res = await runCommand('people.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restorePerson(id) {
-    const p = DB.row('SELECT name FROM people WHERE id=?', [id]);
-    if (!p) return;
-    DB.setRetired('people', id, false);
-    UI.toast(`${p.name} restored`);
+  async function restorePerson(id) {
+    const res = await runCommand('people.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2374,10 +2223,10 @@
         <div class="grid cols-2">
           <div class="field"><label>Level</label>
             <select class="input" id="tr-level">
-              ${C.TRAINING_LEVELS.map((lv) => `<option value="${lv}" ${(cur ? cur.level : 'Regular') === lv ? 'selected' : ''}>${lv}</option>`).join('')}
+              ${(cur && cur.level && !C.TRAINING_LEVELS.includes(cur.level) ? C.TRAINING_LEVELS.concat([cur.level]) : C.TRAINING_LEVELS).map((lv) => `<option value="${esc(lv)}" ${(cur ? cur.level : 'Regular') === lv ? 'selected' : ''}>${esc(lv)}</option>`).join('')}
             </select>
           </div>
-          <div class="field"><label>Trained On *</label><input type="date" class="input" id="tr-trained-on" value="${cur ? esc(cur.trained_on) : UI.today()}" /></div>
+          <div class="field"><label>Trained On *</label><input type="date" class="input" id="tr-trained-on" value="${cur ? esc(cur.trained_on) : UI.today()}"${cur ? dateStored(cur.trained_on) : ''} /></div>
         </div>
         <div class="field"><label>Trainer</label>
           <select class="input" id="tr-trainer">
@@ -2387,7 +2236,7 @@
         </div>
         <div class="field">
           <label>Expires On</label>
-          <input type="date" class="input" id="tr-expires-on" value="${cur && cur.expires_on ? esc(cur.expires_on) : ''}" />
+          <input type="date" class="input" id="tr-expires-on" value="${cur && cur.expires_on ? esc(cur.expires_on) : ''}"${cur ? dateStored(cur.expires_on) : ''} />
           <div class="faint small mt-8">Leave blank if the training does not expire.</div>
         </div>
         <div class="field"><label>Note</label><input class="input" id="tr-note" value="${cur ? esc(cur.note || '') : ''}" /></div>
@@ -2398,63 +2247,39 @@
       </div>`);
   }
 
-  function trainingSave(id, personId) {
+  // The rules (instrument required, a date, expiry order, trainer not the trainee, retired
+  // records) live in training.create / training.update (js/commands-instruments.js); this reads
+  // the dialog, hands it over and reports. The trainee is fixed when a record is created and
+  // cannot change afterwards, so only create is sent a personId.
+  async function trainingSave(id, personId) {
     const m = UI.topModal();
-    const instrumentSel = m.querySelector('#tr-instrument');
-    const instrumentId = Number(instrumentSel.value) || 0;
-    if (!instrumentId) {
-      UI.toast('Choose an instrument', 'error');
-      instrumentSel.classList.add('is-invalid');
-      return;
-    }
-    const level = m.querySelector('#tr-level').value;
-    const trainedOnEl = m.querySelector('#tr-trained-on');
-    const trainedOn = trainedOnEl.value;
-    if (!trainedOn) {
-      UI.toast('Training date required', 'error');
-      trainedOnEl.classList.add('is-invalid');
-      return;
-    }
-    const expiresOn = m.querySelector('#tr-expires-on').value;
-    if (expiresOn && expiresOn < trainedOn) {
-      UI.toast('Expiry cannot be before the training date', 'error');
-      return;
-    }
-    const trainerId = Number(m.querySelector('#tr-trainer').value) || null;
-    const note = m.querySelector('#tr-note').value.trim();
-    const pid = Number(personId);
-
-    if (id) {
-      DB.run(
-        'UPDATE person_instrument_training SET instrument_id=?, level=?, trained_on=?, trainer_id=?, expires_on=?, note=? WHERE id=?',
-        [instrumentId, level, trainedOn, trainerId, expiresOn, note, id]
-      );
-    } else {
-      DB.run(
-        'INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,?,?,?,?,?)',
-        [pid, instrumentId, level, trainedOn, trainerId, expiresOn, note]
-      );
-    }
+    const v = (sel) => m.querySelector(sel).value;
+    const input = {
+      // "Nothing chosen" goes as 0: instrumentId is a required integer (null fails the schema before
+      // the command can say "Choose an instrument"), and the command treats 0 as not chosen.
+      instrumentId: Number(v('#tr-instrument')) || 0,
+      level: v('#tr-level'),
+      trainerId: Number(v('#tr-trainer')) || null,
+      note: v('#tr-note')
+    };
+    putDate(input, 'trainedOn', m.querySelector('#tr-trained-on'));
+    putDate(input, 'expiresOn', m.querySelector('#tr-expires-on'));
+    const marks = { instrumentId: '#tr-instrument', trainedOn: '#tr-trained-on', expiresOn: '#tr-expires-on', trainerId: '#tr-trainer' };
+    const res = await runCommand(
+      id ? 'training.update' : 'training.create',
+      id ? Object.assign({ id: Number(id) }, input) : Object.assign({ personId: Number(personId) }, input),
+      { onError: (error) => { const el = marks[error.field] && m.querySelector(marks[error.field]); if (el) el.classList.add('is-invalid'); } }
+    );
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Training record saved');
+    UI.toast(res.message);
     refresh();
   }
 
   async function removeTraining(id) {
-    const rec = DB.row(
-      `SELECT t.id, t.level, i.name AS instrument_name FROM person_instrument_training t
-       JOIN instruments i ON i.id = t.instrument_id WHERE t.id=?`,
-      [id]
-    );
-    if (!rec) return;
-    const ok = await UI.confirmModal(
-      'Remove Training Record',
-      `Remove the ${esc(rec.level)} training record on "${esc(rec.instrument_name)}"? This cannot be undone.`,
-      { danger: true, confirmText: 'Remove' }
-    );
-    if (!ok) return;
-    DB.run('DELETE FROM person_instrument_training WHERE id=?', [id]);
-    UI.toast('Training record removed');
+    const res = await runCommand('training.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2492,31 +2317,30 @@
     });
   }
 
-  function iSave() {
+  // Reads the open Add/Edit Instrument dialog into the shape instruments.create / .update take.
+  // `prefix` is 'i' for the add dialog and 'ie' for the edit one — same fields, different ids.
+  function readInstrumentForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return {
+      name: val('name'), kind: val('kind'), status: val('status'), location: val('location'), note: val('note'),
+      cost: Number(val('cost')), costUnit: val('cost-unit'),
+      minDurationMins: Number(val('min-duration')), maxDurationMins: Number(val('max-duration')),
+      minGapMins: Number(val('min-gap')), minNoticeHours: Number(val('min-notice')),
+      supervisorIds: readTokenIds(m, 'supervisor')
+    };
+  }
+  // The command names the field; the dialog knows which input that is.
+  function markInstrumentField(m, prefix) {
+    const inputs = { name: 'name', kind: 'kind', status: 'status', cost: 'cost', costUnit: 'cost-unit', minDurationMins: 'min-duration', maxDurationMins: 'max-duration', minGapMins: 'min-gap', minNoticeHours: 'min-notice' };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+  }
+
+  async function iSave() {
     const m = UI.topModal();
-    const name = m.querySelector('#i-name').value.trim();
-    if (!name) { UI.toast('Instrument name required', 'error'); m.querySelector('#i-name').classList.add('is-invalid'); return; }
-    const cost = Number(m.querySelector('#i-cost').value) || 0;
-    const minDuration = Number(m.querySelector('#i-min-duration').value) || 0;
-    const maxDuration = Number(m.querySelector('#i-max-duration').value) || 0;
-    const minGap = Number(m.querySelector('#i-min-gap').value) || 0;
-    const minNotice = Number(m.querySelector('#i-min-notice').value) || 0;
-    if (rejectNegative(cost, 'Cost') || rejectNegative(minDuration, 'Min Duration')
-      || rejectNegative(maxDuration, 'Max Duration') || rejectNegative(minGap, 'Min Gap')
-      || rejectNegative(minNotice, 'Min Notice')) return;
-    // G1: the instrument insert and its supervisor join rows are one save.
-    DB.transaction(() => {
-      DB.run('INSERT INTO instruments (name, kind, status, location, note, cost, cost_unit, min_duration_mins, max_duration_mins, min_gap_mins, min_notice_hours) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-        [name, m.querySelector('#i-kind').value, m.querySelector('#i-status').value, m.querySelector('#i-location').value.trim(), m.querySelector('#i-note').value.trim(),
-         cost, m.querySelector('#i-cost-unit').value || 'time',
-         minDuration, maxDuration, minGap, minNotice]);
-      // See the matching comment in msSave — DB.q1 relies on a Statement method this build of
-      // sql.js doesn't have and throws; DB.row(...).id is the same lookup every other saver uses.
-      const iid = DB.row('SELECT last_insert_rowid() as id').id;
-      readTokenIds(m, 'supervisor').forEach((pid) => DB.run('INSERT OR IGNORE INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [iid, pid]));
-    });
+    const res = await runCommand('instruments.create', readInstrumentForm(m, 'i'), { onError: markInstrumentField(m, 'i') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2546,6 +2370,16 @@
     </div>`;
   }
 
+  // The four built-in statuses, plus the one this instrument already holds if it is not among
+  // them (older data). Without that option the select would silently show the first status, and
+  // saving any other field would overwrite the stored one — the same reason vocabField keeps a
+  // record's current value in its list.
+  function instrumentStatusOptions(current) {
+    const list = C.INSTRUMENT_STATUS.slice();
+    if (current && !list.includes(current)) list.push(current);
+    return list.map((s) => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  }
+
   function editInstrument(id) {
     const inst = DB.row('SELECT * FROM instruments WHERE id=?', [id]);
     if (!inst) return;
@@ -2557,7 +2391,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Instrument Name *</label><input class="input" id="ie-name" value="${esc(inst.name)}" /></div>
         ${vocabField({ category: 'MODALITY', id: 'ie-kind', label: 'Modality / Technique', selected: inst.kind })}
-        <div class="field"><label>Operational Status</label><select class="input" id="ie-status">${C.INSTRUMENT_STATUS.map((s) => `<option value="${s}" ${s === inst.status ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+        <div class="field"><label>Operational Status</label><select class="input" id="ie-status">${instrumentStatusOptions(inst.status)}</select></div>
         <div class="grid cols-2">
           <div class="field"><label>Location</label><input class="input" id="ie-location" value="${esc(inst.location || '')}" /></div>
           <div class="field"><label>Configuration Notes</label><input class="input" id="ie-note" value="${esc(inst.note || '')}" /></div>
@@ -2586,110 +2420,47 @@
     });
   }
 
-  function iEditSave(id) {
+  async function iEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#ie-name').value.trim();
-    if (!name) { UI.toast('Instrument name required', 'error'); m.querySelector('#ie-name').classList.add('is-invalid'); return; }
-    const cost = Number(m.querySelector('#ie-cost').value) || 0;
-    const minDuration = Number(m.querySelector('#ie-min-duration').value) || 0;
-    const maxDuration = Number(m.querySelector('#ie-max-duration').value) || 0;
-    const minGap = Number(m.querySelector('#ie-min-gap').value) || 0;
-    const minNotice = Number(m.querySelector('#ie-min-notice').value) || 0;
-    if (rejectNegative(cost, 'Cost') || rejectNegative(minDuration, 'Min Duration')
-      || rejectNegative(maxDuration, 'Max Duration') || rejectNegative(minGap, 'Min Gap')
-      || rejectNegative(minNotice, 'Min Notice')) return;
-    // Per-tier rate overrides — admin-gated, so these inputs simply don't exist in the DOM when
-    // admin mode is off, and this loop is then a no-op that leaves any existing overrides alone
-    // (unlike the supervisor picker above, this is NOT rebuilt-from-form on every save: a form
-    // that never shows the override rows to a non-admin editor must not be read as "no overrides").
-    // Validated BEFORE any write below so a bad Tier Rate is refused with nothing written at all,
-    // same as the rejectNegative calls above it.
+    const input = Object.assign({ id: Number(id) }, readInstrumentForm(m, 'ie'));
+    // The override rows exist only in Admin Mode; a form that never showed them must not be read
+    // as "no overrides", so tierRates is sent only when the inputs are there.
     const tierInputs = Array.from(m.querySelectorAll('.tier-rate-input'));
-    for (const inp of tierInputs) {
-      const v = inp.value.trim();
-      if (v === '') continue;
-      if (rejectNegative(Number(v) || 0, 'Tier Rate')) return;
-    }
-    // G1: the instrument update, its supervisor rebuild, and the tier-rate overrides are one save.
-    DB.transaction(() => {
-      DB.run('UPDATE instruments SET name=?, kind=?, status=?, location=?, note=?, cost=?, cost_unit=?, min_duration_mins=?, max_duration_mins=?, min_gap_mins=?, min_notice_hours=? WHERE id=?',
-        [name, m.querySelector('#ie-kind').value, m.querySelector('#ie-status').value, m.querySelector('#ie-location').value.trim(), m.querySelector('#ie-note').value.trim(),
-         cost, m.querySelector('#ie-cost-unit').value || 'time',
-         minDuration, maxDuration, minGap, minNotice, id]);
-      DB.run('DELETE FROM instrument_staff WHERE instrument_id=?', [id]);
-      readTokenIds(m, 'supervisor').forEach((pid) => DB.run('INSERT OR IGNORE INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [id, pid]));
-      tierInputs.forEach((inp) => {
-        const tierId = Number(inp.dataset.tierId);
+    if (tierInputs.length) {
+      input.tierRates = tierInputs.map((inp) => {
         const v = inp.value.trim();
-        if (v === '') DB.deleteInstrumentTierRate(id, tierId);
-        else DB.setInstrumentTierRate(id, tierId, Number(v) || 0);
+        return { tierId: Number(inp.dataset.tierId), rate: v === '' ? null : Number(v) };
       });
+    }
+    const markField = markInstrumentField(m, 'ie');
+    const res = await runCommand('instruments.update', input, {
+      onError: (error) => {
+        const t = /^tierRates\[(\d+)\]/.exec(error.field || '');
+        if (t && tierInputs[Number(t[1])]) tierInputs[Number(t[1])].classList.add('is-invalid');
+        else markField(error);
+      }
     });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument updated');
+    UI.toast(res.message);
     refresh();
   }
 
   /* Same reasoning as retirePerson above: a decommissioned instrument stays on every booking and
-     milestone that actually used it, so past sessions and their cost snapshots remain auditable. */
+     milestone that actually used it, so past sessions and their cost snapshots remain auditable.
+     Whether it is retired or (when nothing refers to it) deleted is decided in instruments.retire
+     (js/commands-instruments.js), which also words the confirmation. */
   async function retireInstrument(id) {
-    const i = DB.row('SELECT name FROM instruments WHERE id=?', [id]);
-    if (!i) return;
-    const refs = DB.countInstrumentRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Instrument',
-        `"${esc(i.name)}" isn't assigned to any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // instrument_staff and instrument_tier_rates aren't counted in countInstrumentRefs
-      // (supervision and per-tier rate overrides are current configuration, not history — see
-      // db.js), so an instrument with zero "real" refs can still have either. Cascade would catch
-      // this too, but the explicit delete is the belt-and-suspenders convention every other delete
-      // path here follows.
-      // G1: wrapped so a throw partway through can't leave the instrument row gone with its
-      // supervisor/tier-rate rows (or the reverse) still dangling.
-      DB.transaction(() => {
-        DB.run('DELETE FROM instrument_staff WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM instrument_tier_rates WHERE instrument_id=?', [id]);
-        // service_entries.instrument_id is a soft link (no REFERENCES), same reasoning as above —
-        // countInstrumentRefs now counts entries too, so this branch only runs when there are none,
-        // but the explicit clear is the same belt-and-suspenders convention as every other field here.
-        DB.run('UPDATE service_entries SET instrument_id=NULL WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM person_instrument_training WHERE instrument_id=?', [id]);
-        DB.run('DELETE FROM instruments WHERE id=?', [id]);
-      });
-      UI.toast('Instrument deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.projects) where.push('assigned to ' + plural(refs.projects, 'project'));
-    if (refs.milestones) where.push('used by ' + plural(refs.milestones, 'milestone'));
-    if (refs.bookings) where.push('booked on ' + plural(refs.bookings, 'booking'));
-    if (refs.entries) where.push('attributed on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.training) where.push('on ' + plural(refs.training, 'training record'));
-
-    const ok = await UI.confirmModal(
-      'Retire Instrument',
-      `"${esc(i.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are, billing line items included — retiring only labels it "(Retired)" and stops it being offered for new bookings. Nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('instruments', id, true);
-    UI.toast(`${i.name} retired`);
+    const res = await runCommand('instruments.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restoreInstrument(id) {
-    const i = DB.row('SELECT name FROM instruments WHERE id=?', [id]);
-    if (!i) return;
-    DB.setRetired('instruments', id, false);
-    UI.toast(`${i.name} restored`);
+  async function restoreInstrument(id) {
+    const res = await runCommand('instruments.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2704,7 +2475,7 @@
         <div class="field">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:2px">
             <label style="margin-bottom:0">Select Person *</label>
-            <button type="button" class="btn btn-secondary btn-sm" data-act="ep-add-person" data-project-id="${ctx.project}" data-tooltip="Register new researcher or staff" style="padding:2px 7px;font-size:11px">
+            <button type="button" class="btn btn-secondary btn-sm" data-act="app-add-person" data-tooltip="Register new researcher or staff" style="padding:2px 7px;font-size:11px">
               ${ic('plus')} New Person
             </button>
           </div>
@@ -2717,26 +2488,50 @@
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
         <button class="btn btn-primary" data-act="app-person-save" data-project-id="${ctx.project}" ${!available.length ? 'disabled' : ''}>Add Member</button>
-      </div>`);
+      </div>`, (m) => {
+      // The PI is set in Edit Project, never handed out as a team role (projects.addMember refuses
+      // it), so this dialog does not offer it. Only this dialog's list: the term stays in the Role
+      // vocabulary.
+      const pi = m.querySelector('#app-person-role option[value="Principal Investigator"]');
+      if (pi) pi.remove();
+    });
   }
 
-  function appPersonSave() {
+  // "New Person" inside Add Team Member: register someone, then come back to THIS dialog with
+  // them in the list and chosen. The role already picked is left alone, and nothing else opens.
+  function addProjectPersonRegister() {
+    const form = UI.topModal();
+    addPerson((newPersonId) => {
+      const sel = injectPersonOption(form, '#app-person-id', newPersonId);
+      const save = sel && form.querySelector('[data-act="app-person-save"]');
+      if (save) save.disabled = false;
+    });
+  }
+
+  async function appPersonSave() {
     const m = UI.topModal();
-    const personId = Number(m.querySelector('#app-person-id').value);
-    if (!personId) { UI.toast('Please select a person', 'error'); return; }
-    const role = m.querySelector('#app-person-role').value.trim();
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="app-person-save"]').dataset.projectId) || ctx.project;
-
-    DB.run('INSERT OR REPLACE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [projectId, personId, role]);
+    const input = { projectId, role: m.querySelector('#app-person-role').value };
+    // No choice is left out rather than sent as 0: the command words that refusal itself.
+    const personId = Number(m.querySelector('#app-person-id').value);
+    if (personId) input.personId = personId;
+    const res = await runCommand('projects.addMember', input, {
+      onError: (error) => {
+        const el = { personId: '#app-person-id', role: '#app-person-role' }[error.field];
+        if (el && m.querySelector(el)) m.querySelector(el).classList.add('is-invalid');
+      }
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Team member added');
+    UI.toast(res.message);
     refresh();
   }
 
-  function removeProjectPerson(personId) {
-    DB.run('DELETE FROM project_people WHERE project_id=? AND person_id=?', [ctx.project, personId]);
-    UI.toast('Member removed');
+  async function removeProjectPerson(personId) {
+    const res = await runCommand('projects.removeMember', { projectId: ctx.project, personId: Number(personId) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2765,20 +2560,21 @@
       </div>`);
   }
 
-  function appInstSave() {
+  async function appInstSave() {
     const m = UI.topModal();
-    const instId = Number(m.querySelector('#app-inst-id').value);
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="app-inst-save"]').dataset.projectId) || ctx.project;
-    DB.run('INSERT OR IGNORE INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [projectId, instId]);
+    const res = await runCommand('projects.addInstrument', { projectId, instrumentId: Number(m.querySelector('#app-inst-id').value) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument assigned');
+    UI.toast(res.message);
     refresh();
   }
 
-  function removeProjectInstrument(instId) {
-    DB.run('DELETE FROM project_instruments WHERE project_id=? AND instrument_id=?', [ctx.project, instId]);
-    UI.toast('Instrument unassigned');
+  async function removeProjectInstrument(instId) {
+    const res = await runCommand('projects.removeInstrument', { projectId: ctx.project, instrumentId: Number(instId) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2787,12 +2583,20 @@
   // Group/Lab selector: filters the Assign People picker down to one lab (institute-scale
   // relief from an every-person dropdown) and drives the standing group discount. "-- All
   // groups --" clears the filter and, with it, any group discount.
+  //
+  // The options are Commands.knownLabs() — the very list bookings.create / bookings.update accept
+  // — so the select never offers a lab a save would refuse. On an edit, a lab the booking already
+  // holds that is no longer on that list is added as an option too (as vocabField does for a
+  // record's current value): without it the select would read '' and a notes-only save would
+  // blank the booking's lab and re-price it (B4).
   function groupSelectField(id, selected) {
+    const labs = Commands.knownLabs();
+    if (selected && !labs.includes(selected)) labs.push(selected);
     return `<div class="field">
       <label>Group / Lab</label>
       <select class="input" id="${id}">
         <option value="">-- All Groups --</option>
-        ${orgNames().map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${labs.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -2988,6 +2792,7 @@
     let singleInstrumentLock = false; // 'inst' picker only — set once the user confirms one instrument is enough
     let searchTerm = ''; // type-to-search text, ANDed with filterFn — narrows the dropdown only
     let lastNotifiedSelection = null; // last selection signature onChange fired for (null ⇒ fire on first render)
+    let disabled = false; // `_setDisabled(true)`: badges shown, nothing can be added or removed
     // Always shown: the box is harmless even on a short list (a few extra pixels), and any
     // fixed item-count threshold ends up hiding it on real data — the shipped demo dataset's
     // own People/Instruments/Staff pickers all sit at or under 8 items, which a `> 8` gate
@@ -2999,7 +2804,7 @@
         const it = byId.get(id);
         if (!it) return '';
         return `<span class="token" data-id="${id}" data-tooltip="${esc(it.tip)}">` +
-          `<button type="button" class="token-x" aria-label="Remove ${esc(it.name)}">&times;</button>${esc(it.name)}</span>`;
+          (disabled ? '' : `<button type="button" class="token-x" aria-label="Remove ${esc(it.name)}">&times;</button>`) + `${esc(it.name)}</span>`;
       }).join('');
       // Retired people/instruments stay in `items` (so an existing badge still renders and
       // survives the next save) but are never offered for a new assignment.
@@ -3012,7 +2817,8 @@
       sel.innerHTML = `<option value="">${esc(singleInstrumentLock ? 'Remove the instrument above to add another' : addLabel)}</option>` +
         avail.map((it) => `<option value="${it.id}">${esc(it.name)}${it.meta ? ' — ' + esc(it.meta) : ''}</option>`).join('');
       sel.value = '';
-      sel.disabled = singleInstrumentLock;
+      sel.disabled = singleInstrumentLock || disabled;
+      if (search) search.disabled = disabled;
       // Cost-relevant pickers (instruments/staff) pass this so the BOM re-renders whenever the
       // SELECTION itself changes — not on every render: search typing re-renders the dropdown
       // many times a second, and recomputing the BOM + conflict check per keystroke would lag on
@@ -3068,11 +2874,12 @@
     };
     list.addEventListener('click', (e) => {
       const x = e.target.closest('.token-x');
-      if (!x) return;
+      if (!x || disabled) return;
       selected.delete(x.parentElement.dataset.id);
       if (kind === 'inst' && selected.size === 0) singleInstrumentLock = false;
       render();
     });
+    wrap._setDisabled = (v) => { disabled = !!v; render(); };
     wrap._setSelected = (ids) => {
       selected.clear();
       (ids || []).forEach((id) => { if (byId.has(String(id))) selected.add(String(id)); });
@@ -3232,7 +3039,8 @@
   }
 
   /* Minimal rich-text editor for meeting notes. Uses execCommand (deprecated but universally
-     supported, fine for a local offline app); output is whitelisted by UI.sanitizeHtml on save.
+     supported, fine for a local offline app); output is whitelisted by UI.sanitizeHtml on save —
+     inside bookings.create / bookings.update, which receive the editor's raw innerHTML (B14).
      The toolbar only offers bullets + normal text — bold/italic/underline and the font-size
      picker were removed per the owner's request. This is a toolbar-only change: existing notes
      saved with that legacy formatting still render and export exactly as before (sanitize's
@@ -3259,18 +3067,21 @@
       if (mod && ['b', 'i', 'u'].includes(e.key.toLowerCase())) e.preventDefault();
     });
   }
-  function readNote(m, id) {
-    return UI.sanitizeHtml(m.querySelector('#' + id).innerHTML);
-  }
-
   /* ---------------- Booking cost breakdown (live BOM in the modal) ----------------
      Row structure (which instruments/staff have a row at all) is only rebuilt when the
      picker SELECTION changes — via the `onChange` hook on mountTokenPicker — so typing into
      an amount/time input never gets wiped mid-keystroke. Every other change (booking time,
-     project, discount, or one of those inputs) just recomputes the numbers in place via
-     recomputeBomTotals. `m._bom` is the small piece of state that survives both: per-id
-     instrument amounts, per-id staff partial windows, and the manual discount. */
-  function bomSectionHtml(prefix, adminOn) {
+     lab, category, discount, or one of those inputs) re-prices in place via recomputeBomTotals.
+     `m._bom` is the small piece of dialog state that survives both: per-id instrument amounts,
+     per-id staff partial windows, the lab, a pressed Revoke/Apply, and whether the booking is
+     cancelled (locked for money, B11).
+
+     Every NUMBER the breakdown shows comes from bookings.price (js/commands-bookings.js) — the
+     same function a save stores from — so the total on screen is the total that is saved. Nothing
+     here resolves a rate, a tier, a discount or a policy. `discountPct` is the stored manual
+     discount, shown in the admin input so an edit no longer reads 0 while a stored % applies
+     (audit LB-01). */
+  function bomSectionHtml(prefix, adminOn, discountPct) {
     return `
     <div class="card mt-8" id="${prefix}-bom" style="background:var(--surface-2)">
       <div class="card-title" style="font-size:13px">${ic('tag')} Cost & Time Breakdown</div>
@@ -3281,9 +3092,10 @@
       ${adminOn ? `
       <div class="field mt-8" style="max-width:240px">
         <label>Manual Discount % <span class="faint">(admin override, instrument time only)</span></label>
-        <input type="number" min="0" max="100" step="1" class="input" id="${prefix}-discount" value="0" />
+        <input type="number" min="0" max="100" step="1" class="input" id="${prefix}-discount" value="${esc(String(discountPct || 0))}" />
       </div>` : ''}
       <div class="mt-8" id="${prefix}-bom-summary"></div>
+      <div id="${prefix}-bom-problems"></div>
     </div>`;
   }
 
@@ -3292,12 +3104,11 @@
   // unaffected (mountTokenPicker's _setFilter only ever narrows the *dropdown*, never hides a
   // badge), so switching labs mid-booking never drops a cross-lab collaborator you'd picked.
   //
-  // Group/Lab is mandatory, not optional — every booking either gets it typed in directly or
-  // auto-filled from its project's PI (applyProjectDrivenGroup) — so with no group picked yet the
-  // researcher dropdown is locked (not-allowed cursor + "Choose Group/Lab First" hint).
-  // `ids.allLabs`, when given, is the "Show all labs" checkbox that escapes the Assign People
-  // filter/lock for THIS booking only; the Group select itself is untouched either way — it
-  // still drives the discount exactly as today.
+  // With no group picked yet the researcher dropdown is locked (not-allowed cursor + "Choose
+  // Group/Lab First" hint) — every booking either gets a lab typed in directly or auto-filled from
+  // its project's PI (applyProjectDrivenGroup). `ids.allLabs`, when given, is the "Show all labs"
+  // checkbox that escapes the Assign People filter/lock for THIS booking only; the Group select
+  // itself is untouched either way — it still decides the discount.
   //
   // The Assign Facility Staff picker is deliberately NOT filtered or locked by the group. The
   // group on a booking says which lab is being billed, and facility staff serve every lab from
@@ -3316,36 +3127,28 @@
     if (wrap._setLocked) wrap._setLocked(!org && !allLabs, 'Choose Group/Lab First — or tick Show all labs');
   }
 
-  // The "offer" path: a lab is chosen (by hand, or auto-filled from a project's PI) and its
-  // CURRENT standing discount is looked up fresh and applied. Used for new bookings and for
-  // any live change to the Group or Project select — i.e. whenever the user is actively
-  // choosing a lab, not just reopening a booking that already recorded one.
+  // The "offer" path: a lab is chosen (by hand, or auto-filled from a project's PI). Any Revoke /
+  // Apply pressed for the previous lab no longer applies, so it is forgotten; which discount the
+  // lab brings (its standing one on a new booking or a changed lab, the saved one when an edit
+  // goes back to the lab it was saved with) is bookings.price's decision, not this dialog's.
   function offerGroupDiscount(m, ids, org) {
     const groupEl = m.querySelector('#' + ids.group);
     if (groupEl && groupEl.value !== (org || '')) groupEl.value = org || '';
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
-    m._bom.groupPct = DB.getGroupDiscount(org);
-    // The group's pricing tier can override an assigned instrument's displayed per-unit rate
-    // (renderBomRows), not just the computed total (recomputeBomTotals) — re-render the rows so
-    // both agree whenever the group (and with it, the resolved tier) changes.
+    delete m._bom.groupDiscount;
     renderBomRows(m, ids);
     recomputeBomTotals(m, ids);
   }
 
-  // The "restore" path: seed the modal from a SAVED booking's own group_org/group_discount_pct
-  // snapshot rather than re-querying the lab's current standing rate — so reopening a booking
-  // where the discount was revoked (see chooseDiscountScope below) doesn't silently re-offer
-  // it. Only touching the Group select yourself re-triggers the live "offer" path above.
-  function restoreGroupState(m, ids, org, pct) {
+  // The "restore" path: an edit dialog opens on the lab the booking was saved with. Nothing is
+  // re-offered — bookings.price, given the booking's id, keeps the discount it was saved with
+  // (including one an admin revoked) until the lab or the discount itself is changed.
+  function restoreGroupState(m, ids, org) {
     const groupEl = m.querySelector('#' + ids.group);
     if (groupEl) groupEl.value = org || '';
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
-    m._bom.groupPct = pct || 0;
-    // Same reasoning as offerGroupDiscount above: the initial refreshBom() ran before the group
-    // (and its tier, if any) was known, so the instrument rows still need to pick up any per-tier
-    // rate override before their displayed per-unit cost matches what recomputeBomTotals bills.
     renderBomRows(m, ids);
     recomputeBomTotals(m, ids);
   }
@@ -3353,7 +3156,9 @@
   // Project → Group auto-fill: picking a project fills the Group select from that project's
   // PI's lab (blank if the project has no PI, or no project is selected) and offers that lab's
   // discount. Runs on the Project select's own change, and once at mount for a pre-selected one.
+  // A cancelled booking's lab is locked (B11), so there the project changes on its own.
   function applyProjectDrivenGroup(m, ids) {
+    if (m._bom.locked) return;
     const projectEl = m.querySelector('#' + ids.project);
     const pid = projectEl && projectEl.value ? Number(projectEl.value) : null;
     const r = pid ? DB.row('SELECT o.organization as org FROM projects p LEFT JOIN people o ON o.id = p.pi_id WHERE p.id=?', [pid]) : null;
@@ -3381,11 +3186,14 @@
     });
   }
 
+  // Either way the booking is saved with groupDiscount 'revoke' (bookings.create/update, Admin
+  // Mode). "Apply to Future Too" additionally zeroes the lab's standing discount right here —
+  // changing a lab's standing discount is a Settings action, not part of saving a booking.
   async function handleGroupRevoke(m, ids) {
     const org = m._bom.groupOrg;
     const scope = await chooseDiscountScope(org);
     if (!scope) return;
-    m._bom.groupPct = 0;
+    m._bom.groupDiscount = 'revoke';
     if (scope === 'future') {
       DB.setGroupDiscount(org, 0);
       UI.toast(`${org}’s standing discount removed going forward`);
@@ -3396,25 +3204,31 @@
   }
 
   function handleGroupReapply(m, ids) {
-    m._bom.groupPct = DB.getGroupDiscount(m._bom.groupOrg);
+    m._bom.groupDiscount = 'apply';
     recomputeBomTotals(m, ids);
   }
 
+  // The rows of the breakdown: one per selected instrument (an amount input for a per-unit one)
+  // and one per staff member (their billing window). Only the STRUCTURE is built here — every
+  // rate, hour count and line cost cell is filled by recomputeBomTotals from bookings.price. On a
+  // cancelled booking the inputs are disabled (B11).
   function renderBomRows(m, ids) {
     const instIds = readTokenIds(m, 'inst');
     const staffIds = readTokenIds(m, 'staff');
-    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
-    const staffItems = staffIds.length ? DB.rows(`SELECT id, name, rate FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
-    // A per-tier instrument rate override (instrument_tier_rates), when the current group/lab is
-    // assigned a tier, replaces the instrument's own cost — same resolution recomputeBomTotals
-    // and seedBooking apply, so the displayed rate always matches what the line actually bills at.
-    const tierForCost = DB.getTierForOrg(m._bom.groupOrg);
-    if (tierForCost) instItems.forEach((it) => { it.cost = DB.resolveInstrumentCost(it.id, it.cost, tierForCost.tier_id); });
+    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
+    const staffItems = staffIds.length ? DB.rows(`SELECT id, name FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
+    const dis = m._bom.locked ? ' disabled' : '';
 
     // Drop stashed values for ids that are no longer selected (their row is gone); keep the
-    // rest so amounts/partial-times typed for still-selected items survive this rebuild.
-    Object.keys(m._bom.instrAmounts).forEach((k) => { if (!instIds.includes(Number(k))) delete m._bom.instrAmounts[k]; });
-    Object.keys(m._bom.staffWindows).forEach((k) => { if (!staffIds.includes(Number(k))) delete m._bom.staffWindows[k]; });
+    // rest so amounts/partial-times typed for still-selected items survive this rebuild. Not
+    // while the dialog is still being mounted: each picker's first render fires this with
+    // nothing selected yet, which used to throw away every stored amount and staff window before
+    // the edit dialog's badges were even seeded — so an unchanged save re-priced the booking with
+    // amounts of 0 and whole-booking staff time (a demo booking went from $856.98 to $409.86).
+    if (!m._bom.mounting) {
+      Object.keys(m._bom.instrAmounts).forEach((k) => { if (!instIds.includes(Number(k))) delete m._bom.instrAmounts[k]; });
+      Object.keys(m._bom.staffWindows).forEach((k) => { if (!staffIds.includes(Number(k))) delete m._bom.staffWindows[k]; });
+    }
 
     const instHost = m.querySelector('#' + ids.prefix + '-bom-instruments');
     if (instHost) {
@@ -3423,11 +3237,11 @@
         const amt = m._bom.instrAmounts[it.id] != null ? m._bom.instrAmounts[it.id] : 0;
         return `<div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(it.name)} <span class="faint">(${esc(it.cost_unit || 'time')})</span></span>
-          <span class="mono small faint" style="width:70px">${fmtMoney(it.cost)}${isTime ? '/hr' : ''}</span>
+          <span class="mono small faint bom-rate" data-id="${it.id}" style="width:70px">—</span>
           ${isTime
-            ? `<span class="mono small bom-hours" data-id="${it.id}" style="width:80px">0.00 hrs</span>`
-            : `<input type="number" min="0" step="any" class="input bom-amount" data-id="${it.id}" value="${amt}" placeholder="amount" style="width:90px" />`}
-          <span class="mono font-medium bom-line" data-id="${it.id}" style="width:90px;text-align:right">${fmtMoney(0)}</span>
+            ? `<span class="mono small bom-hours" data-id="${it.id}" style="width:80px">—</span>`
+            : `<input type="number" min="0" step="any" class="input bom-amount" data-id="${it.id}" value="${esc(String(amt))}" placeholder="amount" style="width:90px"${dis} />`}
+          <span class="mono font-medium bom-line" data-id="${it.id}" style="width:90px;text-align:right">—</span>
         </div>`;
       }).join('');
     }
@@ -3438,228 +3252,185 @@
         const win = m._bom.staffWindows[p.id] || {};
         return `<div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
-          <span class="mono small faint" style="width:70px">${fmtMoney(p.rate)}/hr</span>
-          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window" />
-          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px" />
-          <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">0 hrs</span>
-          <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">${fmtMoney(0)}</span>
+          <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
+          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
+          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px"${dis} />
+          <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">—</span>
+          <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
         </div>`;
       }).join('');
     }
   }
 
+  /* The live total. Reads the dialog exactly as a save would (readBookingForm), asks
+     bookings.price, and paints what comes back. On an edit the booking's id goes with it, so:
+       - nothing that affects the price changed → `frozen`: the booking keeps the total it was
+         saved with, even if a rate has changed since — and that saved total is what is shown;
+       - a cancelled booking → `locked`: its saved figures, which cannot change until it is
+         reinstated (B11).
+     A refusal (a negative amount, a discount over 100, …) is shown in place of the totals: it is
+     exactly what a save would refuse. */
   function recomputeBomTotals(m, ids) {
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-    const instItems = instIds.length ? DB.rows(`SELECT id, name, cost, cost_unit FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')})`, instIds) : [];
-    const staffItems = staffIds.length ? DB.rows(`SELECT id, name, rate FROM people WHERE id IN (${staffIds.map(() => '?').join(',')})`, staffIds) : [];
+    const input = readBookingForm(m, ids.prefix);
+    delete input.note; delete input.repeatUntil; delete input.repeatWeeks; // not priced
+    if (ids.excludeId) input.id = Number(ids.excludeId);
+    const res = Commands.run('bookings.price', input, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1' });
+    m._bom.quote = res;
+    paintBom(m, ids, res);
+  }
 
-    const start = (m.querySelector('#' + ids.start) || {}).value || '';
-    const end = (m.querySelector('#' + ids.end) || {}).value || '';
+  function paintBom(m, ids, res) {
+    const p = ids.prefix;
+    const cell = (host, cls, id) => m.querySelector(`#${p}-bom-${host} .${cls}[data-id="${id}"]`);
+    const set = (el, text) => { if (el) el.textContent = text; };
+    const summaryEl = m.querySelector('#' + p + '-bom-summary');
+    m.querySelectorAll(`#${p}-bom .bom-rate, #${p}-bom .bom-hours, #${p}-bom .bom-billhours, #${p}-bom .bom-line`).forEach((el) => { el.textContent = '—'; });
+    // What a save would refuse about the times and staff hours (bookings.price's `problems`), as
+    // a short list under the breakdown — it prices a half-filled form anyway, so the total above
+    // is still shown. The negative-amount refusal below replaces the totals instead, as before.
+    const problemsEl = m.querySelector('#' + p + '-bom-problems');
+    if (problemsEl) {
+      const list = res.ok && res.data.problems ? res.data.problems : [];
+      problemsEl.innerHTML = list.length
+        ? `<div class="action-items mt-8">${list.map((pr) => `<div class="mb-8"><span class="badge warning font-medium">${ic('alert')} ${esc(pr.message)}</span></div>`).join('')}</div>`
+        : '';
+    }
+    if (!res.ok) {
+      const why = res.errors && res.errors[0] ? res.errors[0].message : '';
+      if (summaryEl) summaryEl.innerHTML = `<div class="action-items"><span class="badge warning font-medium">${ic('alert')} ${esc(why)}</span></div>`;
+      return;
+    }
+    const d = res.data;
+    const row = (label, value, o) => `<div class="row" style="justify-content:space-between${o && o.strong ? ';border-top:1px solid var(--border);padding-top:4px;margin-top:4px' : ''}"><span class="${o && o.strong ? 'font-medium' : 'faint'} small">${label}</span><span class="mono${o && o.strong ? ' font-medium' : ''}"${o && o.id ? ` id="${o.id}"` : ''} ${o && o.big ? 'style="font-size:15px"' : ''}>${value}</span></div>`;
+    const totalRow = (total) => row('Total', fmtMoney(total), { strong: true, big: true, id: p + '-bom-total' });
 
-    // Resolve the ONE overhead percent that applies — the group/lab's assigned pricing tier, or
-    // (no tier assigned) the legacy Internal+External overhead sum — in this one caller, per
-    // CLAUDE.md/roadmap 2.2: computeBookingBOM itself just does arithmetic on whatever it's handed.
-    const resolvedOverhead = DB.resolveOverheadForOrg(m._bom.groupOrg);
-    const instrumentsForCalc = instItems.map((it) => Object.assign({}, it, {
-      amount: m._bom.instrAmounts[it.id] || 0,
-      cost: DB.resolveInstrumentCost(it.id, it.cost, resolvedOverhead.tierId)
-    }));
-    const staffForCalc = staffItems.map((p) => {
-      const win = m._bom.staffWindows[p.id] || {};
-      return Object.assign({}, p, { start: win.start || '', end: win.end || '' });
-    });
-
-    const rates = {
-      overheadPct: resolvedOverhead.overheadPct,
-      taxPct: DB.getConfigNum('tax_pct', 0)
-    };
-    // Category billing policy (roadmap item B) — resolved here, the one live-modal caller, per the
-    // same "callers resolve, computeBookingBOM just does arithmetic" division of labor as overhead/
-    // instrument-tier resolution above. Reads whatever the Category select currently shows, so
-    // switching categories mid-form re-prices staff lines immediately (wireBomInputs wires that
-    // select's change event to recalc, or the on-screen total would drift from what gets saved).
-    const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
-    const category = categoryEl ? categoryEl.value || '' : '';
-    const catPolicy = DB.categoryPolicy(category);
-    const staffPctFactor = (Number(catPolicy.staff_pct) || 0) / 100;
-    const bom = UI.computeBookingBOM({
-      start, end, instruments: instrumentsForCalc, staff: staffForCalc,
-      groupPct: m._bom.groupPct || 0, manualPct: m._bom.manualPct || 0, rates, staffPctFactor
-    });
-    // Snapshot columns bookingSave/bookingEditSave/insertBookingRow write onto the meetings row
-    // alongside the money — null/null together means this booking priced via the legacy fallback.
-    bom.tierId = resolvedOverhead.tierId;
-    bom.tierOverheadPct = resolvedOverhead.tierOverheadPct;
-    bom.categoryStaffPct = catPolicy.staff_pct;
-    m._bom.last = bom; // read back at save time so the stored total matches what's on screen
-
-    bom.instrumentLines.forEach((line) => {
-      const hoursEl = m.querySelector(`.bom-hours[data-id="${line.id}"]`);
-      if (hoursEl) hoursEl.textContent = bom.bookingHours.toFixed(2) + ' hrs';
-      const lineEl = m.querySelector(`.bom-line[data-id="${line.id}"]`);
-      if (lineEl) lineEl.textContent = fmtMoney(line.line);
-    });
-    bom.staffLines.forEach((line) => {
-      const bhEl = m.querySelector(`.bom-billhours[data-id="${line.id}"]`);
-      // The applied category percent only merits a mention when it actually changes something —
-      // stays silent at the (overwhelmingly common) 100% default.
-      const pctNote = bom.staffPctFactor !== 1 ? ` <span class="faint">(× ${catPolicy.staff_pct}%)</span>` : '';
-      if (bhEl) bhEl.innerHTML = line.billHours + (line.billHours === 1 ? ' hr' : ' hrs') + (line.rawHours > 0 && line.rawHours < 1 ? ' (1hr floor)' : '') + pctNote;
-      const lineEl = m.querySelector(`.bom-line[data-id="${line.id}"]`);
-      if (lineEl) lineEl.textContent = fmtMoney(line.line);
-    });
-
-    const summaryEl = m.querySelector('#' + ids.prefix + '-bom-summary');
-    if (summaryEl) {
-      const row = (label, value, opts2) => `<div class="row" style="justify-content:space-between${opts2 && opts2.strong ? ';border-top:1px solid var(--border);padding-top:4px;margin-top:4px' : ''}"><span class="${opts2 && opts2.strong ? 'font-medium' : 'faint'} small">${label}</span><span class="mono${opts2 && opts2.strong ? ' font-medium' : ''}" ${opts2 && opts2.big ? 'style="font-size:15px"' : ''}>${value}</span></div>`;
-
-      // The lab's own standing rate (unaffected by any revoke on THIS booking) decides whether
-      // there's anything to toggle: nothing to revoke if the lab has no discount at all; nothing
-      // to re-apply once "future too" has actually zeroed the standing rate.
-      const org = m._bom.groupOrg;
-      const standingPct = org ? DB.getGroupDiscount(org) : 0;
-      const adminOn = UI.storage.getItem('admin-mode') === '1';
-      let groupControl = '';
-      if (adminOn && standingPct > 0) {
-        groupControl = bom.groupPct > 0
-          ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
-          : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
+    // A cancelled booking: its saved lines and totals, nothing re-priced (B11).
+    if (d.locked) {
+      d.instrumentLines.forEach((l) => set(cell('instruments', 'bom-line', l.id), fmtMoney(l.line)));
+      d.staffLines.forEach((l) => set(cell('staff', 'bom-line', l.id), fmtMoney(l.line)));
+      if (summaryEl) {
+        summaryEl.innerHTML = row('Subtotal', fmtMoney(d.subtotal)) + row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
+          totalRow(d.total) + `<div class="faint small mt-8">${ic('archive')} ${esc(res.message)}.</div>`;
       }
-      // groupPct + manualPct can exceed 100% (computeBookingBOM caps the actual deduction —
-      // bom.discPct/bom.discountAmt — at 100%, but the two rows below are otherwise independent
-      // of that cap). Scale each row's displayed amount down proportionally so they always sum
-      // to bom.discountAmt instead of overstating the real deduction.
-      const rawGroupAmt = bom.instrTime * bom.groupPct / 100;
-      const rawManualAmt = bom.instrTime * bom.manualPct / 100;
-      const rawDiscTotal = rawGroupAmt + rawManualAmt;
-      const discScale = rawDiscTotal > 0 ? bom.discountAmt / rawDiscTotal : 1;
-      const groupAmt = rawGroupAmt * discScale;
-      const manualAmt = rawManualAmt * discScale;
+      return;
+    }
 
-      const groupLabel = 'Group discount' + (org ? ` (${esc(org)}, ${bom.groupPct}%)` : ` (${bom.groupPct}%)`);
-      const groupRow = `<div class="row" style="justify-content:space-between;gap:8px">
+    // An edit that keeps its saved total while today's rates would give a different one: show
+    // the saved figures (what a save keeps), not today's lines, which would not add up to them.
+    const keepsOther = d.frozen && (d.saved.total !== d.total || d.saved.subtotal !== d.subtotal || d.saved.totalBeforeTax !== d.beforeTax);
+    // A kept price shows each line's SAVED amount (bookings.price's saved.instrumentLines /
+    // staffLines). The rate cell is left as a dash when rates have moved: today's rate did not
+    // produce the saved amount, so it is not shown beside it.
+    const savedLine = (kind, id) => (d.frozen ? ((d.saved[kind] || []).find((x) => x.id === id) || null) : null);
+
+    d.instrumentLines.forEach((l) => {
+      if (l.isTime) set(cell('instruments', 'bom-hours', l.id), l.hours.toFixed(2) + ' hrs');
+      const kept = savedLine('instrumentLines', l.id);
+      if (!keepsOther) set(cell('instruments', 'bom-rate', l.id), fmtMoney(l.rate) + (l.isTime ? '/hr' : ''));
+      set(cell('instruments', 'bom-line', l.id), fmtMoney(kept ? kept.line : l.line));
+    });
+    d.staffLines.forEach((l) => {
+      // The category's staff percent only merits a mention when it actually changes something.
+      const pctNote = d.staffPctFactor !== 1 ? ` <span class="faint">(× ${d.categoryStaffPct}%)</span>` : '';
+      const bh = cell('staff', 'bom-billhours', l.id);
+      if (bh) bh.innerHTML = l.billHours + (l.billHours === 1 ? ' hr' : ' hrs') + (l.floored ? ' (1hr floor)' : '') + pctNote;
+      const kept = savedLine('staffLines', l.id);
+      if (!keepsOther) set(cell('staff', 'bom-rate', l.id), fmtMoney(l.rate) + '/hr');
+      set(cell('staff', 'bom-line', l.id), fmtMoney(kept ? kept.line : l.line));
+    });
+    if (!summaryEl) return;
+
+    // Revoke / Apply: the lab's own standing rate decides whether there is anything to toggle —
+    // nothing to revoke if the lab has no discount at all; nothing to re-apply once "future too"
+    // has zeroed the standing rate. Admin Mode only, like every billing decision.
+    const adminOn = UI.storage.getItem('admin-mode') === '1';
+    let groupControl = '';
+    if (adminOn && d.standingGroupPct > 0) {
+      groupControl = d.groupPct > 0
+        ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
+        : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
+    }
+    const groupLabel = 'Group discount' + (d.groupOrg ? ` (${esc(d.groupOrg)}, ${d.groupPct}%)` : ` (${d.groupPct}%)`);
+    const groupRow = (amount) => `<div class="row" style="justify-content:space-between;gap:8px">
         <span class="faint small">${groupLabel}</span>
-        <span class="row" style="gap:8px;align-items:center">${groupControl}<span class="mono">−${fmtMoney(groupAmt)}</span></span>
+        <span class="row" style="gap:8px;align-items:center">${groupControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
       </div>`;
 
-      // Named tier when the group/lab has one assigned; otherwise this is the legacy
-      // Internal+External fallback sum, with nothing further to name.
-      const overheadLabel = bom.tierId
-        ? `Overhead (${esc(DB.tierLabel(bom.tierId))} tier, ${bom.overheadPct}%)`
-        : `Overhead (${bom.overheadPct}%)`;
-
-      // A subtle note only when this category's policy actually changes something — silent at the
-      // (overwhelmingly common) 100%/no-requirement default, same "don't mention it unless it
-      // matters" rule as the staff-line pctNote above.
-      const categoryNote = (bom.staffPctFactor !== 1 || catPolicy.requires_staff)
-        ? `<div class="faint small mt-8">${ic('tag')} Category Billing: staff time bills at ${catPolicy.staff_pct}%${catPolicy.requires_staff ? ' · requires a facility staff member' : ''}</div>`
-        : '';
-
+    if (keepsOther) {
       summaryEl.innerHTML =
-        row('Subtotal', fmtMoney(bom.subtotal)) +
-        groupRow +
-        (bom.manualPct ? row(`Manual discount (${bom.manualPct}%)`, '−' + fmtMoney(manualAmt)) : '') +
-        row(overheadLabel, '+' + fmtMoney(bom.overheadAmt)) +
-        row('Before tax', fmtMoney(bom.beforeTax), { strong: true }) +
-        row(`Tax (${bom.taxPct}%)`, '+' + fmtMoney(bom.taxAmt)) +
-        row('Total', fmtMoney(bom.total), { strong: true, big: true }) +
-        categoryNote;
+        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) +
+        row('Before tax', fmtMoney(d.saved.totalBeforeTax), { strong: true }) +
+        totalRow(d.saved.total) +
+        `<div class="faint small mt-8">${ic('check')} ${esc(res.message)}: nothing that affects the price has changed, so it keeps the total it was saved with. Changing its times, instruments, staff, lab, category or a discount re-prices it at today's rates.</div>`;
+      return;
     }
-  }
 
-  // Live, as-you-type conflict advisory — reuses findBookingConflicts VERBATIM so this can never
-  // drift from the hard-block check bookingSave/bookingEditSave run at save time; this is purely
-  // informational and never blocks typing or saving. findBookingConflicts itself returns [] both
-  // when start/end aren't set yet AND when they are set with genuinely no conflicts, so callers
-  // have to tell those two apart themselves: render nothing in the first case (an empty "no
-  // conflicts" box before the user's even picked times is just noise), a subtle all-clear line in
-  // the second.
-  // Category billing policy advisory — deliberately a SEPARATE call from findBookingConflicts, not
-  // folded into its returned array: "no staff assignee yet" isn't a scheduling conflict (nothing's
-  // double-booked, no constraint is violated), it's a billing-policy hint that's trivially fixed by
-  // picking one, so it doesn't belong in the same semantic bucket as an overlap or a min-notice
-  // violation. Cheap enough to just recompute on every render rather than caching it.
-  function categoryStaffAdvisory(category, staffIds) {
-    return DB.categoryPolicy(category).requires_staff && !(staffIds && staffIds.length)
-      ? `"${category}" bookings require a facility staff member`
+    // Named tier when the lab has one assigned; otherwise the legacy Internal+External sum.
+    const overheadLabel = d.tierId ? `Overhead (${esc(d.tierName)} tier, ${d.overheadPct}%)` : `Overhead (${d.overheadPct}%)`;
+    // A subtle note only when the category's policy actually changes something.
+    const categoryNote = (d.staffPctFactor !== 1 || d.categoryRequiresStaff)
+      ? `<div class="faint small mt-8">${ic('tag')} Category Billing: staff time bills at ${d.categoryStaffPct}%${d.categoryRequiresStaff ? ' · requires a facility staff member' : ''}</div>`
       : '';
+    summaryEl.innerHTML =
+      row('Subtotal', fmtMoney(d.subtotal)) +
+      groupRow(d.groupDiscountAmt) +
+      (d.manualPct ? row(`Manual discount (${d.manualPct}%)`, '−' + fmtMoney(d.manualDiscountAmt)) : '') +
+      row(overheadLabel, '+' + fmtMoney(d.overheadAmt)) +
+      row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
+      row(`Tax (${d.taxPct}%)`, '+' + fmtMoney(d.taxAmt)) +
+      totalRow(d.total) +
+      categoryNote;
   }
 
-  // Instrument operational-status advisory (README's "Maintenance/Down" status, previously read
-  // nowhere — findBookingConflicts never consulted it, so a Down instrument was bookable with no
-  // warning at all). Deliberately advisory, not a hard block, same class as categoryStaffAdvisory
-  // above: a facility may still need to book time on an instrument mid-repair (a vendor demo, a
-  // supervised test run), so this never joins findBookingConflicts' blocking array — but unlike
-  // that hint, the save path below turns it into an active confirm rather than silence, since
-  // booking a Down instrument by accident is a bigger deal than forgetting a staff assignee. Both
-  // the live feedback (renderBookingConflicts) and every save gate (bookingSave/bookingEditSave)
-  // call this SAME function so neither can drift from the other (roadmap: "every advisory must
-  // mirror its save gate").
-  function instrumentStatusAdvisory(instIds) {
-    if (!instIds || !instIds.length) return [];
-    return DB.rows(
-      `SELECT name, status FROM instruments WHERE id IN (${instIds.map(() => '?').join(',')}) AND status IN ('Maintenance','Down')`,
-      instIds
-    // Red-team b1: this list is joined straight into UI.confirmModal's HTML body below — an
-    // instrument name is free text a facility manager types, so it must be escaped like any other
-    // user-entered string rendered as HTML, not just the values that happen to come from a fixed
-    // vocab (status does too, for the same belt-and-suspenders reason as everywhere else in the
-    // app that renders a stored value).
-    ).map((r) => `${esc(r.name)} is currently marked "${esc(r.status)}"`);
-  }
-
+  // Live, as-you-type advisory: clashes, instrument limits, an instrument marked Maintenance or
+  // Down, and a category that needs facility staff — all from bookings.conflicts, the same
+  // checks bookings.create / bookings.update refuse or ask about at save time. Purely
+  // informational; it never blocks typing or saving. A blank date on a NEW booking is checked as
+  // today, as the dialog has always done; an edit sends its own id so it never clashes with
+  // itself, and the command then skips the advance-notice rule when the date and start are
+  // unchanged, exactly as a save does.
   function renderBookingConflicts(m, ids) {
     const host = m.querySelector('#' + ids.prefix + '-conflicts');
     if (!host) return;
-    // A blank date must mean here exactly what it means at save time, or the advisory drifts
-    // from the hard gate: bookingSave defaults a blank date to UI.today() (ids.dateDefault
-    // 'today'), while bookingEditSave stores null — which findBookingConflicts matches nothing
-    // against, so '' is already faithful there.
     let date = ids.date ? (m.querySelector('#' + ids.date) || {}).value || '' : '';
     if (!date && ids.dateDefault === 'today') date = UI.today();
-    const start = (m.querySelector('#' + ids.start) || {}).value || '';
-    const end = (m.querySelector('#' + ids.end) || {}).value || '';
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // Independent of start/end being set — a booking can be missing a required staff assignee
-    // before it has times at all, so this renders (or stays silent) regardless of the early
-    // return just below.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
-    const currentCategory = categoryEl ? categoryEl.value || '' : '';
-    // Mirror bookingEditSave's skipRequiresStaffCheck exactly: a legacy booking saved with this
-    // same category and no staff, still with no staff selected, saves fine (notes-only edits of
-    // history must not be bricked) — so the advisory must not warn about it either, or it drifts
-    // from the gate it exists to preview.
-    let suppressStaffAdvisory = false;
-    if (ids.excludeId && staffIds.length === 0) {
-      const storedCat = DB.row('SELECT category FROM meetings WHERE id=?', [ids.excludeId]);
-      const storedStaff = DB.row('SELECT COUNT(*) AS n FROM meeting_staff WHERE meeting_id=?', [ids.excludeId]);
-      suppressStaffAdvisory = !!storedCat && (storedCat.category || '') === currentCategory && !!storedStaff && storedStaff.n === 0;
+    const input = {
+      date,
+      start: (m.querySelector('#' + ids.start) || {}).value || '',
+      end: (m.querySelector('#' + ids.end) || {}).value || '',
+      instrumentIds: readTokenIds(m, 'inst'),
+      staffIds: readTokenIds(m, 'staff'),
+      category: categoryEl ? categoryEl.value || '' : ''
+    };
+    if (ids.excludeId) input.excludeId = Number(ids.excludeId);
+    // A repeat (New Booking only) is checked on every date, as the save does: the same fields the
+    // save sends. A weeks value that is not a whole number is left out rather than refused here.
+    const repeat = readBookingForm(m, ids.prefix);
+    if (repeat.repeatUntil) {
+      input.repeatUntil = repeat.repeatUntil;
+      if (Number.isInteger(repeat.repeatWeeks)) input.repeatWeeks = repeat.repeatWeeks;
     }
-    const advisory = suppressStaffAdvisory ? '' : categoryStaffAdvisory(currentCategory, staffIds);
-    const advisoryHtml = advisory ? `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} ${esc(advisory)}</span></div>` : '';
-    const statusAdvisories = instrumentStatusAdvisory(instIds);
-    const statusAdvisoryHtml = statusAdvisories.length
-      ? `<div class="action-items mt-8">${statusAdvisories.map((a) => `<span class="badge warning font-medium">${ic('alert')} ${esc(a)}</span>`).join(' ')}</div>`
+    const res = Commands.run('bookings.conflicts', input, { actor: 'ui' });
+    if (!res.ok) { host.innerHTML = ''; return; }
+    const d = res.data;
+    const badge = (text) => `<span class="badge warning font-medium">${ic('alert')} ${esc(text)}</span>`;
+    const repeatHtml = d.repeatAdvisory ? `<div class="action-items mt-8">${badge(d.repeatAdvisory)}</div>` : '';
+    const advisoryHtml = repeatHtml + (d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '');
+    const statusAdvisoryHtml = d.instrumentStatus.length
+      ? `<div class="action-items mt-8">${d.instrumentStatus.map(badge).join(' ')}</div>`
       : '';
-
-    if (!start || !end) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
-    // Mirror bookingEditSave's skipNotice exactly: a notes-only edit (date/start unchanged from
-    // what's stored) shouldn't show a notice-advisory warning that bookingEditSave itself won't
-    // enforce at save time either, or the advisory would drift from the hard gate.
-    let skipNotice = false;
-    if (ids.excludeId) {
-      const stored = DB.row('SELECT date, start_time FROM meetings WHERE id=?', [ids.excludeId]) || {};
-      skipNotice = stored.date === date && (stored.start_time || '') === start;
-    }
-    const conflicts = findBookingConflicts({ date, start, end, excludeId: ids.excludeId, instrumentIds: instIds, staffIds, skipNotice });
-    if (!conflicts.length) {
+    // No times yet: nothing to clash with — an empty "no conflicts" line would just be noise.
+    if (!d.timesGiven) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
+    if (!d.conflicts.length) {
       host.innerHTML = `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>` + advisoryHtml + statusAdvisoryHtml;
       return;
     }
-    host.innerHTML = `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${conflicts.length > 1 ? 's' : ''}:</span> ${conflicts.map(esc).join('; ')}</div>` + advisoryHtml + statusAdvisoryHtml;
+    // A series' answer already begins "Conflicts on N date(s) — …": it is shown as it stands, the
+    // very sentence a save would refuse with, so it needs no "Conflict:" label in front of it.
+    host.innerHTML = (d.occurrences > 1
+      ? `<div class="action-items mt-8">${badge(d.conflicts.join('; '))}</div>`
+      : `<div class="action-items mt-8"><span class="badge warning font-medium">${ic('alert')} Conflict${d.conflicts.length > 1 ? 's' : ''}:</span> ${d.conflicts.map(esc).join('; ')}</div>`) + advisoryHtml + statusAdvisoryHtml;
   }
 
   function wireBomInputs(m, ids) {
@@ -3671,23 +3442,24 @@
     if (endEl) endEl.addEventListener('input', () => { recalc(); recalcConflicts(); });
     const dateEl = ids.date ? m.querySelector('#' + ids.date) : null;
     if (dateEl) dateEl.addEventListener('input', recalcConflicts);
+    // A repeat is checked on every date, so changing it re-checks (New Booking only).
+    ['repeat-until', 'repeat-weeks'].forEach((suffix) => {
+      const repEl = m.querySelector(`#${ids.prefix}-${suffix}`);
+      if (repEl) repEl.addEventListener('input', recalcConflicts);
+    });
     const projectEl = m.querySelector('#' + ids.project);
     if (projectEl) projectEl.addEventListener('change', () => applyProjectDrivenGroup(m, ids));
     const groupEl = m.querySelector('#' + ids.group);
     if (groupEl) groupEl.addEventListener('change', () => offerGroupDiscount(m, ids, groupEl.value));
     const allLabsEl = ids.allLabs ? m.querySelector('#' + ids.allLabs) : null;
     if (allLabsEl) allLabsEl.addEventListener('change', () => filterOwnerPickerByGroup(m, m._bom.groupOrg, ids));
-    // Category decides the staff billing percent (recomputeBomTotals resolves it) — without this,
-    // switching categories would silently leave the on-screen total priced at whatever category
-    // was selected when the modal opened, disagreeing with what booking-save actually stores.
+    // Category decides the staff billing percent and whether staff are required.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
     if (categoryEl) categoryEl.addEventListener('change', () => { recalc(); recalcConflicts(); });
+    // What is typed is what is priced — and what a save sends. An out-of-range value is refused
+    // by the command (shown in place of the totals) rather than quietly clamped here.
     const discEl = m.querySelector('#' + ids.prefix + '-discount');
-    // Live-typing preview, not a "save" — clamp rather than reject so the on-screen total stays
-    // sane while typing; computeBookingBOM would clamp anyway (belt-and-suspenders), but clamping
-    // the stored value here too keeps m._bom.manualPct (what actually gets saved) in the same
-    // range as what's displayed instead of drifting from it.
-    if (discEl) discEl.addEventListener('input', () => { m._bom.manualPct = Math.max(0, Math.min(100, Number(discEl.value) || 0)); recalc(); });
+    if (discEl) discEl.addEventListener('input', recalc);
 
     // Amount/partial-time inputs live inside rows rebuilt by renderBomRows, so this listener is
     // delegated on the whole modal rather than bound per-row (it survives the row rebuilds).
@@ -3701,10 +3473,38 @@
     });
   }
 
+  /* B11: a cancelled booking is locked for money until it is reinstated — its times, instruments
+     and amounts, staff and windows, both discounts, lab and category cannot change; its title,
+     note, action items, tags, date, project, grant and attendees can. The locked controls are
+     disabled with a one-line hint, and readBookingForm does not send them. Reinstating from the
+     dialog itself unlocks it in place. */
+  const BOOKING_LOCKED_HINT = 'This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.';
+  function setBookingLocked(m, ids, locked) {
+    m._bom.locked = !!locked;
+    [ids.start, ids.end, ids.category, ids.group, ids.prefix + '-discount'].forEach((id) => {
+      const el = id && m.querySelector('#' + id);
+      if (el) el.disabled = !!locked;
+    });
+    if (ids.category) m.querySelectorAll(`.vocab-add-btn[data-target="${ids.category}"]`).forEach((b) => { b.disabled = !!locked; });
+    ['inst', 'staff'].forEach((kind) => {
+      const wrap = m.querySelector(`.token-picker[data-kind="${kind}"]`);
+      if (wrap && wrap._setDisabled) wrap._setDisabled(!!locked);
+    });
+    const hint = m.querySelector('#' + ids.prefix + '-locked-hint');
+    if (locked && !hint) {
+      const bom = m.querySelector('#' + ids.prefix + '-bom');
+      if (bom) bom.insertAdjacentHTML('beforebegin', `<div class="hint" id="${ids.prefix}-locked-hint">${esc(BOOKING_LOCKED_HINT)}</div>`);
+    } else if (!locked && hint) {
+      hint.remove();
+    }
+    renderBomRows(m, ids);
+    recomputeBomTotals(m, ids);
+  }
+
   function mountBookingModal(m, opts) {
     const ids = opts.ids;
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
-    m._bom = { instrAmounts: {}, staffWindows: {}, manualPct: opts.discountPct || 0, groupPct: 0, groupOrg: '' };
+    m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
     (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: row.start_time || '', end: row.end_time || '' }; });
 
@@ -3718,102 +3518,105 @@
     if (opts.owners) m.querySelector('.token-picker[data-kind="owner"]')._setSelected(opts.owners);
     if (opts.insts) m.querySelector('.token-picker[data-kind="inst"]')._setSelected(opts.insts);
     if (opts.staffIds) m.querySelector('.token-picker[data-kind="staff"]')._setSelected(opts.staffIds);
+    // Shown sanitised (what is stored already is); a save sends the editor's HTML and the command
+    // sanitises it again.
     if (opts.note) m.querySelector('#' + opts.noteId).innerHTML = UI.sanitizeHtml(opts.note);
+    // What the editor holds now is what the person was shown. The browser normalises whatever is
+    // assigned to innerHTML, so the comparison at save time is against this, not the stored string:
+    // an edit sends the note only if the person changed it (see readBookingForm).
+    const noteEditor = m.querySelector('#' + opts.noteId);
+    m._bom.noteAtOpen = noteEditor ? noteEditor.innerHTML : '';
+    m._bom.mounting = false; // every stored badge is in place: pruning is safe from here on
 
     wireBomInputs(m, ids);
+    if (opts.locked) setBookingLocked(m, ids, true);
     refreshBom();
-    // Editing an existing booking restores exactly what was saved (respecting a prior revoke);
-    // a new booking offers the live standing discount for whatever project/group is preselected.
-    if (opts.groupOrg != null) restoreGroupState(m, ids, opts.groupOrg, opts.groupPct);
+    // Editing an existing booking opens on the lab it was saved with; a new booking offers the
+    // lab of whatever project is preselected.
+    if (opts.groupOrg != null) restoreGroupState(m, ids, opts.groupOrg);
     else applyProjectDrivenGroup(m, ids);
   }
 
-  // Hard-block conflict check: the same instrument OR the same Facility Staff member cannot be on
-  // two bookings whose time windows overlap on the same day. Deliberately checks the whole
-  // booking's start/end (not a staff member's partial billing window) — a booking's time window
-  // is when the session is actually happening, and a person invited to it is presumed present
-  // for all of it whether or not all of that time gets billed to them. Times are "HH:MM"
-  // strings, and lexical string comparison already sorts them chronologically, so no time
-  // parsing is needed in the SQL itself: two windows overlap unless one ends at/before the
-  // other starts.
-  function findBookingConflicts({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }) {
-    if (!start || !end) return [];
-    // An inverted or zero-length window would sail through every check below — the overlap SQL's
-    // NOT(end <= ? OR start >= ?) can't match against it and hoursBetween() reports 0 — so it has
-    // to be rejected here, where the advisory, both save gates, and reinstate all inherit it.
-    if (UI.timeToMinutes(end) != null && UI.timeToMinutes(start) != null &&
-        UI.timeToMinutes(end) <= UI.timeToMinutes(start)) {
-      return ['End time must be after the start time'];
-    }
-    // is_cancelled=0: a cancelled booking has given its slot back, so it never blocks a new one.
-    const overlapSql = `m.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != '' AND m.end_time != '' AND NOT (m.end_time <= ? OR m.start_time >= ?)`;
-    const conflicts = [];
-    if (instrumentIds && instrumentIds.length) {
-      DB.rows(`
-        SELECT m.title, m.start_time, m.end_time, i.name
-        FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id JOIN instruments i ON i.id = mi.instrument_id
-        WHERE mi.instrument_id IN (${instrumentIds.map(() => '?').join(',')}) AND ${overlapSql}`,
-        [...instrumentIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
-    }
-    if (staffIds && staffIds.length) {
-      DB.rows(`
-        SELECT m.title, m.start_time, m.end_time, p.name
-        FROM meeting_staff ms JOIN meetings m ON m.id = ms.meeting_id JOIN people p ON p.id = ms.person_id
-        WHERE ms.person_id IN (${staffIds.map(() => '?').join(',')}) AND ${overlapSql}`,
-        [...staffIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
-    }
-
-    // Per-instrument booking constraints (min/max duration, minimum gap between bookings, minimum
-    // advance notice) — all zero = unconstrained. Duration and gap always apply; notice can be
-    // skipped for edits that don't touch date/time (see bookingEditSave/reinstateBooking) so
-    // history can still be annotated after the fact without retroactively failing a notice window.
-    if (instrumentIds && instrumentIds.length && date) {
-      const durationMins = UI.hoursBetween(start, end) * 60;
-      const rows = DB.rows(`
-        SELECT id, name, min_duration_mins, max_duration_mins, min_gap_mins, min_notice_hours
-        FROM instruments WHERE id IN (${instrumentIds.map(() => '?').join(',')})`, instrumentIds);
-      rows.forEach((inst) => {
-        if (inst.min_duration_mins > 0 && durationMins < inst.min_duration_mins) {
-          conflicts.push(`${inst.name} requires a minimum booking duration of ${inst.min_duration_mins} minutes`);
-        }
-        if (inst.max_duration_mins > 0 && durationMins > inst.max_duration_mins) {
-          conflicts.push(`${inst.name} allows a maximum booking duration of ${inst.max_duration_mins} minutes`);
-        }
-        if (inst.min_gap_mins > 0) {
-          const neighbors = DB.rows(`
-            SELECT m.start_time, m.end_time
-            FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id
-            WHERE mi.instrument_id = ? AND m.date = ? AND m.id != ? AND m.is_cancelled = 0
-              AND m.start_time != '' AND m.end_time != ''`,
-            [inst.id, date, excludeId || 0]);
-          const startMin = UI.timeToMinutes(start), endMin = UI.timeToMinutes(end);
-          const gapViolation = neighbors.some((n) => {
-            const nStart = UI.timeToMinutes(n.start_time), nEnd = UI.timeToMinutes(n.end_time);
-            if (nStart == null || nEnd == null || startMin == null || endMin == null) return false;
-            // Overlaps are already reported above; only flag a neighbor that's fully outside this
-            // window but too close on either side.
-            if (nEnd <= startMin && startMin - nEnd < inst.min_gap_mins) return true;
-            if (nStart >= endMin && nStart - endMin < inst.min_gap_mins) return true;
-            return false;
-          });
-          if (gapViolation) conflicts.push(`${inst.name} requires at least ${inst.min_gap_mins} minutes between bookings`);
-        }
-        if (!skipNotice && inst.min_notice_hours > 0) {
-          const t = /^\d{1,2}:\d{2}$/.test(start) ? start : '00:00';
-          const startDt = new Date(date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
-          if (!isNaN(startDt.getTime())) {
-            const noticeHours = (startDt.getTime() - Date.now()) / 3600000;
-            if (noticeHours < inst.min_notice_hours) {
-              conflicts.push(`${inst.name} requires at least ${inst.min_notice_hours} hours advance notice`);
-            }
-          }
-        }
+  /* The open New / Edit Booking dialog, read into the shape bookings.create / bookings.update /
+     bookings.price take (`prefix` 'bk' or 'bke'). What the dialog shows is what it sends:
+       - ids from selects and pickers are numbers, null for "none";
+       - the note is the editor's raw HTML — the command sanitises it (B14) — and an edit sends it
+         only if the person changed it since the dialog opened;
+       - the group discount PERCENT is never sent (B4): only the lab, plus 'revoke' / 'apply'
+         when an admin pressed one since the lab was last chosen;
+       - the manual discount only when the admin input now differs from what it showed, so a
+         stored discount is never resent (or, outside Admin Mode, refused);
+       - on a cancelled booking, nothing locked for money (B11);
+       - repeats (new booking only) when "until" is filled; a blank "every N weeks" is left to
+         the command's default of 1. */
+  function readBookingForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const val = (id) => (el(id) ? el(id).value || '' : '');
+    const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
+    const input = {
+      title: val('title'),
+      projectId: idOrNull('project'), grantId: idOrNull('grant'),
+      actions: val('act'), tags: UI.parseTags(val('tags')),
+      attendeeIds: readTokenIds(m, 'owner')
+    };
+    // A new booking always sends its note. An edit sends it only when the person changed it in the
+    // editor: the editor shows a stored plain-text note as escaped HTML, so sending it back
+    // untouched would rewrite it (`a < b` would be stored as `a &lt; b`). An omitted note is left
+    // exactly as stored by bookings.update.
+    const noteEl = el('note');
+    if (noteEl && (prefix === 'bk' || noteEl.innerHTML !== m._bom.noteAtOpen)) input.note = noteEl.innerHTML || '';
+    // The date is sent when the box shows one; a stored value the box could not show is left alone.
+    // A BLANK stored date that is still blank is sent as '' so the command asks for a date.
+    putDate(input, 'date', el('date'));
+    if (!m._bom.locked) {
+      input.start = val('start');
+      input.end = val('end');
+      input.groupOrg = val('group');
+      input.category = val('category');
+      input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
+      input.staff = readTokenIds(m, 'staff').map((id) => {
+        const w = m._bom.staffWindows[id] || {};
+        return { id, start: w.start || '', end: w.end || '' };
       });
+      if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
+      const disc = el('discount');
+      if (disc && Number(disc.value) !== Number(disc.defaultValue)) input.manualDiscountPct = Number(disc.value);
     }
+    if (prefix === 'bk' && val('repeat-until')) {
+      input.repeatUntil = val('repeat-until');
+      if (val('repeat-weeks') !== '') input.repeatWeeks = Number(val('repeat-weeks'));
+    }
+    return input;
+  }
 
-    return conflicts;
+  // The command names the field; the dialog knows which control that is. A list entry
+  // (instruments[2].amount, staff[0]) is found through the input that was sent.
+  function markBookingField(m, prefix, input) {
+    const inputs = {
+      title: 'title', date: 'date', start: 'start', end: 'end', projectId: 'project', grantId: 'grant',
+      groupOrg: 'group', category: 'category', manualDiscountPct: 'discount', repeatUntil: 'repeat-until', repeatWeeks: 'repeat-weeks'
+    };
+    const mark = (target) => { if (target && target.classList) target.classList.add('is-invalid'); };
+    const picker = (kind) => m.querySelector(`.token-picker[data-kind="${kind}"] .token-select`);
+    return (error) => {
+      const f = error.field || '';
+      if (inputs[f]) { mark(m.querySelector(`#${prefix}-${inputs[f]}`)); return; }
+      let r = /^instruments\[(\d+)\]/.exec(f);
+      if (r) {
+        const it = (input.instruments || [])[Number(r[1])];
+        mark((it && m.querySelector(`#${prefix}-bom-instruments .bom-amount[data-id="${it.id}"]`)) || picker('inst'));
+        return;
+      }
+      r = /^staff\[(\d+)\](?:\.(start|end))?/.exec(f);
+      if (r) {
+        const st = (input.staff || [])[Number(r[1])];
+        if (!st) { mark(picker('staff')); return; }
+        (r[2] ? [r[2]] : ['start', 'end']).forEach((w) => mark(m.querySelector(`#${prefix}-bom-staff .bom-staff-${w}[data-id="${st.id}"]`)));
+        return;
+      }
+      if (f === 'staff') { mark(picker('staff')); return; }
+      if (/^attendeeIds/.test(f)) mark(picker('owner'));
+    };
   }
 
   function newBooking(date, projectId = null, start = '', end = '', instrumentId = null) {
@@ -3878,160 +3681,31 @@
       </div>`, (m) => mountBookingModal(m, { noteId: 'bk-note', ids: { prefix: 'bk', start: 'bk-start', end: 'bk-end', date: 'bk-date', dateDefault: 'today', project: 'bk-project', group: 'bk-group', category: 'bk-category', allLabs: 'bk-all-labs' }, insts: instId ? [instId] : undefined }));
   }
 
-  // Cap on how many occurrences a single "Repeat" save can create — a sanity backstop against a
-  // typo'd "until" date decades out, not a real product limit (~1 year of weekly bookings).
-  const MAX_RECURRING_OCCURRENCES = 52;
-
-  // Weekly/every-N-weeks occurrence dates from `startDate` (inclusive) through `untilDate`
-  // (inclusive), as local 'YYYY-MM-DD' strings. Built from parts (never `new Date('YYYY-MM-DD')`,
-  // which parses as UTC) and advanced with setDate — the safe way to add whole weeks across
-  // month/DST boundaries. Returns [startDate] when `untilDate` is blank (no repeat).
-  function computeRecurringDates(startDate, everyWeeks, untilDate) {
-    const dates = [startDate];
-    if (!untilDate) return dates;
-    const weeks = Math.max(1, parseInt(everyWeeks, 10) || 1);
-    const [y, mo, d] = startDate.split('-').map(Number);
-    let cur = new Date(y, mo - 1, d);
-    while (dates.length < MAX_RECURRING_OCCURRENCES + 1) {
-      cur = new Date(cur.getFullYear(), cur.getMonth(), cur.getDate() + 7 * weeks);
-      const next = UI.ymd(cur);
-      if (next > untilDate) break;
-      dates.push(next);
-    }
-    return dates;
-  }
-
-  // Red-team b16: bookingSave is async and awaits a confirm dialog mid-save (the Maintenance/Down
-  // advisory above) — a second click on the save button (or a stray Enter) while that confirm is
-  // open would re-enter this function while UI.topModal() now resolves to the CONFIRM dialog, not
-  // the booking form, crashing on a null `.querySelector`. Guard re-entry for the whole function,
-  // not just the awaited section, so a click during the earlier synchronous validation is refused
-  // exactly the same way.
-  let bookingSaveBusy = false;
+  /* Save Booking → bookings.create (js/commands-bookings.js). Every rule — title and date, the
+     times (B1) and staff windows (B2), amounts (B3), repeats (B9), clashes and instrument limits,
+     a category that needs staff, Admin Mode for a discount, and the two questions (an instrument
+     marked Maintenance or Down, an archived project) — is the command's; this reads the dialog,
+     asks, and reports. runCommand holds the one-save-at-a-time guard, so a double click on Save
+     creates one booking. */
   async function bookingSave() {
-    if (bookingSaveBusy) return;
-    bookingSaveBusy = true;
-    try { return await bookingSaveImpl(); } finally { bookingSaveBusy = false; }
-  }
-  async function bookingSaveImpl() {
     const m = UI.topModal();
-    const title = m.querySelector('#bk-title').value.trim();
-    if (!title) { UI.toast('Booking title required', 'error'); m.querySelector('#bk-title').classList.add('is-invalid'); return; }
-
-    // A blank date used to silently become today (UI.today()) — a facility scheduling a booking
-    // and clearing the date field by accident got a wrong, un-flagged date instead of a refusal.
-    // Same rule and same message as bookingEditSaveImpl's "Date is required" below, so clearing
-    // the date behaves identically whether the booking is new or being edited.
-    const dateEl = m.querySelector('#bk-date');
-    const date = dateEl ? dateEl.value : '';
-    if (!date) { UI.toast('Date is required', 'error'); if (dateEl) dateEl.classList.add('is-invalid'); return; }
-    const start = m.querySelector('#bk-start').value || '';
-    const end = m.querySelector('#bk-end').value || '';
-    const projectVal = m.querySelector('#bk-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#bk-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const groupOrg = (m.querySelector('#bk-group') || {}).value || '';
-    const category = (m.querySelector('#bk-category') || {}).value || '';
-    const note = readNote(m, 'bk-note');
-    const actions = m.querySelector('#bk-act').value.trim();
-    const tags = UI.joinTags(UI.parseTags((m.querySelector('#bk-tags') || {}).value || ''));
-
-    const ownerIds = readTokenIds(m, 'owner');
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // Requires-staff enforcement (category billing policy) runs BEFORE the conflict gate below, and
-    // before the recurring-occurrence loop even exists yet — so every occurrence of a repeating
-    // booking inherits this check automatically, for free, just by living here.
-    if (DB.categoryPolicy(category).requires_staff && !staffIds.length) {
-      UI.toast(`"${category}" bookings require a facility staff member`, 'error');
-      return;
-    }
-
-    const repeatWeeksEl = m.querySelector('#bk-repeat-weeks');
-    const repeatUntilEl = m.querySelector('#bk-repeat-until');
-    const repeatUntil = repeatUntilEl ? repeatUntilEl.value || '' : '';
-    const repeatWeeks = repeatWeeksEl ? repeatWeeksEl.value : 1;
-
-    let dates;
-    if (repeatUntil) {
-      if (repeatUntil < date) { UI.toast('"Repeat until" date must be on or after the booking date', 'error'); return; }
-      dates = computeRecurringDates(date, repeatWeeks, repeatUntil);
-      if (dates.length > MAX_RECURRING_OCCURRENCES) {
-        UI.toast(`That repeat schedule would create ${dates.length} bookings — the max is ${MAX_RECURRING_OCCURRENCES}. Choose a shorter "until" date.`, 'error');
-        return;
-      }
-    } else {
-      dates = [date];
-    }
-
-    // All-or-nothing: every occurrence is conflict-checked (constraint checks included, via
-    // findBookingConflicts) BEFORE any row is inserted, so a conflict on occurrence #7 never
-    // leaves #1-6 half-created. Single (non-repeating) saves keep today's exact toast wording.
-    if (dates.length === 1) {
-      const conflicts = findBookingConflicts({ date: dates[0], start, end, instrumentIds: instIds, staffIds });
-      if (conflicts.length) { UI.toast(conflicts.join('; '), 'error'); return; }
-    } else {
-      const conflictsByDate = [];
-      dates.forEach((d) => {
-        const dConflicts = findBookingConflicts({ date: d, start, end, excludeId: 0, instrumentIds: instIds, staffIds });
-        if (dConflicts.length) conflictsByDate.push(`${d}: ${dConflicts.join('; ')}`);
-      });
-      if (conflictsByDate.length) {
-        UI.toast(`Conflicts on ${conflictsByDate.length} date(s) — ${conflictsByDate.join(' | ')}`, 'error');
-        return;
-      }
-    }
-
-    // Advisory, not a hard block (see instrumentStatusAdvisory) — a Maintenance/Down instrument
-    // is still bookable, but only after an active confirm, so it can never be booked by accident.
-    const statusAdvisories = instrumentStatusAdvisory(instIds);
-    if (statusAdvisories.length) {
-      const ok = await UI.confirmModal(
-        'Instrument Not Available',
-        `${statusAdvisories.join('; ')}. Book it anyway?`,
-        { confirmText: 'Book Anyway' }
-      );
-      if (!ok) return;
-    }
-
-    const attendees = ownerIds.length
-      ? DB.rows(`SELECT name FROM people WHERE id IN (${ownerIds.map(() => '?').join(',')})`, ownerIds).map((r) => r.name).join(', ')
-      : '';
-
-    const ids = { prefix: 'bk', start: 'bk-start', end: 'bk-end', project: 'bk-project', group: 'bk-group', category: 'bk-category' };
-    recomputeBomTotals(m, ids);
-    const bom = m._bom.last;
-
-    // Same BOM snapshot (rates read once, at save time) for every occurrence — deliberate:
-    // identical recurring sessions are priced at today's rates, not recomputed per occurrence.
-    function insertBookingRow(dateStr) {
-      DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, tags)
-              VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [projectId, grantId, title, dateStr, start, end, attendees, '', note, actions, bom.manualPct, groupOrg, bom.groupPct, bom.subtotal, bom.beforeTax, bom.total, category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, tags]);
-      const inserted = DB.row('SELECT last_insert_rowid() as id');
-      const mid = inserted ? inserted.id : null;
-      if (mid) {
-        ownerIds.forEach((oid) => DB.run('INSERT OR IGNORE INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, oid]));
-        bom.instrumentLines.forEach((line) => DB.run('INSERT OR IGNORE INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,?)', [mid, line.id, line.amount || 0, line.line]));
-        bom.staffLines.forEach((line) => {
-          const win = m._bom.staffWindows[line.id] || {};
-          DB.run('INSERT OR IGNORE INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [mid, line.id, win.start || '', win.end || '', line.line]);
-        });
-      }
-    }
-
-    // G1: every occurrence's insert + its people/instrument/staff join rows are one save — the
-    // conflict pre-check above already made every occurrence individually safe to insert, so the
-    // only way this loop can now fail is a genuine error (bad row, thrown save), and a repeating
-    // booking must not create some occurrences and silently drop the rest of them.
-    DB.transaction(() => { dates.forEach((d) => insertBookingRow(d)); });
-    UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
-
+    const input = readBookingForm(m, 'bk');
+    const res = await runCommand('bookings.create', input, { onError: markBookingField(m, 'bk', input) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast(dates.length > 1 ? `${dates.length} bookings created` : 'Booking saved');
+    UI.toast(res.message);
     refresh();
+  }
+
+  // The Edit Booking hint: this booking has started, so two edits need Admin Mode. Whether it has
+  // started is bookings.price's answer (`started`, judged exactly as bookings.update judges it) —
+  // the dialog keeps no copy of that rule. Shown only with Admin Mode off, once, under the title.
+  function showBookingStartedHint(m, id, adminOn) {
+    if (adminOn) return;
+    const quote = Commands.run('bookings.price', { id: Number(id) }, { actor: 'ui' });
+    if (!quote.ok || !quote.data.started) return;
+    const field = m.querySelector('#bke-title') && m.querySelector('#bke-title').closest('.field');
+    if (field) field.insertAdjacentHTML('afterend', '<div class="hint" id="bke-admin-hint">This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</div>');
   }
 
   function editBooking(id) {
@@ -4048,7 +3722,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
         <div class="grid cols-3">
-          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${mt.date || ''}" /></div>
+          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
           <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
           <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(mt.end_time || '')}" /></div>
         </div>
@@ -4076,7 +3750,7 @@
         ${tokenPickerField('staff', 'Assign Facility Staff', '+ Add facility staff…')}
         <div id="bke-conflicts"></div>
 
-        ${bomSectionHtml('bke', adminOn)}
+        ${bomSectionHtml('bke', adminOn, mt.discount_pct || 0)}
 
         ${rteField('bke-note')}
         <div class="field"><label>Next Steps / Action Items</label><input class="input" id="bke-act" value="${esc(mt.actions || '')}" /></div>
@@ -4088,221 +3762,48 @@
         <button class="btn btn-secondary" data-act="email-attendees" data-id="${mt.id}">${ic('mail')} Email Attendees</button>
         <button class="btn btn-secondary" data-act="close">Close</button>
         <button class="btn btn-primary" data-act="booking-edit-save" data-id="${mt.id}">Save Changes</button>
-      </div>`, (m) => mountBookingModal(m, {
-        noteId: 'bke-note', owners: currentOwners,
-        insts: currentInstDetails.map((r) => r.instrument_id), staffIds: currentStaffDetails.map((r) => r.person_id),
-        instrumentDetails: currentInstDetails, staffDetails: currentStaffDetails,
-        discountPct: mt.discount_pct || 0, note: mt.note,
-        groupOrg: mt.group_org || '', groupPct: mt.group_discount_pct || 0,
-        ids: { prefix: 'bke', start: 'bke-start', end: 'bke-end', date: 'bke-date', project: 'bke-project', group: 'bke-group', category: 'bke-category', allLabs: 'bke-all-labs', excludeId: mt.id }
-      }));
-  }
-
-  // Pure, DOM-free decision behind M1's "frozen cost snapshot": given the booking's stored row +
-  // its stored meeting_instruments/meeting_staff rows, and the same shape freshly read off the
-  // edit form, decide whether a priced input actually changed. Exists mainly so test/unit can
-  // exercise this exact decision without a modal — see UI.bookingPricedInputsChanged, the pure
-  // comparison this wraps.
-  function bookingPriceSnapshot(row, instruments, staff) {
-    return {
-      start: row.start_time || '', end: row.end_time || '',
-      manualPct: row.discount_pct || 0, groupPct: row.group_discount_pct || 0,
-      category: row.category || '', groupOrg: row.group_org || '',
-      instruments: (instruments || []).map((r) => ({ id: r.id, amount: r.amount || 0 })),
-      staff: (staff || []).map((r) => ({ id: r.id, start: r.start || '', end: r.end || '' }))
-    };
-  }
-
-  // Red-team b16: same re-entry hazard as bookingSave above, guarded the same way.
-  let bookingEditSaveBusy = false;
-  async function bookingEditSave(id) {
-    if (bookingEditSaveBusy) return;
-    bookingEditSaveBusy = true;
-    try { return await bookingEditSaveImpl(id); } finally { bookingEditSaveBusy = false; }
-  }
-  async function bookingEditSaveImpl(id) {
-    const m = UI.topModal();
-    const title = m.querySelector('#bke-title').value.trim();
-    if (!title) { UI.toast('Title required', 'error'); m.querySelector('#bke-title').classList.add('is-invalid'); return; }
-
-    const date = m.querySelector('#bke-date').value || null;
-    if (!date) { UI.toast('Date is required', 'error'); return; }
-    const start = m.querySelector('#bke-start').value || '';
-    const end = m.querySelector('#bke-end').value || '';
-    const projectVal = m.querySelector('#bke-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#bke-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const groupOrg = (m.querySelector('#bke-group') || {}).value || '';
-    const category = (m.querySelector('#bke-category') || {}).value || '';
-    const note = readNote(m, 'bke-note');
-    const actions = m.querySelector('#bke-act').value.trim();
-    const tags = UI.joinTags(UI.parseTags((m.querySelector('#bke-tags') || {}).value || ''));
-
-    const ownerIds = readTokenIds(m, 'owner');
-    const instIds = readTokenIds(m, 'inst');
-    const staffIds = readTokenIds(m, 'staff');
-
-    // A notes-only edit (date and start time both unchanged) shouldn't retroactively fail the
-    // minimum-advance-notice check — that constraint is about giving the facility warning before
-    // a NEW time is committed to, not about blocking edits to a booking whose slot was already
-    // locked in. Duration and gap constraints still apply regardless.
-    const stored = DB.row(`SELECT date, start_time, end_time, category, group_org, discount_pct,
-      group_discount_pct, is_cancelled, subtotal, total_before_tax, total_cost, tier_id,
-      tier_overhead_pct, category_staff_pct FROM meetings WHERE id=?`, [id]) || {};
-    const skipNotice = stored.date === date && (stored.start_time || '') === start;
-    const storedInstruments = DB.rows('SELECT instrument_id AS id, amount FROM meeting_instruments WHERE meeting_id=?', [id]);
-    const storedStaff = DB.rows('SELECT person_id AS id, start_time AS start, end_time AS end FROM meeting_staff WHERE meeting_id=?', [id]);
-
-    // Requires-staff enforcement (category billing policy), same class of history guard as
-    // skipNotice just above: a legacy booking already saved with this exact category and no staff
-    // must still be editable for notes/other fields without retroactively getting blocked by a
-    // requirement that didn't exist (or wasn't enforced) when it was first saved. Any REAL change —
-    // to the category, or to who's assigned as staff — drops the exemption and enforces normally.
-    const storedStaffIds = storedStaff.map((r) => r.id).sort((a, b) => a - b);
-    const currentStaffSorted = [...staffIds].sort((a, b) => a - b);
-    const staffUnchanged = storedStaffIds.length === currentStaffSorted.length && storedStaffIds.every((v, i) => v === currentStaffSorted[i]);
-    const categoryUnchanged = (stored.category || '') === category;
-    const skipRequiresStaffCheck = categoryUnchanged && staffUnchanged && storedStaffIds.length === 0;
-    const catPolicy = DB.categoryPolicy(category);
-    if (catPolicy.requires_staff && !staffIds.length && !skipRequiresStaffCheck) {
-      UI.toast(`"${category}" bookings require a facility staff member`, 'error');
-      return;
-    }
-
-    // A cancelled booking gave its slot back the moment it was cancelled (findBookingConflicts
-    // already filters on is_cancelled=0 for every OTHER booking) — so editing one (notes, action
-    // items, category) must not retroactively fail because something else now occupies that slot.
-    // reinstateBooking is the one path that re-checks, since clearing is_cancelled hands the slot
-    // back and it can conflict again right then.
-    const conflicts = stored.is_cancelled ? [] : findBookingConflicts({ date, start, end, excludeId: id, instrumentIds: instIds, staffIds, skipNotice });
-    if (conflicts.length) { UI.toast(conflicts.join('; '), 'error'); return; }
-
-    // Advisory, not a hard block — mirrors bookingSave's identical gate exactly (roadmap: "every
-    // advisory must mirror its save gate"). Red-team b1: unlike a brand-new booking (bookingSave,
-    // where the instrument selection is always a fresh decision), an EDIT can be a notes-only
-    // change to an old, already-past booking whose instrument happens to be marked Down/
-    // Maintenance today for an unrelated reason — that booking already happened, so re-litigating
-    // "book it anyway?" on every subsequent notes edit is just noise, not a warning anyone can act
-    // on. Same reasoning as skipNotice just above: only actually ask when either the instrument
-    // selection changed (a real new decision) or the booking is still upcoming (the advisory is
-    // still actionable — the slot hasn't been used yet).
-    const storedInstIds = storedInstruments.map((r) => r.id).sort((a, b) => a - b);
-    const currentInstSorted = [...instIds].sort((a, b) => a - b);
-    const instrumentsUnchanged = storedInstIds.length === currentInstSorted.length && storedInstIds.every((v, i) => v === currentInstSorted[i]);
-    const statusAdvisories = (!instrumentsUnchanged || !bookingHasStarted({ date, start_time: start })) ? instrumentStatusAdvisory(instIds) : [];
-    if (statusAdvisories.length) {
-      const ok = await UI.confirmModal(
-        'Instrument Not Available',
-        `${statusAdvisories.join('; ')}. Book it anyway?`,
-        { confirmText: 'Book Anyway' }
-      );
-      if (!ok) return;
-    }
-
-    const attendees = ownerIds.length
-      ? DB.rows(`SELECT name FROM people WHERE id IN (${ownerIds.map(() => '?').join(',')})`, ownerIds).map((r) => r.name).join(', ')
-      : '';
-
-    const ids = { prefix: 'bke', start: 'bke-start', end: 'bke-end', project: 'bke-project', group: 'bke-group', category: 'bke-category' };
-    recomputeBomTotals(m, ids);
-    const bom = m._bom.last;
-
-    // M1 "frozen cost snapshot": a saved booking's totals stay put unless a PRICED input actually
-    // changed (instruments/amounts, staff/windows, times, discount, category, group/tier). Compare
-    // what was stored against what the form shows now; if nothing priced moved, keep the exact
-    // money AND line-item rows this booking was saved with — even if a rate changed elsewhere in
-    // the meantime — instead of silently repricing a notes-only edit.
-    const before = bookingPriceSnapshot(stored, storedInstruments, storedStaff);
-    const after = bookingPriceSnapshot(
-      { start_time: start, end_time: end, discount_pct: bom.manualPct, group_discount_pct: bom.groupPct, category, group_org: groupOrg },
-      instIds.map((iid) => ({ id: iid, amount: m._bom.instrAmounts[iid] || 0 })),
-      staffIds.map((sid) => ({ id: sid, start: (m._bom.staffWindows[sid] || {}).start || '', end: (m._bom.staffWindows[sid] || {}).end || '' }))
-    );
-    const pricedChanged = UI.bookingPricedInputsChanged(before, after);
-
-    // G1: the meetings row update and the attendees/line-item rebuild below are one save — a throw
-    // partway (say after the DELETEs but before every line re-INSERT) must not leave the booking
-    // with its old total but no line rows to back it, or vice versa.
-    DB.transaction(() => {
-      DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
-                discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
-                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, tags=?, updated_at=datetime('now') WHERE id=?`,
-        [title, date, start, end, projectId, grantId, attendees, note, actions, bom.manualPct, groupOrg, bom.groupPct,
-         pricedChanged ? bom.subtotal : stored.subtotal,
-         pricedChanged ? bom.beforeTax : stored.total_before_tax,
-         pricedChanged ? bom.total : stored.total_cost,
-         category,
-         pricedChanged ? bom.tierId : stored.tier_id,
-         pricedChanged ? bom.tierOverheadPct : stored.tier_overhead_pct,
-         pricedChanged ? bom.categoryStaffPct : stored.category_staff_pct,
-         tags,
-         id]);
-
-      // Attendees (who was there, not what it cost) always rebuild from the form regardless.
-      DB.run('DELETE FROM meeting_people WHERE meeting_id=?', [id]);
-      ownerIds.forEach((oid) => DB.run('INSERT OR IGNORE INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, oid]));
-
-      // Line items only rebuild when a priced input actually changed — an unchanged selection keeps
-      // its exact stored line_cost rows, which is what actually freezes the total against a rate
-      // that moved elsewhere in the meantime (deleting and reinserting from CURRENT rates would
-      // silently reprice every line even though nothing on this form did).
-      if (pricedChanged) {
-        DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]);
-        DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
-        bom.instrumentLines.forEach((line) => DB.run('INSERT OR IGNORE INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,?)', [id, line.id, line.amount || 0, line.line]));
-        bom.staffLines.forEach((line) => {
-          const win = m._bom.staffWindows[line.id] || {};
-          DB.run('INSERT OR IGNORE INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [id, line.id, win.start || '', win.end || '', line.line]);
+      </div>`, (m) => {
+        mountBookingModal(m, {
+          noteId: 'bke-note', owners: currentOwners,
+          insts: currentInstDetails.map((r) => r.instrument_id), staffIds: currentStaffDetails.map((r) => r.person_id),
+          instrumentDetails: currentInstDetails, staffDetails: currentStaffDetails,
+          note: mt.note, groupOrg: mt.group_org || '', locked: !!mt.is_cancelled,
+          ids: { prefix: 'bke', start: 'bke-start', end: 'bke-end', date: 'bke-date', project: 'bke-project', group: 'bke-group', category: 'bke-category', allLabs: 'bke-all-labs', excludeId: mt.id }
         });
-      }
-    });
-    UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
+        showBookingStartedHint(m, mt.id, adminOn);
+      });
+  }
 
+  /* Save Changes → bookings.update. The dialog sends its whole state (minus what a cancelled
+     booking locks, B11); the command decides whether the booking keeps its saved total (nothing
+     priced changed, B12) or is re-priced at today's rates, and enforces everything bookingSave's
+     note lists. An existing booking that already breaks B1–B3 is refused, with the field named and
+     marked, only once its times, instruments or staff are changed: until then it saves like any
+     other (see changedParts in js/commands-bookings.js). */
+  async function bookingEditSave(id) {
+    const m = UI.topModal();
+    const input = Object.assign({ id: Number(id) }, readBookingForm(m, 'bke'));
+    const res = await runCommand('bookings.update', input, { onError: markBookingField(m, 'bke', input) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Booking updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  // Raw deletion, no confirmation. Only reached from cancelBooking's empty-booking branch — a
-  // booking with no attendees, line items or cost, where there is no record worth keeping.
-  // Anything else is cancelled instead of deleted.
-  function deleteMeetingRaw(id) {
-    // Child rows are deleted explicitly as a defensive measure. Cascade DOES fire in the current
-    // codebase (verified empirically — see CLAUDE.md's cascading-deletes section): currentBytes()
-    // reasserts PRAGMA foreign_keys after every export. The explicit deletes guard against any
-    // future code path that exports without that reassert, silently turning cascades back off.
-    // G1: wrapped so a throw partway through (say the meetings row itself fails) can't leave the
-    // join rows deleted with the meeting still sitting there orphaned from its own history.
-    DB.transaction(() => {
-      DB.run('DELETE FROM meeting_people WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
-      DB.run('DELETE FROM meetings WHERE id=?', [id]);
-    });
-  }
-
-  // Has the session's intended start time passed? Cancelling before it means nothing was held;
-  // cancelling after it means the facility kept the slot open and the charge may still stand.
-  function bookingHasStarted(mt) {
-    if (!mt.date) return false;
-    const t = /^\d{1,2}:\d{2}$/.test(mt.start_time || '') ? mt.start_time : '00:00';
-    const dt = new Date(mt.date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
-    return !isNaN(dt.getTime()) && dt.getTime() <= Date.now();
-  }
-
-  /* Three-way choice for an admin cancelling a session that has already started: keep the charge
-     (a late cancellation the facility still held time for) or waive it. Mirrors chooseDiscountScope's
-     promise-resolves-null-on-dismiss shape. */
-  function chooseCancelBilling(title, total) {
+  /* Answers bookings.cancel's `choice` — Admin Mode, a booking that has started and carries a
+     charge: keep it or waive it. The abort ("Keep Booking") is the safe way out, so it carries the
+     danger colour. Resolves to 'keep', 'waive', or null when the person backs out. The wording is
+     the command's; this only lays it out. */
+  function chooseCancelBilling(choice) {
+    const label = (value) => esc((choice.options.find((o) => o.value === value) || {}).label || value);
     return new Promise((resolve) => {
       const m = UI.openModal(`
-        <div class="head"><span class="t" style="font-weight:600">Cancel Booking</span></div>
-        <div class="body"><p class="mt-0 mb-8">"${esc(title)}" has already passed its start time, so the facility held that slot. The booking stays on the record either way — does its ${esc(fmtMoney(total))} charge still count toward Project Costs?</p></div>
+        <div class="head"><span class="t" style="font-weight:600">${esc(choice.title)}</span></div>
+        <div class="body"><p class="mt-0 mb-8">${esc(choice.message)}</p></div>
         <div class="foot">
           <button class="btn btn-danger" data-act="cancel">Keep Booking</button>
-          <button class="btn btn-secondary" data-act="waive">Cancel &amp; Waive Charge</button>
-          <button class="btn btn-secondary" data-act="keep">Cancel &amp; Keep Charge</button>
+          <button class="btn btn-secondary" data-act="waive">${label('waive')}</button>
+          <button class="btn btn-secondary" data-act="keep">${label('keep')}</button>
         </div>`, null, () => resolve(null));
       const dim = m.closest('.modal-dim');
       m.querySelector('[data-act="cancel"]').onclick = () => { UI.closeDim(dim); resolve(null); };
@@ -4314,92 +3815,34 @@
   /* Cancelling, not deleting. A booking is an accounting record as much as a diary entry: it says
      the facility held instrument time and staff time on a date, and what that was worth. So a
      cancelled booking stays logged with its line items intact — it just stops blocking the
-     instrument's slot, and may or may not keep counting toward Project Costs:
-
-       - cancelled BEFORE its start time  → nothing was held, so the charge is dropped;
-       - cancelled AFTER its start time   → the slot was held, so the charge stands. Admin Mode
-         (which already gates every other billing decision in this app) offers the choice to
-         waive it instead.
-
-     A booking with no line items, no attendees and no cost is an empty note, and can be deleted. */
+     instrument's slot, and its charge is kept or dropped by the facility's cancellation rules
+     (Settings), with Admin Mode choosing for a booking that has already started. A booking with no
+     line items, no attendees and no cost is an empty note, and is deleted instead. All of that,
+     and the wording of each question, is bookings.cancel's. Resolves to the command's result, or
+     null when nothing happened. */
   async function cancelBooking(id) {
-    const mt = DB.row('SELECT id, title, date, start_time, total_cost, is_cancelled FROM meetings WHERE id=?', [id]);
-    if (!mt) return;
-    if (mt.is_cancelled) { reinstateBooking(id); return; }
-
-    const refs = DB.countBookingRefs(id);
-    if (!refs.any) {
-      const ok = await UI.confirmModal(
-        'Delete Booking',
-        `"${esc(mt.title)}" has no attendees, instruments, staff or cost recorded against it, so there's no record to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      deleteMeetingRaw(id);
-      UI.toast('Booking deleted');
-      refresh();
-      return;
-    }
-
-    const started = bookingHasStarted(mt);
-    const total = mt.total_cost || 0;
-    const adminOn = UI.storage.getItem('admin-mode') === '1';
-    // Configurable in Settings → Cancellation Billing Rules; these defaults (before=dropped,
-    // after=kept) reproduce the app's original hard-coded behavior for any database with no
-    // config rows set.
-    const beforeCharge = DB.getConfigNum('cancel_before_start_charge', 0) === 1;
-    const afterCharge = DB.getConfigNum('cancel_after_start_charge', 1) === 1;
-    const ruleRetain = started ? afterCharge : beforeCharge;
-    let retained;
-
-    if (started && adminOn && total > 0) {
-      const choice = await chooseCancelBilling(mt.title, total);
-      if (!choice) return;
-      retained = choice === 'keep';
-    } else {
-      const line = started
-        ? (total > 0
-          ? (afterCharge
-            ? `Its start time has passed, so the slot was held and its ${esc(fmtMoney(total))} charge still counts toward Project Costs.${adminOn ? '' : ' Only Admin Mode can waive it.'}`
-            : `Its start time has passed, but this facility's cancellation rule drops the charge for after-start cancellations, so its ${esc(fmtMoney(total))} charge is dropped from Project Costs.`)
-          : 'Its start time has passed, so it stays on the record as a late cancellation.')
-        : (total > 0
-          ? (beforeCharge
-            ? `It hasn't started yet, but this facility's cancellation rule keeps the charge for before-start cancellations, so its ${esc(fmtMoney(total))} charge still counts toward Project Costs.`
-            : `It hasn't started yet, so its ${esc(fmtMoney(total))} charge is dropped from Project Costs.`)
-          : "It hasn't started yet, so nothing is charged.");
-      const ok = await UI.confirmModal(
-        'Cancel Booking',
-        `Cancel "${esc(mt.title)}"? ${line} The booking stays logged with its line items, and its instrument and staff time is freed up for other bookings.`,
-        { confirmText: 'Cancel Booking', cancelText: 'Keep Booking' }
-      );
-      if (!ok) return;
-      retained = total > 0 && ruleRetain;
-    }
-
-    DB.setBookingCancelled(id, true, retained);
-    UI.toast(retained ? 'Booking cancelled — charge kept' : 'Booking cancelled');
+    const res = await runCommand('bookings.cancel', { id: Number(id) }, { choose: chooseCancelBilling });
+    if (!res) return null;
+    UI.toast(res.message);
     refresh();
+    return res;
   }
 
-  /* Reinstating puts the booking back in the schedule, so it starts blocking its instrument and
-     staff slots again — which means it has to clear the same conflict check a new booking does. */
-  async function reinstateBooking(id) {
-    const mt = DB.row('SELECT * FROM meetings WHERE id=?', [id]);
-    if (!mt) return;
-    const instIds = DB.rows('SELECT instrument_id FROM meeting_instruments WHERE meeting_id=?', [id]).map((r) => r.instrument_id);
-    const staffIds = DB.rows('SELECT person_id FROM meeting_staff WHERE meeting_id=?', [id]).map((r) => r.person_id);
-    const conflicts = findBookingConflicts({
-      date: mt.date, start: mt.start_time, end: mt.end_time, excludeId: id,
-      instrumentIds: instIds, staffIds, skipNotice: true
-    });
-    if (conflicts.length) {
-      UI.toast('Cannot reinstate — ' + conflicts.join('; '), 'error');
-      return;
-    }
-    DB.setBookingCancelled(id, false, false);
-    UI.toast('Booking reinstated');
+  /* Reinstating puts the booking back in the schedule, so it holds its instrument and staff time
+     again — bookings.reinstate refuses it if that time has since been taken. Pressed inside the
+     booking's own Edit dialog (`fromEl`), the dialog was showing the cancelled booking's locked
+     form: it is unlocked in place, keeping whatever the person typed, and offers Cancel Booking
+     again. */
+  async function reinstateBooking(id, fromEl) {
+    const res = await runCommand('bookings.reinstate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
+    const m = fromEl && fromEl.closest ? fromEl.closest('.modal') : null;
+    if (m && m._bom && m._bomIds && document.body.contains(m)) {
+      setBookingLocked(m, m._bomIds, false);
+      fromEl.outerHTML = `<button class="btn btn-secondary" data-act="booking-del" data-id="${Number(id)}" style="margin-right:auto">${ic('archive')} Cancel Booking</button>`;
+    }
   }
 
   // mailto: URLs hand off to the OS's mail client, and the browser gets no way back into that
@@ -4481,13 +3924,13 @@
   // A booking with no project (facility-wide) only ever appears on the calendar / in its own
   // edit modal — unlike a project-attached one, it has no list row with its own delete icon —
   // so the edit modal needs its own delete entry point, confirmed and closing itself on delete.
-  async function deleteBookingFromModal(id) {
-    await cancelBooking(id);
-    // cancelBooking refreshes the page underneath; close the edit modal if it acted.
-    const mt = DB.row('SELECT is_cancelled FROM meetings WHERE id=?', [id]);
-    if (!mt || mt.is_cancelled) {
-      UI.closeDim(UI.topDim());
-    }
+  // It is cancelBooking — bookings.cancel deletes an empty booking and cancels any other — and
+  // closes the edit dialog it was pressed in once something happened.
+  async function deleteBookingFromModal(id, fromEl) {
+    const res = await cancelBooking(id);
+    if (!res) return;
+    const dim = fromEl && fromEl.closest ? fromEl.closest('.modal-dim') : null;
+    UI.closeDim(dim && document.body.contains(dim) ? dim : UI.topDim());
   }
 
   /* ---------------- Custom Key-Value Fields ---------------- */
@@ -4504,17 +3947,16 @@
       </div>`);
   }
 
-  function kvSave() {
+  async function kvSave() {
     const m = UI.topModal();
-    const k = m.querySelector('#kv-k').value.trim();
-    const v = m.querySelector('#kv-v').value.trim();
-    if (!k || !v) { UI.toast('Both field name and value are required', 'error'); return; }
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="kv-save"]').dataset.projectId) || ctx.project;
-
-    DB.run('INSERT INTO kv (project_id, key, value) VALUES (?,?,?)', [projectId, k, v]);
+    const res = await runCommand('customFields.create', {
+      projectId, key: m.querySelector('#kv-k').value, value: m.querySelector('#kv-v').value
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Field added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4534,26 +3976,21 @@
       </div>`);
   }
 
-  function kvEditSave(id) {
+  async function kvEditSave(id) {
     const m = UI.topModal();
-    const k = m.querySelector('#kve-k').value.trim();
-    const v = m.querySelector('#kve-v').value.trim();
-    if (!k || !v) { UI.toast('Both field name and value are required', 'error'); return; }
-
-    DB.run('UPDATE kv SET key=?, value=? WHERE id=?', [k, v, id]);
+    const res = await runCommand('customFields.update', {
+      id: Number(id), key: m.querySelector('#kve-k').value, value: m.querySelector('#kve-v').value
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Field updated');
+    UI.toast(res.message);
     refresh();
   }
 
   async function kvDel(id) {
-    const item = DB.row('SELECT key FROM kv WHERE id=?', [id]);
-    if (!item) return;
-    const ok = await UI.confirmModal('Delete Field', `Delete custom field "${esc(item.key)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    DB.run('DELETE FROM kv WHERE id=?', [id]);
-    UI.toast('Field deleted');
+    const res = await runCommand('customFields.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4566,9 +4003,9 @@
      including the ones OUTPUT_TYPE_FIELDS (js/consts.js) may hide for the current type — each
      such field's wrapper carries `data-out-field="<name>"` naming exactly the string that map
      uses, so applyOutputTypeFields can show/hide by simple membership test. Hiding is display
-     only: a hidden field keeps whatever value it holds and is still read (and saved) by
-     outputSave/outputEditSave, so flipping Type and back never drops data entered under a
-     different type. */
+     only: a hidden field keeps whatever value it holds in the form, so flipping Type and
+     back never drops what was typed — but readOutputForm sends only the fields the dialog is
+     showing, and the outputs commands decide what a field the type does not use becomes. */
   function outputFieldsHtml(prefix, item = {}) {
     const file = item.file_id ? DB.row('SELECT * FROM files WHERE id=?', [item.file_id]) : null;
     const fileName = (file && file.name) || item.file_name || '';
@@ -4581,8 +4018,11 @@
             ${fileKind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${item.file_id}" data-name="${esc(fileName)}">Download</button>` : ''}
           </div>
         </div>` : '';
+    // A new output starts on 'publication'. An existing one shows what it holds — including a
+    // blank type on an old record, which must stay blank through an edit of something else
+    // rather than quietly become 'publication'.
     return `
-        ${vocabField({ category: 'OUTPUT_TYPE', id: `${prefix}-type`, selected: item.type || 'publication', label: 'Type', required: true })}
+        ${vocabField({ category: 'OUTPUT_TYPE', id: `${prefix}-type`, selected: item.type || (item.id != null ? '' : 'publication'), label: 'Type', required: true })}
         <div class="field"><label>Title *</label><input class="input" id="${prefix}-title" value="${esc(item.title || '')}" placeholder="e.g. Volumetric mapping of pancreatic islet distribution..." /></div>
         <div class="field" data-out-field="reference"><label id="${prefix}-reference-label">Reference</label><input class="input" id="${prefix}-reference" value="${esc(item.reference || '')}" placeholder="e.g. journal citation, DOI, grant report title" /></div>
         <div class="field" data-out-field="doi"><label>DOI</label><input class="input" id="${prefix}-doi" value="${esc(item.doi || '')}" placeholder="e.g. 10.1000/xyz123" /></div>
@@ -4595,7 +4035,7 @@
         <div class="field" data-out-field="acknowledges_facility">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="${prefix}-ack" ${item.acknowledges_facility ? 'checked' : ''} /> Acknowledges the Facility</label>
         </div>
-        <div class="field"><label>Date</label><input type="date" class="input" id="${prefix}-date" value="${esc(item.date || '')}" /></div>
+        <div class="field"><label>Date</label><input type="date" class="input" id="${prefix}-date" value="${esc(item.date || '')}"${dateStored(item.date)} /></div>
         <div class="field"><label>Note</label><textarea class="input" id="${prefix}-note" rows="2">${esc(item.note || '')}</textarea></div>
         <input type="hidden" id="${prefix}-file-id" value="${item.file_id || ''}" />
         ${fileLine}`;
@@ -4638,29 +4078,36 @@
     });
   }
 
-  function outputSave() {
+  // Reads the open Add/Edit Research Output dialog into the shape outputs.create / outputs.update
+  // take. `prefix` is 'out' for the add dialog and 'oute' for the edit one. It sends the fields the
+  // dialog SHOWS: one the chosen type hides (applyOutputTypeFields) is left out, so the command
+  // can tell "the person typed this" from "the form was merely carrying it" and an edit of
+  // something else does not erase a value an older record holds. The hidden #…-file-id input
+  // carries the linked file (the form has no control to detach it, so it round-trips on edit).
+  function readOutputForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const shown = (field) => { const wrap = m.querySelector(`[data-out-field="${field}"]`); return !wrap || !wrap.hidden; };
+    const fileIdRaw = el('file-id').value.trim();
+    const input = {
+      type: el('type').value, title: el('title').value, note: el('note').value,
+      fileId: fileIdRaw ? Number(fileIdRaw) : null
+    };
+    putDate(input, 'date', el('date'));
+    if (shown('reference')) input.reference = el('reference').value;
+    if (shown('doi')) input.doi = el('doi').value;
+    if (shown('url')) input.url = el('url').value;
+    if (shown('authors')) input.authors = el('authors').value;
+    if (shown('acknowledges_facility')) input.acknowledgesFacility = el('ack').checked;
+    return input;
+  }
+
+  async function outputSave() {
     const m = UI.topModal();
     const projectId = Number(m.querySelector('[data-act="output-save"]').dataset.projectId) || ctx.project;
-    const type = m.querySelector('#out-type').value.trim();
-    const title = m.querySelector('#out-title').value.trim();
-    const reference = m.querySelector('#out-reference').value.trim();
-    const doiRaw = m.querySelector('#out-doi').value.trim();
-    const url = m.querySelector('#out-url').value.trim();
-    const authors = m.querySelector('#out-authors').value.trim();
-    const ack = m.querySelector('#out-ack').checked ? 1 : 0;
-    const date = m.querySelector('#out-date').value;
-    const note = m.querySelector('#out-note').value.trim();
-    const fileIdRaw = m.querySelector('#out-file-id').value.trim();
-    if (!type || !title) { UI.toast('Type and title are required', 'error'); return; }
-    const doi = doiRaw ? UI.normalizeDoi(doiRaw) : '';
-    if (doiRaw && !doi) { UI.toast('Enter a valid DOI, e.g. 10.1000/xyz123', 'error'); return; }
-    if (url && !UI.isSafeUrl(url)) { UI.toast('Enter a full web address starting with http:// or https://', 'error'); return; }
-    const fileId = fileIdRaw ? Number(fileIdRaw) : null;
-
-    DB.run('INSERT INTO project_outputs (project_id, type, title, reference, date, note, doi, url, authors, acknowledges_facility, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      [projectId, type, title, reference, date, note, doi, url, authors, ack, fileId]);
+    const res = await runCommand('outputs.create', Object.assign({ projectId }, readOutputForm(m, 'out')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Output added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4683,41 +4130,19 @@
     });
   }
 
-  function outputEditSave(id) {
+  async function outputEditSave(id) {
     const m = UI.topModal();
-    const type = m.querySelector('#oute-type').value.trim();
-    const title = m.querySelector('#oute-title').value.trim();
-    const reference = m.querySelector('#oute-reference').value.trim();
-    const doiRaw = m.querySelector('#oute-doi').value.trim();
-    const url = m.querySelector('#oute-url').value.trim();
-    const authors = m.querySelector('#oute-authors').value.trim();
-    const ack = m.querySelector('#oute-ack').checked ? 1 : 0;
-    const date = m.querySelector('#oute-date').value;
-    const note = m.querySelector('#oute-note').value.trim();
-    // The form has no control to detach a file, so the hidden input (pre-populated with the
-    // existing file_id by outputFieldsHtml) always round-trips it unchanged here.
-    const fileIdRaw = m.querySelector('#oute-file-id').value.trim();
-    if (!type || !title) { UI.toast('Type and title are required', 'error'); return; }
-    const doi = doiRaw ? UI.normalizeDoi(doiRaw) : '';
-    if (doiRaw && !doi) { UI.toast('Enter a valid DOI, e.g. 10.1000/xyz123', 'error'); return; }
-    if (url && !UI.isSafeUrl(url)) { UI.toast('Enter a full web address starting with http:// or https://', 'error'); return; }
-    const fileId = fileIdRaw ? Number(fileIdRaw) : null;
-
-    DB.run('UPDATE project_outputs SET type=?, title=?, reference=?, date=?, note=?, doi=?, url=?, authors=?, acknowledges_facility=?, file_id=? WHERE id=?',
-      [type, title, reference, date, note, doi, url, authors, ack, fileId, id]);
+    const res = await runCommand('outputs.update', Object.assign({ id: Number(id) }, readOutputForm(m, 'oute')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Output updated');
+    UI.toast(res.message);
     refresh();
   }
 
   async function outputDel(id) {
-    const item = DB.row('SELECT title FROM project_outputs WHERE id=?', [id]);
-    if (!item) return;
-    const ok = await UI.confirmModal('Delete Output', `Delete research output "${esc(item.title)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    DB.run('DELETE FROM project_outputs WHERE id=?', [id]);
-    UI.toast('Output deleted');
+    const res = await runCommand('outputs.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5022,10 +4447,18 @@
   // (and mirrored in its confirm-dialog copy) so the rule applied and the rule described can never
   // drift apart. Defaults (before=dropped, after=kept) reproduce the app's original hard-coded
   // behavior exactly, so a database with no config rows behaves identically to before this feature.
+  // Only Admin Mode may change them (owner's rulings B13/B17/S4: a charge that stands is waived
+  // only by Admin Mode) — otherwise "after start: charge dropped" would waive every charge without
+  // it. The card disables its controls when Admin Mode is off; this refuses anyway, because a
+  // disabled control can be switched back on from the page.
   function saveCancellationRules() {
     const beforeEl = document.getElementById('cfg-cancel-before-charge');
     const afterEl = document.getElementById('cfg-cancel-after-charge');
     if (!beforeEl || !afterEl) return;
+    if (UI.storage.getItem('admin-mode') !== '1') {
+      UI.toast('Turn on Admin Mode to change the cancellation rules.', 'error');
+      return;
+    }
     DB.setConfig('cancel_before_start_charge', Number(beforeEl.value) === 1 ? 1 : 0);
     DB.setConfig('cancel_after_start_charge', Number(afterEl.value) === 1 ? 1 : 0);
     UI.toast('Cancellation rules saved');
@@ -5160,7 +4593,7 @@
       UI.toast(`This category is still used by ${refs} booking${refs === 1 ? '' : 's'} — rename it instead.`, 'error');
       return;
     }
-    const ok = await UI.confirmModal('Remove Category', `Remove "${cat}" from the category list?`, { danger: true, confirmText: 'Remove' });
+    const ok = await UI.confirmModal('Remove Category', `Remove "${esc(cat)}" from the category list?`, { danger: true, confirmText: 'Remove' });
     if (!ok) return;
     DB.removeBookingCategory(cat);
     UI.toast(`Category "${cat}" removed`);
@@ -5265,12 +4698,18 @@
   function grantSelectOptions(currentId) {
     return DB.rows('SELECT id, name, number, is_retired FROM grants WHERE is_retired=0 OR id=? ORDER BY is_retired, name', [currentId || 0]);
   }
-  function grantSelectField(id, selected) {
+  // `keepMissing` (Edit Project): a record can hold a grant id whose grant no longer exists
+  // (projects.grant_id has no link to the grants table). Without an option for it the select
+  // would show "No Grant" and an unrelated save would clear the id, so it stays selected, labelled
+  // as missing so the person can see what it is.
+  function grantSelectField(id, selected, { keepMissing = false } = {}) {
     const opts = grantSelectOptions(selected);
+    const missing = keepMissing && selected != null && selected !== '' && !opts.some((g) => g.id === selected);
     return `<div class="field">
       <label>Grant</label>
       <select class="input" id="${id}">
         <option value="">-- No Grant --</option>
+        ${missing ? `<option value="${esc(selected)}" selected>Grant no longer on record</option>` : ''}
         ${opts.map((g) => `<option value="${g.id}" ${g.id === selected ? 'selected' : ''}>${esc(UI.retiredName(DB.grantLabel(g), g.is_retired))}</option>`).join('')}
       </select>
     </div>`;
@@ -5293,23 +4732,20 @@
     });
   }
 
-  function gSave() {
+  // Reads the open Add/Edit Grant dialog into the shape grants.create / grants.update take.
+  // `prefix` is 'g' for the add dialog and 'ge' for the edit one. The Allowed Users list is sent
+  // whole, as the picker shows it.
+  function readGrantForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return { name: val('name'), number: val('number'), note: val('note'), userIds: readTokenIds(m, 'grant-users') };
+  }
+
+  async function gSave() {
     const m = UI.topModal();
-    const name = m.querySelector('#g-name').value.trim();
-    if (!name) { UI.toast('Grant name required', 'error'); return; }
-    const number = m.querySelector('#g-number').value.trim();
-    const note = m.querySelector('#g-note').value.trim();
-    // G1: the grant insert and its allowed-users join rows are one save.
-    DB.transaction(() => {
-      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, number, note]);
-      const inserted = DB.row('SELECT last_insert_rowid() as id');
-      const gid = inserted ? inserted.id : null;
-      if (gid) {
-        readTokenIds(m, 'grant-users').forEach((pid) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [gid, pid]));
-      }
-    });
+    const res = await runCommand('grants.create', readGrantForm(m, 'g'));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Grant added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5335,80 +4771,31 @@
     });
   }
 
-  function gEditSave(id) {
+  async function gEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#ge-name').value.trim();
-    if (!name) { UI.toast('Grant name required', 'error'); return; }
-    const number = m.querySelector('#ge-number').value.trim();
-    const note = m.querySelector('#ge-note').value.trim();
-    // G1: the grant update and the allowed-users rebuild are one save.
-    DB.transaction(() => {
-      DB.run('UPDATE grants SET name=?, number=?, note=? WHERE id=?', [name, number, note, id]);
-      // Rebuilt from the picker every save, same as every other join table here — an allowed user
-      // filtered out of the form (retired-but-assigned excepted, see grantUserItems) is dropped.
-      DB.run('DELETE FROM grant_users WHERE grant_id=?', [id]);
-      readTokenIds(m, 'grant-users').forEach((pid) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [id, pid]));
-    });
+    const res = await runCommand('grants.update', Object.assign({ id: Number(id) }, readGrantForm(m, 'ge')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Grant updated');
+    UI.toast(res.message);
     refresh();
   }
 
   /* Same reasoning as retirePerson/retireInstrument above: a grant that billed real projects or
-     bookings must stay on those records for reconciliation, so it's retired rather than deleted
-     once anything references it. Zero references (a mistyped entry, nothing billed against it
-     yet) is the only case a real delete is offered. */
+     bookings must stay on those records for reconciliation, so it is retired rather than deleted
+     once anything references it; a grant nothing refers to is deleted. Which of the two happens,
+     and the clean-up a delete does, is decided in grants.retire (js/commands-grants.js), which
+     also words the confirmation. */
   async function retireGrant(id) {
-    const g = DB.row('SELECT name FROM grants WHERE id=?', [id]);
-    if (!g) return;
-    const refs = DB.countGrantRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Grant',
-        `"${esc(g.name)}" isn't referenced by any project or booking, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // Explicit cleanup even though refs.total===0 already implies no meetings/projects point at
-      // this grant — the same belt-and-suspenders convention every delete path here follows (see
-      // CLAUDE.md's cascading-deletes section), and grant_id on both tables carries no REFERENCES
-      // clause (matches the projects.pi_id precedent) so cascade wouldn't null it out anyway.
-      DB.run('UPDATE meetings SET grant_id=NULL WHERE grant_id=?', [id]);
-      DB.run('UPDATE projects SET grant_id=NULL WHERE grant_id=?', [id]);
-      // service_entries.grant_id is the same soft link (no REFERENCES) as the two columns above —
-      // countGrantRefs now counts entries too, so this only runs when there are none, but the
-      // explicit null-out is the same belt-and-suspenders convention as the rest of this branch.
-      DB.run('UPDATE service_entries SET grant_id=NULL WHERE grant_id=?', [id]);
-      DB.run('DELETE FROM grant_users WHERE grant_id=?', [id]);
-      DB.run('DELETE FROM grants WHERE id=?', [id]);
-      UI.toast('Grant deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.projects) where.push('billed on ' + plural(refs.projects, 'project'));
-    if (refs.bookings) where.push('billed on ' + plural(refs.bookings, 'booking'));
-    if (refs.entries) where.push('billed on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-
-    const ok = await UI.confirmModal(
-      'Retire Grant',
-      `"${esc(g.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are — retiring only labels it "(Retired)" and stops it being offered for new work. Nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('grants', id, true);
-    UI.toast(`${g.name} retired`);
+    const res = await runCommand('grants.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restoreGrant(id) {
-    const g = DB.row('SELECT name FROM grants WHERE id=?', [id]);
-    if (!g) return;
-    DB.setRetired('grants', id, false);
-    UI.toast(`${g.name} restored`);
+  async function restoreGrant(id) {
+    const res = await runCommand('grants.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5478,13 +4865,20 @@
     const rateEl = m.querySelector('#' + prefix + '-rate');
     const qtyEl = m.querySelector('#' + prefix + '-qty');
     if (staffEl) staffEl.addEventListener('change', () => {
-      const opt = staffEl.options[staffEl.selectedIndex];
-      if (rateEl) rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
-      recomputeServiceEntryTotal(m, prefix);
+      // A cancelled entry's rate is locked (serviceEntries.update refuses a change), so picking
+      // another staff member must not repaint it.
+      if (rateEl && !rateEl.disabled) {
+        const opt = staffEl.options[staffEl.selectedIndex];
+        rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
+        recomputeServiceEntryTotal(m, prefix);
+      }
     });
     if (rateEl) rateEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
     if (qtyEl) qtyEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
-    recomputeServiceEntryTotal(m, prefix);
+    // The new dialog opens at quantity x rate. The edit dialog opens showing the STORED total —
+    // a legacy row can disagree with quantity x rate, and the command keeps it until one of them
+    // actually changes — and switches to the live figure only once the person edits one.
+    if (prefix === 'se') recomputeServiceEntryTotal(m, prefix);
   }
 
   // `projectId` prefills the project select — passed by the Project Costs card's own "+ Service
@@ -5524,34 +4918,32 @@
       </div>`, (m) => mountServiceEntryModal(m, 'se'));
   }
 
-  function seSave() {
-    const m = UI.topModal();
-    const desc = m.querySelector('#se-desc').value.trim();
-    if (!desc) { UI.toast('Description required', 'error'); return; }
-    const date = m.querySelector('#se-date').value || UI.today();
-    const staffVal = m.querySelector('#se-staff').value;
-    const personId = staffVal ? Number(staffVal) : null;
-    const projectVal = m.querySelector('#se-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#se-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const instVal = m.querySelector('#se-inst').value;
-    const instrumentId = instVal ? Number(instVal) : null;
-    const qty = Number(m.querySelector('#se-qty').value) || 0;
-    const unit = m.querySelector('#se-unit').value || 'hour';
-    const rate = Number(m.querySelector('#se-rate').value) || 0;
-    if (rejectNegative(qty, 'Quantity') || rejectNegative(rate, 'Rate')) return;
-    const total = UI.round2(qty * rate);
+  // Reads the open New/Edit Service Entry dialog into the shape serviceEntries.create / .update
+  // take. `prefix` is 'se' for the new dialog and 'see' for the edit one. An empty select is null,
+  // never ''. A locked input (quantity and rate on a cancelled entry) is not sent: the person
+  // cannot change it, so the command is not asked to.
+  function readServiceEntryForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const val = (id) => (el(id) ? el(id).value : '');
+    const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
+    const input = {
+      description: val('desc'), staffId: idOrNull('staff'), projectId: idOrNull('project'),
+      grantId: idOrNull('grant'), instrumentId: idOrNull('inst'), unit: val('unit')
+    };
+    // serviceEntries.update turns a blank date into today, so a blank stored date left blank, and a
+    // stored value the box could not show, are both left unsent: the entry keeps what it had.
+    putDate(input, 'date', el('date'), true);
+    if (el('qty') && !el('qty').disabled) input.qty = Number(val('qty')) || 0;
+    if (el('rate') && !el('rate').disabled) input.rate = Number(val('rate')) || 0;
+    return input;
+  }
 
-    // G1: a single-statement write, but wrapped like every other saver here so a partial write
-    // (and a flagged-dirty autosave of it) is never possible even as the entry gains more fields.
-    DB.transaction(() => {
-      DB.run(`INSERT INTO service_entries (project_id, grant_id, person_id, instrument_id, date, description, qty, unit, rate, total_cost)
-              VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [projectId, grantId, personId, instrumentId, date, desc, qty, unit, rate, total]);
-    });
+  async function seSave() {
+    const m = UI.topModal();
+    const res = await runCommand('serviceEntries.create', readServiceEntryForm(m, 'se'));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Service entry saved');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5563,7 +4955,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Description *</label><input class="input" id="see-desc" value="${esc(e.description)}" /></div>
         <div class="grid cols-2">
-          <div class="field"><label>Date</label><input type="date" class="input" id="see-date" value="${esc(e.date || '')}" /></div>
+          <div class="field"><label>Date</label><input type="date" class="input" id="see-date" value="${esc(e.date || '')}"${dateStored(e.date)} /></div>
           ${serviceStaffSelectField('see-staff', e.person_id)}
         </div>
         <div class="grid cols-3">
@@ -5578,11 +4970,14 @@
           ${serviceInstrumentSelectField('see-inst', e.instrument_id)}
         </div>
         <div class="grid cols-3">
-          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" /></div>
-          ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || 'hour', placeholder: '-- Select Unit --' })}
-          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" /></div>
+          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
+          ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || '', placeholder: '-- Select Unit --' })}
+          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
+        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
+        ${!e.is_cancelled && (Number(e.total_cost) || 0) > 0 && UI.storage.getItem('admin-mode') !== '1'
+          ? '<div class="hint" id="see-admin-hint">Lowering this entry\'s charge needs Admin Mode.</div>' : ''}
       </div></div>
       <div class="foot">
         ${e.is_cancelled
@@ -5593,48 +4988,29 @@
       </div>`, (m) => mountServiceEntryModal(m, 'see'));
   }
 
-  function seEditSave(id) {
+  async function seEditSave(id) {
     const m = UI.topModal();
-    const desc = m.querySelector('#see-desc').value.trim();
-    if (!desc) { UI.toast('Description required', 'error'); return; }
-    // Same default as seSave: a NULL date would drop out of Reports' date-range filters
-    // (se.date >= ?), silently hiding the entry from every ranged report and export.
-    const date = m.querySelector('#see-date').value || UI.today();
-    const staffVal = m.querySelector('#see-staff').value;
-    const personId = staffVal ? Number(staffVal) : null;
-    const projectVal = m.querySelector('#see-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#see-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const instVal = m.querySelector('#see-inst').value;
-    const instrumentId = instVal ? Number(instVal) : null;
-    const qty = Number(m.querySelector('#see-qty').value) || 0;
-    const unit = m.querySelector('#see-unit').value || 'hour';
-    const rate = Number(m.querySelector('#see-rate').value) || 0;
-    if (rejectNegative(qty, 'Quantity') || rejectNegative(rate, 'Rate')) return;
-    const total = UI.round2(qty * rate);
-
-    DB.transaction(() => {
-      DB.run(`UPDATE service_entries SET project_id=?, grant_id=?, person_id=?, instrument_id=?, date=?, description=?, qty=?, unit=?, rate=?, total_cost=? WHERE id=?`,
-        [projectId, grantId, personId, instrumentId, date, desc, qty, unit, rate, total, id]);
-    });
+    const res = await runCommand('serviceEntries.update', Object.assign({ id: Number(id) }, readServiceEntryForm(m, 'see')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Service entry updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  // Two-way charge choice (no admin gate — entries carry no before/after-start timing rule to
-  // gate on in the first place), same red-Cancel-button convention and 3-button shape as
-  // chooseCancelBilling: the abort ("Keep Entry") is the safe way out, styled danger/red.
-  function chooseServiceEntryCancelBilling(desc, total) {
+  // Answers serviceEntries.cancel's `choice` (Admin Mode, an entry with a charge): the abort
+  // ("Keep Entry") is the safe way out, so it carries the danger colour, as on every dialog here.
+  // Resolves to 'keep', 'waive', or null when the person backs out. The wording comes from the
+  // command; this only lays it out.
+  function chooseServiceEntryCancelBilling(choice) {
+    const label = (value) => esc((choice.options.find((o) => o.value === value) || {}).label || value);
     return new Promise((resolve) => {
       const m = UI.openModal(`
-        <div class="head"><span class="t" style="font-weight:600">Cancel Service Entry</span></div>
-        <div class="body"><p class="mt-0 mb-8">"${esc(desc)}" stays on the record either way — does its ${esc(fmtMoney(total))} charge still count toward Project Costs?</p></div>
+        <div class="head"><span class="t" style="font-weight:600">${esc(choice.title)}</span></div>
+        <div class="body"><p class="mt-0 mb-8">${esc(choice.message)}</p></div>
         <div class="foot">
           <button class="btn btn-danger" data-act="abort">Keep Entry</button>
-          <button class="btn btn-secondary" data-act="waive">Cancel &amp; Waive Charge</button>
-          <button class="btn btn-secondary" data-act="keep">Cancel &amp; Keep Charge</button>
+          <button class="btn btn-secondary" data-act="waive">${label('waive')}</button>
+          <button class="btn btn-secondary" data-act="keep">${label('keep')}</button>
         </div>`, null, () => resolve(null));
       const dim = m.closest('.modal-dim');
       m.querySelector('[data-act="abort"]').onclick = () => { UI.closeDim(dim); resolve(null); };
@@ -5644,30 +5020,14 @@
   }
 
   /* Cancelling, not deleting — same reasoning as cancelBooking: the entry stays on the record
-     either way. Callable both from a list row (Project Costs / Reports — no modal open) and from
-     inside the edit modal's footer, so it closes whatever modal is open after acting, if any. */
+     either way. Whether a charge is kept or waived, and who may waive it, is decided in
+     serviceEntries.cancel (js/commands-grants.js). Callable both from a list row (Project Costs /
+     Reports — no modal open) and from inside the edit modal's footer, so it closes whatever modal
+     is open after acting, if any. */
   async function cancelServiceEntry(id) {
-    const e = DB.row('SELECT id, description, total_cost, is_cancelled FROM service_entries WHERE id=?', [id]);
-    if (!e) return;
-    if (e.is_cancelled) { reinstateServiceEntry(id); return; }
-
-    const total = e.total_cost || 0;
-    let retained;
-    if (total > 0) {
-      const choice = await chooseServiceEntryCancelBilling(e.description, total);
-      if (!choice) return;
-      retained = choice === 'keep';
-    } else {
-      const ok = await UI.confirmModal(
-        'Cancel Service Entry',
-        `Cancel "${esc(e.description)}"? It stays on the record; there's no charge to reconcile.`,
-        { confirmText: 'Cancel Entry', cancelText: 'Keep Entry' }
-      );
-      if (!ok) return;
-      retained = false;
-    }
-    DB.setServiceEntryCancelled(id, true, retained);
-    UI.toast(retained ? 'Service entry cancelled — charge kept' : 'Service entry cancelled');
+    const res = await runCommand('serviceEntries.cancel', { id: Number(id) }, { choose: chooseServiceEntryCancelBilling });
+    if (!res) return;
+    UI.toast(res.message);
     // Modals stack by appending dims, so the entry's own modal is the LAST one — closing the
     // first could take down a parent modal underneath it.
     const dims = document.querySelectorAll('.modal-dim');
@@ -5675,11 +5035,10 @@
     refresh();
   }
 
-  function reinstateServiceEntry(id) {
-    const e = DB.row('SELECT id FROM service_entries WHERE id=?', [id]);
-    if (!e) return;
-    DB.setServiceEntryCancelled(id, false, false);
-    UI.toast('Service entry reinstated');
+  async function reinstateServiceEntry(id) {
+    const res = await runCommand('serviceEntries.reinstate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     // Topmost dim, as in cancelServiceEntry above.
     const dims = document.querySelectorAll('.modal-dim');
     if (dims.length) UI.closeDim(dims[dims.length - 1]);
@@ -5944,10 +5303,12 @@
   }
 
   /* ---------------- Day Focus / Today Agenda Modal ---------------- */
-  function openTodayModal() {
+  /* The agenda's content is built by one function so it can be built again: a dialog opened on
+     top of the agenda (a milestone's status picker, Edit Milestone, Edit Booking) changes what the
+     agenda lists, and refresh() — which every such dialog calls once it saves — re-renders the
+     agenda's body in place instead of leaving the old statuses and titles on screen. */
+  function todayAgendaStack() {
     const todayStr = UI.today();
-    const dateObj = new Date();
-    const dateFormatted = UI.fmtLongDate(dateObj);
 
     // Milestones due today
     const msToday = DB.rows(`
@@ -5982,11 +5343,7 @@
       WHERE p.status = 'Active'
       ORDER BY p.updated_at DESC LIMIT 6`);
 
-    UI.openModal(`
-      <div class="head">
-        <span class="modal-title">${ic('calendar')} Today's Agenda &amp; Focus — ${esc(dateFormatted)}</span>
-      </div>
-      <div class="body" style="max-height:75vh">
+    return `
         <div class="stack">
           <!-- Milestones Section -->
           <div class="card" style="margin-top:0">
@@ -5998,7 +5355,7 @@
               ${msToday.length ? msToday.map((m) => `
                 <div class="row milestone-quick-row">
                   <span class="badge ${m.status === 'done' ? 'success' : m.status === 'in-progress' ? 'primary' : 'neutral'} clickable"
-                        data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${UI.msStatusLabel(m.status)}</span>
+                        data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${esc(UI.msStatusLabel(m.status))}</span>
                   <div class="grow" style="cursor:pointer" data-goto="project" data-id="${m.project_id}">
                     <div style="font-weight:600">${esc(m.name)}</div>
                     <div class="faint small">${esc(m.project_title)}${m.owners ? ' · ' + esc(m.owners) : ''}</div>
@@ -6058,11 +5415,29 @@
               </div>
             </div>
           </div>
-        </div>
+        </div>`;
+  }
+
+  function openTodayModal() {
+    const dateFormatted = UI.fmtLongDate(new Date());
+    UI.openModal(`
+      <div class="head">
+        <span class="modal-title">${ic('calendar')} Today's Agenda &amp; Focus — ${esc(dateFormatted)}</span>
       </div>
+      <div class="body" style="max-height:75vh">${todayAgendaStack()}</div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Close</button>
-      </div>`);
+      </div>`, (m) => { m.dataset.agenda = 'today'; });
+  }
+
+  // Re-renders the body of Today's Agenda if it is open (under whatever is stacked on top of it),
+  // keeping its scroll position.
+  function refreshTodayAgenda() {
+    const body = document.querySelector('.modal[data-agenda="today"] > .body');
+    if (!body) return;
+    const scroll = body.scrollTop;
+    body.innerHTML = todayAgendaStack();
+    body.scrollTop = scroll;
   }
 
   /* ---------------- Onboarding Tour (Multi-Screen Walkthrough) ---------------- */

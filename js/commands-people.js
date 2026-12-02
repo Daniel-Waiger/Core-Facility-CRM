@@ -1,0 +1,239 @@
+/* commands-people.js — People: add, edit, retire-or-delete, restore.
+ *
+ * The rules here used to live in pSave / pEditSave / retirePerson / restorePerson in app.js, mixed
+ * with reading the dialog and showing toasts. Those functions now only read their fields and call
+ * these commands. Message wording is kept exactly as the dialogs had it.
+ */
+(function (global) {
+  'use strict';
+
+  const Commands = global.Commands;
+  const DB = global.DB;
+
+  // Every editable column, in one place: the field an outside caller sends, and the column it
+  // lands in. people.create and people.update both read this, so a field added later cannot be
+  // accepted by one and forgotten by the other.
+  const FIELDS = {
+    name: { type: 'string', description: 'Full name. Required when adding a person; an edit cannot make it blank.' },
+    type: { type: 'string', description: 'Position / Role — a term from the facility\'s Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank.' },
+    organization: { type: 'string', description: 'Lab / Group / Company. Free text; a new name creates a new lab.' },
+    department: { type: 'string', description: 'Department. Free text.' },
+    email: { type: 'string', description: 'Email address.' },
+    mobile: { type: 'string', description: 'Mobile phone number.' },
+    campus: { type: 'string', description: 'Campus.' },
+    note: { type: 'string', description: 'Research focus notes.' },
+    isStaff: { type: 'boolean', description: 'True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members.' },
+    rate: { type: 'number', description: 'Hourly rate, used only for facility staff. Cannot be negative.' }
+  };
+
+  // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
+  // loses any line break a caller put in it (a box like that cannot hold one).
+  const clean = (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, '').trim();
+
+  // Stored row → the same shape a caller sends, so an edit can overlay "what was sent" on "what is
+  // stored" and validate the whole record, not just the changed part.
+  function fromRow(p) {
+    return {
+      name: p.name || '', type: p.type || '', organization: p.organization || '', department: p.department || '',
+      email: p.email || '', mobile: p.mobile || '', campus: p.campus || '', note: p.note || '',
+      isStaff: !!p.is_staff, rate: Number(p.rate) || 0
+    };
+  }
+
+  // The checks both add and edit make. Returns the values ready to store.
+  function validate(v, h, current) {
+    const name = clean(v.name);
+    if (!name) h.fail('required', 'Name required', 'name');
+    const rate = Number(v.rate) || 0;
+    // Judged on what changed: an older record that already holds a negative rate stays editable.
+    if (rate < 0 && !(current && rate === (Number(current.rate) || 0))) h.fail('negative', 'Rate cannot be negative', 'rate');
+    return {
+      name,
+      type: h.vocab('PERSON_TYPES', clean(v.type), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
+      organization: clean(v.organization), department: clean(v.department), email: clean(v.email),
+      mobile: clean(v.mobile), campus: clean(v.campus), note: clean(v.note),
+      isStaff: v.isStaff ? 1 : 0, rate
+    };
+  }
+
+  /* Telling people apart (owner's decision). Two people can share a name, so a name alone does
+     not identify anyone — the email address and the mobile number do. Before a person is added,
+     or an edit changes their name, email or mobile, everyone else on record is compared:
+
+       same name            → 'duplicate-name': asks, and SHOWS each namesake's lab, email and
+                              mobile so the person deciding can see whether this is someone new.
+                              If a namesake also has the same email or mobile, it says so —
+                              that is almost certainly the same person.
+       same email or mobile → 'duplicate-contact': asks even though the name differs (a second
+       under another name     record for one person under a married name, a nickname, a typo).
+
+     Names and emails are compared with Commands.fold (accents, case, stray direction marks);
+     mobile numbers by their digits alone, so 050-123 4567 and 0501234567 are the same number.
+     A mobile shorter than 7 digits is too short to identify anyone and is not compared.
+     Retired people count: they are still on record, and restoring one is usually what is wanted. */
+  const digits = (v) => String(v == null ? '' : v).replace(/\D+/g, '');
+
+  function describe(p) {
+    // One bracket, not two: "Dana Levi" (retired; Levi Lab, dana@x.org).
+    const details = [p.organization, p.email, p.mobile].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    const inside = [p.is_retired ? 'retired' : '', details].filter(Boolean).join('; ');
+    return `"${p.name}"${inside ? ` (${inside})` : ''}`;
+  }
+
+  function askAboutLookAlikes(v, h, exceptId, compare) {
+    const name = Commands.fold(v.name);
+    const email = Commands.fold(v.email);
+    const mobile = digits(v.mobile);
+    const others = DB.rows('SELECT id, name, organization, email, mobile, is_retired FROM people ORDER BY id')
+      .filter((p) => p.id !== exceptId);
+    const sameContact = (p) => {
+      const why = [];
+      if (email && Commands.fold(p.email) === email) why.push('email address');
+      if (mobile.length >= 7 && digits(p.mobile) === mobile) why.push('mobile number');
+      return why;
+    };
+
+    if (compare.name) {
+      const namesakes = others.filter((p) => Commands.fold(p.name) === name)
+        .filter((p) => compare.name !== 'shared' || sameContact(p).length);
+      if (namesakes.length) {
+        const shared = namesakes.filter((p) => sameContact(p).length);
+        const list = namesakes.slice(0, 3).map(describe).join('; ') + (namesakes.length > 3 ? `; and ${namesakes.length - 3} more` : '');
+        h.confirm('duplicate-name', {
+          title: 'Duplicate Name',
+          message: (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
+            + (shared.length ? ` The ${sameContact(shared[0]).join(' and ')} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
+            // A retired namesake is usually the same person coming back: say what to do instead.
+            + (namesakes.some((p) => p.is_retired) ? ' If this is the retired person returning, restore them instead of adding a new record.' : '')
+            + ' Continue anyway?',
+          confirmText: 'Continue'
+        });
+      }
+    }
+    if (compare.contact) {
+      const match = others.find((p) => Commands.fold(p.name) !== name && sameContact(p).length);
+      if (match) {
+        const why = sameContact(match);
+        h.confirm('duplicate-contact', {
+          title: 'Possible Duplicate',
+          message: `${describe(match)} already has this ${why.join(' and ')}. Two records for one person split their history. Continue anyway?`,
+          confirmText: 'Continue'
+        });
+      }
+    }
+  }
+
+  Commands.define({
+    name: 'people.create',
+    title: 'Add Person',
+    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person\'s lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known.',
+    input: { type: 'object', properties: FIELDS, required: ['name'] },
+    run(input, h) {
+      const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', isStaff: false, rate: 0 }, input), h, null);
+      askAboutLookAlikes(v, h, null, { name: true, contact: true });
+      DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)',
+        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus]);
+      return { id: h.lastId(), entity: 'people', message: `Registered ${v.name}` };
+    }
+  });
+
+  Commands.define({
+    name: 'people.update',
+    title: 'Edit Person',
+    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person\'s lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed.',
+    input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The person\'s id.' } }, FIELDS), required: ['id'] },
+    run(input, h) {
+      const before = h.need('people', input.id, 'Person');
+      const patch = Object.assign({}, input);
+      delete patch.id;
+      const v = validate(Object.assign(fromRow(before), patch), h, before);
+      // Only a change can create a look-alike: an edit of anything else must not start asking,
+      // even when an older record already shares this person's name or contact details.
+      // A rename is compared with every namesake. A change of email or mobile alone is compared
+      // with namesakes too, but asks only about one who now shares that email or mobile — taking
+      // a namesake's contact details makes two records for one person, while merely having a
+      // namesake must not make every later edit ask. Either change also runs the comparison with
+      // people under OTHER names, so renaming away from a namesake who shares the email still asks.
+      const nameChanged = Commands.fold(v.name) !== Commands.fold(before.name);
+      const contactChanged = Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile);
+      askAboutLookAlikes(v, h, input.id, {
+        name: nameChanged ? true : (contactChanged ? 'shared' : false),
+        contact: nameChanged || contactChanged
+      });
+      DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?',
+        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, input.id]);
+      // meetings.attendees is a stored copy of attendee names for display. Only a rename can leave
+      // it stale, and refreshing it costs one query per booking this person ever attended — so it
+      // runs on a rename and not on an email- or rate-only edit.
+      if (before.name !== v.name) DB.refreshAttendeesForPerson(input.id);
+      return { id: input.id, entity: 'people', message: 'Person updated' };
+    }
+  });
+
+  const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+  Commands.define({
+    name: 'people.retire',
+    title: 'Retire or Delete Person',
+    description: 'Remove a person from active use. A person who appears anywhere in the facility\'s history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled "(Retired)" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant\'s allowed user does not count as history either and goes with the person. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome.',
+    destructive: true,
+    input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id.' } }, required: ['id'] },
+    run(input, h) {
+      const p = h.need('people', input.id, 'Person');
+      const id = input.id;
+      if (p.is_retired) h.fail('already-retired', `${p.name} is already retired`, 'id');
+      const refs = DB.countPersonRefs(id);
+
+      if (!refs.total) {
+        h.confirm('delete', {
+          title: 'Delete Person',
+          message: `"${p.name}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
+          confirmText: 'Delete', danger: true
+        });
+        // Supervising an instrument or being an allowed user on a grant is a current assignment,
+        // not history, so countPersonRefs does not count it — a person with no history can still
+        // hold either. Deleting the person would cascade these away, but every delete path in this
+        // app also removes them explicitly, so a cascade that silently stopped firing could not
+        // leave rows pointing at a person who no longer exists (see CLAUDE.md, "Cascading deletes").
+        DB.run('DELETE FROM instrument_staff WHERE person_id=?', [id]);
+        DB.run('DELETE FROM grant_users WHERE person_id=?', [id]);
+        DB.run('UPDATE service_entries SET person_id=NULL WHERE person_id=?', [id]);
+        DB.run('DELETE FROM person_instrument_training WHERE person_id=?', [id]);
+        // A training record this person GAVE belongs to the trainee: keep it, clear the trainer.
+        DB.run('UPDATE person_instrument_training SET trainer_id=NULL WHERE trainer_id=?', [id]);
+        DB.run('DELETE FROM people WHERE id=?', [id]);
+        return { id, entity: 'people', message: 'Person deleted', data: { outcome: 'deleted' } };
+      }
+
+      const where = [];
+      if (refs.pi) where.push('PI on ' + plural(refs.pi, 'project'));
+      if (refs.projects) where.push('on ' + plural(refs.projects, 'project team'));
+      if (refs.milestones) where.push('owner of ' + plural(refs.milestones, 'milestone'));
+      if (refs.bookings) where.push('an attendee on ' + plural(refs.bookings, 'booking'));
+      if (refs.staffed) where.push('billable staff on ' + plural(refs.staffed, 'booking'));
+      if (refs.entries) where.push('performing staff on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
+      if (refs.training) where.push('trained on ' + plural(refs.training, 'instrument'));
+
+      h.confirm('retire', {
+        title: 'Retire Person',
+        message: `"${p.name}" is ${where.join(', ')}. Those records are history and are kept exactly as they are — retiring only labels them "(Retired)" and stops them being offered for new work. Nothing is deleted, and you can restore them at any time.`,
+        confirmText: 'Retire'
+      });
+      DB.setRetired('people', id, true);
+      return { id, entity: 'people', message: `${p.name} retired`, data: { outcome: 'retired' } };
+    }
+  });
+
+  Commands.define({
+    name: 'people.restore',
+    title: 'Restore Person',
+    description: 'Undo a retirement: the person is offered for new work again and loses the "(Retired)" label. Their history was never changed, so nothing else moves.',
+    input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id.' } }, required: ['id'] },
+    run(input, h) {
+      const p = h.need('people', input.id, 'Person');
+      if (!p.is_retired) h.fail('not-retired', `${p.name} is not retired`, 'id');
+      DB.setRetired('people', input.id, false);
+      return { id: input.id, entity: 'people', message: `${p.name} restored`, data: { outcome: 'restored' } };
+    }
+  });
+})(window);

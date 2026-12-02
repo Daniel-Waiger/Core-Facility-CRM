@@ -36,12 +36,17 @@ describe('booking Tags field: mountTagPicker', { skip }, () => {
     if (srv) await srv.close();
   });
 
+  // A month cell's header, never its centre: the centre of a day that already has bookings is
+  // covered by their chips (seeded relative to today), and a click there opens Edit Booking —
+  // which is why these tests used to time out waiting for #bk-tags on some days and not others.
+  const NEW_BOOKING_ON_A_DAY = '.cal-cell[data-act="new-booking"] .cal-cell-head';
+
   const hiddenValue = (id) => page.evaluate((i) => document.querySelector('.modal #' + i).value, id);
 
   test('new-booking dialog: the tag dropdown shows on focus with usage counts', async () => {
     await page.evaluate(() => App.route('calendar'));
     await page.waitForTimeout(400);
-    await page.click('[data-act="new-booking"]');
+    await page.click(NEW_BOOKING_ON_A_DAY);
     await page.waitForSelector('.modal #bk-tags', { state: 'attached' });
 
     const before = await page.evaluate(() => {
@@ -90,7 +95,7 @@ describe('booking Tags field: mountTagPicker', { skip }, () => {
   test('keyboard: Tab reaches the first option and Enter selects it; typed text left behind is committed when focus leaves the picker', async () => {
     await page.evaluate(() => App.route('calendar'));
     await page.waitForTimeout(400);
-    await page.click('[data-act="new-booking"]');
+    await page.click(NEW_BOOKING_ON_A_DAY);
     await page.waitForSelector('.modal #bk-tags', { state: 'attached' });
     const search = '.modal .tag-picker[data-for="bk-tags"] .tag-search';
 

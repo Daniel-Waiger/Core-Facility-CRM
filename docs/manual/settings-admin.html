@@ -81,9 +81,9 @@
 
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A flat Internal/External split assumes every lab fits into exactly one of two buckets, which doesn't hold for a facility that also serves academic collaborators or industry clients at different rates. Naming as many tiers as you actually need — Internal, Academia, Industry, or anything else — replaces that assumption with a real choice per lab. See <a href="#pricing-tiers">Pricing tiers</a> below for how a lab gets one, and what happens if you never set one up.</p></div>
 
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Changing tax or currency here only affects <em>new</em> bookings from that moment on. Every booking that's already been saved keeps the total it was calculated with when it was saved — unless you open it and save it again, which reprices it at today's rates — changing today's tax rate will never quietly rewrite last month's invoices. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> for why, and <a href="costs-math.html#worked-example">the worked example</a> for how the numbers actually combine.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Changing tax or currency here only affects <em>new</em> bookings from that moment on. Every booking that's already been saved keeps the total it was calculated with when it was saved. Opening it and pressing Save without changing anything that affects the price keeps that total too; only a change to its times, instruments, staff, lab, category or a discount re-prices it, and then at today's rates. So changing today's tax rate will never quietly rewrite last month's invoices. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> for why, and <a href="costs-math.html#worked-example">the worked example</a> for how the numbers actually combine.</p></div>
 
-      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, note what one existing booking contributes to its project's <strong>Project Costs</strong> card. Change the Tax % in Settings, then look at that card again — the saved total hasn't moved.</p><p>Opening that booking's own edit form is a different thing, and worth knowing about: the live <em>Cost &amp; Time Breakdown</em> panel inside the form always prices at today's rates, so it will show the new tax. Nothing has changed until you press Save — but if you do press Save, that new total is what gets stored.</p></div>
+      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
     </section>
 
     <section>
@@ -102,7 +102,7 @@
         <figcaption>The Pricing Tiers table: name, overhead %, how many labs are assigned it and how many bookings have been billed under it, with edit/retire actions.</figcaption>
       </figure>
 
-      <div class="callout tip"><p><strong>💡 Tip — two things that matter most.</strong> First: a facility that never creates a tier keeps behaving exactly as before — any lab with no tier assigned keeps pricing at the same overhead sum your facility always used. Second: changing a tier's name or percentage never re-prices a booking already saved under it — each booking keeps the overhead percent it actually got, the same way it keeps its own tax rate and discount. Only a booking saved (or re-saved) after the change uses the new percentage.</p></div>
+      <div class="callout tip"><p><strong>💡 Tip — two things that matter most.</strong> First: a facility that never creates a tier keeps behaving exactly as before — any lab with no tier assigned keeps pricing at the same overhead sum your facility always used. Second: changing a tier's name or percentage never re-prices a booking already saved under it — each booking keeps the overhead percent it actually got, the same way it keeps its own tax rate and discount. Only a booking saved after the change, or one whose price is re-worked because you changed its times, instruments, staff, lab, category or a discount, uses the new percentage.</p></div>
 
       <p>An instrument can also have its own rate for one specific tier, overriding its normal cost just for bookings billed under that tier:</p>
       <ol class="steps">
@@ -148,7 +148,7 @@
       <p>A grant records one funding source — a name, an optional grant number, and a free-text note — so it can be picked on a project or on a booking and later reconciled against everything billed to it.</p>
       <ol class="steps">
         <li>Open <strong>Settings</strong> and find <strong>Grants</strong>, then click <strong>Add Grant</strong>.</li>
-        <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>.</li>
+        <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>. If another grant already has that name, the app asks whether to continue.</li>
         <li>Build the <strong>Allowed Users</strong> list — your record of who is authorised to spend this grant. It shows as a count in the Grants table. Be aware that the app does <em>not</em> enforce it: the grant stays pickable on any project or booking regardless of who is on the list. Treat it as a note to yourself, not a lock.</li>
         <li>Save. The grant is now selectable from the Grant field on a project and on a booking.</li>
       </ol>
@@ -173,6 +173,7 @@
       <h2 id="cancellation-billing-rules">Cancellation Billing Rules</h2>
       <p>When a booking is cancelled, two independent choices decide whether its cost still counts toward a project's <strong>Project Costs</strong> card: one for a cancellation before the booking's scheduled start time, one for after it.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (below) if it isn't already on. While it is off, the two choices and the Save button are greyed out and the card says <em>Turn on Admin Mode to change these rules.</em></li>
         <li>Open <strong>Settings</strong> and find <strong>Cancellation Billing Rules</strong>.</li>
         <li>Set <strong>Cancelling Before Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
         <li>Set <strong>Cancelling After Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
@@ -185,15 +186,17 @@
 
       <div class="callout warn"><p><strong>⚠️ Careful — the cancel dialog reads these settings, it doesn't have its own opinion.</strong> Whatever the confirmation message says when someone actually cancels a booking is generated from exactly what's set here — it can never describe a rule the app isn't applying. If you set Before Start Time to "Charge Kept," the dialog for a not-yet-started booking will say so plainly, not the old "charge dropped" wording.</p></div>
 
+      <p>Changing these two rules needs Admin Mode, because a rule of "Charge Dropped" after the start time would quietly waive every started booking's charge, which is exactly what only Admin Mode may do for a single booking. Pressing Save with Admin Mode off changes nothing and says so. Reading the rules, and cancelling a booking under them, needs nothing.</p>
+
       <p>Admin Mode can still step in for one specific after-start cancellation: with Admin Mode on, cancelling a started booking that has a cost offers a three-way choice — keep the booking as scheduled, cancel and waive the charge, or cancel and keep the charge — regardless of what's set here. A before-start cancellation never gets that per-booking override; it always follows the rule above automatically, since nothing was held to begin with.</p>
     </section>
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, and the option to waive a charge when cancelling a booking that already started. Pricing Tiers, Category Billing, Grants and Cancellation Billing Rules themselves are not behind Admin Mode — anyone can open those cards and change them without turning it on.</p>
+      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Changing the two Cancellation Billing Rules is behind Admin Mode as well. Pricing Tiers, Category Billing, the billing rates and Grants themselves are not — anyone can open those cards and change them without turning it on.</p>
       <ol class="steps">
         <li>Open <strong>Settings</strong> and find the <strong>Admin Mode</strong> toggle.</li>
-        <li>Turn it on to reveal the Group Discounts editor and the extra billing controls elsewhere in the app.</li>
+        <li>Turn it on to reveal the Group Discounts editor, let you change the Cancellation Billing Rules, and show the extra billing controls elsewhere in the app.</li>
         <li>Turn it off again once you're done — the controls disappear, but nothing you set with it on is undone.</li>
       </ol>
 

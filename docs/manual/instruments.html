@@ -43,7 +43,7 @@
       <ol class="steps">
         <li>Go to <strong>Instruments</strong> in the sidebar.</li>
         <li>Choose <strong>Add Instrument</strong>.</li>
-        <li>Enter a name.</li>
+        <li>Enter a name. If another instrument already has that name, the app asks whether to continue.</li>
         <li>Pick a Modality from the list, or add a new one.</li>
         <li>Set the <strong>Operational Status</strong> — see <a href="#operational-status">below</a>.</li>
         <li>Add a location and any configuration notes, if useful.</li>
@@ -56,6 +56,7 @@
         <div class="ph">Snapshot pending — ../screenshots/12-instruments.png</div>
         <figcaption>The Instruments inventory — every piece of equipment your facility tracks, at a glance.</figcaption>
       </figure>
+      <p>An instrument's own numbers must make sense: <strong>negative amounts are refused</strong> (cost, minimum and maximum duration, minimum gap, minimum notice), and the <strong>Max Duration cannot be shorter than the Min Duration</strong> — that would make every booking on the instrument fail. An instrument saved before this rule, with a maximum below its minimum, can still be edited for other things; the check applies when you change one of those two numbers. In the same way, an older instrument that already holds a negative cost or limit can still be edited for other things, and the rule applies when you change that figure.</p>
     </section>
 
     <section>
@@ -150,7 +151,7 @@
 
     <section>
       <h2 id="assign-to-project">Assigning an instrument to a project</h2>
-      <p>A project can list the instruments it relies on, separate from any specific booking. Open the project's detail page and use its instruments section to add or remove one. See <a href="projects.html#metadata-tags">Projects</a> for the surrounding project-detail layout.</p>
+      <p>A project can list the instruments it relies on, separate from any specific booking. Open the project's detail page and use its instruments section to add or remove one. A retired instrument can't be newly assigned, assigning one to an archived project asks first, and unassigning one asks you to confirm. See <a href="projects.html#metadata-tags">Projects</a> for the surrounding project-detail layout.</p>
       <figure class="shot">
         <img src="../screenshots/08-assigned-instruments.png" alt="A project detail page's Instruments section listing assigned equipment" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">

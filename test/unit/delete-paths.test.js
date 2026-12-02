@@ -1,6 +1,6 @@
 /* delete-paths.test.js — the explicit child cleanup in every delete path js/app.js keeps as a
  * belt-and-suspenders measure alongside cascade (CLAUDE.md's "Cascading deletes" section), run
- * for real (see helpers/app-harness.js): deleteMeetingRaw, and the zero-reference delete branches
+ * for real (see helpers/app-harness.js): an empty booking (bookings.cancel), and the zero-reference delete branches
  * of archiveProject / retirePerson / retireInstrument / retireGrant / retirePricingTier. Also
  * checks CLAUDE.md's "retiring/archiving never touches a join table" the other way around — the
  * non-zero-ref (retire/archive) branches of the same functions — and the projects.pi_id gap.
@@ -16,9 +16,11 @@ const assert = require('node:assert/strict');
 const { freshApp } = require('./helpers/app-harness');
 const { seedFixture } = require('./helpers/sqlite');
 
-describe('deleteMeetingRaw: explicit child cleanup', () => {
-  test('deletes meeting_people, meeting_instruments, meeting_staff and the meeting row itself', async () => {
-    const app = await freshApp();
+// moved from app.js deleteMeetingRaw: the delete is now the empty-booking branch of
+// bookings.cancel (js/commands-bookings.js), reached from the dialogs through cancelBooking.
+describe('deleting an empty booking (bookings.cancel): explicit child cleanup', () => {
+  test('deletes meeting_people, meeting_instruments, meeting_staff and the meeting row itself — without relying on cascade', async () => {
+    const app = await freshApp({ confirm: true });
     const { alice, sam, scopeA, liveProject } = seedFixture(app.DB);
     app.DB.run("INSERT INTO meetings (project_id, title, date) VALUES (?, 'Session', '2026-01-05')", [liveProject]);
     const id = app.DB.row('SELECT last_insert_rowid() as id').id;
@@ -26,8 +28,22 @@ describe('deleteMeetingRaw: explicit child cleanup', () => {
     app.DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (?,?)', [id, scopeA]);
     app.DB.run('INSERT INTO meeting_staff (meeting_id, person_id) VALUES (?,?)', [id, sam]);
 
-    app.internals.deleteMeetingRaw(id);
+    // The two conditions this belt-and-suspenders cleanup exists for, forced together: cascade
+    // switched off (as a stray export() without the pragma reassert would leave it — CLAUDE.md,
+    // "Cascading deletes"), and the booking reached through the delete branch even though child
+    // rows exist. Only the command's own explicit DELETEs can then remove them.
+    app.DB.run('PRAGMA foreign_keys = OFF');
+    const realRefs = app.DB.countBookingRefs;
+    app.DB.countBookingRefs = () => ({ instruments: 0, staff: 0, attendees: 0, total: 0, lines: 0, any: 0 });
+    let res;
+    try {
+      res = await app.internals.cancelBooking(id);
+    } finally {
+      app.DB.countBookingRefs = realRefs;
+      app.DB.run('PRAGMA foreign_keys = ON');
+    }
 
+    assert.deepEqual(res.data, { outcome: 'deleted', billingRetained: false });
     assert.equal(app.DB.row('SELECT COUNT(*) c FROM meetings WHERE id=?', [id]).c, 0);
     assert.equal(app.DB.row('SELECT COUNT(*) c FROM meeting_people WHERE meeting_id=?', [id]).c, 0);
     assert.equal(app.DB.row('SELECT COUNT(*) c FROM meeting_instruments WHERE meeting_id=?', [id]).c, 0);

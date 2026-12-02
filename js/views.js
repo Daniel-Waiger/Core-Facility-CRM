@@ -444,7 +444,7 @@
                 <div style="font-weight:600">${esc(global.UI.retiredName(r.name, r.is_retired))} <span class="badge neutral" style="font-size:10.5px">${esc(r.type)}</span></div>
                 <div class="faint small">${r.role ? 'Role: ' + esc(r.role) + ' · ' : ''}${esc(r.email || '')}</div>
               </div>
-              <button class="btn btn-ghost btn-sm" data-act="remove-project-person" data-id="${r.id}" title="Remove Member">${ic('trash')}</button>
+              ${r.id === p.pi_id ? '' : `<button class="btn btn-ghost btn-sm" data-act="remove-project-person" data-id="${r.id}" title="Remove Member">${ic('trash')}</button>`}
             </div>`).join('') : emptyState('users', 'No team members', 'Add collaborators, PIs, or technicians to this project.')}
         </div>
       </div>
@@ -910,7 +910,7 @@
     <div class="card mb-16">
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('cpu')} Instrument Training</span></div>
-        <button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}">${ic('plus')} Add Training</button>
+        ${p.is_retired ? '' : `<button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}">${ic('plus')} Add Training</button>`}
       </div>
       <div class="card-body">
         ${training.length ? `
@@ -1776,7 +1776,7 @@
           // How far this chip could stretch before it would overlap the NEXT one — the rest of
           // the day column (100% - leftPct) when this is the last chip of the day. Two bookings
           // starting at the exact same instant (a rare tie: normally only possible when one of
-          // them is cancelled, since findBookingConflicts blocks real overlaps) leave zero room —
+          // them is cancelled, since the clash check in js/commands-bookings.js blocks real overlaps) leave zero room —
           // there is no width that avoids overlapping there, so this floors out at (near) 0
           // rather than reintroduce the ~3px overlap MIN_W used to cause for the common case.
           const next = sortedTimed[i + 1];
@@ -2080,20 +2080,21 @@
         <div class="grid cols-2">
           <div class="field">
             <label>Cancelling Before Start Time</label>
-            <select class="input" id="cfg-cancel-before-charge">
+            <select class="input" id="cfg-cancel-before-charge"${adminOn ? '' : ' disabled'}>
               <option value="0" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
           <div class="field">
             <label>Cancelling After Start Time</label>
-            <select class="input" id="cfg-cancel-after-charge">
+            <select class="input" id="cfg-cancel-after-charge"${adminOn ? '' : ' disabled'}>
               <option value="0" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
         </div>
-        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules">${ic('check')} Save Cancellation Rules</button>
+        ${adminOn ? '' : '<div class="faint small mt-8" id="cfg-cancel-admin-hint">Turn on Admin Mode to change these rules.</div>'}
+        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules"${adminOn ? '' : ' disabled'}>${ic('check')} Save Cancellation Rules</button>
       </div>
     </div>
 
@@ -2103,7 +2104,7 @@
         <div class="row mb-8">
           <div class="grow">
             <div style="font-weight:600">Admin Mode (this browser only)</div>
-            <div class="faint small">Reveals the Group Discounts editor below and the manual per-booking discount override. This app has no accounts or login, so this is a local convenience switch, not real access control — anyone using this browser can turn it on.</div>
+            <div class="faint small">Reveals the Group Discounts editor below and the manual per-booking discount override, and lets you change the cancellation rules above. This app has no accounts or login, so this is a local convenience switch, not real access control — anyone using this browser can turn it on.</div>
           </div>
           <label class="row" style="cursor:pointer;gap:8px">
             <input type="checkbox" id="pref-admin-mode" ${adminOn ? 'checked' : ''} data-act="toggle-admin-mode" />

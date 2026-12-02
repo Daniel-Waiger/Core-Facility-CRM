@@ -33,7 +33,7 @@
         <li>Fill in every field a service entry can carry, and know which ones are optional.</li>
         <li>Work out an entry's charge by hand — it's simpler than a booking's.</li>
         <li>Explain why a blank date is quietly filled in with today's date, and why that matters.</li>
-        <li>Cancel a service entry the right way, and answer the one question that decides whether its charge still counts.</li>
+        <li>Cancel a service entry the right way, and know who can waive its charge.</li>
         <li>Find a service entry again afterwards — on a project, in Reports, and in every export.</li>
       </ul>
     </section>
@@ -62,7 +62,7 @@
         <li><strong>Description</strong> (required) — a plain sentence saying what the charge was for, e.g. "Retroactive image analysis support."</li>
         <li><strong>Date</strong> — when the work happened. The form starts with today already filled in; if you clear it, the app puts today back when you save (see <a href="#the-date-rule">below</a> for why that's more than a convenience).</li>
         <li><strong>Performing Staff</strong> — which facility staff member did the work. Only current Facility Staff show up in this list, plus whoever is already on this entry — someone who has since retired, or who has simply had their Facility Staff flag removed, stays on it and is labelled accordingly rather than vanishing (the same <a href="people-labs.html#facility-staff-flag">Facility Staff flag</a> a booking's staff picker uses) — unless the entry was already assigned to someone who has since retired, in which case their name stays in the list, marked "(Retired)", so the entry keeps making sense.</li>
-        <li><strong>Project</strong> — which project the charge belongs to. Leave it blank and the entry is <strong>facility-wide</strong> — it costs nothing against any one project, but still counts everywhere the facility totals up its own revenue.</li>
+        <li><strong>Project</strong> — which project the charge belongs to. Leave it blank and the entry is <strong>facility-wide</strong> — it costs nothing against any one project, but still counts everywhere the facility totals up its own revenue. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks whether you really want to add the entry to it before saving.</li>
         <li><strong>Grant</strong> — which grant to bill it against, if any.</li>
         <li><strong>Instrument</strong> — an instrument this work relates to, if any (e.g. sample prep for a specific microscope). Purely informational here — an entry's instrument doesn't feed into the charge the way a booking's does.</li>
         <li><strong>Quantity</strong>, <strong>Unit</strong> (hour, sample, unit, day, or other) and <strong>Rate</strong> — see the next section for how these become the charge.</li>
@@ -75,7 +75,7 @@
       <p>A service entry's math is deliberately the simplest number in the whole app:</p>
       <div class="callout math"><p><strong>🧮 The math.</strong> Total = Quantity × Rate. Log 3 samples at 40/sample and the total is 3 × 40 = <strong>120</strong> — that's the whole calculation.</p></div>
       <p>Nothing else on this page touches it. There's no discount, no overhead, and no tax step the way a booking works through in <a href="costs-math.html">How Costs Are Calculated</a> — the number you type is the number that counts.</p>
-      <p>Once you save the entry, that total is the price it was saved with. If you later change the facility's rates in Settings, or edit the person's own rate, an already-saved entry doesn't move — exactly like a booking's total, it stays exactly what it was when you saved it. Editing the entry itself and changing its Quantity or Rate is the only way to change what it charges, and even then only going forward from that edit.</p>
+      <p>Once you save the entry, that total is the price it was saved with. If you later change the facility's rates in Settings, or edit the person's own rate, an already-saved entry doesn't move — exactly like a booking's total, it stays exactly what it was when you saved it. Editing the entry itself and changing its Quantity or Rate is the only way to change what it charges, and even then only going forward from that edit — and lowering it takes Admin Mode (see <a href="#cancelling-a-service-entry">below</a>). An edit of the description, date or anything else never moves the saved total.</p>
     </section>
 
     <section>
@@ -89,11 +89,18 @@
       <p>There's no delete button for a service entry. Once one exists, the only way to take it off the books is to <strong>cancel</strong> it — the same idea as <a href="cancelling.html">cancelling a booking</a>: the entry stays on the record, but you decide whether its charge still counts.</p>
       <ol class="steps">
         <li>Open the entry (from a project's Costs card or the Reports screen) and choose <strong>Cancel Entry</strong>.</li>
-        <li>If the entry has a charge above zero, you're asked directly: <strong>Keep Entry</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</li>
+        <li>If the entry has a charge above zero and <a href="settings-admin.html#admin-mode">Admin Mode</a> is <strong>off</strong>, you get a plain confirmation that says the charge still counts toward Project Costs and that only Admin Mode can waive it.</li>
+        <li>If the entry has a charge above zero and Admin Mode is <strong>on</strong>, you're asked directly: <strong>Keep Entry</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</li>
         <li>If the entry's total is already zero, there's nothing to reconcile — a plain Cancel/Keep confirmation is all you get.</li>
       </ol>
       <p>A cancelled entry shows a <strong>"Cancelled"</strong> badge (charge dropped) or a <strong>"Cancelled · charged"</strong> badge (charge stands), the same two badges a cancelled booking uses on the Project Costs card. <strong>Reinstate</strong> undoes it, restoring the entry to active with no charge decision to make again.</p>
-      <div class="callout warn"><p><strong>⚠️ Careful — this is unlike a booking.</strong> A booking's charge-keeps-standing rule turns on whether its start time has already passed, and without <a href="settings-admin.html#admin-mode">Admin Mode</a> on, a started booking's charge can't be waived at all. A service entry has no start time to check and no Admin Mode gate — the waive-or-keep choice is offered plainly, every time, to whoever cancels it.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Careful — this is unlike a booking in one way.</strong> A booking's charge follows your facility's <a href="cancelling.html#settings-rule">cancellation rules</a>, which turn on whether its start time has already passed. A service entry has no start time to check, so there is no such rule: its charge simply stands unless someone in Admin Mode chooses to waive it. Without Admin Mode nobody can drop it by cancelling.</p></div>
+      <p>Two more rules close the other ways of making a charge disappear:</p>
+      <ul>
+        <li><strong>A cancelled entry is locked for money.</strong> Its Quantity and Rate are greyed out, with a note, until you <strong>Reinstate</strong> it. Everything else on it (description, date, project, grant, staff, instrument) can still be edited.</li>
+        <li><strong>Lowering a live entry's charge needs Admin Mode.</strong> Without it, changing the Quantity or Rate so the Total goes down is refused (the edit dialog says so beside the Total). Raising the charge, or editing anything else, needs nothing. Otherwise anyone could set the Quantity to 0 and then cancel the entry to make the charge vanish.</li>
+      </ul>
+      <p><strong>Older entries stay editable.</strong> An entry saved by an earlier version with no description, no date, a blank unit, a negative figure, or a staff member, instrument or grant that has since been removed can still be opened and have its other details changed. The rules for those apply only to the value you change, and the total is re-worked only when you change the Quantity or the Rate.</p>
     </section>
 
     <section>
@@ -122,8 +129,8 @@
         <p>Today's date. Reports and exports only pick up rows that fall inside a date range, so an entry with no date at all would silently disappear from every one of them.</p>
       </details>
       <details class="quiz-q">
-        <summary>True or false: like a started booking, a service entry's charge stands by default unless Admin Mode is on.</summary>
-        <p>False. A service entry has no start time and no Admin Mode gate — cancelling one with a charge above zero always asks directly whether to waive or keep it.</p>
+        <summary>You cancel a service entry that has a charge, with Admin Mode off. Is the charge waived?</summary>
+        <p>No. Without Admin Mode the charge stays and the confirmation says so; only someone in Admin Mode is offered the choice to waive it.</p>
       </details>
     </section>
 
