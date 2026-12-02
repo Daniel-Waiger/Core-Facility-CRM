@@ -60,7 +60,15 @@ followed the last documentation pass.
 - **A step run through `h.call` is logged on its own line under its own record**, and the outer
   command returns `logInput`, so what was typed about a new PI is blanked when that person is
   deleted for good (it was not, before) — 6552892.
-- **An exact repeat of the latest line for the same record is not logged again** — c0d8c1e.
+- **An exact repeat of the latest line for the same record is not logged again** — c0d8c1e,
+  then WITHDRAWN after the review of the late fixes: the same input can be a different change
+  (re-applying a discount after the lab's rate moved; a regenerated project code; a blank date
+  meaning today), so the skip could hide a real change. Every successful write is logged.
+- **Review of the late fixes** (ship after fixes, no blocker) — fixed in the commit after 6479d11:
+  a booking in an older shape is checked against the time and amount rules whenever it is
+  re-priced, not only when its times, instruments or staff change; a booking whose stored day is
+  written with slashes counts as started; an old service entry's blank quantity and rate stay
+  blank; an old research output with no type keeps it blank through an edit.
 - **Hints outside a field are styled** (`.hint` in `css/app.css`) — c0d8c1e. The Duplicate Project
   question's button says "Duplicate" — 5bd2de9.
 - **`changes.list` reports a record kind under the word its filter takes**; the project-flags list

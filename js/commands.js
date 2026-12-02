@@ -287,14 +287,12 @@
     const DB = global.DB;
     let text = JSON.stringify(input);
     if (text.length > MAX_LOG_INPUT) text = text.slice(0, MAX_LOG_INPUT) + '…';
-    // Opening an edit dialog and pressing Save without changing anything sends exactly what the
-    // last save sent. Logging it again says nothing new and, with the cap below, pushes real
-    // history out — so a command that repeats the latest line for the same record, to the
-    // letter, is not logged twice. (The first such save is: it records the state as it stands.)
-    if (out.entity && out.id != null) {
-      const last = DB.row('SELECT actor, command, input FROM change_log WHERE entity=? AND entity_id=? ORDER BY id DESC LIMIT 1', [out.entity, out.id]);
-      if (last && last.command === def.name && last.actor === ctx.actor && last.input === text) return;
-    }
+    // Every successful write command is logged, including a save that changed nothing. Skipping
+    // "repeats" was tried and withdrawn: the same input can change a record differently each
+    // time it is sent (re-applying a lab's discount after the lab's rate moved; a blank project
+    // code that is regenerated; a blank date that means today), so a skipped line can be a real
+    // change — and one of those moves money. A log that is noisy is still a log; one that can
+    // hide a change is not.
     DB.run(
       'INSERT INTO change_log (at, actor, command, entity, entity_id, summary, input) VALUES (?,?,?,?,?,?,?)',
       [now.toISOString(), ctx.actor, def.name, out.entity || '', out.id != null ? out.id : null, out.message || '', text]

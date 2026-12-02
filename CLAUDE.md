@@ -310,9 +310,14 @@ set (an omitted list is unchanged), and why the stored value of a list-backed fi
 allowed. The biggest instance is bookings: a booking made by 1.13.0 may hold an instrument with no
 times, a start without an end, a negative amount or a staff window with one end. `changedParts`
 (`js/commands-bookings.js`) compares the stored times, instrument list and amounts, and staff list
-and windows with the new ones, and the time and staff-hour rules (B1–B3) apply only to the part
-that differs, and then to the whole merged result; `bookings.price` lists problems by the same
-answer, so the dialog never shows one the save would not refuse. The clash check runs only when the
+and windows with the new ones, and the time and staff-hour rules (B1–B3) apply when one of those
+parts differs **or when anything else re-prices the booking** (its lab, its category, a discount),
+and then to the whole merged result — pricing a forbidden shape again would store a nonsense total
+(twelve staff hours on a two-hour booking), so only an edit that leaves the price alone may leave
+the shape alone. That second condition was missing at first and an independent review found it:
+**when you gate a rule on "changed", list every other path that consumes what the rule protects.**
+`bookings.price` lists problems by the same answer, so the dialog never shows one the save would
+not refuse. The clash check runs only when the
 date, times, instruments or staff move; a project or grant the booking already holds is not looked
 up again; the stored discount percents are written back unless a priced input changed. Service
 entries, training records, outputs, people and instruments do the same in their own files, and
@@ -345,10 +350,13 @@ holding one can never trigger the other. Every delete branch removes child rows 
 full timestamp — one of the few legitimate `toISOString()` uses), `actor` (`ui` for the dialogs,
 `ai` for an outside caller), `command`, `entity`, `entity_id`, a one-line `summary`, and the
 `input` as JSON (cut at 4,000 characters; a command may return `logInput` to record something else,
-see `h.call`). A step run through `h.call` also gets its own row under its own record. An **exact
-repeat of the latest line for the same record** (same command, same actor, same input) is skipped,
-because opening an edit dialog and pressing Save sends what the last save sent; the first such save
-is logged. A dry run, a read-only lookup and a refusal write nothing. The newest 2,000 rows are
+see `h.call`). A step run through `h.call` also gets its own row under its own record. **A save
+that changed nothing is logged too.** Skipping "repeats" of the same input was tried and withdrawn
+within this release: the same input can change a record differently each time it is sent
+(re-applying a lab's discount after the lab's rate moved, a blank project code that is regenerated,
+a blank date that means today), so a skipped line can be a real change — one of those moves money.
+Do not reintroduce it without detecting that the command wrote nothing. A dry run, a read-only
+lookup and a refusal write nothing. The newest 2,000 rows are
 kept (the database is rewritten on every autosave, so the log cannot grow without bound). When a
 record is deleted for good, its rows stay (when, who, which command) but their `input` is blanked,
 so an email or a note does not outlive it. The log blanks a record's typed input only if the

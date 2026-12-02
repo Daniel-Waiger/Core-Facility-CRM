@@ -4018,8 +4018,11 @@
             ${fileKind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${item.file_id}" data-name="${esc(fileName)}">Download</button>` : ''}
           </div>
         </div>` : '';
+    // A new output starts on 'publication'. An existing one shows what it holds — including a
+    // blank type on an old record, which must stay blank through an edit of something else
+    // rather than quietly become 'publication'.
     return `
-        ${vocabField({ category: 'OUTPUT_TYPE', id: `${prefix}-type`, selected: item.type || 'publication', label: 'Type', required: true })}
+        ${vocabField({ category: 'OUTPUT_TYPE', id: `${prefix}-type`, selected: item.type || (item.id != null ? '' : 'publication'), label: 'Type', required: true })}
         <div class="field"><label>Title *</label><input class="input" id="${prefix}-title" value="${esc(item.title || '')}" placeholder="e.g. Volumetric mapping of pancreatic islet distribution..." /></div>
         <div class="field" data-out-field="reference"><label id="${prefix}-reference-label">Reference</label><input class="input" id="${prefix}-reference" value="${esc(item.reference || '')}" placeholder="e.g. journal citation, DOI, grant report title" /></div>
         <div class="field" data-out-field="doi"><label>DOI</label><input class="input" id="${prefix}-doi" value="${esc(item.doi || '')}" placeholder="e.g. 10.1000/xyz123" /></div>

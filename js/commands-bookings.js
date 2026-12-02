@@ -250,6 +250,17 @@
      then to the whole merged result. `cur` is the stored booking, `v` the merged values.
      bookings.price uses the same answer to decide which problems to list, so the dialog never
      shows a problem the save would not refuse (nor the reverse). */
+  // B3 for a booking about to be RE-PRICED although its instrument list was not touched (the lab,
+  // the category or a discount changed): a stored negative amount must not be priced again.
+  function refuseNegativeAmounts(v, h) {
+    v.instruments.forEach((it, i) => {
+      if (it.amount < 0) {
+        const inst = DB.row('SELECT name FROM instruments WHERE id=?', [it.id]) || { name: 'this instrument' };
+        h.fail('negative', `Amount for ${inst.name} cannot be negative`, `instruments[${i}].amount`);
+      }
+    });
+  }
+
   function changedParts(cur, v) {
     const s = cur.row;
     const before = priceSnapshot({ start: s.start_time, end: s.end_time }, cur.instruments, cur.staff);
@@ -514,8 +525,13 @@
      started; a missing or odd start time counts as 00:00 on that day. */
   function hasStarted(date, startTime, now) {
     if (!date) return false;
-    const t = /^\d{1,2}:\d{2}$/.test(startTime || '') ? startTime : '00:00';
-    const dt = new Date(date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
+    // Older records can hold a day written with slashes or without leading zeros ('2026/6/1').
+    // Read as "never started", such a booking would lose its charge on cancellation and escape
+    // the Admin Mode rules — so the day is read by its numbers, whatever separates them.
+    const d = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(String(date).trim());
+    if (!d) return false;
+    const t = /^(\d{1,2}):(\d{2})$/.exec(startTime || '') || [null, '0', '0'];
+    const dt = new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]), Number(t[1]), Number(t[2]), 0);
     return !isNaN(dt.getTime()) && dt.getTime() <= now.getTime();
   }
 
@@ -693,9 +709,10 @@
         };
       // Pricing stays lenient (a half-filled form still gets a total); what a save would refuse
       // about the times and staff hours is listed beside it, from the code the save runs.
-      // For an edit, only what the person changed is listed (the very rule bookings.update applies):
-      // an untouched old booking shows none.
-      out.problems = !parts || parts.any ? timeProblems(v).map((p) => ({ field: p.field, message: p.message })) : [];
+      // For an edit, they are listed exactly when bookings.update would apply them: when the times,
+      // instruments or staff changed, or anything else that re-prices the booking did. An old
+      // booking whose price is being kept shows none.
+      out.problems = !parts || parts.any || !frozen ? timeProblems(v).map((p) => ({ field: p.field, message: p.message })) : [];
       // Whether the stored booking has started — judged exactly as bookings.update judges it, from
       // the stored date and start time against the command's own clock — so the Edit Booking
       // dialog's "has started" hint is this answer and not a second copy of the rule.
@@ -854,7 +871,11 @@
       if (locked && changed) {
         h.fail('cancelled-locked', 'This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.');
       }
-      if (!locked && parts.any) checkTimes(v, h);
+      // …or until anything else that re-prices it changes (the lab, the category, a discount):
+      // pricing a shape B1–B3 forbid again would store a nonsense total (twelve staff hours on a
+      // two-hour booking). Only an edit that leaves the price alone may leave the shape alone.
+      if (!locked && (parts.any || changed)) checkTimes(v, h);
+      if (!locked && changed && !parts.instruments) refuseNegativeAmounts(v, h);
       gateAdmin(v, h, cur);
 
       // B17 (owner): once a booking has started, its charge stands unless Admin Mode waives it.

@@ -280,7 +280,11 @@
       }
 
       DB.run(`UPDATE service_entries SET project_id=?, grant_id=?, person_id=?, instrument_id=?, date=?, description=?, qty=?, unit=?, rate=?, total_cost=? WHERE id=?`,
-        [projectId, grantId, personId, instrumentId, date, description, qty, unit, rate, total, input.id]);
+        // An unchanged figure is written back exactly as stored — a blank (NULL) quantity or rate
+        // on an old entry stays blank instead of becoming 0, which matters most on a cancelled
+        // entry, whose money columns are locked.
+        [projectId, grantId, personId, instrumentId, date, description,
+          qty === storedQty ? before.qty : qty, unit, rate === storedRate ? before.rate : rate, total, input.id]);
       return { id: input.id, entity: 'service_entries', message: 'Service entry updated', data: { total } };
     }
   });

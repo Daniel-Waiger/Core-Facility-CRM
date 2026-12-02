@@ -413,4 +413,17 @@ describe('Custom field and research output dialogs save through the command laye
     assert.equal(await page.locator(btn).count(), 0);
     assert.deepEqual(errors, []);
   });
+
+  test('edit output: an old record with no type keeps it blank through an edit of its note, instead of becoming a publication', async () => {
+    const id = await addOut({ project_id: 1, type: '', title: 'No type on record', reference: 'Somewhere' });
+    await openProject(1);
+    await page.click(`[data-act="output-edit"][data-id="${id}"]`);
+    assert.equal(await page.inputValue('.modal #oute-type'), '', 'the form shows the type as not set');
+    await page.fill('.modal #oute-note', 'note only');
+    await page.click('.modal [data-act="output-edit-save"]');
+    assert.equal(await lastToast(), 'Output updated');
+    const o = await outByTitle('No type on record');
+    assert.deepEqual([o.type, o.note], ['', 'note only']);
+    assert.deepEqual(errors, []);
+  });
 });

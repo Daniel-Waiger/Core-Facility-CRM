@@ -559,24 +559,21 @@ describe('review fixes: the core cannot be talked round', () => {
 });
 
 describe('change_log stays small and forgets what was deleted', () => {
-  test('pressing Save again with nothing changed is not logged twice; a real change, or another actor, is', () => {
+  test('every successful write is logged, even a repeat of the same input — the same input can be a different change', () => {
     defineNote();
+    let counter = 0;
     Commands.define({
-      name: 'test.rename', title: 'T', description: 'D',
-      input: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
-      run(input) { DB.run('UPDATE people SET name=? WHERE id=?', [input.name, input.id]); return { id: input.id, entity: 'people', message: 'Person updated' }; }
+      name: 'test.next', title: 'T', description: 'D',
+      input: { type: 'object', properties: { id: { type: 'integer' }, code: { type: 'string' } } },
+      // Like a blank project code that is regenerated, or a discount re-applied after the lab's
+      // rate moved: the input is identical, the result is not.
+      run(input) { counter += 1; DB.run('UPDATE people SET note=? WHERE id=?', ['gen-' + counter, input.id]); return { id: input.id, entity: 'people', message: 'Person updated' }; }
     });
     const id = Commands.run('test.addPerson', { name: 'Dana' }).id;
-    const lines = () => DB.rows('SELECT actor, command, input FROM change_log WHERE entity_id=? ORDER BY id', [id]).map((r) => `${r.actor} ${r.command} ${r.input}`);
-    Commands.run('test.rename', { id, name: 'Dana' });
-    Commands.run('test.rename', { id, name: 'Dana' });
-    Commands.run('test.rename', { id, name: 'Dana' });
-    assert.equal(lines().length, 2, 'the create, and ONE untouched save');
-    Commands.run('test.rename', { id, name: 'Dana L.' });
-    Commands.run('test.rename', { id, name: 'Dana' });
-    assert.equal(lines().length, 4, 'changing it and changing it back are both real changes');
-    Commands.run('test.rename', { id, name: 'Dana' }, { actor: 'ai' });
-    assert.equal(lines().length, 5, 'the same save by the assistant is a different line');
+    Commands.run('test.next', { id, code: '' });
+    Commands.run('test.next', { id, code: '' });
+    assert.equal(DB.row('SELECT note FROM people WHERE id=?', [id]).note, 'gen-2');
+    assert.equal(DB.rows("SELECT id FROM change_log WHERE command='test.next'").length, 2, 'both changes are on record');
   });
 
   test('a long input is cut', () => {
