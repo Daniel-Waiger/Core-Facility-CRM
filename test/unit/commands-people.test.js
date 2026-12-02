@@ -136,6 +136,19 @@ describe('telling people apart: email and mobile identify a person, a name does 
     assert.equal(msg, 'There are already 2 people with this name: "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567); "Dana Levi" (Other Lab). Continue anyway?');
   });
 
+  test('taking a namesake\'s email or mobile asks; changing them to something nobody shares does not', () => {
+    const twin = run('people.create', { name: 'Dana Levi', email: 'second@example.org' }, { confirmed: ['duplicate-name'] }).id;
+    const res = run('people.update', { id: twin, email: 'dana.levi@example.org' });
+    assert.equal(res.confirm.code, 'duplicate-name');
+    assert.match(res.confirm.message, /The email address is the same too, so this looks like the same person/);
+    assert.equal(run('people.update', { id: twin, mobile: '0501234567' }).confirm.code, 'duplicate-name');
+    assert.equal(run('people.update', { id: twin, email: 'third@example.org' }).ok, true, 'a new email nobody has, with a namesake on record, asks nothing');
+    assert.equal(run('people.update', { id: twin, campus: 'North' }).ok, true, 'an unrelated edit still asks nothing');
+    // Two records share a name and an email (older data); renaming one away still leaves two records with one email.
+    DB.run("UPDATE people SET email='dana.levi@example.org' WHERE id=?", [twin]);
+    assert.equal(run('people.update', { id: twin, name: 'D. Levi' }).confirm.code, 'duplicate-contact');
+  });
+
   test('editing someone asks only when the change itself creates the look-alike', () => {
     const other = run('people.create', { name: 'Other Person', email: 'o@example.org' }).id;
     assert.equal(run('people.update', { id: other, note: 'unrelated' }).ok, true);

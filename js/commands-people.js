@@ -94,7 +94,8 @@
     };
 
     if (compare.name) {
-      const namesakes = others.filter((p) => Commands.fold(p.name) === name);
+      const namesakes = others.filter((p) => Commands.fold(p.name) === name)
+        .filter((p) => compare.name !== 'shared' || sameContact(p).length);
       if (namesakes.length) {
         const shared = namesakes.filter((p) => sameContact(p).length);
         const list = namesakes.slice(0, 3).map(describe).join('; ') + (namesakes.length > 3 ? `; and ${namesakes.length - 3} more` : '');
@@ -148,9 +149,16 @@
       const v = validate(Object.assign(fromRow(before), patch), h, before);
       // Only a change can create a look-alike: an edit of anything else must not start asking,
       // even when an older record already shares this person's name or contact details.
+      // A rename is compared with every namesake. A change of email or mobile alone is compared
+      // with namesakes too, but asks only about one who now shares that email or mobile — taking
+      // a namesake's contact details makes two records for one person, while merely having a
+      // namesake must not make every later edit ask. Either change also runs the comparison with
+      // people under OTHER names, so renaming away from a namesake who shares the email still asks.
+      const nameChanged = Commands.fold(v.name) !== Commands.fold(before.name);
+      const contactChanged = Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile);
       askAboutLookAlikes(v, h, input.id, {
-        name: Commands.fold(v.name) !== Commands.fold(before.name),
-        contact: Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile)
+        name: nameChanged ? true : (contactChanged ? 'shared' : false),
+        contact: nameChanged || contactChanged
       });
       DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, input.id]);
