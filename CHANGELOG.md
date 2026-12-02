@@ -3,7 +3,7 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.14.0] — 2026-12-02
 
 ### Added
 - **A command layer under every dialog.** The rules for people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs now live in one place, and the dialogs only read what you typed and ask it to make the change. Nothing you do in a dialog works differently because of this on its own; the point is that the groundwork is laid for assistant tools (not part of this release, and nothing here lets an assistant connect yet) to make the same changes under exactly the same rules a person meets at the screen.
