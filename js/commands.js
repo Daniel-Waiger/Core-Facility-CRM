@@ -422,7 +422,18 @@
       // a charge, per-tier rates). The caller's ctx says whether it is on; a command never reads
       // browser storage itself.
       admin(message) {
-        if (!ctx.admin) stop('admin-required', message || 'Only Admin Mode can do this');
+        const text = message || 'Only Admin Mode can do this';
+        if (!ctx.admin) stop('admin-required', text);
+        // In the app, the person who switched Admin Mode on is the one pressing the button. An
+        // outside caller is not that person: Admin Mode being on must not let an assistant give
+        // a discount or lower a charge unseen, so each such decision is put to a person.
+        if (ctx.actor === 'ai') {
+          h.confirm('admin-decision', {
+            title: 'Admin Mode Decision',
+            message: `The assistant is asking for a billing change that needs Admin Mode. ${text}. Allow it?`,
+            confirmText: 'Allow'
+          });
+        }
       },
 
       // The stored record, or a refusal. `table` is always a literal written by the command, never

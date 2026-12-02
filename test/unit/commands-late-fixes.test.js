@@ -103,3 +103,36 @@ describe('an old service entry with no quantity or rate recorded', () => {
     assert.deepEqual(row(), { description: 'Touched again', qty: null, rate: null, total_cost: 50 });
   });
 });
+
+describe('from the pull-request review', () => {
+  test('the quote refuses a stored negative amount exactly where the save does', () => {
+    const id = run('bookings.create', { title: 'Old', date: '2026-07-01', start: '10:00', end: '12:00', instruments: [{ id: ids.prepB, amount: 2 }] }).id;
+    DB.run('UPDATE meeting_instruments SET amount=-5 WHERE meeting_id=?', [id]);
+    assert.equal(run('bookings.price', { id }).ok, true, 'an untouched quote is still given');
+    assert.equal(run('bookings.price', { id, groupOrg: 'Core' }).errors[0].code, 'negative');
+  });
+
+  test('a stored day that cannot be read counts as started, so the charge is kept and the booking cannot be moved forward', () => {
+    for (const day of ['01/06/2026', '26-06-01', '2026-06-01T09:00', 'last week']) {
+      DB.run("INSERT INTO meetings (title, date, start_time, end_time, total_cost) VALUES ('Odd', ?, '09:00', '10:00', 100)", [day]);
+      const id = DB.row('SELECT MAX(id) AS id FROM meetings').id;
+      DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [id, ids.alice]);
+      assert.equal(run('bookings.update', { id, date: '2026-12-01' }).errors[0].code, 'admin-required', day);
+      assert.equal(run('bookings.cancel', { id }, { confirmed: ['cancel'] }).data.billingRetained, true, day);
+    }
+  });
+
+  test('with Admin Mode on, an assistant\'s billing decision is still put to a person', async () => {
+    const id = run('bookings.create', { title: 'Paid', date: '2026-07-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }] }).id;
+    const total = meeting(id).total_cost;
+    const unattended = await Commands.runExternal('bookings.update', { id, manualDiscountPct: 100 }, {}, { admin: true });
+    assert.equal(unattended.errors[0].code, 'approval-unavailable');
+    assert.equal(meeting(id).total_cost, total);
+    const asked = [];
+    const res = await Commands.runExternal('bookings.update', { id, manualDiscountPct: 100 }, {}, { admin: true, approve: async (c) => { asked.push(c.title); return true; } });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.ok(asked.length >= 1 && asked.every((t) => t === 'Admin Mode Decision'), JSON.stringify(asked));
+    // In the app, Admin Mode alone is enough, as before.
+    assert.equal(run('bookings.update', { id, manualDiscountPct: 50 }, { admin: true }).ok, true);
+  });
+});
