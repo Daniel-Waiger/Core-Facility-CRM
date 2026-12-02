@@ -25,19 +25,19 @@
   Commands.define({
     name: 'customFields.create',
     title: 'Add Custom Field',
-    description: 'Add a custom name/value field to a project (for example "Grant Number" = "NIH-R01-EB028456"). Both the name and the value are required. If the project already has a field with the same name it asks for confirmation first, and if the project is archived it asks for confirmation before adding to it. Returns the new field\'s id.',
+    description: 'Add a custom name/value field to a project (for example "Ethics Approval No." = "ET-2026-014"). Both the name and the value are required. If the project already has a field with the same name it asks for confirmation first, and if the project is archived it asks for confirmation before adding to it. Returns the new field\'s id.',
     input: {
       type: 'object',
       properties: {
         projectId: { type: 'integer', description: 'The project this field belongs to.' },
-        key: { type: 'string', description: 'Field name, for example "Grant Number". Required.' },
-        value: { type: 'string', description: 'Field value. Required.' }
+        key: { type: 'string', description: 'Field name, for example "Ethics Approval No.". Required. Line breaks are removed.' },
+        value: { type: 'string', description: 'Field value. Required. Line breaks are removed.' }
       },
       required: ['projectId', 'key', 'value']
     },
     run(input, h) {
       h.need('projects', input.projectId, 'Project', 'projectId');
-      const key = h.clean(input.key); const value = h.clean(input.value);
+      const key = h.line(input.key); const value = h.line(input.value);
       checkKeyValue(key, value, h);
       h.project(input.projectId, { field: 'projectId' });
       h.distinctName('kv', 'key', key, { label: 'custom field', where: 'project_id=?', params: [input.projectId] });
@@ -61,11 +61,11 @@
     },
     run(input, h) {
       const before = h.need('kv', input.id, 'Custom field');
-      const key = has(input, 'key') ? h.clean(input.key) : h.clean(before.key);
-      const value = has(input, 'value') ? h.clean(input.value) : h.clean(before.value);
+      const key = has(input, 'key') ? h.line(input.key) : h.line(before.key);
+      const value = has(input, 'value') ? h.line(input.value) : h.line(before.value);
       checkKeyValue(key, value, h);
       // Only a rename can create a second field with the same name.
-      if (key.toLowerCase() !== h.clean(before.key).toLowerCase()) {
+      if (key.toLowerCase() !== h.line(before.key).toLowerCase()) {
         h.distinctName('kv', 'key', key, { label: 'custom field', exceptId: input.id, where: 'project_id=?', params: [before.project_id] });
       }
       DB.run('UPDATE kv SET key=?, value=? WHERE id=?', [key, value, input.id]);
@@ -97,9 +97,9 @@
   // a field added later cannot be accepted by one and forgotten by the other.
   const OUTPUT_FIELDS = {
     type: { type: 'string', description: 'Output type from the facility\'s Output Type list (publication, acknowledgement, dataset, thesis, software, talk, poster, other, or a type the facility added). Required.' },
-    title: { type: 'string', description: 'Title of the output. Required.' },
+    title: { type: 'string', description: 'Title of the output. Required. Line breaks are removed.' },
     reference: { type: 'string', description: 'Journal citation, repository / accession, venue, institution — what it means depends on the type. Blank for types that do not use it.' },
-    doi: { type: 'string', description: 'DOI, as 10.xxxx/yyyy, "doi:10.xxxx/yyyy" or a doi.org link (stored as 10.xxxx/yyyy). Ignored — stored blank — for types that do not use a DOI (thesis, talk, poster).' },
+    doi: { type: 'string', description: 'DOI, as 10.xxxx/yyyy, "doi:10.xxxx/yyyy" or a doi.org link (stored as 10.xxxx/yyyy). Accepted forms: the bare DOI, the DOI after "doi:", or after https://doi.org/, https://dx.doi.org/ or http://doi.org/. Output types that do not carry a DOI ignore this field.' },
     url: { type: 'string', description: 'A full web address starting with http:// or https://.' },
     authors: { type: 'string', description: 'One author per line, or separated with semicolons.' },
     acknowledgesFacility: { type: 'boolean', description: 'True if the output acknowledges the facility.' },
@@ -113,7 +113,7 @@
   // added — falls back to `default`, which shows everything. Read at call time, never copied.
   function usedFields(type) {
     const table = global.OUTPUT_TYPE_FIELDS || {};
-    const def = table[type] || table.default || { fields: [] };
+    const def = (Object.prototype.hasOwnProperty.call(table, type) && table[type]) || table.default || { fields: [] };
     return def.fields;
   }
 
@@ -126,20 +126,32 @@
 
   // The checks create and update both make, in the dialog's order. Returns the values ready to
   // store. A field the chosen type does not use is stored blank and is NOT validated (ruling O1).
-  function validate(v, h, current) {
-    const type = clean(v.type); const title = clean(v.title);
+  function validate(v, h, current, edit) {
+    const type = h.line(v.type); const title = h.line(v.title);
     if (!type || !title) h.fail('required', 'Type and title are required', !type ? 'type' : 'title');
     h.vocab('OUTPUT_TYPE', type, { field: 'type', label: 'Type', current: current ? current.type : null });
     const uses = usedFields(type);
 
-    const reference = uses.includes('reference') ? clean(v.reference) : '';
-    const doiRaw = uses.includes('doi') ? clean(v.doi) : '';
-    const doi = doiRaw ? UI.normalizeDoi(doiRaw) : '';
+    // A field the type does not use is never validated. On create it is stored blank. On update it
+    // is stored blank when the caller sent a value or the type changed; otherwise the stored value
+    // is left exactly as it is (`edit` = { before, sent }).
+    const keep = (name, col, sentKey) => {
+      if (!edit || edit.sent[sentKey] !== undefined || edit.before.type !== type) return null;
+      return { value: edit.before[col] };
+    };
+    const kr = uses.includes('reference') ? null : keep('reference', 'reference', 'reference');
+    const kd = uses.includes('doi') ? null : keep('doi', 'doi', 'doi');
+    const ku = uses.includes('url') ? null : keep('url', 'url', 'url');
+    const ka = uses.includes('authors') ? null : keep('authors', 'authors', 'authors');
+    const kk = uses.includes('acknowledges_facility') ? null : keep('ack', 'acknowledges_facility', 'acknowledgesFacility');
+    const reference = uses.includes('reference') ? h.line(v.reference) : (kr ? kr.value : '');
+    const doiRaw = uses.includes('doi') ? h.line(v.doi) : '';
+    const doi = uses.includes('doi') ? (doiRaw ? UI.normalizeDoi(doiRaw) : '') : (kd ? kd.value : '');
     if (doiRaw && !doi) h.fail('invalid-doi', 'Enter a valid DOI, e.g. 10.1000/xyz123', 'doi');
-    const url = uses.includes('url') ? clean(v.url) : '';
-    if (url && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
-    const authors = uses.includes('authors') ? clean(v.authors) : '';
-    const ack = uses.includes('acknowledges_facility') && v.acknowledgesFacility ? 1 : 0;
+    const url = uses.includes('url') ? h.line(v.url) : (ku ? ku.value : '');
+    if (uses.includes('url') && url && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
+    const authors = uses.includes('authors') ? clean(v.authors) : (ka ? ka.value : '');
+    const ack = uses.includes('acknowledges_facility') ? (v.acknowledgesFacility ? 1 : 0) : (kk ? kk.value : 0);
     return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: clean(v.note) };
   }
 
@@ -170,13 +182,13 @@
   Commands.define({
     name: 'outputs.update',
     title: 'Edit Research Output',
-    description: 'Change a research output. Send the id and only the fields that change; everything else is left as it is. Changing the type to one that does not use a field (for example a thesis has no DOI) clears that field. The output stays on its project. fileId links a file already attached to the same project, or null to unlink it.',
+    description: 'Change a research output. Send the id and only the fields that change; everything else is left as it is. A field the output\'s type does not use is never checked: it is stored blank if you send a value for it, and cleared when you change the type to one that does not use it; if the type stays the same and you do not send it, the stored value is left exactly as it is. The output stays on its project. fileId relinks the output to another file of the same project (a file of another project is refused), or null unlinks it; unlinking deletes nothing, the file stays attached to the project.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The output\'s id.' } }, OUTPUT_FIELDS), required: ['id'] },
     run(input, h) {
       const before = h.need('project_outputs', input.id, 'Output');
       const patch = Object.assign({}, input);
       delete patch.id; delete patch.fileId;
-      const v = validate(Object.assign(fromRow(before), patch), h, before);
+      const v = validate(Object.assign(fromRow(before), patch), h, before, { before, sent: patch });
       // The file only has to be checked when it is being changed; an output that already carries a
       // file keeps it through an edit of anything else.
       let fileId = before.file_id == null ? null : before.file_id;

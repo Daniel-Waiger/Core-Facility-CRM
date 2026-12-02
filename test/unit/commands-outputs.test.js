@@ -64,6 +64,13 @@ describe('commands', () => {
       assert.deepEqual(kv(res.id), { id: res.id, project_id: 1, key: 'Ethics Protocol #', value: 'ET-9' });
     });
 
+    test('line breaks are removed from a custom field\'s key and value', () => {
+      const res = run('customFields.create', { projectId: 1, key: 'Ethics\nNo.', value: 'ET\r\n9' });
+      assert.deepEqual([kv(res.id).key, kv(res.id).value], ['EthicsNo.', 'ET9']);
+      run('customFields.update', { id: res.id, value: 'a\nb' });
+      assert.equal(kv(res.id).value, 'ab');
+    });
+
     test('a blank key or a blank value is refused with the dialog\'s wording and nothing is stored', () => {
       const before = count('kv');
       for (const input of [{ key: '  ', value: 'x' }, { key: 'k', value: '' }]) {
@@ -391,16 +398,62 @@ describe('commands', () => {
       assert.deepEqual([o.type, o.doi, o.reference, o.url, o.authors, o.acknowledges_facility], ['thesis', '', 'J Cell Biol 2026', 'https://example.org/p', 'Cohen, A.; Levi, D.', 1]);
     });
 
-    test('ruling O1: a stale DOI stored on a type that hides DOI no longer blocks a save, and is blanked', () => {
-      DB.run("UPDATE project_outputs SET type='poster', doi='garbage' WHERE id=?", [oid]);
+    test('ruling O1 (revised): a note-only edit of a thesis holding a stale DOI neither validates nor erases it', () => {
+      DB.run("UPDATE project_outputs SET type='thesis', doi='garbage', acknowledges_facility=1 WHERE id=?", [oid]);
       assert.equal(run('outputs.update', { id: oid, note: 'x' }).ok, true);
-      assert.equal(out(oid).doi, '');
+      const o = out(oid);
+      assert.deepEqual([o.doi, o.acknowledges_facility, o.note], ['garbage', 1, 'x']);
+    });
+
+    test('ruling O1 (revised): changing the type clears the new type\'s unused field even if a different stale value sits there', () => {
+      DB.run("UPDATE project_outputs SET type='thesis', doi='garbage' WHERE id=?", [oid]);
+      run('outputs.update', { id: oid, type: 'poster' });
+      assert.equal(out(oid).doi, '', 'thesis to poster: type changed, DOI unused, cleared');
+    });
+
+    test('a type that merely shares a name with an Object.prototype key falls back to showing every field', () => {
+      DB.addVocab('OUTPUT_TYPE', 'toString');
+      DB.addVocab('OUTPUT_TYPE', 'constructor');
+      for (const type of ['toString', 'constructor']) {
+        const res = run('outputs.create', Object.assign({}, PUB, { type, title: type }));
+        assert.equal(res.ok, true, type);
+        assert.equal(out(res.id).doi, '10.1000/xyz123');
+      }
+    });
+
+    test('line breaks are removed from single-line fields (title, reference, doi, url) but kept in authors and note', () => {
+      const res = run('outputs.create', Object.assign({}, PUB, { title: 'Is\nlet\r\nmap', reference: 'J\nCell', url: 'https://example.org/\np', authors: 'A\nB', note: 'l1\nl2' }));
+      const o = out(res.id);
+      assert.deepEqual([o.title, o.reference, o.url, o.authors, o.note], ['Isletmap', 'JCell', 'https://example.org/p', 'A\nB', 'l1\nl2']);
+      const u = run('outputs.update', { id: res.id, title: 'x\ny' });
+      assert.equal(out(res.id).title, 'xy');
+      assert.equal(u.ok, true);
     });
 
     test('ruling O1: sending a DOI to a type that hides it is not validated and is stored blank', () => {
       DB.run("UPDATE project_outputs SET type='talk', doi='' WHERE id=?", [oid]);
       assert.equal(run('outputs.update', { id: oid, doi: 'nonsense' }).ok, true);
       assert.equal(out(oid).doi, '');
+    });
+
+    test('ruling O1 (revised): sending a value for an unused field stores it blank even when a stored value sits there', () => {
+      DB.run("UPDATE project_outputs SET type='talk', doi='10.1000/abc' WHERE id=?", [oid]);
+      assert.equal(run('outputs.update', { id: oid, doi: 'nonsense' }).ok, true);
+      assert.equal(out(oid).doi, '');
+    });
+
+    test('ruling O1 (revised): with the type unchanged, every unused field that is not sent keeps its stored value; sent ones go blank', () => {
+      const saved = window.OUTPUT_TYPE_FIELDS.talk;
+      window.OUTPUT_TYPE_FIELDS.talk = { fields: [], referenceLabel: 'Venue' };
+      try {
+        DB.run("UPDATE project_outputs SET type='talk' WHERE id=?", [oid]);
+        const before = out(oid);
+        assert.equal(run('outputs.update', { id: oid, note: 'n2' }).ok, true);
+        assert.deepEqual(out(oid), Object.assign({}, before, { note: 'n2' }), 'nothing but the note moved');
+        run('outputs.update', { id: oid, authors: 'Z', acknowledgesFacility: true, url: 'https://e.org' });
+        const o = out(oid);
+        assert.deepEqual([o.authors, o.acknowledges_facility, o.url, o.reference, o.doi], ['', 0, '', 'J Cell Biol 2026', '10.1000/xyz123']);
+      } finally { window.OUTPUT_TYPE_FIELDS.talk = saved; }
     });
 
     test('ruling O1: moving back to a type that uses DOI accepts a DOI again', () => {
@@ -545,7 +598,18 @@ function fakeModal(fields, { checked = false, acts = {} } = {}) {
   };
 }
 
-describe('parity with the old dialog saves (js/app.js kvSave, kvEditSave, outputSave, outputEditSave)', () => {
+// Once the dialogs call the commands, app.js no longer holds the old save logic and "parity" would
+// compare a command with itself — so the group skips instead of passing vacuously.
+const OLD_SAVERS_PRESENT = (() => {
+  const src = fs.readFileSync(sourcePath('app'), 'utf8');
+  const body = (name) => { const i = src.indexOf(`function ${name}(`); return i < 0 ? '' : src.slice(i, i + 3000); };
+  return body('outputSave').includes('INSERT INTO project_outputs') && body('kvSave').includes('INSERT INTO kv')
+    && body('outputEditSave').includes('UPDATE project_outputs') && body('kvEditSave').includes('UPDATE kv');
+})();
+
+describe('parity with the old dialog saves (js/app.js kvSave, kvEditSave, outputSave, outputEditSave)', {
+  skip: OLD_SAVERS_PRESENT ? false : 'the dialogs in app.js no longer hold their own save logic, so there is nothing left to compare against'
+}, () => {
   let app;
   const OUT_COLS = 'project_id, type, title, reference, date, note, doi, url, authors, acknowledges_facility, file_id';
   const rowsOut = () => DB.rows(`SELECT ${OUT_COLS} FROM project_outputs ORDER BY id`);
