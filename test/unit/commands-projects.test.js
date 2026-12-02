@@ -221,7 +221,7 @@ describe('the commands', () => {
     test('ruling G9: a project with the same title asks first, ignoring case and spaces; confirmed, it is created', () => {
       const res = run('projects.create', { title: '  live ' });
       assert.equal(res.confirm.code, 'duplicate-name');
-      assert.equal(res.confirm.message, 'There is already a project named "live". Continue anyway?');
+      assert.equal(res.confirm.message, 'There is already a project named "Live". Continue anyway?');
       assert.equal(count("projects WHERE LOWER(title)='live'"), 1);
       assert.equal(run('projects.create', { title: 'live' }, { confirmed: ['duplicate-name'] }).ok, true);
       assert.equal(count("projects WHERE LOWER(title)='live'"), 2);
@@ -1171,6 +1171,9 @@ describe('the commands', () => {
       const b = addProject({ title: 'B', code: 'P-2X' });
       assert.equal(run('projects.update', { id: a, code: 'p-2x', notes: 'x' }).ok, true);
       assert.equal(run('projects.update', { id: b, code: 'P-2X', notes: 'x' }).ok, true);
+      // …but re-casing one onto the other's exact spelling is refused in words, not by a raw database error.
+      assert.deepEqual(run('projects.update', { id: a, code: 'P-2X' }).errors, [{ code: 'duplicate-code', message: 'The code "P-2X" is already used by another project', field: 'code' }]);
+      assert.equal(run('projects.update', { id: a, code: 'P-2x' }).ok, true, 'a re-casing nobody else holds is fine');
       assert.equal(run('projects.update', { id: b, code: 'p-2X' }).ok, true, 'a recapitalisation of its own code is the same code');
       const c = addProject({ title: 'C', code: 'C-1' });
       assert.equal(run('projects.update', { id: c, code: 'P-2x' }).errors[0].code, 'duplicate-code');

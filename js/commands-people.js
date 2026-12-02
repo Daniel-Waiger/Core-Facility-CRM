@@ -73,8 +73,10 @@
   const digits = (v) => String(v == null ? '' : v).replace(/\D+/g, '');
 
   function describe(p) {
-    const bits = [p.organization, p.email, p.mobile].map((x) => String(x || '').trim()).filter(Boolean);
-    return `"${p.name}"${p.is_retired ? ' (Retired)' : ''}${bits.length ? ` (${bits.join(', ')})` : ''}`;
+    // One bracket, not two: "Dana Levi" (retired; Levi Lab, dana@x.org).
+    const details = [p.organization, p.email, p.mobile].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    const inside = [p.is_retired ? 'retired' : '', details].filter(Boolean).join('; ');
+    return `"${p.name}"${inside ? ` (${inside})` : ''}`;
   }
 
   function askAboutLookAlikes(v, h, exceptId, compare) {
@@ -99,6 +101,8 @@
           title: 'Duplicate Name',
           message: (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
             + (shared.length ? ` The ${sameContact(shared[0]).join(' and ')} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
+            // A retired namesake is usually the same person coming back: say what to do instead.
+            + (namesakes.some((p) => p.is_retired) ? ' If this is the retired person returning, restore them instead of adding a new record.' : '')
             + ' Continue anyway?',
           confirmText: 'Continue'
         });

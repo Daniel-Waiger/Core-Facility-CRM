@@ -244,6 +244,12 @@
         // Only a code that differs from the stored one is checked: two old projects that already
         // share a spelling must both stay editable when the dialog sends their code back.
         if (fold(code) !== fold(before.code)) checkCodeFree(code, h, input.id);
+        // Two older projects may hold codes that differ only by case ('p-2' and 'P-2'); each stays
+        // editable under its own code. But re-casing one onto the other's exact spelling would hit
+        // the database's own uniqueness rule and surface as a raw error — refuse it in words.
+        else if (code !== before.code && DB.row('SELECT id FROM projects WHERE code = ? AND id <> ?', [code, input.id])) {
+          h.fail('duplicate-code', `The code "${code}" is already used by another project`, 'code');
+        }
       }
 
       const piSent = sent(input, 'piId');

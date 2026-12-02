@@ -126,7 +126,8 @@ describe('telling people apart: email and mobile identify a person, a name does 
 
   test('a retired namesake is shown as retired', () => {
     DB.setRetired('people', dana, true);
-    assert.match(run('people.create', { name: 'Dana Levi' }).confirm.message, /^There is already a person named "Dana Levi" \(Retired\) \(Levi Lab, /);
+    assert.equal(run('people.create', { name: 'Dana Levi' }).confirm.message,
+      'There is already a person named "Dana Levi" (retired; Levi Lab, Dana.Levi@Example.org, 050-123 4567). If this is the retired person returning, restore them instead of adding a new record. Continue anyway?');
   });
 
   test('several namesakes are listed', () => {

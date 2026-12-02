@@ -56,6 +56,31 @@ kept, struck through in spirit, so the list reads as a record.
 3. **Max-below-min marks only Max Duration** (instrument rewire review, nit). If the person fixes
    Min instead, Max keeps its red border. Clear both markers when either field is edited.
 
+## Open — second round (from the browser review of the project rewire; all three predate this work)
+
+6. **Edit Project silently drops values it cannot show.** A stored priority outside Low / Medium /
+   High becomes Low; a stored flag not on the chip list is removed; a grant id whose grant no
+   longer exists becomes none; a malformed stored date becomes blank — all on an edit of an
+   unrelated field, because the form has no option or chip for the stored value. The command would
+   keep each of them. Fixed means: the Priority select carries the stored value as a selected
+   option; unknown stored flags render as selected chips; a missing grant stays selected (labelled
+   as missing); malformed dates follow item 2's rule. Browser test per case.
+7. **Edit Milestone does the same**: a stored status outside the three becomes pending; a
+   malformed due date becomes blank. Same fix (stored status as a selected option, in the edit
+   form AND in the status picker; item 2's rule for the date).
+8. **"New Person" inside Add Team Member, and "New Member" inside Edit Project, stack a second
+   Edit Project dialog.** From Add Team Member it opens Edit Project with the new person
+   preselected as PI — saving it changes the PI, which nobody asked for. From Edit Project it
+   opens a second copy that loses what was typed, and the stale copy underneath can then be saved
+   over it. Fixed means: from Add Team Member, registering a person returns to Add Team Member
+   with that person selected; from Edit Project, the new person is added to and selected in the
+   PI select of the SAME open form, keeping everything already typed. Browser tests for both.
+9. **Today's Agenda keeps showing a milestone's old status** after the status picker opened on top
+   of it changes it. Re-render the agenda's row (or the agenda) after the change.
+10. **Double-clicking a team member's remove icon can remove the next member too**, because the
+   rows shift up and there is no confirmation. Add a confirmation naming the person
+   ("Remove X from this project's team?", confirmText "Remove"), asked by the command.
+
 ## Open — wording
 
 4. **The Duplicate Name question quotes the name as typed**, not the existing record's name
