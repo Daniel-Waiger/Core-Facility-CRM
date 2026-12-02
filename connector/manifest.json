@@ -1,0 +1,57 @@
+{
+  "manifest_version": "0.3",
+  "name": "core-facility-tracker-connector",
+  "display_name": "Core Facility Tracker Connector",
+  "version": "1.15.0",
+  "description": "Lets Claude look up and change your Core Facility Tracker records, with your approval in the app for every change.",
+  "long_description": "Core Facility Tracker is a project and booking tracker for microscopy and bioimaging core facilities that runs in your web browser. This extension is a small helper that runs on this computer and lets Claude look things up in the app and ask for changes. Every change Claude asks for waits for you to press Allow in the app, and Claude never gets Admin Mode. The extension holds no records of its own and sends nothing anywhere except to the app open in your browser on this computer. Set a Pairing Code here (the app's Settings page can make one for you), type the same code into Settings, Assistant Connection in the app, and turn the connection on.",
+  "author": {
+    "name": "Core Facility Tracker"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Daniel-Waiger/Core-Facility-CRM"
+  },
+  "homepage": "https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html",
+  "documentation": "https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html",
+  "license": "MIT",
+  "icon": "icon.png",
+  "keywords": ["core facility", "microscopy", "bioimaging", "bookings", "projects"],
+  "server": {
+    "type": "node",
+    "entry_point": "server/server.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/server.js"],
+      "env": {
+        "CFT_PAIRING_CODE": "${user_config.pairing_code}",
+        "CFT_PORT": "${user_config.port}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "user_config": {
+    "pairing_code": {
+      "type": "string",
+      "title": "Pairing Code",
+      "description": "A secret code of at least 20 characters. Type the same code into Settings, Assistant Connection in Core Facility Tracker (its Generate Code button makes a good one).",
+      "sensitive": true,
+      "required": true
+    },
+    "port": {
+      "type": "number",
+      "title": "Port",
+      "description": "The port this helper listens on, on this computer only. Leave it as it is unless something else already uses it; the app's Helper Port setting must match.",
+      "default": 47821,
+      "required": false,
+      "min": 1,
+      "max": 65535
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

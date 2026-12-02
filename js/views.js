@@ -1891,9 +1891,14 @@
           <div class="field">
             <label for="assistant-code">Pairing Code</label>
             <div class="row">
-              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="Shown by the helper" />
+              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="At least 20 characters" />
               <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-toggle" data-act="assistant-code-toggle" aria-controls="assistant-code" aria-pressed="false">${ic('eye')} Show</button>
             </div>
+            <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-generate" data-act="assistant-code-generate">${ic('sparkles')} Generate Code</button>
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-copy" data-act="assistant-code-copy">${ic('copy')} Copy</button>
+            </div>
+            <div class="faint small mt-8">The same code must be in the extension's settings in Claude Desktop. Generate one here, copy it, paste it there, then save.</div>
           </div>
         </div>
         <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save">${ic('check')} Save Connection Settings</button>

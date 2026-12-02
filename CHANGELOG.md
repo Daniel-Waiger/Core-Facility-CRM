@@ -3,7 +3,16 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [1.15.0] — 2026-12-02
+
+### Added
+- **An assistant connector for Claude Desktop.** An AI assistant in Claude Desktop can look up your bookings, projects, people, instruments, grants and service entries and propose changes, under exactly the same rules as the app's own dialogs; it is off until you switch it on, and it works only while the app is open in a browser tab on the same computer.
+- **An extension file to install in Claude Desktop** (`connector/dist/core-facility-connector.mcpb`), built from the helper program with nothing to install, which asks for a Pairing Code and an optional Port when you install it.
+- **An Assistant Connection card in Settings** with the on/off switch, the helper port, the pairing code with Show and Hide, a status line in plain words for each state, and Recent Assistant Changes (the last ten).
+- **A Generate Code button and a Copy button next to the Pairing Code,** so the easy path is to make the code in the app, copy it and paste it into the extension's settings; a generated code is 24 characters with no look-alike letters or digits.
+- **An Assistant Request dialog for every change the assistant asks for.** It shows what was asked, what will happen and any question the change would raise, and nothing is changed until you press Allow; Deny, Esc, leaving the screen or five minutes of silence all refuse it, and Deny and Turn Off refuses it and switches the connection off.
+- **A new manual chapter, Using an AI Assistant,** with the setup steps, what the assistant can and cannot do, how to read the approval dialog, every status line, troubleshooting, how to turn it off, and an honest list of what has not been tested.
+- **New lookups for an assistant, also open to the app's own code:** today's date and time and the next seven days (so "next Thursday" becomes a real date), the change history filtered by day, and a project's cost for a date range.
 
 ### Changed
 - **Admin Mode now guards the facility's side of the app.** With Admin Mode off you can still make, edit, cancel and reinstate bookings, and work inside an existing project: its details and status, milestones, team members, instrument links, custom fields, research outputs and files. Everything else needs Admin Mode on.
@@ -16,6 +25,14 @@ This project uses [Semantic Versioning](https://semver.org/).
 - **An assistant connected through the connector gets the same reach as a person without Admin Mode,** whatever Admin Mode is set to in the app: it can make and change bookings and work inside existing projects, and is told Admin Mode is needed for the rest.
 - **The assistant connection checks the helper before it trusts it.** The app no longer hands the pairing code to whatever is listening on the port: the helper must first prove it knows the code, and from then on the app uses a one-use token that stops working when the connection closes. The helper now needs a pairing code of at least 20 characters, it refuses guessing (after five failed attempts in a minute it stops answering for a minute), and the status shows a plain sentence when something on the port is not the helper or when the app was opened as a file instead of from a web address.
 - **The approval dialog never hides anything the assistant asked for.** Every value is shown whole in a box you can scroll, with its length; long runs of blank space and direction-changing characters are shown as visible markers; a change to an existing record shows what it is now beside what it will be, and who is added to or removed from a list. A "Deny and Turn Off" button, a short pause after a Deny and before Allow can be pressed, and a notice instead of a dialog on top of one you already have open keep a flood of requests from being approved by accident.
+- **The assistant is told what to do when a request is not approved in time:** not to send it again straight away, but to ask you to look at the app and to check Recent Assistant Changes first. While a request waits for you, the helper reports progress every 15 seconds to a client that asks for it, and a request the assistant withdraws closes its dialog so a late Allow does nothing.
+- **Text an outside caller sends is size-limited:** one piece of text may be at most 20,000 characters and one list at most 500 entries, so a request cannot flood the app. The app's own dialogs are not limited.
+- **The assistant's Admin Mode decision now asks one question, not two,** and its wording no longer says "billing" when the change is something else that needs Admin Mode.
+
+### Fixed
+- **Billing settings could be changed without Admin Mode.** Rates and tax, pricing tiers and category billing could be changed by anyone using the browser, and group discounts and lab tiers were guarded only by a greyed-out control that could be switched back on from the page; every Settings save now checks Admin Mode itself.
+- **A staff member's hourly rate could be changed without Admin Mode,** which let a billing figure move without it; it is now part of editing a person, which needs Admin Mode.
+- **Restoring a backup or clearing all data did not need Admin Mode,** although either one replaces everything on the screen; both now do, as does resetting the demo sandbox.
 
 ## [1.14.0] — 2026-12-02
 

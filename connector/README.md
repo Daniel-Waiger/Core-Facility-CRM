@@ -19,7 +19,7 @@ same pairing code, and turn it on. The app must be opened from a web address (`h
 | Setting | Meaning |
 |---|---|
 | `CFT_PORT` | Port to listen on (default 47821). |
-| `CFT_PAIRING_CODE` | The pairing code: **at least 20 characters**, chosen by you (a long random one, as above). The helper refuses to start with a shorter one. Without it, 24 random characters are made on first start and kept in `~/.core-facility-connector/pairing-code` (mode 600); the path is printed once on stderr when the helper starts, and is not given to the assistant. |
+| `CFT_PAIRING_CODE` | The pairing code: **at least 20 characters**, chosen by you (a long random one, as above, or the one the app's Generate Code makes). The helper refuses to start with a shorter one. Without it, 24 random characters are made on first start and kept in `~/.core-facility-connector/pairing-code` (mode 600); the path is printed once on stderr when the helper starts, and is not given to the assistant. Installed as an extension, Claude Desktop sets this from the Pairing Code setting. |
 
 The code is never sent over HTTP by either side and never appears in a tool result. A request whose
 `Host` is not `127.0.0.1:<port>` or `localhost:<port>` is refused.
@@ -76,9 +76,53 @@ The helper answers an `initialize` with the client's `protocolVersion` only when
 `2024-11-05`, `2025-03-26`, `2025-06-18`, otherwise the newest of those. It never replies to a
 message that has no id, and a second call under a request id that is still waiting is refused.
 
+## The Claude Desktop extension
+
+`node connector/build-bundle.js` writes `connector/dist/core-facility-connector.mcpb`, the file a
+facility manager installs in Claude Desktop (Settings, Desktop app, Extensions, Advanced settings,
+Install Extension). It is committed, so it can be downloaded without any tools. A bundle is a ZIP
+with `manifest.json` at its root; the script writes one with Node's `zlib` instead of the official
+`mcpb pack`, so nothing has to be installed. `node connector/build-bundle.js --check` exits 1 when
+the committed file differs in content from its sources, and `test/unit/connector-bundle.test.js` fails
+the same way. Rebuild after any change to `server.js`, `tools.json`, `manifest.json`,
+`bundle-readme.md` or `icons/icon-512.png`, and at every release (the manifest version, the helper's
+`HELPER_VERSION` and `APP_VERSION` are one number).
+
+`manifest.json` follows manifest version 0.3 (`github.com/anthropics/mcpb`, MANIFEST.md): a `node`
+server whose `mcp_config` runs `node ${__dirname}/server/server.js`, and two `user_config` settings
+the person fills in when installing: **Pairing Code** (a required, sensitive string, passed as
+`CFT_PAIRING_CODE`; the helper insists on 20 characters) and **Port** (an optional number defaulting
+to 47821, passed as `CFT_PORT`). The app's Settings card has Generate Code and Copy so the person
+can make the code there and paste it into the extension. A Port left empty may reach the helper as
+the literal text `${user_config.port}` (UNVERIFIED how Claude Desktop substitutes an unset optional
+value); the helper treats that, and an empty value, as the default.
+
+### Time limits (what is known, and what is not)
+
+The helper waits up to 5 minutes for the person; the tab lets go at 290 s. A client may give up
+sooner. Evidence, none of it from Anthropic's own documentation of Claude Desktop:
+
+- The MCP TypeScript SDK's default request timeout is 60 s (`DEFAULT_REQUEST_TIMEOUT_MSEC = 60000`
+  in `src/shared/protocol.ts`), `resetTimeoutOnProgress` is documented as `Default: false`, and on a
+  timeout it sends `notifications/cancelled` and fails the request.
+  The MCP specification says implementations SHOULD time requests out, MAY reset the clock on
+  progress, and SHOULD cap the total (modelcontextprotocol.io, basic/lifecycle#timeouts).
+- Users report Claude Desktop cutting off local tool calls at about 60 s (a report on claudeissues.com
+  that could not be opened from here) and at about 240 s with `notifications/cancelled` logged at
+  exactly +4:00 (github.com/anthropics/claude-code issue 65643); neither is confirmed by Anthropic, and
+  it is **UNVERIFIED** whether Claude Desktop resets its timer on progress notifications.
+
+So the helper does not rely on a long wait: for a `tools/call` that carries `_meta.progressToken` it
+sends `notifications/progress` (increasing, with a message) every 15 s until the call ends; it honours
+`notifications/cancelled` for a request that is on screen or queued (the tab is told, the dialog
+closes, a late Allow is turned away with 409 and changes nothing); and its "not approved in time"
+answer tells the assistant not to retry blindly but to ask the person to look at the app and check
+Recent Assistant Changes. A change allowed after a client gave up WITHOUT sending `cancelled` is still
+made, and shows in Recent Assistant Changes; the manual says so.
+
 ## Tests
 
 ```bash
-TZ='Asia/Jerusalem' node --test test/unit/connector-server.test.js test/unit/connector-tools.test.js
+TZ='Asia/Jerusalem' node --test test/unit/connector-server.test.js test/unit/connector-tools.test.js test/unit/connector-bundle.test.js
 TZ='Asia/Jerusalem' node --test test/browser/assistant-connector.spec.js   # needs Playwright
 ```

@@ -268,7 +268,7 @@ describe('MCP over stdio', () => {
     const status = JSON.parse(toolText(s));
     assert.equal(status.connected, false);
     assert.equal(status.port, h.port);
-    assert.match(status.pairingCode, /setup instructions/);
+    assert.match(status.pairingCode, /same pairing code you gave this extension/);
     assert.ok(!toolText(s).includes(CODE));
     assert.ok(!/pairing-code|\.core-facility-connector|\/home|\\Users/.test(toolText(s)), 'no file path is given to the assistant');
   });
@@ -576,7 +576,9 @@ describe('a call travels to the tab and back', () => {
     assert.equal(cancel.id, c1.id);
     const r = await slow;
     assert.equal(r.result.isError, true);
-    assert.equal(toolText(r), 'The request was not approved in time. Nothing was changed.');
+    assert.match(toolText(r), /^The request was not approved in time, so it was withdrawn and nothing was changed\./);
+    assert.match(toolText(r), /Do not send the same request again straight away: ask the person to look at Core Facility Tracker/);
+    assert.match(toolText(r), /Recent Assistant Changes/);
     const c2 = await tab.next();
     assert.equal(c2.input.query, 'next');
     await tab.post({ ok: true, command: 'people.find', message: 'later' }, c2.id);
@@ -598,6 +600,85 @@ describe('a call travels to the tab and back', () => {
     await tab.none();
     assert.deepEqual((await h.send('ping')).result, {});
     assert.ok(!h.stdoutLines.some((l) => JSON.parse(l).id === 2), 'the withdrawn request got no answer');
+  });
+
+  test('a client that cancels the request now on screen is not answered; the tab is told to cancel, and a late Allow is turned away', async () => {
+    const h = await startHelper();
+    const tab = await openTab(h);
+    const pending = h.callTool('people_create', { name: 'Zed' });      // JSON-RPC id 1, now with the tab
+    const call = await tab.next();
+    h.notify('notifications/cancelled', { requestId: 1, reason: 'gave up' });
+    const cancel = await tab.next('cancel');
+    assert.equal(cancel.id, call.id);
+    await sleep(100);
+    assert.equal((await tab.post({ ok: true, command: 'people.create', message: 'too late' }, call.id)).status, 409, 'an answer after the withdrawal is turned away');
+    assert.ok(!h.stdoutLines.some((l) => JSON.parse(l).id === 1), 'the withdrawn request got no answer');
+    void pending;
+    // The next call goes through: the withdrawn one no longer holds the line.
+    const next = h.callTool('people_find', { query: 'x' });
+    const c2 = await tab.next();
+    await tab.post({ ok: true, command: 'people.find', message: 'fine' }, c2.id);
+    assert.equal(JSON.parse(toolText(await next)).message, 'fine');
+  });
+
+  test('a call that carries a progress token gets a progress notification every so often while it waits, increasing, and none afterwards', async () => {
+    const h = await startHelper({ env: { CFT_PROGRESS_MS: '80' } });
+    const tab = await openTab(h);
+    const pending = h.send('tools/call', { name: 'people_create', arguments: { name: 'Zed' }, _meta: { progressToken: 'tok-1' } });
+    const call = await tab.next();
+    await sleep(450);
+    const progress = () => h.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.method === 'notifications/progress');
+    const seen = progress();
+    assert.ok(seen.length >= 3, 'expected at least 3 progress notifications, saw ' + seen.length);
+    seen.forEach((m) => {
+      assert.equal(m.id, undefined, 'a notification has no id');
+      assert.equal(m.params.progressToken, 'tok-1');
+      assert.equal(typeof m.params.message, 'string');
+    });
+    for (let i = 1; i < seen.length; i++) assert.ok(seen[i].params.progress > seen[i - 1].params.progress, 'progress must increase');
+    await tab.post({ ok: true, command: 'people.create', message: 'done' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'done');
+    const total = progress().length;
+    await sleep(300);
+    assert.equal(progress().length, total, 'no progress after the call finished');
+  });
+
+  test('an integer progress token works (0 included); without a token, or with a bad one, no progress is sent', async () => {
+    const h = await startHelper({ env: { CFT_PROGRESS_MS: '60' } });
+    const tab = await openTab(h);
+    const progress = () => h.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.method === 'notifications/progress');
+    const zero = h.send('tools/call', { name: 'people_create', arguments: { name: 'A' }, _meta: { progressToken: 0 } });
+    const c1 = await tab.next();
+    await sleep(200);
+    assert.ok(progress().length >= 1);
+    assert.ok(progress().every((m) => m.params.progressToken === 0));
+    await tab.post({ ok: true, command: 'people.create', message: 'a' }, c1.id);
+    await zero;
+    const before = progress().length;
+    for (const meta of [undefined, {}, { progressToken: { x: 1 } }, { progressToken: 1.5 }, { progressToken: null }]) {
+      const p = h.send('tools/call', { name: 'people_create', arguments: { name: 'B' }, _meta: meta });
+      const c = await tab.next();
+      await sleep(180);
+      await tab.post({ ok: true, command: 'people.create', message: 'b' }, c.id);
+      await p;
+    }
+    assert.equal(progress().length, before, 'nothing new was sent');
+  });
+
+  test('a call the client cancels stops its progress notifications', async () => {
+    const h = await startHelper({ env: { CFT_PROGRESS_MS: '60' } });
+    const tab = await openTab(h);
+    h.send('tools/call', { name: 'people_create', arguments: { name: 'Zed' }, _meta: { progressToken: 'gone' } });
+    await tab.next();
+    await sleep(200);
+    h.notify('notifications/cancelled', { requestId: 1 });
+    await tab.next('cancel');
+    await sleep(100);
+    const count = () => h.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.method === 'notifications/progress').length;
+    const at = count();
+    assert.ok(at >= 1);
+    await sleep(300);
+    assert.equal(count(), at);
   });
 
   test('the events stream carries a keep-alive comment', async () => {
@@ -658,6 +739,26 @@ describe('the pairing code', () => {
     const h2 = await startHelper({ code: null, env: { HOME: home, USERPROFILE: home } });
     assert.equal(fs.readFileSync(path.join(home, '.core-facility-connector', 'pairing-code'), 'utf8').trim().length, 24);
     assert.ok(h2.proc.exitCode === null);
+  });
+
+  test('a port setting left as the extension placeholder, or empty, means the default port; a real bad port still stops the helper', async () => {
+    // Free the default port check is not needed: only that the helper reports it is listening there or that it starts at all.
+    for (const odd of ['${user_config.port}', '  ']) {
+      const proc = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { CFT_PORT: odd, CFT_PAIRING_CODE: CODE }), stdio: ['pipe', 'pipe', 'pipe'] });
+      let err = '';
+      proc.stderr.on('data', (d) => { err += d; });
+      await sleep(600);
+      const stillRunning = proc.exitCode === null;
+      proc.kill();
+      assert.ok(stillRunning || /already in use/.test(err), 'it did not reject the setting: ' + err);
+      assert.ok(!/must be a whole number/.test(err), odd);
+      assert.match(err, /127\.0\.0\.1:47821|already in use/);
+    }
+    const bad = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { CFT_PORT: 'abc', CFT_PAIRING_CODE: CODE }), stdio: ['pipe', 'pipe', 'pipe'] });
+    let err2 = '';
+    bad.stderr.on('data', (d) => { err2 += d; });
+    assert.equal(await new Promise((r) => bad.on('exit', r)), 1);
+    assert.match(err2, /whole number from 1 to 65535/);
   });
 
   test('the helper exits when its stdin closes', async () => {

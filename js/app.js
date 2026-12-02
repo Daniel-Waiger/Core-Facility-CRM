@@ -1538,6 +1538,8 @@
       case 'assistant-toggle': return toggleAssistant(el);
       case 'assistant-save': return saveAssistantSettings();
       case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
+      case 'assistant-code-generate': return generateAssistantCode();
+      case 'assistant-code-copy': return copyAssistantCode();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -4609,7 +4611,7 @@
     const code = codeEl.value.trim();
     if (!code) {
       codeEl.classList.add('is-invalid');
-      UI.toast('Enter the pairing code the helper shows.', 'error');
+      UI.toast('Enter a pairing code. Generate Code makes one.', 'error');
       return null;
     }
     return { port: portNum, code };
@@ -4635,6 +4637,48 @@
       UI.toast('Assistant connection turned off');
     }
     refresh();
+  }
+
+  // A new pairing code: 24 characters from an alphabet without look-alikes (no 0 O 1 l I), drawn
+  // from the browser's secure random source. Bytes that would favour some characters are thrown
+  // away, so every character is equally likely. It only fills the box (and shows it, so it can be
+  // copied); the person saves it, and pastes the same code into the extension's settings.
+  const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  function makePairingCode(length = 24) {
+    const limit = 256 - (256 % CODE_ALPHABET.length);
+    let out = '';
+    while (out.length < length) {
+      const bytes = global.crypto.getRandomValues(new Uint8Array(length * 2));
+      for (let i = 0; i < bytes.length && out.length < length; i++) {
+        if (bytes[i] < limit) out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+      }
+    }
+    return out;
+  }
+
+  function generateAssistantCode() {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    if (!(global.crypto && global.crypto.getRandomValues)) {
+      UI.toast('This browser cannot make a code here. Type one of at least 20 characters instead.', 'error');
+      return;
+    }
+    input.value = makePairingCode();
+    input.classList.remove('is-invalid');
+    input.type = 'text';
+    const toggle = document.getElementById('assistant-code-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', 'true');
+      toggle.innerHTML = `${ic('x')} Hide`;
+    }
+    UI.toast('New code made. Copy it into the extension\u2019s settings, then save.');
+  }
+
+  function copyAssistantCode() {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    if (!input.value.trim()) { UI.toast('There is no code to copy yet. Generate one first.', 'error'); return; }
+    return UI.copyToClipboard(input.value.trim(), 'Pairing code copied');
   }
 
   function toggleAssistantCodeVisible(el) {

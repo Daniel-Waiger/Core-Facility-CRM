@@ -4,7 +4,7 @@
 //
 // GitHub Pages serves this file (and manual.css) with `cache-control: max-age=600` and no other
 // invalidation — every <script src="manual.js?v=N"> and <link href="manual.css?v=N"> tag across
-// all 17 manual pages must have its `?v=N` bumped whenever either file changes, or visitors keep
+// all 18 manual pages must have its `?v=N` bumped whenever either file changes, or visitors keep
 // getting the stale cached copy for up to 10 minutes after a change ships (this is the same class
 // of bug CLAUDE.md documents for the app shell's own `?v=`/service-worker cache-busting).
 (function () {
@@ -41,9 +41,11 @@
       blurb: 'Back up your data, restore it, move it to a new computer, and export projects or reports to file.' },
     { num: 15, file: 'settings-admin.html', title: 'Settings, Admin Mode & Discounts',
       blurb: 'Set billing rates, turn on Admin Mode, and manage per-lab group discounts.' },
-    { num: 16, file: 'rough-edges.html', title: 'Appendix A — Rough Edges & Workarounds',
+    { num: 16, file: 'ai-assistant.html', title: 'Using an AI Assistant',
+      blurb: 'Connect Claude Desktop to the app, see what the assistant can look up and propose, and approve or deny every change.' },
+    { num: 17, file: 'rough-edges.html', title: 'Appendix A — Rough Edges & Workarounds',
       blurb: 'Known quirks and awkward corners of the app, and the workaround for each.' },
-    { num: 17, file: 'glossary-faq.html', title: 'Appendix B — Glossary & FAQ',
+    { num: 18, file: 'glossary-faq.html', title: 'Appendix B — Glossary & FAQ',
       blurb: 'Plain-English definitions of every term used in this manual, plus answers to common questions.' }
   ];
 

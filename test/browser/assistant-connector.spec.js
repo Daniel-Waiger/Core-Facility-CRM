@@ -245,12 +245,51 @@ describe('the assistant connector', { skip }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('Generate Code fills the pairing code with 24 unambiguous characters, shows it, and Copy puts exactly that on the clipboard', async () => {
+    await goSettings();
+    await page.fill('#assistant-code', '');
+    await page.evaluate(() => {      // a stand-in clipboard: headless browsers refuse the real one without a permission prompt
+      window.__copied = null;
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (v) => { window.__copied = v; } } });
+    });
+    // Copy with nothing to copy says so and copies nothing.
+    await page.click('#assistant-code-copy');
+    assert.equal(await lastToast(), 'There is no code to copy yet. Generate one first.');
+    assert.equal(await page.evaluate(() => window.__copied), null);
+    await page.click('#assistant-code-generate');
+    const first = await page.inputValue('#assistant-code');
+    assert.match(first, /^[A-HJ-NP-Za-km-z2-9]{24}$/, 'no 0, O, 1, l or I');
+    assert.equal(await page.getAttribute('#assistant-code', 'type'), 'text', 'it is shown, so it can be read and copied');
+    assert.match(await page.textContent('#assistant-code-toggle'), /Hide/);
+    assert.match(await lastToast(), /^New code made\./);
+    await page.click('#assistant-code-copy');
+    assert.equal(await page.evaluate(() => window.__copied), first);
+    assert.equal(await lastToast(), 'Pairing code copied');
+    // A second press makes a different one.
+    await page.click('#assistant-code-generate');
+    const second = await page.inputValue('#assistant-code');
+    assert.match(second, /^[A-HJ-NP-Za-km-z2-9]{24}$/);
+    assert.notEqual(second, first);
+    // Nothing is stored until the person saves, and a generated code is long enough for the helper.
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-code')), null);
+    assert.ok(second.length >= 20);
+    // No obvious bias: across 400 draws every one of the 57 characters appears.
+    const seen = await page.evaluate(() => {
+      const set = new Set();
+      for (let i = 0; i < 400; i++) { document.getElementById('assistant-code-generate').click(); document.getElementById('assistant-code').value.split('').forEach((c) => set.add(c)); }
+      return set.size;
+    });
+    assert.equal(seen, 57);
+    await page.fill('#assistant-code', '');
+    assert.deepEqual(errors, []);
+  });
+
   test('turning it on with no pairing code, or a bad port, is refused and nothing connects', async () => {
     await goSettings();
     await page.fill('#assistant-port', String(helper.port));
     await page.fill('#assistant-code', '');
     await page.click('#assistant-on');
-    assert.equal(await lastToast(), 'Enter the pairing code the helper shows.');
+    assert.equal(await lastToast(), 'Enter a pairing code. Generate Code makes one.');
     assert.equal(await page.isChecked('#assistant-on'), false);
     assert.equal(await page.evaluate(() => document.getElementById('assistant-code').classList.contains('is-invalid')), true);
     await page.fill('#assistant-code', CODE);
@@ -1041,7 +1080,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(hostile.connected, false);
     assert.match(await page.textContent('body'), /./);
     assert.match(await page.evaluate(() => Bridge.describe()), /did not prove it knows your pairing code, so nothing was sent to it/);
-    assert.match(await page.evaluate(() => Bridge.describe()), /not the one the helper shows, or the program on this port is not the helper/);
+    assert.match(await page.evaluate(() => Bridge.describe()), /not the one you gave the extension in Claude Desktop, or the program on this port is not the helper/);
   });
 
   test('some other web server on the port (no permission headers, no proof) reads "wrong-code" and is sent nothing', async () => {

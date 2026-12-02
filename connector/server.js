@@ -38,12 +38,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 
-const HELPER_VERSION = '1.0.0';
+const HELPER_VERSION = '1.15.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
 const APP_ID = 'core-facility-connector';
 const DEFAULT_PORT = 47821;
 const MAX_BODY = 2 * 1024 * 1024;
 const NOT_CONNECTED = 'Core Facility Tracker is not connected. Open it in your browser, go to Settings, and turn on Assistant Connection.';
-const NOT_APPROVED = 'The request was not approved in time. Nothing was changed.';
+const NOT_APPROVED = 'The request was not approved in time, so it was withdrawn and nothing was changed. Do not send the same request again straight away: ask the person to look at Core Facility Tracker, and only try again if they say they are ready to answer it. Before assuming nothing happened, they can check Recent Assistant Changes in Settings.';
 const LOST = 'The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made.';
 const DRY_RUN_SENTENCE = 'Set dryRun to true to see what this would do without changing anything.';
 const STATUS_TOOL = 'connector_status';
@@ -54,6 +54,7 @@ const positive = (name, fallback) => (Number(process.env[name]) > 0 ? Number(pro
 // The environment overrides exist so the tests can run in milliseconds; none of them is a setting.
 const CALL_TIMEOUT_MS = positive('CFT_CALL_TIMEOUT_MS', 5 * 60 * 1000);
 const HEARTBEAT_MS = positive('CFT_HEARTBEAT_MS', 20 * 1000);
+const PROGRESS_MS = positive('CFT_PROGRESS_MS', 15 * 1000);
 const CHALLENGE_TTL_MS = positive('CFT_CHALLENGE_TTL_MS', 60 * 1000);
 const LOCKOUT_MS = positive('CFT_LOCKOUT_MS', 60 * 1000);
 const AUTH_FAILURE_LIMIT = positive('CFT_AUTH_FAILURES', 5);
@@ -387,8 +388,11 @@ function main() {
   let pairing;
   try { pairing = loadPairingCode(); } catch (e) { log(e.message); process.exit(1); }
 
+  // An optional extension setting the person left empty may reach us as its own placeholder text
+  // (UNVERIFIED how Claude Desktop substitutes an unset optional value), so that counts as unset.
   const portText = process.env.CFT_PORT;
-  const port = portText === undefined || portText === '' ? DEFAULT_PORT : Number(portText);
+  const portUnset = portText === undefined || portText.trim() === '' || /^\$\{user_config\./.test(portText);
+  const port = portUnset ? DEFAULT_PORT : Number(portText);
   if (!Number.isInteger(port) || port < 1 || port > 65535) { log('CFT_PORT must be a whole number from 1 to 65535.'); process.exit(1); }
 
   const { tools, byMcpName } = loadTools();
@@ -419,7 +423,7 @@ function main() {
       message: connected
         ? 'Core Facility Tracker is open and connected.'
         : (listenError || NOT_CONNECTED),
-      pairingCode: 'Enter the pairing code shown in the helper’s own setup instructions in Settings, Assistant Connection, in Core Facility Tracker.'
+      pairingCode: 'Enter the same pairing code you gave this extension, in Settings, Assistant Connection, in Core Facility Tracker. Settings has a Generate Code button that makes one.'
     });
   }
 
@@ -442,7 +446,20 @@ function main() {
     }
     const pending = relay.call(def.name, input, dryRun);
     pendingByRequest.set(msg.id, pending.cancel);
-    const outcome = await pending.promise;
+    // A client may give up on a request that stays quiet for a minute or so (UNVERIFIED for Claude
+    // Desktop, see connector/README.md). When it asked for progress, say we are still waiting for the
+    // person, so a client that restarts its clock on progress keeps waiting. Progress must increase.
+    const token = p._meta && p._meta.progressToken;
+    let ticker = null;
+    if (typeof token === 'string' || Number.isInteger(token)) {
+      let n = 0;
+      ticker = setInterval(() => {
+        n += 1;
+        out({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: n, message: 'Still waiting for the person to answer in Core Facility Tracker.' } });
+      }, PROGRESS_MS);
+    }
+    let outcome;
+    try { outcome = await pending.promise; } finally { clearInterval(ticker); }
     pendingByRequest.delete(msg.id);
     if (outcome.kind === 'cancelled') return;     // the client withdrew the request; no answer is expected
     if (outcome.kind === 'not-connected') return reply(msg.id, toolText(NOT_CONNECTED, true));

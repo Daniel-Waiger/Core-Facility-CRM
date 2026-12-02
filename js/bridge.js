@@ -63,7 +63,7 @@
     connecting: 'Connecting to the helper… If your browser asks to allow access to devices on your local network, choose Allow.',
     connected: 'Connected. The assistant can look things up; every change waits for your approval here.',
     blocked: 'Your browser blocked the connection. Allow this site to access devices on your local network (the padlock icon in the address bar), then turn the connection on again.',
-    'wrong-code': 'Whatever answers on this port did not prove it knows your pairing code, so nothing was sent to it. Either the code you entered is not the one the helper shows, or the program on this port is not the helper. Check the code and the port, then save.',
+    'wrong-code': 'Whatever answers on this port did not prove it knows your pairing code, so nothing was sent to it. Either the code you entered is not the one you gave the extension in Claude Desktop, or the program on this port is not the helper. Check the code and the port, then save.',
     'no-helper': 'The helper is not running on this port. Start it from Claude Desktop, and this page connects on its own.',
     'read-only': 'This tab is read-only because the database is open in another tab, so it is not connected. The assistant can connect from the other tab.',
     replaced: 'Another browser tab took over the connection. This tab tries to take it back every 30 seconds; turn the connection off here to stop that.',

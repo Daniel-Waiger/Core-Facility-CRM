@@ -109,6 +109,7 @@ flowchart TB
 
 - **Zero-Install & Zero-Server:** Runs on PC, Mac, Linux, Android, and iPad in modern web browsers (Chrome, Edge, Firefox, Safari). No Node.js, Python, or account required. On desktop you can open `index.html` directly; **on tablets you need to open it from a web address for saving to work** — see [Running on Tablets](#running-on-tablets-android--ipad).
 - **Installable:** Served over `https`, it can be added to your home screen and opens like any other app — including offline, with no connection. (This is what a "progressive web app", or PWA, means.)
+- **Optional: Ask an AI Assistant (Claude Desktop):** A small extension for Claude Desktop lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. It never has Admin Mode, runs only on your computer, and is off until you switch it on in Settings. Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
 - **A Real Database, Inside the Browser:** Your data lives in a genuine SQLite database that runs in the browser itself (`sql.js`) and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
 - **Welcome & Onboarding Experience:**
   - **Demo Sandbox & Walkthrough:** Opens a realistic bioimaging facility dataset (Multiphoton, STED, Lightsheet, etc.), with an interactive step-by-step tour, in its own separate browser tab — kept in its own storage, so it can never touch your real records.
@@ -316,6 +317,7 @@ Core-Facility-CRM/
 │   ├── commands.js       # The command layer's core: every rule lives behind a command, run under one contract
 │   ├── commands-*.js     # The commands themselves, one file per area (people, bookings, projects, instruments,
 │   │                     #   grants & service entries, outputs) plus read-only lookups
+│   ├── bridge.js         # The app's half of the assistant connection (off until switched on in Settings)
 │   ├── views.js          # Screen renderers (Dashboard, Projects, Detail, People, Instruments, Calendar, Settings)
 │   ├── reports.js        # Reports & Utilization (utilization, staff time, project/lab spend, consults,
 │   │                     #   service entries, stewardship, breadth, activity mix, funnel, charts, custom reports)
@@ -331,6 +333,8 @@ Core-Facility-CRM/
 │   ├── gallery.html      # Screenshot carousel (lists docs/screenshots/ live from GitHub)
 │   ├── manual/           # Hosted user manual (searchable, illustrated)
 │   └── screenshots/      # README screenshots (not required to run the app)
+├── connector/            # The Claude Desktop extension (plain Node, nothing to install) and the file built from it
+│   └── dist/             # core-facility-connector.mcpb — the file you install in Claude Desktop
 ├── LICENSE               # MIT License
 └── README.md             # Documentation
 ```

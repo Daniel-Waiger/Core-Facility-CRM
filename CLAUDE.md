@@ -74,7 +74,7 @@ that are stay true.
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
 `db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
-commands to `Commands` and exports nothing of its own) → `views.js` (`Views`) → `reports.js`
+commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `views.js` (`Views`) → `reports.js`
 (`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
 use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
 what another has stops and moves the shared piece into `commands.js` (see "The command layer").
@@ -138,9 +138,9 @@ tiers, category billing, the two cancellation rules, group discounts, vocabulary
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
 and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
 and `importOutputFile` in `app.js`). A connector would have to leave those alone or give them
-commands first. The reason is a later connector for AI assistants (not part of 1.14.0, and no code calls
-`Commands.runExternal` yet): it has to make the same changes under the same rules as the dialogs,
-and that is only true if there is exactly one place each rule is written. The decisions behind the
+commands first. The reason is the assistant connector (1.15.0, see "Assistant connector"), whose
+only way in is `Commands.runExternal`: it has to make the same changes under the same rules as the
+dialogs, and that is only true if there is exactly one place each rule is written. The decisions behind the
 rules, with the facility owner's marked, are in `docs/plans/1.14.0-command-layer/rulings.md` —
 where it and an older comment disagree, it wins.
 
@@ -210,7 +210,7 @@ plain text; whoever renders them escapes. Wording a dialog used to have is kept 
 
 **`Commands.run` versus `Commands.runExternal`.** `run` takes a `ctx` it *believes*: the app's
 own dialogs build it, so it must never be handed anything that came from outside. `runExternal`
-is for a caller outside the app (the future connector). It believes only the command's input and
+is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
 a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`. A `confirm` is
@@ -225,7 +225,8 @@ nothing the caller does to its own object mid-question changes what is run. A dr
 nothing, so it walks through every confirmation without asking and reports them as `wouldAsk`.
 **A create or an edit that asks no question runs with no person's yes at all**: `approve` is
 called only when a command asks, so whether an outside caller may add or change a record
-unattended is for the connector to decide, not this layer. A `choice` does go back to the caller (it is an ordinary field), but
+unattended is for the connector to decide, not this layer (the bridge decides: it asks a person
+before every change that is not a lookup or a dry run). A `choice` does go back to the caller (it is an ordinary field), but
 `h.choice` routes an outside caller's own answer through a confirmation too, so the decision still
 reaches a person. A command's description may therefore never tell a caller it can pass `admin`,
 `now`, `actor` or confirmations (ruling G19).
@@ -430,8 +431,63 @@ only reader is the `changes.list` lookup.
 - A rule compares with the **stored** value (previous section), never "was it sent".
 - `null` means *none* for an optional id, date or time, exactly as blank does, so declare such a
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
-- Under `runExternal`, a command that asks nothing runs with no person's yes at all. If a new
-  create or edit should not run unattended, that is the connector's gate to add, not the command's.
+- Under `runExternal`, a command that asks nothing runs with no person's yes at all. The bridge
+  already puts every non-read-only command to a person (the Assistant Request dialog), so a new
+  write command needs nothing extra there; add it to `connector/tools.json` (see below).
+
+### Assistant connector (1.15.0): an AI assistant in Claude Desktop, through the open tab
+
+Three parts, and none holds a rule or a write of its own (everything ends in `Commands.runExternal`):
+
+1. **The helper**, `connector/server.js`: plain Node 18+, **no dependencies**, speaks MCP (JSON-RPC,
+   one object per line) on stdin/stdout to Claude Desktop and HTTP + Server-Sent Events on
+   `127.0.0.1` to the tab. It holds no data. Its tools are `connector/tools.json`, a snapshot of
+   `Commands.list()` (MCP name `bookings_create` for `bookings.create`; every write tool also takes an
+   optional `dryRun` the helper strips out), plus its own `connector_status`.
+2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
+   the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
+   { admin: false, approve })`. **`admin` is always `false`**, whatever Admin Mode is in the tab, so
+   the assistant has a normal user's reach (see "Admin Mode is the permission level"). A lookup and a
+   dry run run at once; any other request does a dry run, opens the Assistant Request dialog, and
+   runs for real only on Allow. Deny, Esc, navigating away, the helper withdrawing the request and 290
+   seconds of silence are all Deny. One request at a time, a few allowed to wait.
+3. **The Settings card** (`assistantCard` in `views.js`, the `assistant-*` cases in `app.js`): switch,
+   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, Recent Assistant Changes.
+
+**The handshake, in three lines** (HMAC-SHA-256, details in `connector/README.md`): the tab sends a
+random nonce and the helper must answer with a proof of the pairing code bound to its port, plus a
+one-use challenge; only then does the tab open the event stream with a token made from the code and
+that challenge; the token dies with the stream. The code itself is never sent, and never appears in
+a tool result. Codes are at least 20 characters (the helper refuses to start otherwise).
+
+**Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
+selector or a `data-act`. **Timeouts:** the helper waits 5 minutes for the person and the tab lets go
+at 290 s; to cope with a client that gives up sooner, it sends `notifications/progress` every 15 s
+when the call carries `_meta.progressToken`, honours `notifications/cancelled` (the tab is told, so a
+late Allow does nothing), and its "not approved in time" answer tells the assistant not to retry
+blindly. Whether Claude Desktop resets its timer on progress is **UNVERIFIED** (see the README).
+
+**After adding or changing a command, rebuild both files, in this order:**
+
+```bash
+node connector/build-tools.js      # rewrites connector/tools.json from Commands.list()
+node connector/build-bundle.js     # rewrites connector/dist/core-facility-connector.mcpb
+```
+
+The bundle is a ZIP written by `connector/build-bundle.js` with Node's own `zlib`, in the layout the
+published extension format asks for (`manifest.json` at the root; `connector/manifest.json` is the
+source, the tool list is added at build time). It is committed so a facility manager can download it
+with no tools. **A release rebuilds it**: the manifest `version`, `HELPER_VERSION` in
+`connector/server.js` and `APP_VERSION` move together with the `?v=` strings.
+
+**Tests that guard it:** `connector-server.test.js` (the helper as a real process: MCP, the HTTP
+face, the handshake, queueing, cancellation, progress), `connector-tools.test.js` (`tools.json`
+equals the live `Commands.list()`), `connector-bundle.test.js` (the archive reads back; its content
+equals its sources, compared by content, so a stale bundle fails; manifest fields follow the
+published format; one version; the unpacked bundle answers MCP), `commands-admin-gate.test.js` (every
+command is classed admin or open), `assistant-docs.test.js` (the manual chapter quotes the app's own
+status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
+Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
 ### The database is relational, but display strings are denormalized alongside it
 
@@ -678,7 +734,7 @@ loaded, `commands.js` after `ui.js`, every `commands-*.js` after it and before `
 `app.js` last — so a new `js/` file needs its `<script>` tag and its `sw.js` entry or that test
 fails. This version string is **independent** from `window.APP_VERSION` in
 `js/consts.js`, which drives the "Version:" text shown in the app's own Settings screen — bump
-both, and add a `CHANGELOG.md` entry (this project's convention: one `## [X.Y.Z] — date` section
+both (and the connector's own three: `connector/manifest.json` `version`, `HELPER_VERSION` in `connector/server.js` and a rebuilt `connector/dist/core-facility-connector.mcpb`, see "Assistant connector"), and add a `CHANGELOG.md` entry (this project's convention: one `## [X.Y.Z] — date` section
 per version, with `### Added`/`Changed`/`Fixed` subsections) matching whichever version
 `APP_VERSION` ends up at.
 
