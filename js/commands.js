@@ -82,7 +82,7 @@
   /* ---------------- Outcomes a handler can stop with ---------------- */
 
   function Stop(kind, payload) {
-    this.kind = kind;       // 'errors' | 'confirm' | 'choice' | 'dry-run'
+    this.kind = kind;       // 'errors' | 'confirm' | 'choice'
     this.payload = payload;
   }
 
@@ -98,13 +98,16 @@
   const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
 
   // A real calendar day, not just the right shape: '2026-02-30' has the shape and is not a day.
+  // Worked out by hand rather than through `new Date(y, m, 0)`, which silently maps years 0–99
+  // onto 1900–1999 and so gets February wrong for them. Year 0000 is not a year.
   function isCalendarDay(s) {
     const m = DATE_RE.exec(s);
     if (!m) return false;
     const y = Number(m[1]); const mo = Number(m[2]); const d = Number(m[3]);
-    if (mo < 1 || mo > 12 || d < 1) return false;
-    const daysInMonth = new Date(y, mo, 0).getDate();
-    return d <= daysInMonth;
+    if (y < 1 || mo < 1 || mo > 12 || d < 1) return false;
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    return d <= days[mo - 1];
   }
 
   function typeOf(v) {
@@ -164,7 +167,7 @@
     if (typeOf(value) === 'object') {
       const props = schema.properties || {};
       (schema.required || []).forEach((key) => {
-        if (value[key] === undefined) {
+        if (!Object.prototype.hasOwnProperty.call(value, key) || value[key] === undefined) {
           errors.push({ code: 'required', field: path ? `${path}.${key}` : key, message: `${path ? path + '.' : ''}${key} is required` });
         }
       });
@@ -206,9 +209,19 @@
       destructive: !!def.destructive,
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
-      input: Object.assign({ additionalProperties: false }, def.input),
+      input: deepFreeze(JSON.parse(JSON.stringify(Object.assign({ additionalProperties: false }, def.input)))),
       run: def.run
     };
+  }
+
+  // The stored schema is a private, frozen copy: neither the file that defined the command nor a
+  // caller holding list()'s result can loosen a rule after the fact.
+  function deepFreeze(o) {
+    if (o && typeof o === 'object' && !Object.isFrozen(o)) {
+      Object.freeze(o);
+      Object.keys(o).forEach((k) => deepFreeze(o[k]));
+    }
+    return o;
   }
 
   function has(name) { return !!registry[name]; }
@@ -217,7 +230,7 @@
   function list() {
     return Object.keys(registry).sort().map((name) => {
       const d = registry[name];
-      return { name: d.name, title: d.title, description: d.description, readOnly: d.readOnly, destructive: d.destructive, inputSchema: d.input };
+      return { name: d.name, title: d.title, description: d.description, readOnly: d.readOnly, destructive: d.destructive, inputSchema: JSON.parse(JSON.stringify(d.input)) };
     });
   }
 
@@ -226,11 +239,26 @@
      transaction, so a change and its log line land together or not at all. `at` is a full
      timestamp (an instant), which is the one legitimate use of toISOString() — see CLAUDE.md,
      "Dates are local calendar days". */
+  const MAX_LOG_ROWS = 2000;     // the newest this many changes are kept; older ones are dropped
+  const MAX_LOG_INPUT = 4000;    // characters of a command's input kept per row (a long note is cut)
+
   function logChange(def, input, ctx, out, now) {
-    global.DB.run(
+    const DB = global.DB;
+    let text = JSON.stringify(input);
+    if (text.length > MAX_LOG_INPUT) text = text.slice(0, MAX_LOG_INPUT) + '…';
+    DB.run(
       'INSERT INTO change_log (at, actor, command, entity, entity_id, summary, input) VALUES (?,?,?,?,?,?,?)',
-      [now.toISOString(), ctx.actor, def.name, out.entity || '', out.id != null ? out.id : null, out.message || '', JSON.stringify(input)]
+      [now.toISOString(), ctx.actor, def.name, out.entity || '', out.id != null ? out.id : null, out.message || '', text]
     );
+    // A record that was deleted for good should not live on in the log: the lines about it stay
+    // (when, who, which command, the one-line summary) but what was typed into it — an email
+    // address, a phone number, a note — is blanked.
+    const deleted = out.forget === true || /\.delete$/.test(def.name) || (out.data && out.data.outcome === 'deleted');
+    if (deleted && out.entity && out.id != null) {
+      DB.run("UPDATE change_log SET input='' WHERE entity=? AND entity_id=?", [out.entity, out.id]);
+    }
+    // The whole database is rewritten on every autosave, so the log cannot grow without bound.
+    DB.run('DELETE FROM change_log WHERE id <= (SELECT MAX(id) FROM change_log) - ?', [MAX_LOG_ROWS]);
   }
 
   /* ---------------- run ---------------- */
@@ -321,7 +349,10 @@
           if (o.allowBlank === false) stop('required', `${o.label || o.field} is required`, o.field);
           return '';
         }
-        if (o.current != null && value === o.current) return value;
+        // The stored value is compared trimmed, because a caller's value arrives trimmed while an
+        // old record may hold 'Visiting ' — and that record must stay editable. What is returned
+        // is the stored value untouched, so re-saving cannot alter it.
+        if (o.current != null && (value === o.current || value === String(o.current).trim())) return o.current;
         if (allowed.includes(value)) return value;
         return stop('invalid-value', `"${value}" is not on the ${o.label || o.field} list. Choose one of: ${allowed.join(', ')}`, o.field);
       },
@@ -356,6 +387,19 @@
         return h.assignable(table, [id], Object.assign({}, o, { single: true, current: o.current != null ? [o.current] : [] }))[0];
       },
 
+      /* Run another command as a step of this one, inside the same transaction — for a save that
+         is really two (New Project with a brand-new PI: add the person, then the project). The
+         inner command's input is checked against its own schema and every one of its rules
+         applies; if it refuses or needs a confirmation, the outer command stops with that. Only
+         the outer command is written to change_log. */
+      call(otherName, otherInput) {
+        const other = registry[otherName];
+        if (!other) throw new Error('Commands: h.call — there is no command named "' + otherName + '"');
+        const errors = checkInput(otherInput, other.input);
+        if (errors.length) throw new Stop('errors', errors);
+        return other.run(otherInput, makeHelpers(otherInput, ctx, now)) || {};
+      },
+
       /* New work on an archived project needs a person's yes first. An archived project is closed:
          it is off the dashboard and its overdue feeds, so something added to it is easy to lose.
          `current` is the project the record is already on — editing a record that already belongs
@@ -386,7 +430,7 @@
         if (DB.row(sql, params)) {
           h.confirm('duplicate-name', {
             title: 'Duplicate Name',
-            message: `There is already a ${o.label || 'record'} named "${String(value).trim()}". Continue anyway?`,
+            message: `There is already ${/^[aeiou]/i.test(o.label || 'record') ? 'an' : 'a'} ${o.label || 'record'} named "${String(value).trim()}". Continue anyway?`,
             confirmText: 'Continue'
           });
         }
@@ -395,17 +439,37 @@
     return h;
   }
 
+  const READ_ONLY_TAB = 'This tab is read-only because the database is open in another tab.';
+
+  /* The in-app entry point. `ctx` is TRUSTED: it says who is acting, whether Admin Mode is on,
+     which confirmations a person has already given, and what time it is. The app's own dialogs
+     build it (runCommand in app.js). Nothing that originates outside the app — an AI's tool call
+     in particular — may ever be passed here as ctx; that is what runExternal below is for. */
   function run(name, input, ctx) {
     const def = registry[name];
     if (!def) {
       return { ok: false, command: name, errors: [{ code: 'unknown-command', message: `There is no command named "${name}"` }] };
     }
-    const data = input == null ? {} : input;
+    // A private copy: a handler cannot alter the caller's object, the log records what was sent,
+    // and anything that is not plain data (a circular structure, a BigInt) is refused here
+    // instead of surfacing later as a raw TypeError.
+    let data;
+    try {
+      data = input == null ? {} : JSON.parse(JSON.stringify(input));
+    } catch (_) {
+      return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
+    }
     const c = normalizeCtx(ctx);
     const now = c.now || new Date();
 
     const schemaErrors = checkInput(data, def.input);
     if (schemaErrors.length) return { ok: false, command: name, errors: schemaErrors };
+
+    // A second tab on the same database may look things up but not change them. Said as a plain
+    // refusal here — a dry run included — rather than as an exception from deep inside a write.
+    if (!def.readOnly && global.DB.isReadOnly) {
+      return { ok: false, command: name, errors: [{ code: 'read-only', message: READ_ONLY_TAB }] };
+    }
 
     const h = makeHelpers(data, c, now);
     const finish = (out) => {
@@ -417,25 +481,79 @@
 
     let result;
     try {
-      if (def.readOnly) return finish(def.run(data, h));
-
+      if (def.readOnly) {
+        // Rolled back whatever it did: "read-only" is enforced, not merely declared.
+        global.DB.preview(() => { result = finish(def.run(data, h)); });
+        return result;
+      }
+      if (c.dryRun) {
+        // A dry run is the real thing, undone: every check ran, every write was attempted, and
+        // DB.preview rolled all of it back. The id is withheld because nothing has it — the next
+        // real insert will be handed that same number for a different record.
+        global.DB.preview(() => { result = finish(def.run(data, h) || {}); });
+        delete result.id;
+        result.dryRun = true;
+        return result;
+      }
       global.DB.transaction(() => {
         const out = def.run(data, h) || {};
         result = finish(out);
-        // A dry run is the real thing, undone: every check ran, every write was attempted, and
-        // throwing here makes DB.transaction roll all of it back.
-        if (c.dryRun) throw new Stop('dry-run', null);
         logChange(def, data, c, out, now);
       });
       return result;
     } catch (e) {
       if (!(e instanceof Stop)) throw e;
-      if (e.kind === 'dry-run') return Object.assign(result, { dryRun: true });
       if (e.kind === 'errors') return { ok: false, command: name, errors: e.payload };
       if (e.kind === 'confirm') return { ok: false, command: name, confirm: e.payload };
       return { ok: false, command: name, choice: e.payload };
     }
   }
 
-  global.Commands = { define, has, list, run, checkInput, isCalendarDay };
+  /* The entry point for a caller OUTSIDE the app — the AI connector. The difference from run() is
+     who is believed about what:
+
+       request   comes from the outside caller, and may only say `dryRun`. Anything else in it —
+                 actor, admin, confirmed, now — is ignored. An AI cannot declare itself an admin,
+                 cannot say a person already agreed, and cannot move the clock to get past a rule
+                 that depends on whether a booking has started.
+       trusted   comes from the app's own code, never from the caller:
+                   admin    whether Admin Mode is on in this browser
+                   approve  async (confirm, { command, input }) → true | false. Asks the PERSON,
+                            in the app, and resolves to their answer.
+
+     When a command needs a confirmation, the outside caller is not handed a code to send back —
+     it could simply send it. Instead `approve` is awaited, and only a person's yes continues.
+     With no `approve` available the command is refused. A dry run writes nothing, so it walks
+     through every confirmation without asking anyone and reports them in `wouldAsk`, which is how
+     a caller can show a person exactly what a change would do before asking for it for real.
+     A `choice` goes back to the caller: it is an ordinary input field, and the command itself
+     refuses a choice the caller is not allowed to make. */
+  async function runExternal(name, input, request, trusted) {
+    const dryRun = !!request && request.dryRun === true;
+    const t = trusted || {};
+    const confirmed = [];
+    const wouldAsk = [];
+    for (let i = 0; i < 20; i++) {
+      const res = run(name, input, { actor: 'ai', admin: t.admin === true, dryRun, confirmed });
+      if (!res.confirm) {
+        if (wouldAsk.length) res.wouldAsk = wouldAsk;
+        return res;
+      }
+      if (dryRun) {
+        wouldAsk.push(res.confirm);
+      } else {
+        if (typeof t.approve !== 'function') {
+          return { ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] };
+        }
+        const yes = await t.approve(res.confirm, { command: name, input });
+        if (yes !== true) {
+          return { ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] };
+        }
+      }
+      confirmed.push(res.confirm.code);
+    }
+    throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
+  }
+
+  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay };
 })(window);

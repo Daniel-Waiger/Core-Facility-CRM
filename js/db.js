@@ -1496,6 +1496,9 @@
   }
 
   function markDirty() {
+    // Inside DB.preview() every write is about to be rolled back, so there is nothing to save:
+    // arming an autosave would rewrite the whole unchanged database and flash the saved indicator.
+    if (previewing) return;
     dirty = true;
     if (saving) pendingDuringSave = true;
     if (global.App && global.App.onSaving) global.App.onSaving();
@@ -2000,6 +2003,30 @@
       throw e;
     } finally {
       inTransaction = false;
+    }
+  }
+
+  /* Runs fn inside a transaction that is ALWAYS rolled back, and returns what fn returned.
+     Two callers, both in js/commands.js: a dry run (do the real save, report what it would have
+     done, keep none of it) and a read-only lookup (which must not be able to change anything even
+     if its code is wrong). Unlike transaction() this does not require a writable tab: a read-only
+     second tab may still look things up, and any write it attempted would be stopped by run()'s
+     own assertWritable. markDirty() is suppressed for the duration (see above). Same rules as
+     transaction(): fn is synchronous, and nesting is rejected. */
+  let previewing = false;
+  function preview(fn) {
+    if (inTransaction) {
+      throw new Error('DB.preview() cannot run inside DB.transaction() or another preview.');
+    }
+    inTransaction = true;
+    previewing = true;
+    db.exec('BEGIN');
+    try {
+      return fn();
+    } finally {
+      try { db.exec('ROLLBACK'); } catch (_) { /* BEGIN itself never completed */ }
+      inTransaction = false;
+      previewing = false;
     }
   }
 
@@ -3800,6 +3827,7 @@
     q1,
     run,
     transaction,
+    preview,
     projectProgress,
     projectFlags,
     vocabList,

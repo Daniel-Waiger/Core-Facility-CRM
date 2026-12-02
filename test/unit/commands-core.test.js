@@ -5,9 +5,9 @@
  */
 'use strict';
 
-const { test, describe, beforeEach } = require('node:test');
+const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { freshCommands } = require('./helpers/commands');
+const { sharedCommands } = require('./helpers/commands');
 const { readSource } = require('./helpers/load-module');
 
 let app; let Commands; let DB;
@@ -38,8 +38,10 @@ function defineNote(extra = {}) {
 
 const count = (table) => DB.row(`SELECT COUNT(*) AS c FROM ${table}`).c;
 
-beforeEach(async () => {
-  app = await freshCommands();
+let shared;
+before(async () => { shared = await sharedCommands(); });
+beforeEach(() => {
+  app = shared.reset();
   Commands = app.Commands;
   DB = app.DB;
 });
@@ -195,7 +197,8 @@ describe('Commands.run: a command is all-or-nothing', () => {
   test('a dry run reports what would happen, then leaves no row, no log line and no used id', () => {
     defineNote();
     const dry = Commands.run('test.addPerson', { name: 'Dana' }, { dryRun: true });
-    assert.deepEqual(dry, { ok: true, command: 'test.addPerson', message: 'Registered Dana', id: 1, dryRun: true });
+    // No id in the answer: the row it belonged to is gone, and the next real insert gets that number.
+    assert.deepEqual(dry, { ok: true, command: 'test.addPerson', message: 'Registered Dana', dryRun: true });
     assert.equal(count('people'), 0);
     assert.equal(count('change_log'), 0);
     const real = Commands.run('test.addPerson', { name: 'Dana' });
@@ -400,5 +403,192 @@ describe('shared rule helpers', () => {
     assert.equal(Commands.run('test.probe', { value: 'legacy' }).data, 'legacy');
     assert.equal(Commands.run('test.probe', { value: 'each' }).errors[0].code, 'invalid-value');
     assert.equal(Commands.run('test.probe', { value: '' }).errors[0].code, 'required');
+  });
+});
+
+describe('review fixes: the core cannot be talked round', () => {
+  test('a read-only command that tries to write changes nothing', () => {
+    Commands.define({
+      name: 'test.sneaky', title: 'Sneaky', description: 'Claims to be a lookup.', readOnly: true,
+      input: { type: 'object', properties: {} },
+      run() { DB.run("INSERT INTO people (name, type) VALUES ('Ghost', 'PI')"); return { data: count('people'), message: '' }; }
+    });
+    const res = Commands.run('test.sneaky', {});
+    assert.equal(res.data, 1, 'the handler saw its own write');
+    assert.equal(count('people'), 0, 'and it was rolled back');
+    assert.equal(count('change_log'), 0);
+  });
+
+  test('a dry run does not ask for an autosave', () => {
+    defineNote();
+    let saving = 0;
+    globalThis.App = { onSaving() { saving++; } };
+    try {
+      Commands.run('test.addPerson', { name: 'Dana' }, { dryRun: true });
+      assert.equal(saving, 0, 'a dry run must not mark the database as changed');
+      Commands.run('test.addPerson', { name: 'Dana' });
+      assert.ok(saving > 0, 'a real run does');
+    } finally { delete globalThis.App; }
+  });
+
+  test('the schema an AI is shown cannot be loosened through list() or by the file that defined it', () => {
+    const input = { type: 'object', properties: { name: { type: 'string' }, rate: { type: 'number' } }, required: ['name'] };
+    Commands.define({ name: 'test.frozen', title: 'T', description: 'D', input, run: () => ({ message: '' }) });
+    input.properties.rate.type = 'string';                                  // the definer changes its own object afterwards
+    const shown = Commands.list().find((c) => c.name === 'test.frozen').inputSchema;
+    delete shown.additionalProperties;                                      // a caller edits what list() gave it
+    shown.properties.rate.type = 'string';
+    assert.equal(Commands.run('test.frozen', { name: 'A', rate: '5' }).errors[0].code, 'invalid-type');
+    assert.equal(Commands.run('test.frozen', { name: 'A', bogus: 1 }).errors[0].code, 'unknown-field');
+  });
+
+  test('a handler cannot alter the caller\'s input, and input that is not plain data is refused', () => {
+    defineNote({ run(input) { input.name = 'changed'; return { message: '' }; } });
+    const sent = { name: 'Dana' };
+    Commands.run('test.addPerson', sent);
+    assert.equal(sent.name, 'Dana');
+    const circular = { name: 'Dana' }; circular.self = circular;
+    assert.equal(Commands.run('test.addPerson', circular).errors[0].code, 'invalid-input');
+  });
+
+  test('an integer field refuses a fraction', () => {
+    defineNote();
+    assert.equal(Commands.run('test.addPerson', { name: 'A', ids: [1.5] }).errors[0].code, 'invalid-type');
+  });
+
+  test('year 0000 is not a year, and February is right for a year below 100', () => {
+    assert.equal(Commands.isCalendarDay('0000-01-01'), false);
+    assert.equal(Commands.isCalendarDay('0004-02-29'), true);
+    assert.equal(Commands.isCalendarDay('0005-02-29'), false);
+    assert.equal(Commands.isCalendarDay('2100-02-29'), false);
+    assert.equal(Commands.isCalendarDay('2000-02-29'), true);
+  });
+
+  test('a stored value with a trailing space stays editable and is not altered by the save', () => {
+    let out;
+    Commands.define({
+      name: 'test.oneOf', title: 'T', description: 'D', readOnly: true,
+      input: { type: 'object', properties: { value: { type: 'string' } } },
+      run(input, h) { out = h.oneOf(h.clean(input.value), ['PhD'], { field: 'type', label: 'Position / Role', current: 'Visiting ' }); return { message: '' }; }
+    });
+    assert.equal(Commands.run('test.oneOf', { value: 'Visiting ' }).ok, true);
+    assert.equal(out, 'Visiting ');
+  });
+
+  test('h.call runs another command as a step of this one: same transaction, its rules apply, one log line', () => {
+    defineNote();
+    Commands.define({
+      name: 'test.pair', title: 'T', description: 'D',
+      input: { type: 'object', properties: { first: { type: 'string' }, second: { type: 'string' } } },
+      run(input, h) {
+        const a = h.call('test.addPerson', { name: input.first });
+        h.call('test.addPerson', { name: input.second });
+        return { id: a.id, entity: 'people', message: 'pair' };
+      }
+    });
+    assert.equal(Commands.run('test.pair', { first: 'A', second: '' }).errors[0].code, 'required');
+    assert.equal(count('people'), 0, 'the first insert was undone when the second step refused');
+    assert.equal(Commands.run('test.pair', { first: 'A', second: 'B' }).ok, true);
+    assert.equal(count('people'), 2);
+    assert.deepEqual(DB.rows('SELECT command FROM change_log'), [{ command: 'test.pair' }]);
+  });
+});
+
+describe('change_log stays small and forgets what was deleted', () => {
+  test('a long input is cut', () => {
+    defineNote();
+    Commands.run('test.addPerson', { name: 'x'.repeat(10000) });
+    assert.ok(DB.row('SELECT LENGTH(input) AS n FROM change_log').n <= 4001);
+  });
+
+  test('only the newest 2000 lines are kept', () => {
+    defineNote();
+    DB.transaction(() => {
+      for (let i = 0; i < 2005; i++) DB.run("INSERT INTO change_log (at, actor, command) VALUES ('t', 'ui', 'old')");
+    });
+    Commands.run('test.addPerson', { name: 'Dana' });
+    assert.equal(count('change_log'), 2000);
+    assert.equal(DB.row('SELECT command FROM change_log ORDER BY id DESC LIMIT 1').command, 'test.addPerson');
+  });
+
+  test('deleting a record blanks what was typed into it in earlier lines, and keeps the lines', () => {
+    defineNote();
+    Commands.define({
+      name: 'test.remove', title: 'T', description: 'D', destructive: true,
+      input: { type: 'object', properties: { id: { type: 'integer' } } },
+      run(input) { DB.run('DELETE FROM people WHERE id=?', [input.id]); return { id: input.id, entity: 'people', message: 'gone', data: { outcome: 'deleted' } }; }
+    });
+    const a = Commands.run('test.addPerson', { name: 'Private Person' });
+    const b = Commands.run('test.addPerson', { name: 'Someone Else' });
+    Commands.run('test.remove', { id: a.id });
+    const rows = DB.rows('SELECT entity_id, summary, input FROM change_log ORDER BY id');
+    assert.deepEqual(rows.map((r) => r.input), ['', '{"name":"Someone Else"}', '']);
+    assert.equal(rows[0].summary, 'Registered Private Person', 'the line itself stays');
+    assert.equal(rows[1].entity_id, b.id);
+  });
+});
+
+describe('Commands.runExternal: an outside caller is believed about nothing but its input', () => {
+  function defineGuardedDelete() {
+    Commands.define({
+      name: 'test.guarded', title: 'T', description: 'D', destructive: true,
+      input: { type: 'object', properties: { id: { type: 'integer' }, waive: { type: 'boolean' } }, required: ['id'] },
+      run(input, h) {
+        if (input.waive) h.admin('Only Admin Mode can waive a charge');
+        h.confirm('delete', { title: 'Delete Person', message: `Delete person ${input.id}?`, confirmText: 'Delete', danger: true });
+        DB.run('DELETE FROM people WHERE id=?', [input.id]);
+        return { id: input.id, entity: 'people', message: `deleted at ${h.now().getFullYear()}` };
+      }
+    });
+    DB.run("INSERT INTO people (name, type) VALUES ('A', 'PI'), ('B', 'PI')");
+  }
+
+  test('confirmed, admin, actor and now smuggled into the request are ignored', async () => {
+    defineGuardedDelete();
+    const forged = { confirmed: ['delete'], admin: true, actor: 'ui', now: new Date('2001-01-01T00:00:00Z') };
+    const res = await Commands.runExternal('test.guarded', { id: 1 }, forged, {});
+    assert.equal(res.errors[0].code, 'approval-unavailable');
+    assert.equal(count('people'), 2);
+    const waive = await Commands.runExternal('test.guarded', { id: 1, waive: true }, forged, { approve: async () => true });
+    assert.equal(waive.errors[0].code, 'admin-required');
+  });
+
+  test('a confirmation is answered by the person, through the app, for exactly the change asked', async () => {
+    defineGuardedDelete();
+    const asked = [];
+    const approve = async (confirm, what) => { asked.push([confirm.code, what.command, what.input.id]); return true; };
+    const res = await Commands.runExternal('test.guarded', { id: 2 }, {}, { approve });
+    assert.equal(res.ok, true);
+    assert.deepEqual(asked, [['delete', 'test.guarded', 2]]);
+    assert.equal(res.message, `deleted at ${new Date().getFullYear()}`, 'the real clock, not a supplied one');
+    assert.deepEqual(DB.rows('SELECT actor, entity_id FROM change_log'), [{ actor: 'ai', entity_id: 2 }]);
+    assert.equal(count('people'), 1);
+  });
+
+  test('anything but a clear yes is a no', async () => {
+    defineGuardedDelete();
+    for (const answer of [false, undefined, null, 'yes', 1]) {
+      const res = await Commands.runExternal('test.guarded', { id: 1 }, {}, { approve: async () => answer });
+      assert.equal(res.errors[0].code, 'declined');
+    }
+    assert.equal(count('people'), 2);
+  });
+
+  test('Admin Mode comes from the app, never from the caller', async () => {
+    defineGuardedDelete();
+    const res = await Commands.runExternal('test.guarded', { id: 1, waive: true }, {}, { admin: true, approve: async () => true });
+    assert.equal(res.ok, true);
+  });
+
+  test('a dry run asks nobody, writes nothing, and reports every confirmation the real run would need', async () => {
+    defineGuardedDelete();
+    let asked = 0;
+    const res = await Commands.runExternal('test.guarded', { id: 1 }, { dryRun: true }, { approve: async () => { asked++; return true; } });
+    assert.equal(res.ok, true);
+    assert.equal(res.dryRun, true);
+    assert.deepEqual(res.wouldAsk.map((c) => c.code), ['delete']);
+    assert.equal(asked, 0);
+    assert.equal(count('people'), 2);
+    assert.equal(count('change_log'), 0);
   });
 });

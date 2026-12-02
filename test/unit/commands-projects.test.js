@@ -69,7 +69,7 @@ const retire = (table, id) => DB.setRetired(table, id, true);
 async function boot() {
   if (process.env.ONLY_PROJECTS) {
     const { loadApp } = require('./helpers/load-module');
-    const app = loadApp(['consts', 'db', 'ui', 'commands', 'commands-projects']);
+    const app = loadApp(['consts', 'db', 'ui', 'commands', 'commands-people', 'commands-projects']);
     globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
     await app.DB.boot();
     return { ...app, Commands: globalThis.Commands };
@@ -217,7 +217,8 @@ describe('the commands', () => {
 
     test('newPi: no name at all is refused, a position not on the list is refused', () => {
       assert.deepEqual(run('projects.create', { title: 'X', newPi: { organization: 'Lab' } }).errors, [{ code: 'required', message: 'Name required', field: 'newPi.firstName' }]);
-      assert.equal(run('projects.create', { title: 'X', newPi: { firstName: 'A', type: 'Wizard' } }).errors[0].field, 'newPi.type');
+      assert.equal(run('projects.create', { title: 'X', newPi: { firstName: 'A', type: 'Wizard' } }).errors[0].field, 'type');
+    assert.equal(count("people WHERE name='A'"), 0);
     });
 
     test('piId and newPi together are refused: the caller must say which one is the PI', () => {
@@ -242,15 +243,13 @@ describe('the commands', () => {
       assert.equal(count("projects WHERE LOWER(title)='live'"), 2);
     });
 
-    test('ruling G9: a new PI who shares a name with someone asks first, and a yes to a namesake project does not answer it', () => {
+    test('ruling G9: a new PI who shares a name with someone asks first (the People rule, applied here); confirmed, both are created', () => {
       const res = run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } });
-      assert.equal(res.confirm.code, 'duplicate-person-name');
+      assert.equal(res.confirm.code, 'duplicate-name');
       assert.equal(res.confirm.message, 'There is already a person named "alice". Continue anyway?');
-      // Both questions at once: answering one leaves the other still to be asked.
-      const both = run('projects.create', { title: 'Live', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-name'] });
-      assert.equal(both.confirm.code, 'duplicate-person-name');
-      assert.equal(run('projects.create', { title: 'Live', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-person-name'] }).confirm.code, 'duplicate-name');
-      assert.equal(run('projects.create', { title: 'Live', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-name', 'duplicate-person-name'] }).ok, true);
+      assert.equal(count("projects WHERE title='Fresh'"), 0);
+      assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
+      assert.equal(run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-name'] }).ok, true);
       assert.equal(count("people WHERE LOWER(name)='alice'"), 2);
     });
 
@@ -258,7 +257,7 @@ describe('the commands', () => {
       const before = [count('projects'), count('people'), count('project_people'), count('change_log')];
       const res = run('projects.create', { title: 'Ghost', newPi: { firstName: 'Zed' } }, { dryRun: true });
       assert.equal(res.dryRun, true);
-      assert.ok(res.id);
+      assert.equal(res.id, undefined, "a dry run withholds the id: nothing holds it");
       assert.deepEqual([count('projects'), count('people'), count('project_people'), count('change_log')], before);
     });
   });
@@ -550,6 +549,7 @@ describe('the commands', () => {
       // runs when they are none. Prove the statements are there by faking a count of zero.
       const real = DB.countProjectRefs;
       DB.countProjectRefs = () => Object.assign(real(empty), { total: 0 });
+      DB.run('PRAGMA foreign_keys = OFF'); // and as if the cascade had silently stopped firing
       try {
         DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (?, 'a.pdf', 'upload', 'u/1')", [empty]);
         DB.run("INSERT INTO service_entries (project_id, description) VALUES (?, 'x')", [empty]);
@@ -558,7 +558,7 @@ describe('the commands', () => {
         assert.deepEqual(res.data.uploadPaths, ['u/1'], 'uploaded files live outside the database, so their names are handed back');
         assert.deepEqual([count('files WHERE project_id=?', [empty]), count('service_entries WHERE project_id=?', [empty]), count('project_outputs WHERE project_id=?', [empty])], [0, 0, 0]);
         assert.equal(proj(empty), null);
-      } finally { DB.countProjectRefs = real; }
+      } finally { DB.countProjectRefs = real; DB.run('PRAGMA foreign_keys = ON'); }
     });
 
     test('a dry run of the confirmed delete removes nothing', () => {
@@ -720,6 +720,11 @@ describe('the commands', () => {
       assert.equal(res.errors[0].field, 'role');
       assert.equal(count('project_people WHERE project_id=? AND person_id=?', [ids.liveProject, ids.sam]), 0);
       assert.equal(proj(ids.liveProject).pi_id, ids.alice);
+    });
+
+    test('ruling P1: the PI role is refused however a facility spelled it on its own Role list', () => {
+      DB.addVocab('ROLE', 'principal investigator');
+      assert.equal(run('projects.addMember', { projectId: ids.liveProject, personId: ids.sam, role: 'principal investigator' }).errors[0].code, 'pi-role');
     });
 
     test('a retired person cannot be added; an unknown person or project is refused', () => {
@@ -1110,7 +1115,7 @@ async function bootLegacy() {
   installNoteSanitizerStubs();
   installFileReaderStub();
   globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
-  const mods = process.env.ONLY_PROJECTS ? ['commands', 'commands-projects'] : ['commands', ...commandModules()];
+  const mods = process.env.ONLY_PROJECTS ? ['commands', 'commands-people', 'commands-projects'] : ['commands', ...commandModules()];
   for (const n of ['consts', 'db', 'ui', ...mods, 'views', 'reports', 'exports']) new Function(fs.readFileSync(sourcePath(n), 'utf8'))();
   const marker = '\n})(window);';
   const idx = APP_SRC.lastIndexOf(marker);
@@ -1226,7 +1231,7 @@ describe('parity with the original app.js save functions', () => {
     const old = DB.row("SELECT id, pi_id FROM projects WHERE title='Inline'");
     assert.match(legacy.toasts.map((t) => t.text).join('|'), /Registered Elena Rostova \(PI\)/);
 
-    const res = run('projects.create', { title: 'Inline', newPi: { firstName: 'Elena', lastName: 'Rostova', type: 'PI', organization: 'Bio Lab', email: 'e@x.org' } }, { confirmed: ['duplicate-name', 'duplicate-person-name'], now: NOW_REAL() });
+    const res = run('projects.create', { title: 'Inline', newPi: { firstName: 'Elena', lastName: 'Rostova', type: 'PI', organization: 'Bio Lab', email: 'e@x.org' } }, { confirmed: ['duplicate-name'], now: NOW_REAL() });
     assert.equal(res.ok, true);
     assert.deepEqual(snapPerson(res.data.personId), snapPerson(old.pi_id));
     assert.notEqual(res.data.personId, old.pi_id);

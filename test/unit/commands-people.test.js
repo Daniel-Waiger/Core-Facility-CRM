@@ -6,9 +6,9 @@
  */
 'use strict';
 
-const { test, describe, beforeEach } = require('node:test');
+const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { freshCommands } = require('./helpers/commands');
+const { sharedCommands } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 
 let Commands; let DB; let ids;
@@ -16,8 +16,10 @@ const run = (name, input, ctx) => Commands.run(name, input, ctx);
 const person = (id) => DB.row('SELECT * FROM people WHERE id=?', [id]);
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
 
-beforeEach(async () => {
-  const app = await freshCommands();
+let shared;
+before(async () => { shared = await sharedCommands(); });
+beforeEach(() => {
+  const app = shared.reset();
   Commands = app.Commands;
   DB = app.DB;
   ids = seedFixture(DB); // alice (PI on two projects), sam (staff, no history)
@@ -93,6 +95,23 @@ describe('people.update', () => {
     );
   });
 
+  test('an edit of one field leaves every other stored field exactly as it was', () => {
+    const made = run('people.create', {
+      name: 'Dana', type: 'PhD', organization: 'Bio Lab', department: 'Life Sciences', email: 'd@x', mobile: '050', campus: 'North', note: 'STORM', isStaff: true, rate: 80
+    });
+    const before = person(made.id);
+    run('people.update', { id: made.id, campus: 'South' });
+    const after = person(made.id);
+    assert.deepEqual(Object.assign({}, after, { campus: null }), Object.assign({}, before, { campus: null }));
+    assert.equal(after.campus, 'South');
+  });
+
+  test('a stored role with a trailing space does not block an edit of something else', () => {
+    DB.run("UPDATE people SET type='Visiting ' WHERE id=?", [ids.sam]);
+    assert.equal(run('people.update', { id: ids.sam, email: 'a@b' }).ok, true);
+    assert.equal(person(ids.sam).type, 'Visiting ');
+  });
+
   test('an unknown id is refused', () => {
     assert.equal(run('people.update', { id: 999, email: 'x' }).errors[0].code, 'not-found');
   });
@@ -142,6 +161,16 @@ describe('people.retire: a person with history is retired, never deleted', () =>
     assert.equal(res.confirm.danger, undefined);
     assert.match(res.confirm.message, /^"Alice" is PI on 2 projects, on 2 project teams\. /);
     assert.equal(person(ids.alice).is_retired, 0);
+  });
+
+  test('the confirmation names every kind of record the person appears on', () => {
+    DB.run("INSERT INTO meetings (title, date) VALUES ('S', '2026-03-05')");
+    DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (1, ?)', [ids.alice]);
+    DB.run('INSERT INTO meeting_staff (meeting_id, person_id) VALUES (1, ?)', [ids.alice]);
+    DB.run("INSERT INTO milestones (project_id, name) VALUES (?, 'M')", [ids.liveProject]);
+    DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (1, ?)', [ids.alice]);
+    const msg = run('people.retire', { id: ids.alice }).confirm.message;
+    assert.equal(msg.startsWith('"Alice" is PI on 2 projects, on 2 project teams, owner of 1 milestone, an attendee on 1 booking, billable staff on 1 booking. '), true, msg);
   });
 
   test('confirmed, it sets the flag and touches no link', () => {
@@ -199,6 +228,28 @@ describe('people.retire: a person nothing refers to is deleted', () => {
     assert.equal(count('grant_users WHERE person_id=?', [ids.sam]), 0);
     const training = DB.row('SELECT person_id, trainer_id FROM person_instrument_training');
     assert.deepEqual(training, { person_id: ids.alice, trainer_id: null }, "Alice's training record survives with its trainer cleared");
+  });
+
+  test('the explicit cleanup does the work itself — it still holds with cascading deletes switched off', () => {
+    DB.run('INSERT INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [ids.scopeA, ids.sam]);
+    DB.run("INSERT INTO grants (name) VALUES ('G')");
+    DB.run('INSERT INTO grant_users (grant_id, person_id) VALUES (1, ?)', [ids.sam]);
+    DB.run('INSERT INTO person_instrument_training (person_id, instrument_id, trainer_id) VALUES (?,?,?)', [ids.alice, ids.scopeA, ids.sam]);
+    DB.run('PRAGMA foreign_keys = OFF');
+    try {
+      assert.equal(run('people.retire', { id: ids.sam }, { confirmed: ['delete'] }).ok, true);
+      assert.equal(count('instrument_staff WHERE person_id=?', [ids.sam]), 0);
+      assert.equal(count('grant_users WHERE person_id=?', [ids.sam]), 0);
+      assert.equal(DB.row('SELECT trainer_id FROM person_instrument_training').trainer_id, null);
+    } finally { DB.run('PRAGMA foreign_keys = ON'); }
+  });
+
+  test('one reference is enough to make it a retirement, not a delete', () => {
+    DB.run('INSERT INTO person_instrument_training (person_id, instrument_id) VALUES (?,?)', [ids.sam, ids.scopeA]);
+    const res = run('people.retire', { id: ids.sam }, { confirmed: ['delete'] });
+    assert.equal(res.confirm.code, 'retire');
+    assert.equal(res.confirm.message.startsWith('"Sam" is trained on 1 instrument. '), true);
+    assert.ok(person(ids.sam));
   });
 
   test('a dry run of the confirmed delete removes nothing', () => {

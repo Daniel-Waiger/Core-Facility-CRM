@@ -606,3 +606,713 @@ describe('parity: bookings.conflicts returns findBookingConflicts\' list, item f
     ['already booked', 'minimum booking duration', 'maximum booking duration', 'between bookings', 'advance notice', 'End time must be after'].forEach((s) => assert.match(all, new RegExp(s)));
   });
 });
+
+/* =====================================================================================
+   PART 2 — the commands' own rules, on a fresh database per test
+   ===================================================================================== */
+
+// RICH as command input, for the rule tests below.
+const richInput = (extra) => Object.assign(createInputFor(RICH(ids)), extra || {});
+
+describe('bookings.price', () => {
+  beforeEach(boot);
+
+  test('reproduces the 490 / 546.25 / 589.95 figures money.test.js pins', () => {
+    // money.test.js: 2 h of a 150/h instrument, a 95/h staff member, 5% group discount,
+    // 15% overhead, 8% tax.
+    DB.run("INSERT INTO instruments (name, cost, cost_unit) VALUES ('Money Scope', 150, 'time')");
+    const inst = DB.row('SELECT last_insert_rowid() AS id').id;
+    DB.run("INSERT INTO people (name, type, organization, is_staff, rate) VALUES ('Money Staff', '', 'Money Lab', 1, 95)");
+    const staff = DB.row('SELECT last_insert_rowid() AS id').id;
+    DB.setGroupDiscount('Money Lab', 5);
+    DB.setConfig('overhead_internal', 15);
+    DB.setConfig('overhead_external', 0);
+    const res = run('bookings.price', { start: '09:00', end: '11:00', groupOrg: 'Money Lab', instruments: [{ id: inst }], staff: [{ id: staff }] });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const d = res.data;
+    assert.deepEqual([d.subtotal, d.discountAmt, d.overheadAmt, d.beforeTax, d.taxAmt, d.total], [490, 15, 71.25, 546.25, 43.7, 589.95]);
+    assert.equal(res.message, 'Total $589.95');
+  });
+
+  test('returns every number the Cost & Time Breakdown shows', () => {
+    const res = run('bookings.price', richInput({
+      staff: [{ id: ids.sam }, { id: ids.dana, start: '09:30', end: '09:50' }], manualDiscountPct: 95
+    }));
+    const d = res.data;
+    assert.equal(d.bookingHours, 2.5);
+    assert.deepEqual(d.instrumentLines, [
+      { id: ids.scope, name: 'Scope A', costUnit: 'time', isTime: true, rate: 180, hours: 2.5, amount: 0, line: 450 },
+      { id: ids.prep, name: 'Prep B', costUnit: 'sample', isTime: false, rate: 15, hours: null, amount: 4, line: 60 }
+    ]);
+    assert.deepEqual(d.staffLines.map((l) => [l.name, l.rate, l.billHours, l.floored, l.line]), [['Sam', 90, 3, false, 135], ['Dana', 60, 1, true, 30]]);
+    // 10% group + 95% manual = 105%: the deduction is capped at 100% of instrument time, and the two
+    // rows are scaled to add up to it, exactly as the dialog displays them.
+    assert.equal(d.discPct, 100);
+    assert.equal(d.discountAmt, 450);
+    assert.equal(Math.round((d.groupDiscountAmt + d.manualDiscountAmt) * 100) / 100, 450);
+    assert.ok(d.groupDiscountAmt < 450 * 0.10);
+    assert.deepEqual([d.groupOrg, d.standingGroupPct, d.groupPct, d.manualPct], ['Bio Lab', 10, 10, 95]);
+    assert.deepEqual([d.tierId, d.tierName, d.tierOverheadPct, d.overheadPct, d.taxPct], [ids.tier, 'Internal', 15, 15, 8]);
+    assert.deepEqual([d.categoryStaffPct, d.staffPctFactor, d.categoryRequiresStaff], [50, 0.5, false]);
+    assert.deepEqual([d.frozen, d.saved.total], [false, d.total]);
+  });
+
+  test('writes nothing and logs nothing', () => {
+    const before = [count('meetings'), count('change_log'), count("vocab WHERE category='BOOKING_TAG'")];
+    run('bookings.price', richInput());
+    assert.deepEqual([count('meetings'), count('change_log'), count("vocab WHERE category='BOOKING_TAG'")], before);
+  });
+
+  test('for an edit that changes nothing priced, it says the saved total would be kept', () => {
+    const id = run('bookings.create', richInput()).id;
+    DB.run('UPDATE instruments SET cost=999 WHERE id=?', [ids.prep]);
+    const kept = run('bookings.price', { id, date: '2026-07-09', title: 'Moved' });
+    assert.equal(kept.data.frozen, true);
+    assert.equal(kept.data.saved.total, meeting(id).total_cost);
+    assert.notEqual(kept.data.total, kept.data.saved.total, 'the live figure is today\'s rates; the saved one is the snapshot');
+    assert.match(kept.message, /would be kept$/);
+    const moved = run('bookings.price', { id, end: '12:00' });
+    assert.equal(moved.data.frozen, false);
+    assert.equal(moved.data.saved.total, moved.data.total);
+  });
+
+  test('prices a half-filled form (start but no end yet) instead of refusing it', () => {
+    const res = run('bookings.price', { start: '09:00', instruments: [{ id: ids.scope }] });
+    assert.equal(res.ok, true);
+    assert.equal(res.data.total, 0);
+  });
+
+  test('refuses what the form cannot pick: a retired instrument new to the booking', () => {
+    assert.equal(run('bookings.price', { instruments: [{ id: ids.old }] }).errors[0].code, 'retired');
+    assert.equal(run('bookings.price', { instruments: [{ id: ids.scope }] }).ok, true);
+  });
+
+  test('one pricing path: what create stores is exactly what price quoted', () => {
+    const quote = run('bookings.price', richInput()).data;
+    const id = run('bookings.create', richInput()).id;
+    const m = meeting(id);
+    assert.deepEqual([m.subtotal, m.total_before_tax, m.total_cost, m.tier_id, m.tier_overhead_pct, m.category_staff_pct],
+      [quote.saved.subtotal, quote.saved.totalBeforeTax, quote.saved.total, quote.saved.tierId, quote.saved.tierOverheadPct, quote.saved.categoryStaffPct]);
+    assert.deepEqual(lines(id).inst.map((l) => l.line_cost), quote.instrumentLines.map((l) => l.line));
+    assert.deepEqual(lines(id).staff.map((l) => l.line_cost), quote.staffLines.map((l) => l.line));
+  });
+});
+
+describe('bookings.conflicts', () => {
+  beforeEach(boot);
+
+  test('an open slot: the all-clear message, plus the Down-instrument and staff-required warnings', () => {
+    const res = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.down, ids.scope], category: 'assisted session' });
+    assert.equal(res.message, 'No conflicts with existing bookings.');
+    assert.deepEqual(res.data, {
+      timesGiven: true, conflicts: [],
+      instrumentStatus: ['Down C is currently marked "Down"'],
+      staffAdvisory: '"assisted session" bookings require a facility staff member'
+    });
+  });
+
+  test('no times yet: no conflict check, warnings only', () => {
+    const res = run('bookings.conflicts', { date: FUTURE, start: '09:00', instrumentIds: [ids.down] });
+    assert.deepEqual([res.message, res.data.timesGiven, res.data.conflicts, res.data.instrumentStatus.length], ['', false, [], 1]);
+  });
+
+  test('an existing booking does not clash with itself, and an unchanged old booking is not nagged about staff', () => {
+    DB.run("INSERT INTO meetings (title, date, start_time, end_time, category) VALUES ('Legacy', ?, '09:00', '10:00', 'assisted session')", [FUTURE]);
+    DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (1, ?)', [ids.scope]);
+    const self = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.scope], category: 'assisted session', excludeId: 1 });
+    assert.deepEqual([self.data.conflicts, self.data.staffAdvisory], [[], '']);
+    const other = run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [ids.scope], category: 'assisted session' });
+    assert.deepEqual(other.data.conflicts, ['Scope A is already booked 09:00–10:00 on "Legacy"']);
+    assert.notEqual(other.data.staffAdvisory, '');
+  });
+
+  test('with excludeId, advance notice is skipped only when the date and start stay put', () => {
+    DB.run('UPDATE instruments SET min_notice_hours=48 WHERE id=?', [ids.scope]);
+    DB.run("INSERT INTO meetings (title, date, start_time, end_time) VALUES ('Soon', '2026-06-16', '09:00', '10:00')");
+    const unmoved = run('bookings.conflicts', { date: '2026-06-16', start: '09:00', end: '11:00', instrumentIds: [ids.scope], excludeId: 1 });
+    const moved = run('bookings.conflicts', { date: '2026-06-16', start: '09:30', end: '11:00', instrumentIds: [ids.scope], excludeId: 1 });
+    assert.deepEqual(unmoved.data.conflicts, []);
+    assert.deepEqual(moved.data.conflicts, ['Scope A requires at least 48 hours advance notice']);
+  });
+
+  test('an id that does not exist is refused rather than reported as free', () => {
+    assert.deepEqual(run('bookings.conflicts', { date: FUTURE, start: '09:00', end: '10:00', instrumentIds: [999] }).errors,
+      [{ code: 'not-found', message: 'Instrument 999 was not found', field: 'instrumentIds[0]' }]);
+    assert.equal(run('bookings.conflicts', { excludeId: 999 }).errors[0].code, 'not-found');
+  });
+});
+
+describe('bookings.create', () => {
+  beforeEach(boot);
+
+  test('stores every field, every line and the price, and returns the new id', () => {
+    const res = run('bookings.create', richInput({ title: '  Live imaging ', actions: ' Send data ', tags: [' live', 'Confocal', 'live', ''] }));
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual([res.id, res.message], [1, 'Booking saved']);
+    const m = strip(meeting(1));
+    assert.deepEqual(m, {
+      id: 1, project_id: ids.live, grant_id: ids.grant, title: 'Live imaging', date: FUTURE, start_time: '09:00', end_time: '11:30',
+      attendees: 'Alice, Eve', link: '', category: 'consult', tags: 'live, Confocal', note: 'Bring samples on ice', actions: 'Send data',
+      discount_pct: 0, group_org: 'Bio Lab', group_discount_pct: 10, subtotal: 675, total_before_tax: m.total_before_tax, total_cost: m.total_cost,
+      is_cancelled: 0, cancelled_at: '', billing_retained: 0, tier_id: ids.tier, tier_overhead_pct: 15, category_staff_pct: 50
+    });
+    // (675 − 10% of 450) × 1.15 = 724.5; × 1.08 = 782.46
+    assert.deepEqual([m.total_before_tax, m.total_cost], [724.5, 782.46]);
+    assert.deepEqual(DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=1 ORDER BY person_id').map((r) => r.person_id), [ids.alice, ids.eve]);
+    assert.deepEqual(lines(1), {
+      inst: [{ instrument_id: ids.scope, amount: 0, line_cost: 450 }, { instrument_id: ids.prep, amount: 4, line_cost: 60 }],
+      staff: [{ person_id: ids.sam, start_time: '', end_time: '', line_cost: 135 }, { person_id: ids.dana, start_time: '09:30', end_time: '10:30', line_cost: 30 }]
+    });
+    assert.deepEqual(res.data, { ids: [1], dates: [FUTURE], subtotal: 675, totalBeforeTax: 724.5, total: 782.46 });
+    assert.deepEqual(DB.vocabList('BOOKING_TAG'), ['Confocal', 'live']);
+  });
+
+  test('a blank title or date is refused with the dialog\'s own words, and nothing is stored', () => {
+    assert.deepEqual(run('bookings.create', basic({ title: '  ' })).errors, [{ code: 'required', message: 'Booking title required', field: 'title' }]);
+    assert.deepEqual(run('bookings.create', basic({ date: '' })).errors, [{ code: 'required', message: 'Date is required', field: 'date' }]);
+    assert.equal(run('bookings.create', basic({ date: '2026-02-30' })).errors[0].code, 'invalid-date');
+    assert.equal(run('bookings.create', basic({ start: '9:00' })).errors[0].code, 'invalid-time', 'an unpadded time once defeated the overlap check (LB-12)');
+    assert.equal(count('meetings'), 0);
+  });
+
+  test('a clash is refused with the dialog\'s words, and nothing is stored', () => {
+    run('bookings.create', basic({ title: 'First', instruments: [{ id: ids.scope }] }));
+    const res = run('bookings.create', basic({ title: 'Second', start: '09:30', end: '10:30', instruments: [{ id: ids.scope }] }));
+    assert.deepEqual(res.errors, [{ code: 'conflict', message: 'Scope A is already booked 09:00–10:00 on "First"' }]);
+    assert.equal(count('meetings'), 1);
+  });
+
+  test('a category that needs facility staff is refused without any', () => {
+    assert.deepEqual(run('bookings.create', basic({ category: 'assisted session' })).errors,
+      [{ code: 'staff-required', message: '"assisted session" bookings require a facility staff member', field: 'staff' }]);
+    assert.equal(run('bookings.create', basic({ category: 'assisted session', staff: [{ id: ids.sam }] })).ok, true);
+  });
+
+  test('B15: a past date is accepted — logging a session after the fact is normal', () => {
+    assert.equal(run('bookings.create', basic({ date: PAST, instruments: [{ id: ids.scope }] })).ok, true);
+  });
+
+  test('B10: an instrument marked Down asks first; confirmed, it is booked', () => {
+    const asked = run('bookings.create', basic({ instruments: [{ id: ids.down }] }));
+    assert.deepEqual(asked.confirm, { code: 'instrument-unavailable', title: 'Instrument Not Available', message: 'Down C is currently marked "Down". Book it anyway?', confirmText: 'Book Anyway' });
+    assert.equal(count('meetings'), 0);
+    assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.down }] }), { confirmed: ['instrument-unavailable'] }).ok, true);
+    assert.equal(run('bookings.create', basic({ start: '11:00', end: '12:00', instruments: [{ id: ids.scope }] })).ok, true, 'an Available instrument does not ask');
+  });
+
+  test('G8: a new booking on an archived project asks first; on a live project it does not', () => {
+    const asked = run('bookings.create', basic({ projectId: ids.archived }));
+    assert.equal(asked.confirm.code, 'archived-project');
+    assert.equal(count('meetings'), 0);
+    assert.equal(run('bookings.create', basic({ projectId: ids.archived }), { confirmed: ['archived-project'] }).ok, true);
+    assert.equal(run('bookings.create', basic({ projectId: ids.live })).ok, true);
+    assert.equal(run('bookings.create', basic({ projectId: 999 })).errors[0].code, 'not-found');
+  });
+
+  test('a dry run checks everything and leaves nothing — not even a new tag on the tag list', () => {
+    const res = run('bookings.create', richInput({ tags: ['brand-new'] }), { dryRun: true });
+    assert.deepEqual([res.ok, res.dryRun, res.id, res.data.ids.length], [true, true, undefined, 1]);
+    assert.deepEqual([count('meetings'), count('meeting_people'), count('meeting_instruments'), count('meeting_staff'), count('change_log')], [0, 0, 0, 0, 0]);
+    assert.deepEqual(DB.vocabList('BOOKING_TAG'), [], 'the tag list is written in the same transaction as the booking (task item 7)');
+  });
+
+  test('B14: the note goes through the note sanitiser before it is stored', () => {
+    // Under Node the sanitiser is the harness's stand-in, which refuses any markup outright — so a
+    // note with a tag reaching it proves the command calls it. What the real sanitiser keeps and
+    // drops is covered in the browser (test/browser), not here.
+    assert.throws(() => run('bookings.create', basic({ note: '<b>bold</b>' })), /tag-free/);
+    assert.equal(meeting(run('bookings.create', basic({ note: 'plain words' })).id).note, 'plain words');
+  });
+
+  test('the same instrument or staff member listed twice is refused', () => {
+    assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.prep, amount: 1 }, { id: ids.prep, amount: 2 }] })).errors[0].code, 'duplicate');
+    assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam }, { id: ids.sam }] })).errors[0].code, 'duplicate');
+    assert.equal(run('bookings.create', basic({ attendeeIds: [ids.alice, ids.alice] })).errors[0].code, 'duplicate');
+  });
+
+  test('a field the command does not have is refused, not ignored', () => {
+    assert.equal(run('bookings.create', basic({ attendees: [ids.alice] })).errors[0].code, 'unknown-field');
+  });
+});
+
+describe('rulings that change today\'s behaviour (bookings)', () => {
+  beforeEach(boot);
+
+  // ---- B1 ----
+  test('B1: a start time without an end time is refused (today it saved and skipped every check)', () => {
+    assert.deepEqual(run('bookings.create', basic({ end: '' })).errors, [{ code: 'times-incomplete', message: 'Give both a start and an end time, or neither', field: 'end' }]);
+    assert.deepEqual(run('bookings.create', basic({ start: '' })).errors, [{ code: 'times-incomplete', message: 'Give both a start and an end time, or neither', field: 'start' }]);
+  });
+  test('B1: a booking with an instrument or a staff member must have times; one with neither may be time-less', () => {
+    const untimed = { title: 'Note', date: FUTURE };
+    assert.equal(run('bookings.create', Object.assign({ instruments: [{ id: ids.prep, amount: 1 }] }, untimed)).errors[0].code, 'times-required');
+    assert.deepEqual(run('bookings.create', Object.assign({ staff: [{ id: ids.sam }] }, untimed)).errors,
+      [{ code: 'times-required', message: 'A booking with instruments or facility staff needs a start and an end time', field: 'start' }]);
+    assert.equal(run('bookings.create', Object.assign({ attendeeIds: [ids.alice] }, untimed)).ok, true);
+  });
+  test('B1: an end at or before the start is refused with today\'s words', () => {
+    assert.deepEqual(run('bookings.create', basic({ start: '10:00', end: '10:00' })).errors,
+      [{ code: 'invalid-time-range', message: 'End time must be after the start time', field: 'end' }]);
+  });
+
+  // ---- B2 ----
+  test('B2: a staff window with only one end is refused (today it silently billed the whole booking)', () => {
+    assert.deepEqual(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:00' }] })).errors,
+      [{ code: 'window-incomplete', message: 'Sam\'s billing window needs both a start and an end time, or neither to bill the whole booking', field: 'staff[0]' }]);
+  });
+  test('B2: a staff window that ends before it starts is refused (today it billed 0)', () => {
+    assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:40', end: '09:20' }] })).errors[0].code, 'invalid-window');
+  });
+  test('B2: a staff window outside the booking is refused (today it billed the outside hours)', () => {
+    assert.deepEqual(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:30', end: '10:30' }] })).errors,
+      [{ code: 'window-outside-booking', message: 'Sam\'s billing window must lie inside the booking\'s 09:00–10:00', field: 'staff[0]' }]);
+    assert.equal(run('bookings.create', basic({ staff: [{ id: ids.sam, start: '09:00', end: '10:00' }] })).ok, true, 'the window may be the whole booking');
+  });
+  test('B2: no window bills the whole booking, as before', () => {
+    const id = run('bookings.create', basic({ start: '09:00', end: '11:00', staff: [{ id: ids.sam }] })).id;
+    assert.deepEqual(lines(id).staff, [{ person_id: ids.sam, start_time: '', end_time: '', line_cost: 180 }]);
+  });
+
+  // ---- B3 ----
+  test('B3: a negative instrument amount is refused (today it was stored as -5)', () => {
+    assert.deepEqual(run('bookings.create', basic({ instruments: [{ id: ids.prep, amount: -5 }] })).errors,
+      [{ code: 'negative', message: 'Amount for Prep B cannot be negative', field: 'instruments[0].amount' }]);
+  });
+  test('B3: an amount sent for a time-billed instrument is stored as 0; a per-unit one keeps its amount', () => {
+    const id = run('bookings.create', basic({ instruments: [{ id: ids.scope, amount: 7 }, { id: ids.prep, amount: 7 }] })).id;
+    assert.deepEqual(lines(id).inst.map((l) => [l.instrument_id, l.amount]), [[ids.scope, 0], [ids.prep, 7]]);
+  });
+
+  // ---- B4 ----
+  test('B4: the group discount percent is never an input', () => {
+    assert.equal(run('bookings.create', basic({ groupOrg: 'Chem Lab', groupDiscountPct: 50 })).errors[0].code, 'unknown-field');
+  });
+  test('B4: the lab must be one the facility knows (today any string was stored)', () => {
+    assert.deepEqual(run('bookings.create', basic({ groupOrg: 'Nowhere Lab' })).errors[0].field, 'groupOrg');
+    assert.equal(run('bookings.create', basic({ groupOrg: 'Chem Lab' })).ok, true, 'a lab on someone\'s record');
+    assert.equal(run('bookings.create', basic({ groupOrg: 'Vocab Lab', start: '11:00', end: '12:00' })).ok, true, 'a lab on the Labs list');
+  });
+  test('B4: the lab, its discount and its tier all come from one value and cannot disagree', () => {
+    const bio = meeting(run('bookings.create', basic({ groupOrg: 'Bio Lab' })).id);
+    const chem = meeting(run('bookings.create', basic({ groupOrg: 'Chem Lab', start: '11:00', end: '12:00' })).id);
+    assert.deepEqual([bio.group_org, bio.group_discount_pct, bio.tier_id], ['Bio Lab', 10, ids.tier]);
+    assert.deepEqual([chem.group_org, chem.group_discount_pct, chem.tier_id], ['Chem Lab', 5, null]);
+  });
+  test('B4: revoking or re-applying the lab discount needs Admin Mode', () => {
+    assert.deepEqual(run('bookings.create', basic({ groupOrg: 'Bio Lab', groupDiscount: 'revoke' })).errors,
+      [{ code: 'admin-required', message: 'Only Admin Mode can revoke or re-apply a lab\'s group discount' }]);
+    const id = run('bookings.create', basic({ groupOrg: 'Bio Lab', groupDiscount: 'revoke' }), { admin: true }).id;
+    assert.equal(meeting(id).group_discount_pct, 0);
+  });
+  test('B4: an edit keeps the discount the booking was saved with, even after the lab\'s standing rate changes', () => {
+    const id = run('bookings.create', basic({ groupOrg: 'Bio Lab' })).id;
+    DB.setGroupDiscount('Bio Lab', 30);
+    run('bookings.update', { id, title: 'Renamed', end: '11:00' });
+    assert.equal(meeting(id).group_discount_pct, 10);
+  });
+  test('B4: an edit that changes the lab takes the new lab\'s standing discount', () => {
+    const id = run('bookings.create', basic({ groupOrg: 'Bio Lab' })).id;
+    run('bookings.update', { id, groupOrg: 'Chem Lab' });
+    assert.deepEqual([meeting(id).group_org, meeting(id).group_discount_pct], ['Chem Lab', 5]);
+  });
+  test('B4: "apply" on an edit takes the lab\'s current standing discount, not the old one', () => {
+    const id = run('bookings.create', basic({ groupOrg: 'Bio Lab', groupDiscount: 'revoke' }), { admin: true }).id;
+    DB.setGroupDiscount('Bio Lab', 30);
+    assert.equal(run('bookings.update', { id, groupDiscount: 'apply' }).errors[0].code, 'admin-required');
+    run('bookings.update', { id, groupDiscount: 'apply' }, { admin: true });
+    assert.equal(meeting(id).group_discount_pct, 30);
+  });
+  test('B4: a lab no longer on any list survives an edit of something else, but cannot be newly chosen', () => {
+    const id = run('bookings.create', basic({ groupOrg: 'Chem Lab' })).id;
+    DB.run("UPDATE people SET organization='Renamed Chem' WHERE organization='Chem Lab'");
+    assert.equal(run('bookings.update', { id, title: 'Still Chem' }).ok, true);
+    assert.equal(meeting(id).group_org, 'Chem Lab');
+    assert.equal(run('bookings.create', basic({ groupOrg: 'Chem Lab', start: '12:00', end: '13:00' })).errors[0].code, 'invalid-value');
+  });
+
+  // ---- B5 ----
+  test('B5: a manual discount on a new booking needs Admin Mode (today the save never checked)', () => {
+    assert.deepEqual(run('bookings.create', basic({ manualDiscountPct: 20 })).errors,
+      [{ code: 'admin-required', message: 'Only Admin Mode can set a manual discount' }]);
+    assert.equal(run('bookings.create', basic({ manualDiscountPct: 0 })).ok, true);
+    assert.equal(meeting(run('bookings.create', basic({ manualDiscountPct: 20, start: '11:00', end: '12:00' }), { admin: true }).id).discount_pct, 20);
+  });
+  test('B5: a percent outside 0–100 is refused, never clamped (today 150 was stored as 100)', () => {
+    assert.equal(run('bookings.create', basic({ manualDiscountPct: 150 }), { admin: true }).errors[0].code, 'too-large');
+    assert.equal(run('bookings.create', basic({ manualDiscountPct: -5 }), { admin: true }).errors[0].code, 'too-small');
+  });
+  test('B5: on an edit, keeping the stored manual discount needs nothing; changing it needs Admin Mode', () => {
+    const id = run('bookings.create', basic({ manualDiscountPct: 20 }), { admin: true }).id;
+    assert.equal(run('bookings.update', { id, manualDiscountPct: 20, title: 'Same discount' }).ok, true);
+    assert.deepEqual(run('bookings.update', { id, manualDiscountPct: 0 }).errors,
+      [{ code: 'admin-required', message: 'Only Admin Mode can change a booking\'s manual discount' }]);
+    assert.equal(meeting(id).discount_pct, 20);
+  });
+
+  // ---- B6, B7, B8 ----
+  test('B6: a category not on the list is refused (today "Bogus" was stored); "Other" is not a category', () => {
+    assert.equal(run('bookings.create', basic({ category: 'Bogus' })).errors[0].field, 'category');
+    assert.equal(run('bookings.create', basic({ category: 'Consult' })).errors[0].code, 'invalid-value', 'exact match: the list says "consult"');
+    assert.equal(run('bookings.create', basic({ category: 'Other' })).errors[0].code, 'invalid-value');
+  });
+  test('B6: the stored staff percent is what was billed — capped at 100 (today 150 was stored)', () => {
+    DB.setCategoryPolicy('sync', { staff_pct: 150, requires_staff: false, follow_assisted: false });
+    const over = meeting(run('bookings.create', basic({ category: 'sync', staff: [{ id: ids.sam }] })).id);
+    const plain = meeting(run('bookings.create', basic({ category: 'training', start: '11:00', end: '12:00', staff: [{ id: ids.sam }] })).id);
+    assert.deepEqual([over.category_staff_pct, over.subtotal], [100, 90]);
+    assert.deepEqual([plain.category_staff_pct, plain.subtotal], [100, 90]);
+  });
+  test('B7: a retired grant cannot be newly chosen, and a grant that does not exist is refused (today any number was stored)', () => {
+    assert.deepEqual(run('bookings.create', basic({ grantId: ids.oldGrant })).errors,
+      [{ code: 'retired', message: 'Old Grant is retired and cannot be assigned to new work', field: 'grantId' }]);
+    assert.equal(run('bookings.create', basic({ grantId: 999 })).errors[0].code, 'not-found');
+    assert.equal(run('bookings.create', basic({ grantId: ids.grant })).ok, true);
+  });
+  test('B8: a retired person, instrument or staff member cannot be newly added', () => {
+    assert.equal(run('bookings.create', basic({ attendeeIds: [ids.ron] })).errors[0].message, 'Ron is retired and cannot be assigned to new work');
+    assert.equal(run('bookings.create', basic({ instruments: [{ id: ids.old }] })).errors[0].message, 'Old D is retired and cannot be assigned to new work');
+    assert.equal(run('bookings.create', basic({ staff: [{ id: ids.tom }] })).errors[0].code, 'retired');
+    assert.equal(run('bookings.create', basic({ attendeeIds: [ids.alice], instruments: [{ id: ids.scope }], staff: [{ id: ids.sam }] })).ok, true);
+  });
+  test('B8: only facility staff can be newly put on the staff list (today a non-staff person was billed at their rate)', () => {
+    assert.deepEqual(run('bookings.create', basic({ staff: [{ id: ids.eve }] })).errors,
+      [{ code: 'not-staff', message: 'Eve is not facility staff', field: 'staff[0]' }]);
+  });
+  test('B8: an instrument or staff id that does not exist is refused (today it was silently dropped)', () => {
+    assert.equal(run('bookings.create', basic({ instruments: [{ id: 999 }] })).errors[0].code, 'not-found');
+    assert.equal(run('bookings.create', basic({ category: 'assisted session', staff: [{ id: 999 }] })).errors[0].code, 'not-found',
+      'a missing staff id once satisfied "requires a facility staff member"');
+  });
+  test('B8: a retired attendee, instrument or staff member already on a booking stays on it through an edit', () => {
+    const id = run('bookings.create', basic({ attendeeIds: [ids.alice], instruments: [{ id: ids.scope }], staff: [{ id: ids.sam }] })).id;
+    DB.setRetired('people', ids.alice, true);
+    DB.setRetired('instruments', ids.scope, true);
+    DB.run('UPDATE people SET is_staff=0 WHERE id=?', [ids.sam]);
+    assert.equal(run('bookings.update', { id, title: 'Kept', attendeeIds: [ids.alice], instruments: [{ id: ids.scope }], staff: [{ id: ids.sam }] }).ok, true);
+    assert.deepEqual([count('meeting_people WHERE meeting_id=?', [id]), count('meeting_instruments WHERE meeting_id=?', [id]), count('meeting_staff WHERE meeting_id=?', [id])], [1, 1, 1]);
+    assert.equal(run('bookings.update', { id, attendeeIds: [ids.alice, ids.ron] }).errors[0].code, 'retired', 'but another retired person cannot join them');
+  });
+
+  // ---- B9 ----
+  test('B9: "repeat until" before the booking date is refused with today\'s words', () => {
+    assert.deepEqual(run('bookings.create', basic({ repeatUntil: '2026-06-30' })).errors,
+      [{ code: 'invalid-repeat', message: '"Repeat until" date must be on or after the booking date', field: 'repeatUntil' }]);
+  });
+  test('B9: too many occurrences is refused, and the message states the true number (today it always said 53)', () => {
+    assert.equal(run('bookings.create', basic({ date: '2026-01-01', repeatUntil: '2027-12-30' })).errors[0].message,
+      'That repeat schedule would create 105 bookings — the max is 52. Choose a shorter "until" date.');
+    assert.match(run('bookings.create', basic({ date: '2026-01-01', repeatUntil: '2026-12-31' })).errors[0].message, /create 53 bookings/);
+    assert.equal(run('bookings.create', basic({ date: '2026-01-01', repeatUntil: '2026-12-24' }), { dryRun: true }).data.ids.length, 52);
+    assert.equal(count('meetings'), 0);
+  });
+  test('B9: repeat every N weeks is a whole number of at least 1 (today 0 and -3 silently became 1)', () => {
+    assert.equal(run('bookings.create', basic({ repeatWeeks: 0, repeatUntil: '2026-07-29' })).errors[0].code, 'too-small');
+    assert.equal(run('bookings.create', basic({ repeatWeeks: 2.5, repeatUntil: '2026-07-29' })).errors[0].code, 'invalid-type');
+  });
+  test('B9: a clash on any occurrence refuses the whole series, naming each date', () => {
+    run('bookings.create', basic({ title: 'Blocker', date: '2026-07-15', instruments: [{ id: ids.scope }] }));
+    const res = run('bookings.create', basic({ title: 'Series', repeatUntil: '2026-07-29', instruments: [{ id: ids.scope }] }));
+    assert.deepEqual(res.errors, [{ code: 'conflict', message: 'Conflicts on 1 date(s) — 2026-07-15: Scope A is already booked 09:00–10:00 on "Blocker"' }]);
+    assert.equal(count('meetings'), 1);
+  });
+});
+
+describe('bookings.update', () => {
+  beforeEach(boot);
+
+  test('changes only what was sent; the lists and the money stay as they were', () => {
+    const id = run('bookings.create', richInput()).id;
+    const before = { m: strip(meeting(id)), l: lines(id), p: count('meeting_people WHERE meeting_id=?', [id]) };
+    const res = run('bookings.update', { id, title: 'Renamed' });
+    assert.deepEqual([res.ok, res.id, res.message, res.data.repriced], [true, id, 'Booking updated', false]);
+    assert.deepEqual(strip(meeting(id)), Object.assign({}, before.m, { title: 'Renamed' }));
+    assert.deepEqual(lines(id), before.l);
+    assert.equal(count('meeting_people WHERE meeting_id=?', [id]), before.p);
+  });
+
+  test('a list that is sent replaces the whole list, and the attendee names follow', () => {
+    const id = run('bookings.create', richInput()).id;
+    run('bookings.update', { id, attendeeIds: [ids.eve] });
+    assert.deepEqual(DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=?', [id]).map((r) => r.person_id), [ids.eve]);
+    assert.equal(meeting(id).attendees, 'Eve');
+  });
+
+  test('a booking that does not exist is refused, not reported as updated', () => {
+    assert.deepEqual(run('bookings.update', { id: 999, title: 'x' }).errors, [{ code: 'not-found', message: 'Booking 999 was not found', field: 'id' }]);
+  });
+
+  test('a blank title is refused with the edit dialog\'s own words', () => {
+    const id = run('bookings.create', basic()).id;
+    assert.deepEqual(run('bookings.update', { id, title: '' }).errors, [{ code: 'required', message: 'Title required', field: 'title' }]);
+  });
+
+  test('B12: nothing priced changed → every money column and line is kept, even though rates moved', () => {
+    const id = run('bookings.create', richInput()).id;
+    const before = { m: meeting(id), l: lines(id) };
+    DB.run('UPDATE instruments SET cost=999');
+    DB.setConfig('tax_pct', 50);
+    run('bookings.update', { id, date: '2026-07-08', projectId: null, grantId: null, attendeeIds: [ids.eve], tags: ['x'], note: 'n', actions: 'a' });
+    const after = meeting(id);
+    ['subtotal', 'total_before_tax', 'total_cost', 'tier_id', 'tier_overhead_pct', 'category_staff_pct'].forEach((c) => assert.equal(after[c], before.m[c], c));
+    assert.deepEqual(lines(id), before.l);
+  });
+
+  test('B12: one priced change → the whole booking is re-priced at today\'s rates', () => {
+    const id = run('bookings.create', basic({ instruments: [{ id: ids.scope }, { id: ids.prep, amount: 2 }] })).id;
+    DB.run('UPDATE instruments SET cost=cost*2');
+    const res = run('bookings.update', { id, end: '11:00' });
+    assert.equal(res.data.repriced, true);
+    // Scope A 400/h × 2 h = 800, and Prep B — whose amount did not change — at its new 30 = 60.
+    assert.deepEqual(lines(id).inst.map((l) => l.line_cost), [800, 60]);
+  });
+
+  test('B12: a time-billed instrument\'s amount is never a priced change', () => {
+    const id = run('bookings.create', basic({ instruments: [{ id: ids.scope }] })).id;
+    DB.run('UPDATE meeting_instruments SET amount=7 WHERE meeting_id=?', [id]); // an old row from before B3
+    DB.run('UPDATE instruments SET cost=999 WHERE id=?', [ids.scope]);
+    assert.equal(run('bookings.update', { id, instruments: [{ id: ids.scope, amount: 3 }] }).data.repriced, false);
+  });
+
+  test('B11: a cancelled booking cannot have its times changed', () => {
+    const id = run('bookings.create', basic({ attendeeIds: [ids.alice], instruments: [{ id: ids.scope }] })).id;
+    DB.setBookingCancelled(id, true, true);
+    assert.deepEqual(run('bookings.update', { id, end: '11:00' }).errors, [{ code: 'cancelled-locked', message: 'This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.' }]);
+    assert.equal(meeting(id).end_time, '10:00');
+  });
+
+  test('B11: a cancelled booking cannot have its instruments, amounts, staff, windows, lab, category or discounts changed', () => {
+    const id = run('bookings.create', basic({ groupOrg: 'Bio Lab', instruments: [{ id: ids.prep, amount: 1 }], staff: [{ id: ids.sam }] })).id;
+    DB.setBookingCancelled(id, true, true);
+    const locked = (patch, ctx) => assert.equal(run('bookings.update', Object.assign({ id }, patch), ctx).errors[0].code, 'cancelled-locked', JSON.stringify(patch));
+    locked({ instruments: [] });
+    locked({ instruments: [{ id: ids.prep, amount: 2 }] });
+    locked({ staff: [{ id: ids.dana }] });
+    locked({ staff: [{ id: ids.sam, start: '09:00', end: '09:30' }] });
+    locked({ groupOrg: 'Chem Lab' });
+    locked({ category: 'consult' });
+    locked({ manualDiscountPct: 10 }, { admin: true });
+    locked({ groupDiscount: 'revoke' }, { admin: true });
+  });
+
+  test('B11: a cancelled booking\'s title, note, actions, tags, date, project, grant and attendees stay editable — and resending unchanged values is fine', () => {
+    const id = run('bookings.create', basic({ attendeeIds: [ids.alice], instruments: [{ id: ids.scope }] })).id;
+    DB.setBookingCancelled(id, true, true);
+    const res = run('bookings.update', {
+      id, title: 'T', note: 'N', actions: 'A', tags: ['t'], date: '2026-07-02', projectId: ids.live, grantId: ids.grant,
+      attendeeIds: [ids.eve], start: '09:00', end: '10:00', instruments: [{ id: ids.scope }]
+    });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual([meeting(id).title, meeting(id).date, meeting(id).is_cancelled, meeting(id).billing_retained], ['T', '2026-07-02', 1, 1]);
+  });
+
+  test('G8: editing a booking already on an archived project does not ask; moving one onto it does', () => {
+    const onArchived = run('bookings.create', basic({ projectId: ids.archived }), { confirmed: ['archived-project'] }).id;
+    assert.equal(run('bookings.update', { id: onArchived, title: 'Annotated' }).ok, true);
+    const onLive = run('bookings.create', basic({ projectId: ids.live, start: '11:00', end: '12:00' })).id;
+    assert.equal(run('bookings.update', { id: onLive, projectId: ids.archived }).confirm.code, 'archived-project');
+    assert.equal(meeting(onLive).project_id, ids.live);
+  });
+
+  test('an old booking saved without staff in a category that now needs it can still be edited — until its category or staff change', () => {
+    DB.run("INSERT INTO meetings (title, date, category) VALUES ('Legacy', ?, 'assisted session')", [FUTURE]);
+    assert.equal(run('bookings.update', { id: 1, title: 'Annotated' }).ok, true);
+    assert.equal(run('bookings.update', { id: 1, category: 'training' }).errors[0].code, 'staff-required');
+    DB.run("INSERT INTO meetings (title, date, category) VALUES ('Fresh', ?, 'sync')", [FUTURE]);
+    assert.equal(run('bookings.update', { id: 2, category: 'assisted session' }).errors[0].code, 'staff-required');
+  });
+
+  test('B10: an edit asks about a Down instrument only if the instruments changed or the session is still to come', () => {
+    const past = run('bookings.create', basic({ date: PAST, instruments: [{ id: ids.down }] }), { confirmed: ['instrument-unavailable'] }).id;
+    const future = run('bookings.create', basic({ instruments: [{ id: ids.down }] }), { confirmed: ['instrument-unavailable'] }).id;
+    assert.equal(run('bookings.update', { id: past, title: 'Notes' }).ok, true);
+    assert.equal(run('bookings.update', { id: future, title: 'Notes' }).confirm.code, 'instrument-unavailable');
+    assert.equal(run('bookings.update', { id: past, instruments: [{ id: ids.down }, { id: ids.scope }] }).confirm.code, 'instrument-unavailable');
+  });
+
+  test('an edit does not clash with itself, and skips advance notice unless the date or start moves', () => {
+    const id = run('bookings.create', basic({ date: PAST, instruments: [{ id: ids.scope }] })).id;
+    DB.run('UPDATE instruments SET min_notice_hours=48 WHERE id=?', [ids.scope]);
+    assert.equal(run('bookings.update', { id, end: '10:30' }).ok, true, 'a past booking keeps its slot: notice is not re-litigated');
+    assert.equal(run('bookings.update', { id, date: '2026-06-16' }).errors[0].message, 'Scope A requires at least 48 hours advance notice');
+  });
+
+  test('B1 applies to the edited result: removing the end time of a booking with an instrument is refused', () => {
+    const id = run('bookings.create', basic({ instruments: [{ id: ids.scope }] })).id;
+    assert.equal(run('bookings.update', { id, end: '' }).errors[0].code, 'times-incomplete');
+    assert.equal(run('bookings.update', { id, start: '', end: '' }).errors[0].code, 'times-required');
+  });
+
+  test('a dry run of an edit leaves the booking as it was', () => {
+    const id = run('bookings.create', richInput()).id;
+    const before = { m: strip(meeting(id)), l: lines(id) };
+    assert.equal(run('bookings.update', { id, end: '12:00', attendeeIds: [] }, { dryRun: true }).dryRun, true);
+    assert.deepEqual({ m: strip(meeting(id)), l: lines(id) }, before);
+  });
+});
+
+describe('bookings.cancel', () => {
+  beforeEach(boot);
+  const booked = (date, extra) => run('bookings.create', Object.assign({ title: 'Session', date, start: '09:00', end: '10:00', attendeeIds: [ids.alice] }, extra || {})).id;
+  const withCharge = (date) => booked(date, { instruments: [{ id: ids.scope }] }); // 200/h, +5% legacy overhead, +8% tax → $226.80
+
+  test('the confirmation carries the dialog\'s sentence for each case', () => {
+    const msg = (id, ctx) => run('bookings.cancel', { id }, ctx).confirm;
+    const tail = ' The booking stays logged with its line items, and its instrument and staff time is freed up for other bookings.';
+    const c = msg(withCharge(FUTURE));
+    assert.deepEqual(c, { code: 'cancel', title: 'Cancel Booking', message: 'Cancel "Session"? It hasn\'t started yet, so its $226.80 charge is dropped from Project Costs.' + tail, confirmText: 'Cancel Booking', cancelText: 'Keep Booking' });
+    assert.equal(msg(booked(FUTURE)).message, 'Cancel "Session"? It hasn\'t started yet, so nothing is charged.' + tail);
+    assert.equal(msg(withCharge(PAST)).message, 'Cancel "Session"? Its start time has passed, so the slot was held and its $226.80 charge still counts toward Project Costs. Only Admin Mode can waive it.' + tail);
+    assert.equal(msg(booked(PAST)).message, 'Cancel "Session"? Its start time has passed, so it stays on the record as a late cancellation.' + tail);
+    DB.setConfig('cancel_after_start_charge', 0);
+    DB.setConfig('cancel_before_start_charge', 1);
+    assert.equal(msg(withCharge('2026-05-01')).message, 'Cancel "Session"? Its start time has passed, but this facility\'s cancellation rule drops the charge for after-start cancellations, so its $226.80 charge is dropped from Project Costs.' + tail);
+    assert.equal(msg(withCharge('2026-08-01')).message, 'Cancel "Session"? It hasn\'t started yet, but this facility\'s cancellation rule keeps the charge for before-start cancellations, so its $226.80 charge still counts toward Project Costs.' + tail);
+    assert.equal(count('meetings WHERE is_cancelled=1'), 0, 'asking changes nothing');
+  });
+
+  test('"has it started?" is measured against the caller\'s now, not the wall clock', () => {
+    const id = withCharge('2026-06-15'); // 09:00 on the day of NOW (10:00)
+    const before = run('bookings.cancel', { id }, { now: new Date(2026, 5, 15, 8, 59) }).confirm.message;
+    const after = run('bookings.cancel', { id }, { now: new Date(2026, 5, 15, 9, 0) }).confirm.message;
+    assert.match(before, /hasn't started yet/);
+    assert.match(after, /start time has passed/);
+  });
+
+  test('confirmed, the flag and the retained charge are written', () => {
+    const id = withCharge(PAST);
+    const res = run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+    assert.deepEqual([res.message, res.data], ['Booking cancelled — charge kept', { outcome: 'cancelled', billingRetained: true }]);
+    assert.deepEqual([meeting(id).is_cancelled, meeting(id).billing_retained, !!meeting(id).cancelled_at], [1, 1, true]);
+    assert.equal(count('meeting_instruments WHERE meeting_id=?', [id]), 1, 'line items stay');
+  });
+
+  test('G6: cancelling a cancelled booking is refused — it no longer reinstates it (today it was a toggle)', () => {
+    const id = withCharge(PAST);
+    run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+    assert.deepEqual(run('bookings.cancel', { id }, { confirmed: ['cancel', 'delete'] }).errors, [{ code: 'already-cancelled', message: '"Session" is already cancelled', field: 'id' }]);
+    assert.deepEqual([meeting(id).is_cancelled, meeting(id).billing_retained], [1, 1]);
+  });
+
+  test('B13: an admin cancelling a started booking with a charge is asked to keep or waive it', () => {
+    const id = withCharge(PAST);
+    const res = run('bookings.cancel', { id }, { admin: true });
+    assert.deepEqual(res.choice, {
+      field: 'billing', title: 'Cancel Booking',
+      message: '"Session" has already passed its start time, so the facility held that slot. The booking stays on the record either way — does its $226.80 charge still count toward Project Costs?',
+      options: [{ value: 'waive', label: 'Cancel & Waive Charge' }, { value: 'keep', label: 'Cancel & Keep Charge' }]
+    });
+    const waived = run('bookings.cancel', { id, billing: 'waive' }, { admin: true });
+    assert.deepEqual(waived.data, { outcome: 'cancelled', billingRetained: false }, 'the choice is the person\'s answer; no second confirmation');
+  });
+
+  test('B13: an admin\'s choice overrides the Settings rule', () => {
+    DB.setConfig('cancel_after_start_charge', 0);
+    const id = withCharge(PAST);
+    assert.equal(run('bookings.cancel', { id, billing: 'keep' }, { admin: true }).data.billingRetained, true);
+  });
+
+  test('B13: without Admin Mode, billing may only repeat what the rule gives', () => {
+    const id = withCharge(PAST); // the rule keeps it
+    assert.deepEqual(run('bookings.cancel', { id, billing: 'waive' }).errors,
+      [{ code: 'admin-required', message: 'Only Admin Mode can override the cancellation rule for this booking\'s charge' }]);
+    assert.equal(run('bookings.cancel', { id, billing: 'keep' }).confirm.code, 'cancel');
+    assert.equal(run('bookings.cancel', { id, billing: 'keep' }, { confirmed: ['cancel'] }).data.billingRetained, true);
+  });
+
+  test('B13: before the start time not even Admin Mode chooses — the rule decides', () => {
+    const id = withCharge(FUTURE);
+    assert.equal(run('bookings.cancel', { id }, { admin: true }).confirm.code, 'cancel');
+    assert.equal(run('bookings.cancel', { id, billing: 'keep' }, { admin: true }).errors[0].code, 'invalid-value');
+  });
+
+  test('B13: an empty booking asks to delete — a danger confirmation — and is deleted with its child rows', () => {
+    const id = run('bookings.create', { title: 'Empty note', date: FUTURE, actions: 'Call back' }).id;
+    const asked = run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+    assert.deepEqual(asked.confirm, {
+      code: 'delete', title: 'Delete Booking',
+      message: '"Empty note" has no attendees, instruments, staff or cost recorded against it, so there\'s no record to keep. Delete permanently?',
+      confirmText: 'Delete', danger: true
+    });
+    assert.ok(meeting(id), 'a "cancel" confirmation does not authorise a delete');
+    const res = run('bookings.cancel', { id }, { confirmed: ['delete'] });
+    assert.deepEqual([res.message, res.data], ['Booking deleted', { outcome: 'deleted', billingRetained: false }]);
+    assert.equal(meeting(id), null);
+  });
+
+  test('a "delete" confirmation cannot delete a booking that has a record', () => {
+    const id = booked(FUTURE);
+    assert.equal(run('bookings.cancel', { id }, { confirmed: ['delete'] }).confirm.code, 'cancel');
+    assert.equal(meeting(id).is_cancelled, 0);
+  });
+
+  test('a dry run of a confirmed cancel leaves the booking active', () => {
+    const id = withCharge(PAST);
+    const res = run('bookings.cancel', { id }, { confirmed: ['cancel'], dryRun: true });
+    assert.deepEqual([res.dryRun, res.data.outcome, meeting(id).is_cancelled], [true, 'cancelled', 0]);
+  });
+
+  test('a booking that does not exist is refused', () => {
+    assert.equal(run('bookings.cancel', { id: 999 }).errors[0].code, 'not-found');
+  });
+});
+
+describe('bookings.reinstate', () => {
+  beforeEach(boot);
+
+  test('puts a cancelled booking back and clears the retained charge', () => {
+    const id = run('bookings.create', basic({ date: PAST, attendeeIds: [ids.alice], instruments: [{ id: ids.scope }] })).id;
+    run('bookings.cancel', { id }, { confirmed: ['cancel'] });
+    const res = run('bookings.reinstate', { id });
+    assert.deepEqual([res.ok, res.message], [true, 'Booking reinstated']);
+    assert.deepEqual([meeting(id).is_cancelled, meeting(id).billing_retained, meeting(id).cancelled_at], [0, 0, '']);
+  });
+
+  test('G6: reinstating a booking that is not cancelled is refused', () => {
+    const id = run('bookings.create', basic()).id;
+    assert.deepEqual(run('bookings.reinstate', { id }).errors, [{ code: 'not-cancelled', message: '"Session" is not cancelled', field: 'id' }]);
+  });
+
+  test('advance notice is not re-checked; every other clash is', () => {
+    DB.run('UPDATE instruments SET min_notice_hours=48, min_duration_mins=120 WHERE id=?', [ids.prep]);
+    DB.run("INSERT INTO meetings (title, date, start_time, end_time, is_cancelled) VALUES ('Soon', '2026-06-16', '09:00', '11:00', 1)");
+    DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (1, ?)', [ids.prep]);
+    assert.equal(run('bookings.reinstate', { id: 1 }).ok, true, 'inside the notice window, but notice is skipped');
+    DB.run("INSERT INTO meetings (title, date, start_time, end_time, is_cancelled) VALUES ('Short', '2026-06-16', '12:00', '12:30', 1)");
+    DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (2, ?)', [ids.prep]);
+    assert.deepEqual(run('bookings.reinstate', { id: 2 }).errors, [{ code: 'conflict', message: 'Cannot reinstate — Prep B requires a minimum booking duration of 120 minutes' }]);
+  });
+});
+
+describe('the Bookings command set', () => {
+  beforeEach(boot);
+
+  test('there is no bookings.delete: the dialog\'s only delete is the empty-booking branch of cancel', () => {
+    const mine = ['bookings.cancel', 'bookings.conflicts', 'bookings.create', 'bookings.price', 'bookings.reinstate', 'bookings.update'];
+    assert.deepEqual(Commands.list().filter((c) => mine.includes(c.name)).map((c) => [c.name, c.readOnly, c.destructive]), [
+      ['bookings.cancel', false, true], ['bookings.conflicts', true, false], ['bookings.create', false, false],
+      ['bookings.price', true, false], ['bookings.reinstate', false, false], ['bookings.update', false, false]
+    ]);
+    assert.equal(Commands.has('bookings.delete'), false);
+  });
+
+  test('every change is logged once, against the booking; a refusal and a lookup are not', () => {
+    const made = run('bookings.create', basic({ attendeeIds: [ids.alice] }), { actor: 'ai' });
+    run('bookings.create', basic({ title: '' }), { actor: 'ai' });
+    run('bookings.price', basic());
+    run('bookings.update', { id: made.id, title: 'Renamed' });
+    run('bookings.cancel', { id: made.id }, { confirmed: ['cancel'] });
+    run('bookings.reinstate', { id: made.id });
+    assert.deepEqual(DB.rows('SELECT actor, command, entity, entity_id, summary FROM change_log ORDER BY id'), [
+      { actor: 'ai', command: 'bookings.create', entity: 'meetings', entity_id: made.id, summary: 'Booking saved' },
+      { actor: 'ui', command: 'bookings.update', entity: 'meetings', entity_id: made.id, summary: 'Booking updated' },
+      { actor: 'ui', command: 'bookings.cancel', entity: 'meetings', entity_id: made.id, summary: 'Booking cancelled' },
+      { actor: 'ui', command: 'bookings.reinstate', entity: 'meetings', entity_id: made.id, summary: 'Booking reinstated' }
+    ]);
+  });
+
+  test('a repeat logs once, for the first booking, and returns every id', () => {
+    const res = run('bookings.create', basic({ repeatUntil: '2026-07-15' }));
+    assert.deepEqual([res.id, res.message, res.data.ids, res.data.dates], [1, '3 bookings created', [1, 2, 3], ['2026-07-01', '2026-07-08', '2026-07-15']]);
+    assert.equal(count('change_log'), 1);
+  });
+});

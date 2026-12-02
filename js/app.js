@@ -1318,7 +1318,21 @@
 
      Command messages are plain text. UI.toast sets textContent, so a toast needs nothing;
      UI.confirmModal takes HTML, so title and message are escaped here, in the one place. */
+  let commandBusy = false;
   async function runCommand(name, input, opts = {}) {
+    // One command at a time. A command finishes before this function's first `await` yields, but
+    // its caller only closes the dialog afterwards — so a second click landing in between (or
+    // while a confirmation is open) would run the save again. The flag is released on the next
+    // task, by which time the caller has closed its dialog.
+    if (commandBusy) return null;
+    commandBusy = true;
+    try {
+      return await runCommandLoop(name, input, opts);
+    } finally {
+      setTimeout(() => { commandBusy = false; }, 0);
+    }
+  }
+  async function runCommandLoop(name, input, opts) {
     const confirmed = [];
     let data = input;
     for (;;) {

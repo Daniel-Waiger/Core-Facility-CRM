@@ -13,20 +13,11 @@ const fs = require('fs');
 const path = require('path');
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { loadApp } = require('./helpers/load-module');
+const { freshCommands, commandModules } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 const { installDomStubs } = require('./helpers/stub-dom');
 const { sourcePath, REPO } = require('./helpers/load-module');
 
-/* Boots the core and THIS domain only — not every js/commands-<domain>.js — so a half-written file
-   belonging to another domain cannot fail these tests. (helpers/commands.js's freshCommands loads
-   them all; this is the same boot with the list narrowed.) */
-async function freshCommands() {
-  const app = loadApp(['consts', 'db', 'ui', 'commands', 'commands-instruments']);
-  globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
-  const status = await app.DB.boot();
-  return { ...app, Commands: globalThis.Commands, status };
-}
 /* One database per file, emptied between tests: every sql.js database is a fresh asm.js heap that
    is never handed back inside one process, and this file runs well over a hundred cases. */
 function resetDb(db) {
@@ -37,7 +28,6 @@ function resetDb(db) {
   db.run('DELETE FROM sqlite_sequence');
   db.run('PRAGMA foreign_keys = ON');
 }
-const OLD_APP_MODULES = ['consts', 'db', 'ui', 'commands', 'commands-instruments', 'views', 'reports', 'exports'];
 
 let Commands; let DB; let ids;
 const run = (name, input, ctx) => Commands.run(name, input, ctx);
@@ -201,7 +191,7 @@ describe('instruments.create', () => {
   test('ruling G9: a namesake asks first; confirmed, the second instrument is added', () => {
     const res = run('instruments.create', { name: ' scope a ' });
     assert.equal(res.confirm.code, 'duplicate-name');
-    assert.equal(res.confirm.message, 'There is already a instrument named "scope a". Continue anyway?');
+    assert.equal(res.confirm.message, 'There is already an instrument named "scope a". Continue anyway?');
     assert.equal(count("instruments WHERE LOWER(name)='scope a'"), 1);
     assert.equal(run('instruments.create', { name: 'scope a' }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.equal(count("instruments WHERE LOWER(name)='scope a'"), 2);
@@ -780,7 +770,7 @@ async function bootOld() {
   const byId = {};
   stubs.document.getElementById = (id) => (byId[id] = byId[id] || sink());
   globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
-  for (const n of OLD_APP_MODULES) {
+  for (const n of ['consts', 'db', 'ui', 'commands', ...commandModules(), 'views', 'reports', 'exports']) {
     new Function(fs.readFileSync(sourcePath(n), 'utf8'))();
   }
   let src = fs.readFileSync(sourcePath('app'), 'utf8');
