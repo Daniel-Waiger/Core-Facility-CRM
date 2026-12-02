@@ -15,9 +15,11 @@
  *   - A list of ids that is sent REPLACES the whole set (milestone owners and instruments), as the
  *     dialog's chips do; an id already on the record is always accepted, retired or not, and a new
  *     one must not be retired.
- *   - Confirmations that guard different things use different codes, so a yes to one question can
- *     never answer another (archive vs delete). The one exception is a namesake PI registered
- *     together with a namesake project title: both ask with the standard 'duplicate-name'.
+ *   - Confirmations that guard different things use different codes (archive vs delete), and a
+ *     second question with the same code (a namesake PI and a namesake project title in one
+ *     create) is a second yes: the core counts them.
+ *   - Every refusal comes before any question, so a person is never asked something and then told
+ *     no.
  *   - Milestones keep no display copy of their owners or instruments, so there is nothing to
  *     recompute: the two link tables are the whole truth.
  */
@@ -29,7 +31,7 @@
   const CONST = global.CONST;
 
   const PI_ROLE = 'Principal Investigator';
-  const clean = (v) => String(v == null ? '' : v).trim();
+  const fold = (v) => Commands.fold(v);
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
   const sent = (input, key) => input[key] !== undefined;
   // Defaults (or the stored record) under what was sent; a key sent as undefined counts as not sent.
@@ -59,9 +61,13 @@
   }
 
   // The column is UNIQUE but compares case-sensitively, so "p-2" and "P-2" would both be stored
-  // and then read as two different projects that look identical. Refused here instead (ruling G9).
+  // and then read as two different projects that look identical. Refused here instead (ruling G9),
+  // compared with Commands.fold so accented capitals count too. Callers ask only for a code that
+  // differs from the one the project already holds, so two old projects that already share a code
+  // spelling stay editable.
   function checkCodeFree(code, h, exceptId) {
-    const clash = DB.row('SELECT id FROM projects WHERE LOWER(TRIM(code)) = LOWER(?) AND id <> ?', [code, exceptId == null ? -1 : exceptId]);
+    const wanted = fold(code);
+    const clash = DB.rows('SELECT id, code FROM projects WHERE id <> ?', [exceptId == null ? -1 : exceptId]).some((r) => fold(r.code) === wanted);
     if (clash) h.fail('duplicate-code', `The code "${code}" is already used by another project`, 'code');
   }
 
@@ -113,7 +119,7 @@
   function normalizeFlags(list, h, currentFlags) {
     const chosen = [];
     list.forEach((f, i) => {
-      const t = clean(f);
+      const t = h.line(f);
       if (!CONST.FLAGS.includes(t) && !currentFlags.includes(t)) {
         h.fail('invalid-value', `"${f}" is not on the Risk / Status Flags list. Choose one of: ${CONST.FLAGS.join(', ')}`, `flags[${i}]`);
       }
@@ -127,16 +133,16 @@
   // an edit (so a value that predates a list survives, and an unchanged id is not re-validated)
   // and null on create. `titleMsg` is the dialog's own wording, which differs between the two.
   function validateProject(v, h, cur, titleMsg, flagsSent) {
-    const title = clean(v.title);
+    const title = h.line(v.title);
     if (!title) h.fail('required', titleMsg, 'title');
-    const status = h.vocab('STATUS', clean(v.status), { field: 'status', label: 'Status', current: cur ? cur.status : null });
-    const priority = h.oneOf(clean(v.priority), CONST.PRIORITY, {
+    const status = h.vocab('STATUS', h.line(v.status), { field: 'status', label: 'Status', current: cur ? cur.status : null });
+    const priority = h.oneOf(h.line(v.priority), CONST.PRIORITY, {
       field: 'priority', label: 'Priority', current: cur ? cur.priority : null,
       allowBlank: !!cur && !cur.priority // the dialog's Priority list has no blank choice; only a stored blank survives
     });
-    const modality = h.vocab('MODALITY', clean(v.modality), { field: 'modality', label: 'Modality / Technique', current: cur ? cur.modality : null });
-    const funding = h.vocab('FUNDING', clean(v.funding), { field: 'funding', label: 'Funding Source', current: cur ? cur.funding : null });
-    const sample = h.vocab('SAMPLE', clean(v.sample), { field: 'sample', label: 'Sample Type', current: cur ? cur.sample : null });
+    const modality = h.vocab('MODALITY', h.line(v.modality), { field: 'modality', label: 'Modality / Technique', current: cur ? cur.modality : null });
+    const funding = h.vocab('FUNDING', h.line(v.funding), { field: 'funding', label: 'Funding Source', current: cur ? cur.funding : null });
+    const sample = h.vocab('SAMPLE', h.line(v.sample), { field: 'sample', label: 'Sample Type', current: cur ? cur.sample : null });
     const flags = !cur || flagsSent ? normalizeFlags(v.flags || [], h, cur ? (cur.flags || '').split(',').filter(Boolean) : []) : (cur.flags || '');
 
     const grantId = v.grantId == null ? null : v.grantId;
@@ -146,13 +152,13 @@
       h.assignableOne('grants', grantId, { field: 'grantId', label: 'Grant', current: cur ? cur.grant_id : null });
     }
 
-    const startDate = clean(v.startDate) || null;
-    const endDate = clean(v.endDate) || null;
+    const startDate = h.line(v.startDate) || null;
+    const endDate = h.line(v.endDate) || null;
     const datesChanged = !cur || startDate !== (cur.start_date || null) || endDate !== (cur.end_date || null);
     if (datesChanged && startDate && endDate && endDate < startDate) {
       h.fail('end-before-start', 'End date cannot be before the start date', 'endDate');
     }
-    return { title, status, priority, modality, funding, sample, flags, grantId, startDate, endDate, tags: clean(v.tags), notes: clean(v.notes) };
+    return { title, status, priority, modality, funding, sample, flags, grantId, startDate, endDate, tags: h.line(v.tags), notes: h.clean(v.notes) };
   }
 
   /* ---------------- projects.create ---------------- */
@@ -160,11 +166,10 @@
   Commands.define({
     name: 'projects.create',
     title: 'Create Project',
-    description: 'Start a new facility project. Only a title is required. The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, it asks for confirmation first. Returns the project id, and in data the generated code and, if a person was registered, their id.',
+    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id.',
     input: {
       type: 'object',
-      properties: Object.assign({}, PROJECT_FIELDS, { piId: PI_FIELD, newPi: NEW_PI_SCHEMA }),
-      required: ['title']
+      properties: Object.assign({}, PROJECT_FIELDS, { piId: PI_FIELD, newPi: NEW_PI_SCHEMA })
     },
     run(input, h) {
       const v = validateProject(overlay({ title: '', status: 'Initiated', priority: 'Medium', flags: [] }, input), h, null, 'Project title is required', true);
@@ -175,26 +180,30 @@
       if (input.piId != null) {
         piId = h.assignableOne('people', input.piId, { field: 'piId', label: 'Person' }).id;
       } else if (input.newPi) {
-        newName = `${clean(input.newPi.firstName)} ${clean(input.newPi.lastName)}`.trim();
+        newName = `${h.line(input.newPi.firstName)} ${h.line(input.newPi.lastName)}`.trim();
         if (!newName) h.fail('required', 'Name required', 'newPi.firstName');
       }
 
       const code = generateProjectCode(h);
       checkCodeFree(code, h, null);
-      h.distinctName('projects', 'title', v.title, { label: 'project' });
 
       // The inline "Register New Person" form is people.create with the four fields the form has
       // (name, position, lab, email), run as a step of this command so the person and the project
       // are one all-or-nothing save and every People rule — position list, namesake question —
       // applies here exactly as it does on the People screen. Its refusals name its own fields
-      // (name, type, …) because it is the one refusing.
+      // (name, type, …) because it is the one refusing. It runs BEFORE the project's own
+      // namesake question so that nothing is asked and then refused: by the time the first
+      // question is put to a person, every refusal this command can make has already been made.
       let createdPerson = null;
       if (newName) {
-        const type = input.newPi.type === undefined ? 'PI' : input.newPi.type;
-        const out = h.call('people.create', { name: newName, type, organization: clean(input.newPi.organization), email: clean(input.newPi.email) });
+        const type = input.newPi.type === undefined ? 'PI' : h.line(input.newPi.type);
+        const out = h.call('people.create', { name: newName, type, organization: h.line(input.newPi.organization), email: h.line(input.newPi.email) });
         piId = out.id;
-        createdPerson = { id: piId, name: newName, type: clean(type) };
+        const stored = DB.row('SELECT name, type FROM people WHERE id=?', [piId]);
+        createdPerson = { id: piId, name: stored.name, type: stored.type };
       }
+      h.distinctName('projects', 'title', v.title, { label: 'project' });
+
       DB.run(`
         INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -213,7 +222,7 @@
   Commands.define({
     name: 'projects.update',
     title: 'Edit Project',
-    description: 'Change details of an existing project. Send the id and only the fields that change; everything else is left as it is. Changing piId (or setting it to null) also updates the team: the previous PI\'s Principal Investigator team entry is removed and the new PI is added with that role. Sending the code as blank generates a new one; a code another project already uses is refused (capitals do not matter). Renaming a project to a title another project has asks for confirmation. Works on an archived project too.',
+    description: 'Change details of an existing project. Send the id and only the fields that change; everything else is left as it is. Changing piId (or setting it to null) also updates the team: the previous PI\'s Principal Investigator team entry is removed and the new PI is added with that role — a person already on the team under another role has that role replaced by Principal Investigator. Sending the code as blank generates a new one; a code another project already uses is refused (capitals do not matter). Renaming a project to a title another project has asks for confirmation. Works on an archived project too.',
     input: {
       type: 'object',
       properties: Object.assign({ id: ID('The project\'s id.') }, PROJECT_FIELDS, {
@@ -231,8 +240,10 @@
       // moved from app.js epSave — a blank code is replaced by a fresh one.
       let code = before.code;
       if (sent(input, 'code')) {
-        code = clean(input.code) || generateProjectCode(h);
-        checkCodeFree(code, h, input.id);
+        code = h.line(input.code) || generateProjectCode(h);
+        // Only a code that differs from the stored one is checked: two old projects that already
+        // share a spelling must both stay editable when the dialog sends their code back.
+        if (fold(code) !== fold(before.code)) checkCodeFree(code, h, input.id);
       }
 
       const piSent = sent(input, 'piId');
@@ -242,7 +253,7 @@
       }
 
       // Only a rename can create a namesake; an edit of anything else must not start asking.
-      if (v.title.toLowerCase() !== clean(before.title).toLowerCase()) {
+      if (fold(v.title) !== fold(before.title)) {
         h.distinctName('projects', 'title', v.title, { label: 'project', exceptId: input.id });
       }
 
@@ -287,7 +298,7 @@
     },
     run(input, h) {
       const p = h.need('projects', input.id, 'Project');
-      const status = h.vocab('STATUS', clean(input.status), { field: 'status', label: 'Status', current: p.status, allowBlank: false });
+      const status = h.vocab('STATUS', h.line(input.status), { field: 'status', label: 'Status', current: p.status, allowBlank: false });
       DB.run("UPDATE projects SET status=?, updated_at=datetime('now') WHERE id=?", [status, input.id]);
       return { id: input.id, entity: 'projects', message: `Status updated to ${status}` };
     }
@@ -298,7 +309,7 @@
   Commands.define({
     name: 'projects.archive',
     title: 'Archive or Delete Project',
-    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused.',
+    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser\'s storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted.',
     destructive: true,
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
@@ -313,15 +324,22 @@
           message: `"${p.title}" has no team, instruments, milestones, bookings, files or custom fields recorded against it, so there's no history to keep. Delete permanently?`,
           confirmText: 'Delete', danger: true
         });
-        // moved from app.js archiveProject. The gate above already guarantees every one of these is
-        // empty, so each statement is a no-op today; they stay as the explicit clean-up every
-        // delete path here carries, in case a cascade ever stops firing (CLAUDE.md, "Cascading
-        // deletes"). Uploaded files live outside the database: their stored names are returned so
-        // the caller can clear them once this commits (a command cannot wait on browser storage).
+        // moved from app.js archiveProject, widened to every table that points at a project. The
+        // gate above already guarantees the first seven are empty (and meetings, which are
+        // counted too, have none), so each statement is a no-op today; they stay as the explicit
+        // clean-up every delete path here carries, in case a cascade ever stops firing (CLAUDE.md,
+        // "Cascading deletes"). Children go before the rows they hang from.
         const uploadPaths = DB.rows("SELECT path FROM files WHERE project_id=? AND kind='upload'", [pid]).map((r) => r.path);
+        DB.run('DELETE FROM milestone_owners WHERE milestone_id IN (SELECT id FROM milestones WHERE project_id=?)', [pid]);
+        DB.run('DELETE FROM milestone_instruments WHERE milestone_id IN (SELECT id FROM milestones WHERE project_id=?)', [pid]);
+        DB.run('DELETE FROM milestones WHERE project_id=?', [pid]);
+        DB.run('DELETE FROM kv WHERE project_id=?', [pid]);
+        DB.run('DELETE FROM project_people WHERE project_id=?', [pid]);
+        DB.run('DELETE FROM project_instruments WHERE project_id=?', [pid]);
+        DB.run('DELETE FROM project_outputs WHERE project_id=?', [pid]);
         DB.run('DELETE FROM files WHERE project_id=?', [pid]);
         DB.run('DELETE FROM service_entries WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM project_outputs WHERE project_id=?', [pid]);
+        DB.run('UPDATE meetings SET project_id=NULL WHERE project_id=?', [pid]);
         DB.run('DELETE FROM projects WHERE id=?', [pid]);
         return { id: pid, entity: 'projects', message: 'Project deleted', data: { outcome: 'deleted', uploadPaths } };
       }
@@ -378,12 +396,15 @@
       const title = src.title + ' (Copy)';
       h.distinctName('projects', 'title', title, { label: 'project' });
 
+      // Each retired PERSON left out is counted once, whether they were the PI, on the team, or
+      // both; the PI flag only says that no PI was carried over.
+      const leftPeople = new Set();
       const left = { people: 0, instruments: 0, milestoneOwners: 0, milestoneInstruments: 0, pi: 0 };
       // The PI is an assignee too: a retired one is not carried into a live project.
       let piId = src.pi_id;
       if (piId) {
         const pi = DB.row('SELECT is_retired FROM people WHERE id=?', [piId]);
-        if (pi && pi.is_retired) { piId = null; left.pi = 1; }
+        if (pi && pi.is_retired) { piId = null; left.pi = 1; leftPeople.add(src.pi_id); }
       }
 
       // moved from app.js duplicateProject (now one all-or-nothing step, and without retired assignees)
@@ -395,7 +416,7 @@
       const newId = h.lastId();
 
       DB.rows('SELECT pp.person_id, pp.role, pe.is_retired FROM project_people pp JOIN people pe ON pe.id = pp.person_id WHERE pp.project_id=?', [input.id]).forEach((r) => {
-        if (r.is_retired) { left.people++; return; }
+        if (r.is_retired) { leftPeople.add(r.person_id); return; }
         DB.run('INSERT OR IGNORE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [newId, r.person_id, r.role]);
       });
       DB.rows('SELECT pi.instrument_id, i.is_retired FROM project_instruments pi JOIN instruments i ON i.id = pi.instrument_id WHERE pi.project_id=?', [input.id]).forEach((r) => {
@@ -418,7 +439,8 @@
         });
       });
 
-      const total = left.people + left.instruments + left.milestoneOwners + left.milestoneInstruments + left.pi;
+      left.people = leftPeople.size;
+      const total = left.people + left.instruments + left.milestoneOwners + left.milestoneInstruments;
       return {
         id: newId, entity: 'projects',
         message: total ? `Project duplicated (${plural(total, 'retired assignee')} left out)` : 'Project duplicated',
@@ -432,7 +454,7 @@
   Commands.define({
     name: 'projects.addMember',
     title: 'Add Team Member',
-    description: 'Add a person to a project\'s team with a role from the facility\'s Role on Project list (or blank). Refused if the person is retired, or is already on the team (their role is never overwritten; there is no command for changing a role). The role Principal Investigator cannot be given here: set the project\'s PI with projects.update and piId. Adding to an archived project asks for confirmation first.',
+    description: 'Add a person to a project\'s team with a role from the facility\'s Role on Project list (or blank). Refused if the person is retired, or is already on the team (their role is never overwritten; there is no command for changing a role). The role Principal Investigator cannot be given here: set the project\'s PI with projects.update and piId. (If the person is already named as the project\'s PI but is missing from the team, they are added as Principal Investigator.) Adding to an archived project asks for confirmation first.',
     input: {
       type: 'object',
       properties: {
@@ -440,21 +462,31 @@
         personId: ID('The id of the person to add.'),
         role: { type: 'string', description: 'Role on the project, a term from the Role list such as Co-PI, Postdoc, Student or Technician. May be blank.' }
       },
-      required: ['projectId', 'personId']
+      required: ['projectId']
     },
     run(input, h) {
       h.need('projects', input.projectId, 'Project', 'projectId');
+      // The dialog words a missing choice itself, so the schema does not require the field.
+      if (!input.personId) h.fail('required', 'Please select a person', 'personId');
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person' });
-      const role = h.vocab('ROLE', h.clean(input.role), { field: 'role', label: 'Role on Project' });
+      const role = h.vocab('ROLE', h.line(input.role), { field: 'role', label: 'Role on Project' });
       if (DB.row('SELECT 1 AS x FROM project_people WHERE project_id=? AND person_id=?', [input.projectId, input.personId])) {
         h.fail('already-member', `${person.name} is already on this project's team`, 'personId');
       }
-      if (role.toLowerCase() === PI_ROLE.toLowerCase()) {
+      // An old project can name a PI (pi_id) who has no team row. Adding that person must not
+      // create an ordinary row beside the PI link: the row is written with the PI role, which
+      // repairs the pair, and the message says so.
+      const isPi = DB.row('SELECT pi_id FROM projects WHERE id=?', [input.projectId]).pi_id === input.personId;
+      if (!isPi && fold(role) === fold(PI_ROLE)) {
         h.fail('pi-role', 'The Principal Investigator role is given by setting the project\'s PI, not as a team role. Choose another role.', 'role');
       }
       h.project(input.projectId, { field: 'projectId' });
-      DB.run('INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [input.projectId, input.personId, role]);
-      return { id: input.projectId, entity: 'projects', message: 'Team member added', data: { projectId: input.projectId, personId: input.personId } };
+      DB.run('INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [input.projectId, input.personId, isPi ? PI_ROLE : role]);
+      return {
+        id: input.projectId, entity: 'projects',
+        message: isPi ? `${person.name} is this project's PI, so they were added to the team as Principal Investigator` : 'Team member added',
+        data: { projectId: input.projectId, personId: input.personId, role: isPi ? PI_ROLE : role }
+      };
     }
   });
 
@@ -539,20 +571,20 @@
   Commands.define({
     name: 'milestones.create',
     title: 'Add Milestone',
-    description: 'Add a deliverable / milestone to a project, optionally with the people responsible and the instruments involved. Only the project and a title are required. Adding to an archived project asks for confirmation first. Returns the new milestone\'s id.',
-    input: { type: 'object', properties: Object.assign({ projectId: ID('The id of the project the milestone belongs to.') }, MILESTONE_FIELDS), required: ['projectId', 'name'] },
+    description: 'Add a deliverable / milestone to a project, optionally with the people responsible and the instruments involved. A project and a title are required (a blank title is refused). Adding to an archived project asks for confirmation first. Returns the new milestone\'s id.',
+    input: { type: 'object', properties: Object.assign({ projectId: ID('The id of the project the milestone belongs to.') }, MILESTONE_FIELDS), required: ['projectId'] },
     run(input, h) {
       h.need('projects', input.projectId, 'Project', 'projectId');
-      const name = clean(input.name);
+      const name = h.line(input.name);
       if (!name) h.fail('required', 'Milestone title required', 'name');
-      const status = h.oneOf(clean(input.status === undefined ? 'pending' : input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', allowBlank: false });
+      const status = h.oneOf(h.line(input.status === undefined ? 'pending' : input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', allowBlank: false });
       const owners = h.assignable('people', input.ownerIds || [], { field: 'ownerIds', label: 'Person' }).map((r) => r.id);
       const insts = h.assignable('instruments', input.instrumentIds || [], { field: 'instrumentIds', label: 'Instrument' }).map((r) => r.id);
       h.project(input.projectId, { field: 'projectId' });
 
       // moved from app.js msSave
       DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)',
-        [input.projectId, name, clean(input.dueDate) || null, status, clean(input.note)]);
+        [input.projectId, name, h.line(input.dueDate) || null, status, h.line(input.note)]);
       const mid = h.lastId();
       writeMilestoneLinks(mid, owners, insts);
       return { id: mid, entity: 'milestones', message: 'Milestone added', data: { projectId: input.projectId } };
@@ -566,9 +598,9 @@
     input: { type: 'object', properties: Object.assign({ id: ID('The milestone\'s id.') }, MILESTONE_FIELDS), required: ['id'] },
     run(input, h) {
       const m = h.need('milestones', input.id, 'Milestone');
-      const name = clean(sent(input, 'name') ? input.name : m.name);
+      const name = h.line(sent(input, 'name') ? input.name : m.name);
       if (!name) h.fail('required', 'Milestone title required', 'name');
-      const status = h.oneOf(clean(sent(input, 'status') ? input.status : m.status), CONST.MS_STATUS, {
+      const status = h.oneOf(h.line(sent(input, 'status') ? input.status : m.status), CONST.MS_STATUS, {
         field: 'status', label: 'Status', current: m.status, allowBlank: !m.status
       });
       let owners = null;
@@ -581,8 +613,8 @@
         const current = DB.rows('SELECT instrument_id FROM milestone_instruments WHERE milestone_id=?', [input.id]).map((r) => r.instrument_id);
         insts = h.assignable('instruments', input.instrumentIds, { field: 'instrumentIds', label: 'Instrument', current }).map((r) => r.id);
       }
-      const due = sent(input, 'dueDate') ? (clean(input.dueDate) || null) : m.due_date;
-      const note = sent(input, 'note') ? clean(input.note) : (m.note || '');
+      const due = sent(input, 'dueDate') ? (h.line(input.dueDate) || null) : m.due_date;
+      const note = sent(input, 'note') ? h.line(input.note) : (m.note || '');
 
       // moved from app.js msEditSave. The milestone stays on its project, so an archived project
       // does not ask — this is not new work.
@@ -603,7 +635,7 @@
     },
     run(input, h) {
       const m = h.need('milestones', input.id, 'Milestone');
-      const status = h.oneOf(clean(input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', current: m.status, allowBlank: false });
+      const status = h.oneOf(h.line(input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', current: m.status, allowBlank: false });
       DB.run("UPDATE milestones SET status=?, updated_at=datetime('now') WHERE id=?", [status, input.id]);
       return { id: input.id, entity: 'milestones', message: `Milestone marked ${status}` };
     }

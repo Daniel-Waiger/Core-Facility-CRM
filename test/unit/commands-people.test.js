@@ -293,3 +293,19 @@ describe('every People change is logged; a refusal is not', () => {
     );
   });
 });
+
+describe('the People dialogs call the commands (js/app.js runCommand)', () => {
+  const { freshApp } = require('./helpers/app-harness');
+
+  test('two retire clicks handled in the same turn act once; a later one acts normally', async () => {
+    const app = await freshApp({ confirm: true });
+    const { DB: db, internals } = app;
+    db.run("INSERT INTO people (name, type) VALUES ('One', 'PhD'), ('Two', 'PhD'), ('Three', 'PhD')");
+    const first = internals.retirePerson(1);
+    const second = internals.retirePerson(2);            // same turn: the first is still in flight
+    await Promise.all([first, second]);
+    assert.deepEqual(db.rows('SELECT id FROM people ORDER BY id').map((r) => r.id), [2, 3], 'only the first click acted');
+    await internals.retirePerson(3);                      // afterwards the dialogs work as usual
+    assert.deepEqual(db.rows('SELECT id FROM people ORDER BY id').map((r) => r.id), [2]);
+  });
+});

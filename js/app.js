@@ -1320,16 +1320,16 @@
      UI.confirmModal takes HTML, so title and message are escaped here, in the one place. */
   let commandBusy = false;
   async function runCommand(name, input, opts = {}) {
-    // One command at a time. A command finishes before this function's first `await` yields, but
-    // its caller only closes the dialog afterwards — so a second click landing in between (or
-    // while a confirmation is open) would run the save again. The flag is released on the next
-    // task, by which time the caller has closed its dialog.
+    // One command at a time. The command itself runs before this function's first `await`
+    // yields, but its caller only closes the dialog once the promise settles — so a second click
+    // handled in the same turn (or while a confirmation is open) would run the save again. The
+    // flag is held until this call settles, which is after that second click has been turned away.
     if (commandBusy) return null;
     commandBusy = true;
     try {
       return await runCommandLoop(name, input, opts);
     } finally {
-      setTimeout(() => { commandBusy = false; }, 0);
+      commandBusy = false;
     }
   }
   async function runCommandLoop(name, input, opts) {
