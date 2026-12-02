@@ -115,7 +115,7 @@ describe('Custom field and research output dialogs save through the command laye
     await page.fill('.modal #kv-v', 'second');
     await page.click('.modal [data-act="kv-save"]');
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
-    assert.match(await page.textContent(`${top} .body`), /^There is already a custom field named "ethics o'no <B>"\. Continue anyway\?/);
+    assert.match(await page.textContent(`${top} .body`), /^There is already a custom field named "Ethics O'No <b>"\. Continue anyway\?/);
     assert.equal(await page.textContent(`${top} [data-act="yes"]`), 'Continue');
     await page.click(`${top} [data-act="no"]`);
     assert.equal(await countRows('kv'), before);
@@ -367,6 +367,28 @@ describe('Custom field and research output dialogs save through the command laye
     assert.equal(await lastToast(), 'Output updated');
     o = await outByTitle('Old thesis');
     assert.deepEqual([o.type, o.doi], ['poster', ''], 'a type change to one that does not use a DOI clears it');
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit output: a date stored as 2026/11/05 survives an edit of another field; a shown date that is cleared is cleared', async () => {
+    const odd = await addOut({ project_id: 1, type: 'poster', title: 'Odd dated poster', date: '2026/11/05' });
+    const ok = await addOut({ project_id: 1, type: 'poster', title: 'Fine dated poster', date: '2026-03-05' });
+    await openProject(1);
+    await page.click(`[data-act="output-edit"][data-id="${odd}"]`);
+    assert.equal(await page.inputValue('.modal #oute-date'), '', 'the input cannot show the stored value');
+    await page.fill('.modal #oute-note', 'note only');
+    await page.click('.modal [data-act="output-edit-save"]');
+    assert.equal(await lastToast(), 'Output updated');
+    let o = await outByTitle('Odd dated poster');
+    assert.deepEqual([o.note, o.date], ['note only', '2026/11/05'], 'the stored date was left alone');
+
+    await page.click(`[data-act="output-edit"][data-id="${ok}"]`);
+    assert.equal(await page.inputValue('.modal #oute-date'), '2026-03-05');
+    await page.fill('.modal #oute-date', '');
+    await page.click('.modal [data-act="output-edit-save"]');
+    assert.equal(await lastToast(), 'Output updated');
+    o = await outByTitle('Fine dated poster');
+    assert.equal(o.date, '', 'a date the person cleared is cleared');
     assert.deepEqual(errors, []);
   });
 

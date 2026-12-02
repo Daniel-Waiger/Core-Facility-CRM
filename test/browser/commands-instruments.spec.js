@@ -80,6 +80,25 @@ describe('Instrument and training dialogs save through the command layer', { ski
     assert.deepEqual(errors, []);
   });
 
+  test('add: editing the minimum clears the red marker on the maximum too (and the other way round)', async () => {
+    await page.click('[data-act="add-instrument"]');
+    await page.fill('.modal #i-name', 'Never Saved Either');
+    await page.fill('.modal #i-min-duration', '60');
+    await page.fill('.modal #i-max-duration', '30');
+    await page.click('.modal [data-act="i-save"]');
+    assert.equal(await invalid('.modal #i-max-duration'), true);
+    await page.fill('.modal #i-min-duration', '20');
+    assert.equal(await invalid('.modal #i-max-duration'), false, 'fixing Min also clears the marker on Max');
+    await page.fill('.modal #i-min-duration', '60');
+    await page.click('.modal [data-act="i-save"]');
+    assert.equal(await invalid('.modal #i-max-duration'), true);
+    await page.fill('.modal #i-max-duration', '90');
+    assert.equal(await invalid('.modal #i-max-duration'), false);
+    assert.equal(await invalid('.modal #i-min-duration'), false);
+    assert.equal(await modalCount(), 1);
+    assert.deepEqual(errors, []);
+  });
+
   test('add: a maximum duration below the minimum is refused, and the field is marked', async () => {
     const before = await countRows('instruments');
     await page.click('[data-act="add-instrument"]');
@@ -151,7 +170,7 @@ describe('Instrument and training dialogs save through the command layer', { ski
     await page.fill('.modal #i-name', "scope o'test <B>");
     await page.click('.modal [data-act="i-save"]');
     assert.equal(await page.textContent('.modal-dim:last-child .head'), 'Duplicate Name');
-    assert.match(await page.textContent('.modal-dim:last-child .body'), /^There is already an instrument named "scope o'test <B>"\. Continue anyway\?/);
+    assert.match(await page.textContent('.modal-dim:last-child .body'), /^There is already an instrument named "Scope O'Test <b>"\. Continue anyway\?/);
     assert.equal(await page.textContent('.modal-dim:last-child [data-act="yes"]'), 'Continue');
     await page.click('.modal-dim:last-child [data-act="no"]');
     assert.equal(await countRows('instruments'), before);
@@ -400,6 +419,32 @@ describe('Instrument and training dialogs save through the command layer', { ski
     const after = await page.evaluate((i) => DB.row('SELECT * FROM person_instrument_training WHERE id=?', [i]), t.id);
     assert.deepEqual([after.person_id, after.level, after.trainer_id, after.expires_on], [tom, 'Regular', null, '']);
     assert.deepEqual(await lastLog(), { actor: 'ui', command: 'training.update', entity_id: t.id });
+    assert.deepEqual(errors, []);
+  });
+
+  test('training edit: dates stored as 2026/11/05 survive an edit of the note; a shown expiry that is cleared is cleared', async () => {
+    const tom = await openProfile('Tom Trainee');
+    const rec = await page.evaluate((p) => {
+      const inst = DB.row('SELECT instrument_id AS i FROM person_instrument_training WHERE person_id=?', [p]).i;
+      DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, expires_on, note) VALUES (?,?,?,?,?,?)", [p, inst, 'Basic', '2026/11/05', '2027/01/09', 'odd']);
+      return DB.row('SELECT last_insert_rowid() AS id').id;
+    }, tom);
+    await openProfile('Tom Trainee');
+    await page.click(`[data-act="training-edit"][data-id="${rec}"]`);
+    assert.equal(await page.inputValue('.modal #tr-trained-on'), '', 'the input cannot show it');
+    await page.fill('.modal #tr-note', 'odd, noted');
+    await page.click('.modal [data-act="training-save"]');
+    assert.equal(await lastToast(), 'Training record saved');
+    const row = () => page.evaluate((i) => DB.row('SELECT trained_on, expires_on, note FROM person_instrument_training WHERE id=?', [i]), rec);
+    assert.deepEqual(await row(), { trained_on: '2026/11/05', expires_on: '2027/01/09', note: 'odd, noted' });
+
+    await page.evaluate((i) => DB.run("UPDATE person_instrument_training SET trained_on='2026-03-10', expires_on='2027-03-10' WHERE id=?", [i]), rec);
+    await openProfile('Tom Trainee');
+    await page.click(`[data-act="training-edit"][data-id="${rec}"]`);
+    assert.equal(await page.inputValue('.modal #tr-expires-on'), '2027-03-10');
+    await page.fill('.modal #tr-expires-on', '');
+    await page.click('.modal [data-act="training-save"]');
+    assert.deepEqual(await row(), { trained_on: '2026-03-10', expires_on: '', note: 'odd, noted' });
     assert.deepEqual(errors, []);
   });
 

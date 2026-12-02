@@ -405,7 +405,7 @@ describe('shared rule helpers', () => {
     probe((input, h) => { h.distinctName('people', 'name', input.value, { label: 'person', exceptId: input.id }); return 'ok'; });
     assert.equal(Commands.run('test.probe', { value: 'Brand New' }).data, 'ok');
     const res = Commands.run('test.probe', { value: '  aLiCe ' });
-    assert.deepEqual(res.confirm, { code: 'duplicate-name', title: 'Duplicate Name', message: 'There is already a person named "aLiCe". Continue anyway?', confirmText: 'Continue' });
+    assert.deepEqual(res.confirm, { code: 'duplicate-name', title: 'Duplicate Name', message: 'There is already a person named "Alice". Continue anyway?', confirmText: 'Continue' });
     assert.equal(Commands.run('test.probe', { value: 'Alice', id: ids.alice }).data, 'ok');
     assert.equal(Commands.run('test.probe', { value: 'Alice' }, { confirmed: ['duplicate-name'] }).data, 'ok');
   });

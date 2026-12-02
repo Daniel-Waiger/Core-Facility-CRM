@@ -122,7 +122,7 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     await page.fill('.modal #g-name', "spec o'grant <B>");
     await page.click('.modal [data-act="g-save"]');
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
-    assert.match(await page.textContent(`${top} .body`), /^There is already a grant named "spec o'grant <B>"\. Continue anyway\?/);
+    assert.match(await page.textContent(`${top} .body`), /^There is already a grant named "Spec O'Grant <b>"\. Continue anyway\?/);
     assert.equal(await page.textContent(`${top} [data-act="yes"]`), 'Continue');
     await page.click(`${top} [data-act="no"]`);
     assert.equal(await countRows('grants'), before);
@@ -377,9 +377,82 @@ describe('Grant and service entry dialogs save through the command layer', { ski
   const makeEntry = (o) => page.evaluate((x) => {
     DB.run(`INSERT INTO service_entries (project_id, grant_id, person_id, instrument_id, date, description, qty, unit, rate, total_cost, is_cancelled, cancelled_at, billing_retained)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    [x.project_id == null ? null : x.project_id, x.grant_id || null, x.person_id || null, x.instrument_id || null, '2026-03-05', x.description, x.qty, 'hour', x.rate, x.total, x.cancelled ? 1 : 0, x.cancelled ? '2026-03-06 10:00:00' : '', x.retained ? 1 : 0]);
+    [x.project_id == null ? null : x.project_id, x.grant_id || null, x.person_id || null, x.instrument_id || null, x.date !== undefined ? x.date : '2026-03-05', x.description, x.qty, 'hour', x.rate, x.total, x.cancelled ? 1 : 0, x.cancelled ? '2026-03-06 10:00:00' : '', x.retained ? 1 : 0]);
     return DB.row('SELECT last_insert_rowid() AS id').id;
   }, o);
+
+  test('edit entry: a legacy row (2 x 10, stored total 999) opens showing 999, keeps it through a description-only save, and re-prices once quantity changes (S4: lowering needs Admin Mode)', async () => {
+    const id = await makeEntry({ project_id: 1, description: 'Legacy total', qty: 2, rate: 10, total: 999 });
+    await openProject(1);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.textContent('.modal #see-total'), '$999.00', 'the STORED total, not 2 x 10');
+    await page.fill('.modal #see-desc', 'Legacy total, renamed');
+    assert.equal(await page.textContent('.modal #see-total'), '$999.00', 'editing the description moves nothing');
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), 'Service entry updated');
+    assert.equal((await entryByDesc('Legacy total, renamed')).total_cost, 999);
+
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await openProject(1);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.textContent('.modal #see-total'), '$999.00');
+    await page.fill('.modal #see-qty', '3');
+    assert.equal(await page.textContent('.modal #see-total'), '$30.00', 'the live quantity x rate once quantity is edited');
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), 'Service entry updated');
+    const e = await entryByDesc('Legacy total, renamed');
+    assert.deepEqual([e.qty, e.rate, e.total_cost], [3, 10, 30]);
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit entry: the Admin Mode hint shows for a live charged entry without Admin Mode, never with it; lowering is still refused by the command, raising is not blocked', async () => {
+    const id = await makeEntry({ project_id: 1, description: 'Hinted entry', qty: 2, rate: 50, total: 100 });
+    const free = await makeEntry({ project_id: 1, description: 'Free entry', qty: 0, rate: 0, total: 0 });
+    const gone = await makeEntry({ project_id: 1, description: 'Gone entry', qty: 1, rate: 5, total: 5, cancelled: true, retained: true });
+    const hint = '.modal #see-admin-hint';
+    await openProject(1);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.textContent(hint), "Lowering this entry's charge needs Admin Mode.");
+    assert.equal(await page.locator('.modal #see-qty').isDisabled(), false, 'nothing is disabled');
+    await page.fill('.modal #see-qty', '1');
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), "Only Admin Mode can lower a service entry's charge");
+    assert.equal(await modalCount(), 1, 'the dialog stays open');
+    assert.equal((await entryByDesc('Hinted entry')).total_cost, 100, 'nothing stored');
+    await page.evaluate(() => UI.closeAllModals());
+    await page.click(`[data-act="edit-service-entry"][data-id="${free}"]`);
+    assert.equal(await page.locator(hint).count(), 0, 'no charge, nothing to lower');
+    await page.evaluate(() => UI.closeAllModals());
+    await page.click(`[data-act="edit-service-entry"][data-id="${gone}"]`);
+    assert.equal(await page.locator(hint).count(), 0, 'a cancelled entry is locked, not lowered');
+    await page.evaluate(() => { UI.closeAllModals(); UI.storage.setItem('admin-mode', '1'); });
+    await openProject(1);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.locator(hint).count(), 0, 'with Admin Mode on there is nothing to say');
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit entry: a date stored as 2026/11/05 or blank is not overwritten by an edit of another field; a shown date that is cleared becomes today (the command\'s rule)', async () => {
+    const bad = await makeEntry({ project_id: 1, description: 'Odd date', qty: 1, rate: 5, total: 5, date: '2026/11/05' });
+    const blank = await makeEntry({ project_id: 1, description: 'Blank date', qty: 1, rate: 5, total: 5, date: '' });
+    const good = await makeEntry({ project_id: 1, description: 'Good date', qty: 1, rate: 5, total: 5, date: '2026-03-05' });
+    await openProject(1);
+    for (const [id, was] of [[bad, '2026/11/05'], [blank, '']]) {
+      await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+      assert.equal(await page.inputValue('.modal #see-date'), '', 'the input cannot show it');
+      await page.fill('.modal #see-desc', `Renamed ${id}`);
+      await page.click('.modal [data-act="se-edit-save"]');
+      assert.equal(await lastToast(), 'Service entry updated');
+      assert.equal(await page.evaluate((i) => DB.row('SELECT date FROM service_entries WHERE id=?', [i]).date, id), was);
+    }
+    await page.click(`[data-act="edit-service-entry"][data-id="${good}"]`);
+    assert.equal(await page.inputValue('.modal #see-date'), '2026-03-05');
+    await page.fill('.modal #see-date', '');
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), 'Service entry updated');
+    assert.equal(await page.evaluate((i) => DB.row('SELECT date FROM service_entries WHERE id=?', [i]).date, good), await page.evaluate(() => UI.today()));
+    assert.deepEqual(errors, []);
+  });
 
   test('edit entry: opens with stored values, refuses a bad change, then saves and re-prices', async () => {
     const id = await makeEntry({ project_id: 1, description: 'To edit', qty: 2, rate: 50, total: 100 });

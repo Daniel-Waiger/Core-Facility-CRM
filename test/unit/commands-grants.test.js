@@ -134,7 +134,7 @@ describe('grants.create', () => {
   test('(ruling G9) a grant with the name of an existing one asks first; confirmed, the second is added', () => {
     const res = run('grants.create', { name: ' nih r01 ' });
     assert.equal(res.confirm.code, 'duplicate-name');
-    assert.equal(res.confirm.message, 'There is already a grant named "nih r01". Continue anyway?');
+    assert.equal(res.confirm.message, 'There is already a grant named "NIH R01". Continue anyway?');
     assert.equal(count('grants'), 2);
     assert.equal(run('grants.create', { name: 'nih r01' }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.equal(count('grants'), 3);

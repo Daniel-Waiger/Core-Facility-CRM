@@ -78,11 +78,11 @@
     attendeeIds: { type: 'array', items: { type: 'integer' }, uniqueItems: true, description: 'People attending (researchers using the session), by person id. Never billed. A retired person cannot be newly added.' },
     instruments: { type: 'array', items: INSTRUMENT_ITEM, description: 'Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once.' },
     staff: { type: 'array', items: STAFF_ITEM, description: 'Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once.' },
-    manualDiscountPct: { type: 'number', minimum: 0, maximum: 100, description: 'Manual discount percent on instrument time, 0–100. Only Admin Mode can set or change it.' },
+    manualDiscountPct: { type: 'number', description: 'Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it.' },
     groupDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the lab\'s group discount from this booking; "apply" puts the lab\'s current standing discount back. Omit to keep the usual rule: a new booking gets the lab\'s standing discount, an edit keeps the discount it was saved with unless the lab changes.' }
   };
   const REPEAT_FIELDS = {
-    repeatWeeks: { type: 'integer', minimum: 1, description: 'Repeat every N weeks (default 1). Used only with repeatUntil.' },
+    repeatWeeks: { type: 'integer', description: 'Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil.' },
     repeatUntil: { type: 'string', format: 'date', description: 'Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created.' }
   };
   const ID_FIELD = { id: { type: 'integer', description: 'The booking\'s id.' } };
@@ -308,6 +308,19 @@
     const manualPct = has(input, 'manualDiscountPct') ? input.manualDiscountPct : (s ? Number(s.discount_pct) || 0 : 0);
     v.groupPct = groupPct;
     v.manualPct = manualPct;
+  }
+
+  // Worded here, in the dialog's voice, rather than by the schema's generic "must be at most 100"
+  // (G3): the discount is a percent and the repeat interval at least one week.
+  function checkRanges(input, h) {
+    if (has(input, 'manualDiscountPct')) {
+      const pct = input.manualDiscountPct;
+      if (pct > 100) h.fail('too-large', 'Manual discount must be between 0 and 100', 'manualDiscountPct');
+      if (pct < 0) h.fail('too-small', 'Manual discount must be between 0 and 100', 'manualDiscountPct');
+    }
+    if (has(input, 'repeatWeeks') && input.repeatWeeks < 1) {
+      h.fail('too-small', 'Repeat every must be at least 1 week', 'repeatWeeks');
+    }
   }
 
   // G10 / B4 / B5 / BK-37 / FB-12 / FB-14: the dialog only renders these controls in Admin Mode.
@@ -644,6 +657,7 @@
     description: 'Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility\'s current rates and saved with the booking; the lab\'s standing group discount applies automatically. Refuses a slot that clashes with another booking or breaks an instrument\'s booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking\'s id; data.ids lists every booking created.',
     input: { type: 'object', properties: Object.assign({}, FIELDS, REPEAT_FIELDS), required: ['title', 'date'] },
     run(input, h) {
+      checkRanges(input, h);
       const v = overlay(input, null, h);
       // BK-01, BK-02 — the dialog's own words.
       if (!v.title) h.fail('required', 'Booking title required', 'title');
@@ -708,6 +722,7 @@
     input: { type: 'object', properties: Object.assign({}, ID_FIELD, FIELDS), required: ['id'] },
     run(input, h) {
       const cur = loadCurrent(h, input.id); // G2: a missing booking is 'not-found', not a silent "updated"
+      checkRanges(input, h);
       const s = cur.row;
       const id = input.id;
       const locked = !!s.is_cancelled;

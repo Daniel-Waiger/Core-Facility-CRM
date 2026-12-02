@@ -1242,6 +1242,13 @@
     // fixing it, rather than leaving a red border on a field they've already corrected.
     document.addEventListener('input', (e) => {
       if (e.target.classList && e.target.classList.contains('is-invalid')) e.target.classList.remove('is-invalid');
+      // "Max below min" marks only Max Duration, but fixing it by changing Min is just as good: editing
+      // either of the pair clears both markers.
+      const pair = /^(ie?)-(min|max)-duration$/.exec(e.target.id || '');
+      if (pair) {
+        const other = document.getElementById(`${pair[1]}-${pair[2] === 'min' ? 'max' : 'min'}-duration`);
+        if (other) other.classList.remove('is-invalid');
+      }
     });
 
     // Editable vocabulary dropdowns: picking "Other" is a trigger, not a real value — open
@@ -1659,19 +1666,48 @@
     });
   }
 
+  /* A date input can only show a real YYYY-MM-DD day; a stored '2026/11/05' or a blank renders as
+     an empty box. An edit dialog that reads that empty box back and sends it would overwrite the
+     stored value with nothing (or, for a service entry, with today) on an unrelated edit. So an
+     edit dialog marks each date input with what is stored (`dateStored`), and the reader
+     (`dateSent`) returns undefined — "do not send this field" — when the box is empty, something
+     non-empty was stored, and the box could not have shown it. A stored value the box DID show,
+     then cleared by the person, is sent as the empty value. A BLANK stored value that is still
+     blank is sent as before, except where the command would turn a blank into something else
+     (a service entry's blank becomes today): there `keepBlank` leaves it unsent too. */
+  function isShowableDate(v) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v || '')) return false;
+    const [y, mo, d] = v.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  }
+  function dateStored(stored) { return ` data-stored="${esc(stored == null ? '' : String(stored))}"`; }
+  function dateSent(el, keepBlank) {
+    if (!el) return undefined;
+    const stored = (el.dataset || {}).stored; // a bare stand-in input in a unit test has no dataset
+    if (el.value !== '' || stored === undefined) return el.value;
+    if (stored === '') return keepBlank ? undefined : el.value;
+    return isShowableDate(stored) ? el.value : undefined;
+  }
+  // Sets input[key] only when the date input says it should be sent.
+  function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
+
   // Reads the open New Project / Edit Project dialog into the shape projects.create / .update
   // take. `prefix` is 'np' for the new dialog and 'ep' for the edit one — same fields, different ids.
   function readProjectForm(m, prefix) {
     const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
     const grantEl = m.querySelector(`#${prefix}-grant`);
-    return {
+    const input = {
       title: val('title'), status: val('status'), priority: val('priority'),
       piId: val('pi') ? Number(val('pi')) : null,
       modality: val('modality'), funding: val('funding'), sample: val('sample'),
       grantId: grantEl && grantEl.value ? Number(grantEl.value) : null,
       flags: [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag),
-      startDate: val('start'), endDate: val('end'), tags: val('tags'), notes: val('notes')
+      tags: val('tags'), notes: val('notes')
     };
+    putDate(input, 'startDate', m.querySelector(`#${prefix}-start`));
+    putDate(input, 'endDate', m.querySelector(`#${prefix}-end`));
+    return input;
   }
   // The command names the field; the dialog knows which input that is. The new-person fields are
   // the people.create step inside projects.create, which names its own fields (name, type, ...).
@@ -1748,8 +1784,8 @@
           </div>
         </div>
         <div class="grid cols-2">
-          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${p.start_date || ''}" /></div>
-          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${p.end_date || ''}" /></div>
+          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${p.start_date || ''}"${dateStored(p.start_date)} /></div>
+          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${p.end_date || ''}"${dateStored(p.end_date)} /></div>
         </div>
         <div class="field"><label>Tags (comma-separated)</label><input class="input" id="ep-tags" value="${esc(p.tags || '')}" /></div>
         <div class="field"><label>Project Notes &amp; Scope</label><textarea class="input" id="ep-notes">${esc(p.notes || '')}</textarea></div>
@@ -1867,11 +1903,12 @@
   // show them: the chips of an edit dialog include a retired assignee already on the milestone.
   function readMilestoneForm(m, prefix) {
     const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
-    return {
-      name: val('name'), dueDate: val('due'), status: val('status'), note: val('note'),
+    const input = {
+      name: val('name'), status: val('status'), note: val('note'),
       ownerIds: [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner)),
       instrumentIds: [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst))
     };
+    return putDate(input, 'dueDate', m.querySelector(`#${prefix}-due`));
   }
   function markMilestoneField(m, prefix) {
     const inputs = { name: 'name', dueDate: 'due', status: 'status', note: 'note' };
@@ -1910,7 +1947,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Milestone Title *</label><input class="input" id="mse-name" value="${esc(m.name)}" /></div>
         <div class="grid cols-2">
-          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}" /></div>
+          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}"${dateStored(m.due_date)} /></div>
           <div class="field"><label>Status</label><select class="input" id="mse-status">${C.MS_STATUS.map((s) => `<option value="${s}" ${s === m.status ? 'selected' : ''}>${esc(UI.msStatusLabel(s))}</option>`).join('')}</select></div>
         </div>
         <div class="field"><label>Notes / Deliverables</label><input class="input" id="mse-note" value="${esc(m.note || '')}" /></div>
@@ -2134,7 +2171,7 @@
               ${C.TRAINING_LEVELS.map((lv) => `<option value="${lv}" ${(cur ? cur.level : 'Regular') === lv ? 'selected' : ''}>${lv}</option>`).join('')}
             </select>
           </div>
-          <div class="field"><label>Trained On *</label><input type="date" class="input" id="tr-trained-on" value="${cur ? esc(cur.trained_on) : UI.today()}" /></div>
+          <div class="field"><label>Trained On *</label><input type="date" class="input" id="tr-trained-on" value="${cur ? esc(cur.trained_on) : UI.today()}"${cur ? dateStored(cur.trained_on) : ''} /></div>
         </div>
         <div class="field"><label>Trainer</label>
           <select class="input" id="tr-trainer">
@@ -2144,7 +2181,7 @@
         </div>
         <div class="field">
           <label>Expires On</label>
-          <input type="date" class="input" id="tr-expires-on" value="${cur && cur.expires_on ? esc(cur.expires_on) : ''}" />
+          <input type="date" class="input" id="tr-expires-on" value="${cur && cur.expires_on ? esc(cur.expires_on) : ''}"${cur ? dateStored(cur.expires_on) : ''} />
           <div class="faint small mt-8">Leave blank if the training does not expire.</div>
         </div>
         <div class="field"><label>Note</label><input class="input" id="tr-note" value="${cur ? esc(cur.note || '') : ''}" /></div>
@@ -2167,11 +2204,11 @@
       // the command can say "Choose an instrument"), and the command treats 0 as not chosen.
       instrumentId: Number(v('#tr-instrument')) || 0,
       level: v('#tr-level'),
-      trainedOn: v('#tr-trained-on'),
-      expiresOn: v('#tr-expires-on'),
       trainerId: Number(v('#tr-trainer')) || null,
       note: v('#tr-note')
     };
+    putDate(input, 'trainedOn', m.querySelector('#tr-trained-on'));
+    putDate(input, 'expiresOn', m.querySelector('#tr-expires-on'));
     const marks = { instrumentId: '#tr-instrument', trainedOn: '#tr-trained-on', expiresOn: '#tr-expires-on', trainerId: '#tr-trainer' };
     const res = await runCommand(
       id ? 'training.update' : 'training.create',
@@ -3413,12 +3450,15 @@
     const val = (id) => (el(id) ? el(id).value || '' : '');
     const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
     const input = {
-      title: val('title'), date: val('date'),
+      title: val('title'),
       projectId: idOrNull('project'), grantId: idOrNull('grant'),
       note: el('note') ? el('note').innerHTML || '' : '',
       actions: val('act'), tags: UI.parseTags(val('tags')),
       attendeeIds: readTokenIds(m, 'owner')
     };
+    // The date is sent when the box shows one; a stored value the box could not show is left alone.
+    // A BLANK stored date that is still blank is sent as '' so the command asks for a date.
+    putDate(input, 'date', el('date'));
     if (!m._bom.locked) {
       input.start = val('start');
       input.end = val('end');
@@ -3548,6 +3588,15 @@
     refresh();
   }
 
+  // Display only, for the Edit Booking hint: has this booking's start already passed (a missing
+  // start time counts as 00:00)? The rule that refuses the edit is bookings.update's own.
+  function bookingStartedForHint(date, startTime) {
+    if (!date) return false;
+    const t = /^\d{1,2}:\d{2}$/.test(startTime || '') ? startTime : '00:00';
+    const dt = new Date(date + 'T' + (t.length === 4 ? '0' + t : t) + ':00');
+    return !isNaN(dt.getTime()) && dt.getTime() <= Date.now();
+  }
+
   function editBooking(id) {
     const mt = DB.row('SELECT * FROM meetings WHERE id=?', [id]);
     if (!mt) return;
@@ -3561,8 +3610,10 @@
       <div class="head"><span class="modal-title">${ic('edit')} Edit Booking</span></div>
       <div class="body"><div class="stack">
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
+        ${!adminOn && bookingStartedForHint(mt.date, mt.start_time)
+          ? '<div class="hint" id="bke-admin-hint">This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</div>' : ''}
         <div class="grid cols-3">
-          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}" /></div>
+          <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
           <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
           <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(mt.end_time || '')}" /></div>
         </div>
@@ -3868,7 +3919,7 @@
         <div class="field" data-out-field="acknowledges_facility">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="${prefix}-ack" ${item.acknowledges_facility ? 'checked' : ''} /> Acknowledges the Facility</label>
         </div>
-        <div class="field"><label>Date</label><input type="date" class="input" id="${prefix}-date" value="${esc(item.date || '')}" /></div>
+        <div class="field"><label>Date</label><input type="date" class="input" id="${prefix}-date" value="${esc(item.date || '')}"${dateStored(item.date)} /></div>
         <div class="field"><label>Note</label><textarea class="input" id="${prefix}-note" rows="2">${esc(item.note || '')}</textarea></div>
         <input type="hidden" id="${prefix}-file-id" value="${item.file_id || ''}" />
         ${fileLine}`;
@@ -3922,9 +3973,10 @@
     const shown = (field) => { const wrap = m.querySelector(`[data-out-field="${field}"]`); return !wrap || !wrap.hidden; };
     const fileIdRaw = el('file-id').value.trim();
     const input = {
-      type: el('type').value, title: el('title').value, date: el('date').value, note: el('note').value,
+      type: el('type').value, title: el('title').value, note: el('note').value,
       fileId: fileIdRaw ? Number(fileIdRaw) : null
     };
+    putDate(input, 'date', el('date'));
     if (shown('reference')) input.reference = el('reference').value;
     if (shown('doi')) input.doi = el('doi').value;
     if (shown('url')) input.url = el('url').value;
@@ -4688,12 +4740,15 @@
       if (rateEl && !rateEl.disabled) {
         const opt = staffEl.options[staffEl.selectedIndex];
         rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
+        recomputeServiceEntryTotal(m, prefix);
       }
-      recomputeServiceEntryTotal(m, prefix);
     });
     if (rateEl) rateEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
     if (qtyEl) qtyEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
-    recomputeServiceEntryTotal(m, prefix);
+    // The new dialog opens at quantity x rate. The edit dialog opens showing the STORED total —
+    // a legacy row can disagree with quantity x rate, and the command keeps it until one of them
+    // actually changes — and switches to the live figure only once the person edits one.
+    if (prefix === 'se') recomputeServiceEntryTotal(m, prefix);
   }
 
   // `projectId` prefills the project select — passed by the Project Costs card's own "+ Service
@@ -4742,9 +4797,12 @@
     const val = (id) => (el(id) ? el(id).value : '');
     const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
     const input = {
-      description: val('desc'), date: val('date'), staffId: idOrNull('staff'), projectId: idOrNull('project'),
+      description: val('desc'), staffId: idOrNull('staff'), projectId: idOrNull('project'),
       grantId: idOrNull('grant'), instrumentId: idOrNull('inst'), unit: val('unit')
     };
+    // serviceEntries.update turns a blank date into today, so a blank stored date left blank, and a
+    // stored value the box could not show, are both left unsent: the entry keeps what it had.
+    putDate(input, 'date', el('date'), true);
     if (el('qty') && !el('qty').disabled) input.qty = Number(val('qty')) || 0;
     if (el('rate') && !el('rate').disabled) input.rate = Number(val('rate')) || 0;
     return input;
@@ -4767,7 +4825,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Description *</label><input class="input" id="see-desc" value="${esc(e.description)}" /></div>
         <div class="grid cols-2">
-          <div class="field"><label>Date</label><input type="date" class="input" id="see-date" value="${esc(e.date || '')}" /></div>
+          <div class="field"><label>Date</label><input type="date" class="input" id="see-date" value="${esc(e.date || '')}"${dateStored(e.date)} /></div>
           ${serviceStaffSelectField('see-staff', e.person_id)}
         </div>
         <div class="grid cols-3">
@@ -4788,6 +4846,8 @@
         </div>
         ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
+        ${!e.is_cancelled && (Number(e.total_cost) || 0) > 0 && UI.storage.getItem('admin-mode') !== '1'
+          ? '<div class="hint" id="see-admin-hint">Lowering this entry\'s charge needs Admin Mode.</div>' : ''}
       </div></div>
       <div class="foot">
         ${e.is_cancelled

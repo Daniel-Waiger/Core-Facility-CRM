@@ -513,10 +513,13 @@
         if (o.exceptId != null) { sql += ' AND id <> ?'; params.push(o.exceptId); }
         if (o.where) { sql += ` AND ${o.where}`; (o.params || []).forEach((x) => params.push(x)); }
         const wanted = fold(value);
-        if (DB.rows(sql, params).some((r) => fold(r.v) === wanted)) {
+        // The question quotes the EXISTING record's spelling (the first match), so the person sees
+        // what they are about to duplicate, not what they typed.
+        const existing = DB.rows(sql, params).find((r) => fold(r.v) === wanted);
+        if (existing) {
           h.confirm('duplicate-name', {
             title: 'Duplicate Name',
-            message: `There is already ${/^[aeiou]/i.test(o.label || 'record') ? 'an' : 'a'} ${o.label || 'record'} named "${String(value).trim()}". Continue anyway?`,
+            message: `There is already ${/^[aeiou]/i.test(o.label || 'record') ? 'an' : 'a'} ${o.label || 'record'} named "${String(existing.v).trim()}". Continue anyway?`,
             confirmText: 'Continue'
           });
         }

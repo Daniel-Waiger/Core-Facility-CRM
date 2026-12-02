@@ -234,7 +234,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     // Second question: the project. It is asked separately, with its own wording.
     await page.waitForFunction(() => /project named/.test((document.querySelector('.modal-dim:last-child .body') || {}).textContent || ''));
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
-    assert.match(await page.textContent(`${top} .body`), /^There is already a project named "namesake o'project <I>"/);
+    assert.match(await page.textContent(`${top} .body`), /^There is already a project named "Namesake O'Project <i>"/);
     // Answer only the first: Cancel the second. Nothing may have been created, neither project nor person.
     await page.click(`${top} [data-act="no"]`);
     assert.equal(await countRows('people'), people, 'the first yes did not create the person');
@@ -382,7 +382,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.fill('.modal #ep-title', "edited o'title <B>");
     await page.click('.modal [data-act="ep-save"]');
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
-    assert.match(await page.textContent(`${top} .body`), /^There is already a project named "edited o'title <B>"\. Continue anyway\?/);
+    assert.match(await page.textContent(`${top} .body`), /^There is already a project named "Edited O'Title <b>"\. Continue anyway\?/);
     await page.click(`${top} [data-act="no"]`);
     assert.equal((await projectRow(id)).title, 'Holds A Code');
     assert.equal(await modalCount(), 1);
@@ -802,6 +802,57 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.waitForTimeout(200);
     assert.equal(await lastToast(), 'Milestone added');
     assert.equal((await msRow('Late Milestone')).project_id, arch);
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit milestone: a due date stored as 2026/11/05 survives an edit of the note; a shown due date that is cleared is cleared', async () => {
+    const ids = await page.evaluate(() => {
+      DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (1,'Odd Due Ms','2026/11/05','pending')");
+      const a = DB.row('SELECT last_insert_rowid() AS id').id;
+      DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (1,'Clear Due Ms','2026-03-05','pending')");
+      return [a, DB.row('SELECT last_insert_rowid() AS id').id];
+    });
+    await openProject(1);
+    await page.click(`[data-act="edit-milestone"][data-id="${ids[0]}"]`);
+    assert.equal(await page.inputValue('.modal #mse-due'), '');
+    await page.fill('.modal #mse-note', 'only the note');
+    await page.click('.modal [data-act="ms-edit-save"]');
+    assert.equal(await lastToast(), 'Milestone updated');
+    let r = await msRow('Odd Due Ms');
+    assert.deepEqual([r.note, r.due_date], ['only the note', '2026/11/05'], 'the stored date was left alone');
+
+    await page.click(`[data-act="edit-milestone"][data-id="${ids[1]}"]`);
+    assert.equal(await page.inputValue('.modal #mse-due'), '2026-03-05');
+    await page.fill('.modal #mse-due', '');
+    await page.click('.modal [data-act="ms-edit-save"]');
+    assert.equal(await lastToast(), 'Milestone updated');
+    r = await msRow('Clear Due Ms');
+    assert.ok(r.due_date === null || r.due_date === '', 'a date the person cleared is cleared');
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit project: dates stored as 2026/11/05 survive an edit of another field; a shown date that is cleared is cleared', async () => {
+    const odd = await page.evaluate(() => {
+      DB.run("INSERT INTO projects (code, title, status, priority, start_date, end_date) VALUES ('ODD-D','Odd Dated Project','Active','Medium','2026/11/05','2027/01/09')");
+      DB.run("INSERT INTO projects (code, title, status, priority, start_date, end_date) VALUES ('OK-D','Fine Dated Project','Active','Medium','2026-03-05','2026-09-01')");
+      return DB.row("SELECT id FROM projects WHERE code='ODD-D'").id;
+    });
+    await clickEditProject(odd);
+    assert.equal(await page.inputValue('.modal #ep-start'), '');
+    await page.fill('.modal #ep-tags', 'only-tags');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    let r = await projectRow(odd);
+    assert.deepEqual([r.tags, r.start_date, r.end_date], ['only-tags', '2026/11/05', '2027/01/09']);
+
+    const ok = await projectId('Fine Dated Project');
+    await clickEditProject(ok);
+    assert.equal(await page.inputValue('.modal #ep-end'), '2026-09-01');
+    await page.fill('.modal #ep-end', '');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    r = await projectRow(ok);
+    assert.deepEqual([r.start_date, r.end_date || ''], ['2026-03-05', '']);
     assert.deepEqual(errors, []);
   });
 

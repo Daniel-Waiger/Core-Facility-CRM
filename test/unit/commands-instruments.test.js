@@ -220,7 +220,7 @@ describe('instruments.create', () => {
   test('ruling G9: a namesake asks first; confirmed, the second instrument is added', () => {
     const res = run('instruments.create', { name: ' scope a ' });
     assert.equal(res.confirm.code, 'duplicate-name');
-    assert.equal(res.confirm.message, 'There is already an instrument named "scope a". Continue anyway?');
+    assert.equal(res.confirm.message, 'There is already an instrument named "Scope A". Continue anyway?');
     assert.equal(count("instruments WHERE LOWER(name)='scope a'"), 1);
     assert.equal(run('instruments.create', { name: 'scope a' }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.equal(count("instruments WHERE LOWER(name)='scope a'"), 2);

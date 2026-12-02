@@ -496,8 +496,12 @@ describe('the Bookings commands on their own', () => {
       assert.equal(meeting(run('bookings.create', basic({ manualDiscountPct: 20, start: '11:00', end: '12:00' }), { admin: true }).id).discount_pct, 20);
     });
     test('B5: a percent outside 0–100 is refused, never clamped (today 150 was stored as 100)', () => {
-      assert.equal(run('bookings.create', basic({ manualDiscountPct: 150 }), { admin: true }).errors[0].code, 'too-large');
-      assert.equal(run('bookings.create', basic({ manualDiscountPct: -5 }), { admin: true }).errors[0].code, 'too-small');
+      const high = run('bookings.create', basic({ manualDiscountPct: 150 }), { admin: true }).errors[0];
+      assert.deepEqual([high.code, high.message, high.field], ['too-large', 'Manual discount must be between 0 and 100', 'manualDiscountPct']);
+      const low = run('bookings.create', basic({ manualDiscountPct: -5 }), { admin: true }).errors[0];
+      assert.deepEqual([low.code, low.message], ['too-small', 'Manual discount must be between 0 and 100']);
+      const id = run('bookings.create', basic({ manualDiscountPct: 20, start: '13:00', end: '14:00' }), { admin: true }).id;
+      assert.equal(run('bookings.update', { id, manualDiscountPct: 101 }, { admin: true }).errors[0].message, 'Manual discount must be between 0 and 100');
     });
     test('B5: on an edit, keeping the stored manual discount needs nothing; changing it needs Admin Mode', () => {
       const id = run('bookings.create', basic({ manualDiscountPct: 20 }), { admin: true }).id;
@@ -566,7 +570,8 @@ describe('the Bookings commands on their own', () => {
       assert.equal(count('meetings'), 0);
     });
     test('B9: repeat every N weeks is a whole number of at least 1 (today 0 and -3 silently became 1)', () => {
-      assert.equal(run('bookings.create', basic({ repeatWeeks: 0, repeatUntil: '2026-07-29' })).errors[0].code, 'too-small');
+      const zero = run('bookings.create', basic({ repeatWeeks: 0, repeatUntil: '2026-07-29' })).errors[0];
+      assert.deepEqual([zero.code, zero.message, zero.field], ['too-small', 'Repeat every must be at least 1 week', 'repeatWeeks']);
       assert.equal(run('bookings.create', basic({ repeatWeeks: 2.5, repeatUntil: '2026-07-29' })).errors[0].code, 'invalid-type');
     });
     test('B9: a clash on any occurrence refuses the whole series, naming each date', () => {

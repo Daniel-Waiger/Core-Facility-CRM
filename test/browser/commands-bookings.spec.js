@@ -576,6 +576,78 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.equal((await lines(ids.negative)).inst[0].amount, 2);
   });
 
+  /* ------------------------------ Started bookings (B17) and stored dates ------------------------------ */
+
+  test('Edit Booking: a booking that has started shows the Admin Mode hint (not with Admin Mode, not for one that has not started); the command still refuses lowering it or moving it forward', async () => {
+    const started = await make({ title: 'Spec Started', date: await day(-4), start: '04:00', end: '05:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope, amount: 0 }] });
+    const future = await make({ title: 'Spec Not Started', date: await day(70), start: '04:00', end: '05:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope, amount: 0 }] });
+    const hint = `${T} #bke-admin-hint`;
+    await openEditFromProject(F.live, future);
+    assert.equal(await page.locator(hint).count(), 0, 'not started: nothing to say');
+
+    await openEditFromProject(F.live, started);
+    assert.equal(await text(hint), 'This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.');
+    const before = await meeting(started);
+    // Lowering the charge (one hour of the scope, cut to half an hour).
+    await page.fill(`${T} #bke-end`, '04:30');
+    await save('bke');
+    assert.equal(await lastToast(), 'Only Admin Mode can lower the charge of a booking that has already started');
+    assert.equal(await modalCount(), 1, 'the dialog stays open');
+    assert.deepEqual(await meeting(started), before, 'nothing stored');
+    // Moving it to a day that has not arrived.
+    await page.fill(`${T} #bke-end`, '05:00');
+    await page.fill(`${T} #bke-date`, await day(5));
+    await save('bke');
+    assert.equal(await lastToast(), 'Only Admin Mode can move a booking that has already started to a time that has not started yet');
+    assert.equal(await modalCount(), 1);
+    assert.deepEqual(await meeting(started), before, 'nothing stored');
+    // An unrelated edit is not blocked.
+    await page.fill(`${T} #bke-date`, await day(-4));
+    await page.fill(`${T} #bke-title`, 'Spec Started, renamed');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+
+    await admin(true);
+    await openEditFromProject(F.live, started);
+    assert.equal(await page.locator(hint).count(), 0, 'with Admin Mode on there is nothing to say');
+    // These two must not hold the scope's slots for the tests that follow.
+    await page.evaluate((x) => x.forEach((i) => {
+      ['meeting_people', 'meeting_instruments', 'meeting_staff'].forEach((t) => DB.run(`DELETE FROM ${t} WHERE meeting_id=?`, [i]));
+      DB.run('DELETE FROM meetings WHERE id=?', [i]);
+    }), [started, future]);
+  });
+
+  test('Edit Booking: a date stored as 2026/11/05 is not overwritten by an edit of the title; a blank one still asks for a date; a shown date that is cleared is refused', async () => {
+    const ids = await page.evaluate((f) => {
+      const ins = (title, date) => {
+        DB.run("INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees) VALUES (?,?,?,?,?, 'Ben Bench')", [f.live, title, date, '', '']);
+        const mid = DB.row('SELECT last_insert_rowid() AS id').id;
+        DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, f.ben]);
+        return mid;
+      };
+      return { odd: ins('Spec Odd Date', '2026/11/05'), blank: ins('Spec Blank Date', '') };
+    }, F);
+    await openEditFromProject(F.live, ids.odd);
+    assert.equal(await page.inputValue(`${T} #bke-date`), '');
+    await page.fill(`${T} #bke-title`, 'Spec Odd Date, renamed');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    const m = await meeting(ids.odd);
+    assert.deepEqual([m.title, m.date], ['Spec Odd Date, renamed', '2026/11/05']);
+
+    await openEditFromProject(F.live, ids.blank);
+    await page.fill(`${T} #bke-title`, 'Spec Blank Date, renamed');
+    await save('bke');
+    assert.equal(await lastToast(), 'Date is required', 'a blank stored date is still asked for');
+    assert.equal(await invalid(`${T} #bke-date`), true);
+    assert.equal((await meeting(ids.blank)).title, 'Spec Blank Date');
+
+    await page.fill(`${T} #bke-date`, await day(80));
+    await page.fill(`${T} #bke-date`, '');
+    await save('bke');
+    assert.equal(await lastToast(), 'Date is required', 'a date the person cleared is refused');
+  });
+
   /* ------------------------------ Admin Mode: discounts ------------------------------ */
 
   test('Admin Mode: a manual discount is priced live and stored; the edit dialog then shows it (LB-01) and an untouched save keeps it', async () => {
@@ -599,7 +671,7 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.equal(await page.inputValue(`${T} #bke-discount`), '25', 'LB-01: the stored discount is shown, not 0');
     await page.fill(`${T} #bke-discount`, '150');
     await save('bke');
-    assert.equal(await lastToast(), 'manualDiscountPct must be at most 100');
+    assert.equal(await lastToast(), 'Manual discount must be between 0 and 100');
     assert.equal(await invalid(`${T} #bke-discount`), true);
     await page.evaluate(() => UI.closeAllModals());
 
@@ -660,7 +732,7 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
   /* ------------------------------ Cancel, delete, reinstate ------------------------------ */
 
   test('cancel before the start time: the question names the booking once, Keep Booking leaves it, Cancel Booking drops the charge; the list then offers only Reinstate', async () => {
-    const id = await make({ title: "Spec O'Cancel <b>", date: await day(70), start: '09:00', end: '10:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope }] });
+    const id = await make({ title: "Spec O'Cancel <b>", date: await day(70), start: '04:00', end: '05:00', projectId: F.live, attendeeIds: [F.ben], instruments: [{ id: F.scope }] });
     const total = await money((await meeting(id)).total_cost);
     await openProject(F.live);
     await page.click(`.meeting-box [data-act="meeting-cancel"][data-id="${id}"]`);

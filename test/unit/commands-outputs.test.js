@@ -98,7 +98,7 @@ describe('commands', () => {
     test('ruling G9: a key the same project already has asks first, ignoring case and spaces', () => {
       const res = run('customFields.create', { projectId: 1, key: '  grant number ', value: 'NEW' });
       assert.equal(res.confirm.code, 'duplicate-name');
-      assert.equal(res.confirm.message, 'There is already a custom field named "grant number". Continue anyway?');
+      assert.equal(res.confirm.message, 'There is already a custom field named "Grant Number". Continue anyway?');
       assert.equal(count('kv WHERE project_id=1'), 1);
       assert.equal(run('customFields.create', { projectId: 1, key: 'grant number', value: 'NEW' }, { confirmed: ['duplicate-name'] }).ok, true);
       assert.equal(count('kv WHERE project_id=1'), 2);
