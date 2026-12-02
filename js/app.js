@@ -1147,6 +1147,7 @@
     renderShell();
     wireGlobal();
     initRouting();
+    startAssistantBridge();
 
     if (!status.persistent) showTemporarySessionBanner();
 
@@ -1429,6 +1430,9 @@
       case 'toggle-admin-mode': return toggleAdminMode();
       case 'save-billing-rates': return saveBillingRates();
       case 'save-cancellation-rules': return saveCancellationRules();
+      case 'assistant-toggle': return toggleAssistant(el);
+      case 'assistant-save': return saveAssistantSettings();
+      case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -4463,6 +4467,78 @@
     DB.setConfig('cancel_after_start_charge', Number(afterEl.value) === 1 ? 1 : 0);
     UI.toast('Cancellation rules saved');
     refresh();
+  }
+
+  /* ---------------- Assistant Connection (Settings) ----------------
+     The bridge (js/bridge.js) connects this tab to the helper an AI assistant talks to. It is off
+     until the person turns it on here; it adds no rule and no write of its own (every request ends
+     in Commands.runExternal), and every change it is asked for waits for an Allow in the approval
+     dialog. This is only the card's half: reading its two fields, switching it on and off. */
+  function startAssistantBridge() {
+    if (!global.Bridge) return;
+    Bridge.onChange(paintAssistantStatus);
+    Bridge.start();
+  }
+
+  // Patches the status line in place (a re-render would wipe a code the person is still typing).
+  function paintAssistantStatus() {
+    const el = document.getElementById('assistant-status');
+    if (!el) return;
+    el.dataset.status = Bridge.status();
+    const text = el.querySelector('.assistant-status-text');
+    if (text) text.textContent = Bridge.describe();
+  }
+
+  // The card's two fields as the bridge stores them, or null (with the offending field marked and a
+  // toast) when one is not usable.
+  function readAssistantFields() {
+    const portEl = document.getElementById('assistant-port');
+    const codeEl = document.getElementById('assistant-code');
+    if (!portEl || !codeEl) return null;
+    const portNum = Number(portEl.value);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      portEl.classList.add('is-invalid');
+      UI.toast('Enter a port from 1 to 65535.', 'error');
+      return null;
+    }
+    const code = codeEl.value.trim();
+    if (!code) {
+      codeEl.classList.add('is-invalid');
+      UI.toast('Enter the pairing code the helper shows.', 'error');
+      return null;
+    }
+    return { port: portNum, code };
+  }
+
+  function saveAssistantSettings() {
+    const fields = readAssistantFields();
+    if (!fields) return;
+    Bridge.saveSettings(fields);
+    UI.toast('Connection settings saved');
+    refresh();
+  }
+
+  function toggleAssistant(el) {
+    if (el.checked) {
+      const fields = readAssistantFields();
+      if (!fields) { el.checked = false; return; }
+      Bridge.saveSettings(fields);
+      Bridge.setEnabled(true);
+      UI.toast('Assistant connection turned on');
+    } else {
+      Bridge.setEnabled(false);
+      UI.toast('Assistant connection turned off');
+    }
+    refresh();
+  }
+
+  function toggleAssistantCodeVisible(el) {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    el.setAttribute('aria-pressed', show ? 'true' : 'false');
+    el.innerHTML = `${ic(show ? 'x' : 'eye')} ${show ? 'Hide' : 'Show'}`;
   }
 
   // Saves both the standing discount inputs AND the per-org pricing-tier <select>s the Settings

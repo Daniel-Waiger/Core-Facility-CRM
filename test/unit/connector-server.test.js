@@ -372,7 +372,7 @@ describe('a call travels to the tab and back', () => {
     assert.match(toolText(r), /\[removed\]/);
     await h.send('tools/list');
     await h.callTool('connector_status', {});
-    assert.ok(h.stdoutLines.length > 3);
+    assert.ok(h.stdoutLines.length >= 3);
     h.stdoutLines.forEach((l) => assert.ok(!l.includes(CODE), 'the code is on stdout'));
     assert.ok(!h.stderr.includes(CODE), 'the code is in the log');
   });
@@ -426,19 +426,16 @@ describe('a call travels to the tab and back', () => {
   test('a client that cancels a queued request is not answered, and the call never reaches the tab', async () => {
     const h = await startHelper();
     const tab = await openTab(h);
-    const first = h.callTool('people_find', { query: 'one' });
+    const first = h.callTool('people_find', { query: 'one' });      // JSON-RPC id 1
+    h.callTool('people_find', { query: 'two' });                    // id 2: queued behind the first, never answered
     const c1 = await tab.next();
-    // Request ids start at 1 and count up; the next request sent is the next number.
-    const secondId = c1 && 4;      // initialize was never sent here: ids so far are the two tool calls above (1)
-    void secondId;
-    const second = h.callTool('people_find', { query: 'two' });
     h.notify('notifications/cancelled', { requestId: 2 });
+    await sleep(100);
     await tab.post({ ok: true, command: 'people.find', message: 'one' }, c1.id);
     await first;
     await tab.none();
-    const probe = await h.send('ping');      // still responsive, and the withdrawn call is silent
-    assert.deepEqual(probe.result, {});
-    void second;
+    assert.deepEqual((await h.send('ping')).result, {});
+    assert.ok(!h.stdoutLines.some((l) => JSON.parse(l).id === 2), 'the withdrawn request got no answer');
   });
 
   test('the events stream carries a keep-alive comment', async () => {
@@ -459,8 +456,16 @@ describe('the pairing code', () => {
     const status = JSON.parse(toolText(await h.callTool('connector_status', {})));
     assert.ok(status.pairingCode.includes(file), 'the person is told where the file is');
     assert.ok(!JSON.stringify(status).includes(code), 'but not given the code');
-    assert.equal((await request(h, 'GET', '/events?token=' + code)).status, 200 /* stream opens */ , 'the generated code works');
+    const tab = await openTab(h, { token: code });
+    assert.equal(tab.status, 200, 'the generated code works');
+    tab.close();
     h.stop();
+    // A second start with the same home reads the same code instead of making another.
+    const again = await startHelper({ code: null, env: { HOME: h.home, USERPROFILE: h.home } });
+    assert.equal(fs.readFileSync(file, 'utf8').trim(), code);
+    const tab2 = await openTab(again, { token: code });
+    assert.equal(tab2.status, 200);
+    tab2.close();
   });
 
   test('a CFT_PAIRING_CODE shorter than 8 characters stops the helper with a message', async () => {

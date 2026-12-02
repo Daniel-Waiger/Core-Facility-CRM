@@ -34,6 +34,7 @@ const PRECACHE_URLS = [
   './js/commands-grants.js?v=1.14.0',
   './js/commands-outputs.js?v=1.14.0',
   './js/commands-queries.js?v=1.14.0',
+  './js/bridge.js?v=1.14.0',
   './js/views.js?v=1.14.0',
   './js/reports.js?v=1.14.0',
   './js/exports.js?v=1.14.0',

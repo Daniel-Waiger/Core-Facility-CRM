@@ -1835,6 +1835,55 @@
   }
 
   /* ---------------- Settings ---------------- */
+  /* The Assistant Connection card (Settings). The status line is patched in place by app.js when the
+     bridge's status changes (see paintAssistantStatus), so a half-typed code is never wiped. */
+  function assistantCard() {
+    const B = global.Bridge;
+    if (!B) return '';
+    const on = B.enabled();
+    const status = B.status();
+    const changes = global.DB.rows("SELECT at, summary FROM change_log WHERE actor = 'ai' ORDER BY id DESC LIMIT 10");
+    const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
+    return `
+    <div class="card mb-16" id="assistant-card">
+      <div class="card-title">${ic('sparkles')} Assistant Connection</div>
+      <div class="card-body">
+        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode.</div>
+        <div class="row mb-8">
+          <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
+          <label class="row" style="cursor:pointer;gap:8px">
+            <input type="checkbox" id="assistant-on" ${on ? 'checked' : ''} data-act="assistant-toggle" />
+            <span class="small font-medium">${on ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <div class="grid cols-2">
+          <div class="field">
+            <label for="assistant-port">Helper Port</label>
+            <input class="input" id="assistant-port" type="number" min="1" max="65535" step="1" value="${esc(B.port())}" />
+          </div>
+          <div class="field">
+            <label for="assistant-code">Pairing Code</label>
+            <div class="row">
+              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="Shown by the helper" />
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-toggle" data-act="assistant-code-toggle" aria-controls="assistant-code" aria-pressed="false">${ic('eye')} Show</button>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save">${ic('check')} Save Connection Settings</button>
+        <div class="assistant-status mt-12" id="assistant-status" data-status="${esc(status)}" role="status">
+          <span class="ast-dot" aria-hidden="true"></span>
+          <span class="assistant-status-text">${esc(B.describe(status))}</span>
+        </div>
+        <div class="divider"></div>
+        <div style="font-weight:600" class="mb-8">Recent Assistant Changes</div>
+        ${changes.length ? `
+        <div class="ar-list" id="assistant-changes">
+          ${changes.map((c) => `<div class="ar-row"><div class="ar-k">${esc(when(c.at))}</div><div class="ar-v">${esc(c.summary || '\u2014')}</div></div>`).join('')}
+        </div>` : '<div class="faint small" id="assistant-changes">Nothing yet. Changes the assistant makes, after you allow them, are listed here.</div>'}
+      </div>
+    </div>`;
+  }
+
   function settings() {
     const hideStartup = UI.storage.getItem('crm-hide-startup-modal') === '1';
     const autoBackupEnabled = UI.storage.getItem('auto-backup-enabled') !== '0';
@@ -1849,6 +1898,7 @@
       SELECT g.*, (SELECT COUNT(*) FROM grant_users gu WHERE gu.grant_id = g.id) as user_count
       FROM grants g ORDER BY g.is_retired ASC, g.name ASC`);
     const grantDisplay = global.DB.getConfig('grant_display', 'name');
+    const assistant = assistantCard();
     const tiers = global.DB.rows(`
       SELECT t.*, (SELECT COUNT(*) FROM group_tiers gt WHERE gt.tier_id = t.id) as group_count,
              (SELECT COUNT(*) FROM meetings m WHERE m.tier_id = t.id) as booking_count
@@ -2149,6 +2199,8 @@
         ` : ''}
       </div>
     </div>
+
+    ${assistant}
 
     <div class="card">
       <div class="card-title">${ic('cpu')} Core Facility Tracker</div>

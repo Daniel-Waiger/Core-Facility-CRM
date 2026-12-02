@@ -1209,3 +1209,32 @@ textarea.input { resize: vertical; min-height: 74px; }
 @media (max-width: 640px) {
   .boot-card { padding: 22px; }
 }
+
+/* ---------- Assistant Connection (Settings card) and the approval dialog (js/bridge.js) ----------
+   .ar-* is the "what was asked / what will happen" list shared by the approval dialog and the
+   Recent Assistant Changes list; every value in it is escaped text from an outside caller, so it
+   wraps anywhere rather than stretching the dialog. */
+.assistant-status { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-muted); }
+.assistant-status .ast-dot { flex: none; width: 8px; height: 8px; margin-top: 5px; border-radius: 50%; background: var(--text-faint); }
+.assistant-status[data-status="connected"] .ast-dot { background: var(--success); }
+.assistant-status[data-status="connecting"] .ast-dot,
+.assistant-status[data-status="no-helper"] .ast-dot,
+.assistant-status[data-status="read-only"] .ast-dot,
+.assistant-status[data-status="replaced"] .ast-dot { background: var(--warning); }
+.assistant-status[data-status="blocked"] .ast-dot,
+.assistant-status[data-status="wrong-code"] .ast-dot { background: var(--danger); }
+.ar-list { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ar-row { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 7px 10px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.ar-row:last-child { border-bottom: none; }
+.ar-k { color: var(--text-muted); font-weight: 600; font-size: 12px; overflow-wrap: anywhere; }
+.ar-v { white-space: pre-wrap; overflow-wrap: anywhere; }
+.ar-command { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: 15px; font-weight: 600; }
+.ar-heading { margin-bottom: 6px; font-size: 11px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: var(--text-faint); }
+.ar-happen { margin-bottom: 8px; font-size: 13.5px; overflow-wrap: anywhere; }
+.ar-question { margin-bottom: 8px; padding: 4px 0 4px 10px; border-left: 3px solid var(--border-strong); }
+.ar-question.danger { border-left-color: var(--danger); }
+.ar-question-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.ar-question-text { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .ar-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
