@@ -916,6 +916,12 @@ describe('the commands', () => {
       assert.deepEqual([owners(m), msInsts(m)], [[ids.alice, gone].sort(), [ids.scopeA, goneInst].sort()]);
     });
 
+    test('a field that is not sent keeps its stored value, the note and the due date included', () => {
+      run('milestones.update', { id: m, status: 'done' });
+      const row = ms(m);
+      assert.deepEqual([row.name, row.due_date, row.note], ['Stain', '2026-05-01', 'old note']);
+    });
+
     test('every field can be changed in one call; a due date can be cleared', () => {
       run('milestones.update', { id: m, name: ' New ', dueDate: null, status: 'in-progress', note: '', ownerIds: [ids.sam], instrumentIds: [ids.prepB] });
       const row = ms(m);
