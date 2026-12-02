@@ -64,18 +64,7 @@ const retire = (table, id) => DB.setRetired(table, id, true);
 // The in-memory database is asm.js and every boot claims a heap that is never handed back, so a
 // file of this size cannot boot once per test. Boot once per group and wipe the data between tests
 // (every table but the two the boot itself fills), so each test still starts from the same rows.
-// ONLY_PROJECTS=1 loads just the files this domain needs, so a half-written file from another
-// domain cannot hide a result here.
-async function boot() {
-  if (process.env.ONLY_PROJECTS) {
-    const { loadApp } = require('./helpers/load-module');
-    const app = loadApp(['consts', 'db', 'ui', 'commands', 'commands-people', 'commands-projects']);
-    globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
-    await app.DB.boot();
-    return { ...app, Commands: globalThis.Commands };
-  }
-  return freshCommands();
-}
+const boot = () => freshCommands();
 function wipe() {
   DB.run('PRAGMA foreign_keys = OFF');
   for (const t of DB.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")) {
@@ -1121,7 +1110,7 @@ async function bootLegacy() {
   installNoteSanitizerStubs();
   installFileReaderStub();
   globalThis.initSqlJs = require(path.join(REPO, 'libs', 'sql-asm.js'));
-  const mods = process.env.ONLY_PROJECTS ? ['commands', 'commands-people', 'commands-projects'] : ['commands', ...commandModules()];
+  const mods = ['commands', ...commandModules()];
   for (const n of ['consts', 'db', 'ui', ...mods, 'views', 'reports', 'exports']) new Function(fs.readFileSync(sourcePath(n), 'utf8'))();
   const marker = '\n})(window);';
   const idx = APP_SRC.lastIndexOf(marker);
