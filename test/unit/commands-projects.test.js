@@ -733,7 +733,7 @@ describe('the commands', () => {
     test('removes the team entry and nothing else, not even the person\'s milestones', () => {
       const m = addMilestone(ids.liveProject, 'M');
       DB.run('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [m, ids.sam]);
-      const res = run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam });
+      const res = run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { confirmed: ['remove'] });
       assert.equal(res.message, 'Member removed');
       assert.deepEqual(team(ids.liveProject), [{ person_id: ids.alice, role: 'PI' }]);
       assert.deepEqual(owners(m), [ids.sam]);
@@ -746,7 +746,7 @@ describe('the commands', () => {
       assert.deepEqual(team(ids.liveProject).map((t) => t.person_id), [ids.alice, ids.sam]);
       run('projects.update', { id: ids.liveProject, piId: ids.sam });
       assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }).errors[0].code, 'is-pi', 'the new PI is protected in turn');
-    assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.alice }).ok, true, 'the old PI is an ordinary member now');
+    assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.alice }, { confirmed: ['remove'] }).ok, true, 'the old PI is an ordinary member now');
     });
 
     test('someone not on the team is refused rather than reported as removed', () => {
@@ -758,13 +758,47 @@ describe('the commands', () => {
 
     test('a retired member can be removed, and an archived project is not asked', () => {
       retire('people', ids.sam);
-      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }).ok, true);
+      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { confirmed: ['remove'] }).ok, true);
       assert.equal(run('projects.removeMember', { projectId: ids.archivedProject, personId: ids.alice }).errors[0].code, 'is-pi');
     });
 
-    test('a dry run removes nothing', () => {
-      run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { dryRun: true });
+    test('a dry run removes nothing, and without the yes it reports the question it would ask', () => {
+      const asked = run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { dryRun: true });
+      assert.equal(asked.ok, false);
+      assert.equal(asked.confirm.code, 'remove');
+      run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { confirmed: ['remove'], dryRun: true });
       assert.equal(count('project_people WHERE project_id=?', [ids.liveProject]), 2);
+    });
+
+    test('it first asks, as a danger confirmation naming the person; unconfirmed, nothing is removed', () => {
+      const res = run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam });
+      assert.deepEqual([res.ok, res.confirm.code, res.confirm.title, res.confirm.confirmText, res.confirm.danger],
+        [false, 'remove', 'Remove Team Member', 'Remove', true]);
+      assert.equal(res.confirm.message, "Remove Sam from this project's team? Their milestones and bookings are not affected.");
+      assert.deepEqual(team(ids.liveProject).map((t) => t.person_id), [ids.alice, ids.sam]);
+      // A different code does not answer it; the right one does, and removes exactly this person.
+      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { confirmed: ['delete'] }).confirm.code, 'remove');
+      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.sam }, { confirmed: ['remove'] }).ok, true);
+      assert.deepEqual(team(ids.liveProject).map((t) => t.person_id), [ids.alice]);
+    });
+
+    test('a refusal comes before the question: the PI and a non-member are told no, not asked', () => {
+      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: ids.alice }).errors[0].code, 'is-pi');
+      assert.equal(run('projects.removeMember', { projectId: ids.liveProject, personId: addPerson('Lone') }).errors[0].code, 'not-member');
+    });
+
+    test('an outside caller is asked too: the person is put the same question; a no, or nobody to ask, removes nothing; a dry run reports it', async () => {
+      const input = { projectId: ids.liveProject, personId: ids.sam };
+      const asked = [];
+      const declined = await Commands.runExternal('projects.removeMember', input, {}, { approve: async (c) => { asked.push(c); return false; } });
+      assert.equal(declined.errors[0].code, 'declined');
+      assert.deepEqual(asked.map((c) => [c.title, c.danger]), [['Remove Team Member', true]]);
+      assert.equal((await Commands.runExternal('projects.removeMember', input, {}, {})).errors[0].code, 'approval-unavailable');
+      const dry = await Commands.runExternal('projects.removeMember', input, { dryRun: true }, {});
+      assert.deepEqual(dry.wouldAsk.map((c) => c.code), ['remove']);
+      assert.deepEqual(team(ids.liveProject).map((t) => t.person_id), [ids.alice, ids.sam]);
+      assert.equal((await Commands.runExternal('projects.removeMember', input, {}, { approve: async () => true })).ok, true);
+      assert.deepEqual(team(ids.liveProject).map((t) => t.person_id), [ids.alice]);
     });
   });
 
@@ -798,7 +832,7 @@ describe('the commands', () => {
     test('removeInstrument unlinks it, leaves milestones that mention it alone, and refuses one that is not linked', () => {
       const m = addMilestone(ids.liveProject, 'M');
       DB.run('INSERT INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [m, ids.scopeA]);
-      const res = run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA });
+      const res = run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }, { confirmed: ['remove'] });
       assert.equal(res.message, 'Instrument unassigned');
       assert.deepEqual(insts(ids.liveProject), []);
       assert.deepEqual(msInsts(m), [ids.scopeA]);
@@ -808,9 +842,36 @@ describe('the commands', () => {
 
     test('a retired instrument can be unassigned, and a dry run changes nothing', () => {
       retire('instruments', ids.scopeA);
-      run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }, { dryRun: true });
+      run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }, { confirmed: ['remove'], dryRun: true });
       assert.deepEqual(insts(ids.liveProject), [ids.scopeA]);
-      assert.equal(run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }).ok, true);
+      assert.equal(run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }, { confirmed: ['remove'] }).ok, true);
+    });
+
+    test('it first asks, as a danger confirmation naming the instrument; unconfirmed, nothing is removed, and a dry run reports the question', () => {
+      const res = run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA });
+      assert.deepEqual([res.ok, res.confirm.code, res.confirm.title, res.confirm.confirmText, res.confirm.danger],
+        [false, 'remove', 'Remove Instrument', 'Remove', true]);
+      assert.equal(res.confirm.message, 'Remove Scope A from this project? Milestones that mention it and past bookings are not affected.');
+      assert.deepEqual(insts(ids.liveProject), [ids.scopeA]);
+      assert.equal(run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.scopeA }, { dryRun: true }).confirm.code, 'remove');
+      assert.deepEqual(insts(ids.liveProject), [ids.scopeA]);
+    });
+
+    test('an outside caller is asked too: a no removes nothing, a dry run reports the question, a yes removes it', async () => {
+      const input = { projectId: ids.liveProject, instrumentId: ids.scopeA };
+      const asked = [];
+      const declined = await Commands.runExternal('projects.removeInstrument', input, {}, { approve: async (c) => { asked.push(c); return false; } });
+      assert.equal(declined.errors[0].code, 'declined');
+      assert.deepEqual(asked.map((c) => [c.title, c.danger]), [['Remove Instrument', true]]);
+      const dry = await Commands.runExternal('projects.removeInstrument', input, { dryRun: true }, {});
+      assert.deepEqual(dry.wouldAsk.map((c) => c.code), ['remove']);
+      assert.deepEqual(insts(ids.liveProject), [ids.scopeA]);
+      assert.equal((await Commands.runExternal('projects.removeInstrument', input, {}, { approve: async () => true })).ok, true);
+      assert.deepEqual(insts(ids.liveProject), []);
+    });
+
+    test('a refusal comes before the question: an instrument that is not linked is told no, not asked', () => {
+      assert.equal(run('projects.removeInstrument', { projectId: ids.liveProject, instrumentId: ids.prepB }).errors[0].code, 'not-linked');
     });
   });
 

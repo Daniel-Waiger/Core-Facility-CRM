@@ -499,7 +499,7 @@
   Commands.define({
     name: 'projects.removeMember',
     title: 'Remove Team Member',
-    description: 'Take a person off a project\'s team. The project\'s PI cannot be removed this way: choose another PI with projects.update first. A person who is not on the team is refused. Milestones the person owns and bookings they attended are not changed.',
+    description: 'Take a person off a project\'s team. A person is asked to confirm first, naming the person, because it cannot be undone from here (add them again with projects.addMember). The project\'s PI cannot be removed this way: choose another PI with projects.update first. A person who is not on the team is refused. Milestones the person owns and bookings they attended are not changed.',
     destructive: true,
     input: { type: 'object', properties: { projectId: ID('The project\'s id.'), personId: ID('The id of the person to remove.') }, required: ['projectId', 'personId'] },
     run(input, h) {
@@ -511,6 +511,15 @@
       if (project.pi_id === input.personId) {
         h.fail('is-pi', `${person.name} is the PI of this project. Choose another PI first.`, 'personId');
       }
+      // Asked here, not in the dialog, so a caller outside the app is asked too. It also stops a
+      // double click on a Remove icon from removing the next member, who moves up into the same
+      // spot as the rows shift. After every refusal, so nobody is asked and then told no.
+      h.confirm('remove', {
+        title: 'Remove Team Member',
+        message: `Remove ${person.name} from this project's team? Their milestones and bookings are not affected.`,
+        confirmText: 'Remove',
+        danger: true
+      });
       DB.run('DELETE FROM project_people WHERE project_id=? AND person_id=?', [input.projectId, input.personId]);
       return { id: input.projectId, entity: 'projects', message: 'Member removed', data: { projectId: input.projectId, personId: input.personId } };
     }
@@ -538,7 +547,7 @@
   Commands.define({
     name: 'projects.removeInstrument',
     title: 'Unassign Instrument from Project',
-    description: 'Remove an instrument\'s link to a project. An instrument that is not linked is refused. Milestones that mention the instrument and past bookings are not changed.',
+    description: 'Remove an instrument\'s link to a project. A person is asked to confirm first, naming the instrument, because it cannot be undone from here (link it again with projects.addInstrument). An instrument that is not linked is refused. Milestones that mention the instrument and past bookings are not changed.',
     destructive: true,
     input: { type: 'object', properties: { projectId: ID('The project\'s id.'), instrumentId: ID('The id of the instrument to unassign.') }, required: ['projectId', 'instrumentId'] },
     run(input, h) {
@@ -547,6 +556,14 @@
       if (!DB.row('SELECT 1 AS x FROM project_instruments WHERE project_id=? AND instrument_id=?', [input.projectId, input.instrumentId])) {
         h.fail('not-linked', `${inst.name} is not assigned to this project`, 'instrumentId');
       }
+      // Asked here for the same two reasons as projects.removeMember: an outside caller is asked
+      // too, and a double click cannot remove the next instrument as the rows shift up.
+      h.confirm('remove', {
+        title: 'Remove Instrument',
+        message: `Remove ${inst.name} from this project? Milestones that mention it and past bookings are not affected.`,
+        confirmText: 'Remove',
+        danger: true
+      });
       DB.run('DELETE FROM project_instruments WHERE project_id=? AND instrument_id=?', [input.projectId, input.instrumentId]);
       return { id: input.projectId, entity: 'projects', message: 'Instrument unassigned', data: { projectId: input.projectId, instrumentId: input.instrumentId } };
     }

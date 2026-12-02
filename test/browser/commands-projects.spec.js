@@ -603,11 +603,18 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.deepEqual(errors, []);
   });
 
-  test('remove team member: removes the row, toasts, re-renders; the PI is not offered', async () => {
+  test('remove team member: asks first; Cancel keeps the row, Remove removes it, toasts, re-renders; the PI is not offered', async () => {
     const id = await projectId('Team Project'); const q = await personId('Quentin Other');
     await openProject(id);
+    await page.click(`[data-act="remove-project-person"][data-id="${q}"]`);
+    assert.equal(await page.textContent('.modal .head'), 'Remove Team Member');
+    await page.click('.modal [data-act="no"]');
+    assert.equal(await modalCount(), 0);
+    assert.equal((await team(id)).some((r) => r.person_id === q), true, 'Cancel keeps the member');
     const logs = await logCount();
     await page.click(`[data-act="remove-project-person"][data-id="${q}"]`);
+    await page.click('.modal [data-act="yes"]');
+    await page.waitForTimeout(200);
     assert.equal(await lastToast(), 'Member removed');
     assert.equal((await team(id)).some((r) => r.person_id === q), false);
     assert.equal(await page.locator(`[data-act="remove-project-person"][data-id="${q}"]`).count(), 0);
@@ -623,7 +630,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.deepEqual(res, { ok: false, msg: 'Pia Pi is the PI of this project. Choose another PI first.' });
   });
 
-  test('team on an archived project: adding asks "Project Archived" first (Cancel adds nothing, Add Anyway adds); removing does not ask', async () => {
+  test('team on an archived project: adding asks "Project Archived" first (Cancel adds nothing, Add Anyway adds); removing asks only to remove', async () => {
     const arch = await projectId("Arch O'Proj <i>"); const tia = await personId('Tia Team');
     await openProject(arch);
     await page.click('[data-act="add-project-person"]');
@@ -644,26 +651,104 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.deepEqual(await team(arch), [{ person_id: tia, role: 'Student' }]);
 
     await page.click(`[data-act="remove-project-person"][data-id="${tia}"]`);
-    assert.equal(await modalCount(), 0, 'no question on a removal');
+    assert.equal(await page.textContent(`${top} .head`), 'Remove Team Member', 'only the removal question, not "Project Archived"');
+    await page.click(`${top} [data-act="yes"]`);
+    await page.waitForTimeout(200);
+    assert.equal(await modalCount(), 0);
     assert.equal(await lastToast(), 'Member removed');
     assert.deepEqual(await team(arch), []);
     assert.deepEqual(errors, []);
   });
 
-  test('the "New Person" button inside Add Team Member still works: registers a person, then opens Edit Project with them selected (stacked over Add Team Member, as before)', async () => {
-    const id = await projectId('Team Project');
+  test('"New Person" inside Add Team Member: registers the person, returns to Add Team Member with them listed and chosen, keeps the role, opens no Edit Project and leaves the PI alone', async () => {
+    const pia = await personId('Pia Pi');
+    const id = await makeProject({ code: 'NP-A', title: 'New Person From Team', pi: pia });
     await openProject(id);
     await page.click('[data-act="add-project-person"]');
-    await page.click('.modal [data-act="ep-add-person"]');
+    await page.selectOption('.modal #app-person-role', 'Technician');
+    assert.equal(await modalCount(), 1);
+    await page.click('.modal [data-act="app-add-person"]');
     await page.waitForSelector('.modal #p-name');
+    assert.equal(await modalCount(), 2, 'the registration dialog is stacked on Add Team Member');
     await page.fill('.modal #p-name', 'Stacked Newcomer');
     await page.click('.modal [data-act="p-save"]');
-    await page.waitForSelector('.modal #ep-title');
+    await page.waitForTimeout(300);
+
     const newId = await personId('Stacked Newcomer');
-    assert.equal(await page.inputValue('.modal #ep-pi'), String(newId), 'the new person is preselected as PI in the Edit Project dialog');
-    assert.equal(await modalCount(), 2, 'Add Team Member is still open underneath');
-    assert.equal((await projectRow(id)).pi_id !== newId, true, 'nothing is saved until Save Changes is clicked');
-    await page.evaluate(() => UI.closeAllModals());
+    assert.equal(await modalCount(), 1, 'only Add Team Member is left open');
+    assert.equal(await page.locator('#ep-title').count(), 0, 'no Edit Project dialog was opened');
+    assert.equal(await page.locator('.modal #app-person-id').count(), 1, 'the open dialog is Add Team Member');
+    assert.equal(await page.inputValue('.modal #app-person-id'), String(newId), 'the new person is in the list and chosen');
+    assert.equal(await page.inputValue('.modal #app-person-role'), 'Technician', 'the role already picked is untouched');
+    assert.equal((await projectRow(id)).pi_id, pia, 'the PI did not change');
+
+    await page.click('.modal [data-act="app-person-save"]');
+    assert.equal(await lastToast(), 'Team member added');
+    assert.deepEqual((await team(id)).filter((r) => r.person_id === newId), [{ person_id: newId, role: 'Technician' }]);
+    assert.equal((await projectRow(id)).pi_id, pia, 'the PI is still the same after the member is added');
+    assert.equal(await modalCount(), 0);
+    assert.deepEqual(errors, []);
+  });
+
+  test('"New Person" inside Add Team Member when nobody else is available: the placeholder goes, the new person is chosen and Add Member is enabled', async () => {
+    const pia = await personId('Pia Pi');
+    const id = await makeProject({ code: 'NP-B', title: 'Nobody Left', pi: pia });
+    const hidden = await page.evaluate(() => {
+      const ids = DB.rows('SELECT id FROM people WHERE is_retired=0').map((r) => r.id);
+      ids.forEach((i) => DB.run('UPDATE people SET is_retired=1 WHERE id=?', [i]));
+      return ids;
+    });
+    try {
+      await openProject(id);
+      await page.click('[data-act="add-project-person"]');
+      assert.equal(await page.isDisabled('.modal [data-act="app-person-save"]'), true);
+      await page.click('.modal [data-act="app-add-person"]');
+      await page.fill('.modal #p-name', 'Only Choice');
+      await page.click('.modal [data-act="p-save"]');
+      await page.waitForTimeout(300);
+      const newId = await personId('Only Choice');
+      assert.equal(await modalCount(), 1);
+      assert.equal(await page.inputValue('.modal #app-person-id'), String(newId));
+      assert.equal(await page.locator('.modal #app-person-id option[value=""]').count(), 0, 'the placeholder is gone');
+      assert.equal(await page.isDisabled('.modal [data-act="app-person-save"]'), false);
+    } finally {
+      await page.evaluate((ids) => { UI.closeAllModals(); ids.forEach((i) => DB.run('UPDATE people SET is_retired=0 WHERE id=?', [i])); }, hidden);
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  test('"New Member" inside Edit Project: the new person joins the PI select of the SAME open form and is chosen; everything typed stays; no second Edit Project; nothing saved yet', async () => {
+    const pia = await personId('Pia Pi');
+    const id = await makeProject({ code: 'NP-C', title: 'New Member From Edit', pi: pia });
+    await clickEditProject(id);
+    await page.fill('.modal #ep-title', 'Typed But Unsaved');
+    await page.fill('.modal #ep-tags', 'typed-tags');
+    await page.selectOption('.modal #ep-priority', 'High');
+    await page.click('.modal [data-flag="Blocked"]');
+    await page.click('.modal [data-act="ep-add-person"]');
+    await page.waitForSelector('.modal #p-name');
+    assert.equal(await modalCount(), 2);
+    await page.fill('.modal #p-name', 'Edit Form Newcomer');
+    await page.click('.modal [data-act="p-save"]');
+    await page.waitForTimeout(300);
+
+    const newId = await personId('Edit Form Newcomer');
+    assert.equal(await modalCount(), 1, 'no second Edit Project dialog');
+    assert.equal(await page.locator('#ep-title').count(), 1);
+    assert.equal(await page.inputValue('.modal #ep-pi'), String(newId), 'the new person is chosen in the PI select');
+    assert.ok((await optionsOf('.modal #ep-pi')).some((t) => t.startsWith('Edit Form Newcomer')), 'and is listed there');
+    assert.equal(await page.inputValue('.modal #ep-title'), 'Typed But Unsaved');
+    assert.equal(await page.inputValue('.modal #ep-tags'), 'typed-tags');
+    assert.equal(await page.inputValue('.modal #ep-priority'), 'High');
+    assert.equal(await page.locator('.modal [data-flag="Blocked"].on').count(), 1);
+    let r = await projectRow(id);
+    assert.deepEqual([r.title, r.pi_id, r.tags], ['New Member From Edit', pia, ''], 'nothing is saved until Save Changes');
+
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    r = await projectRow(id);
+    assert.deepEqual([r.title, r.pi_id, r.tags, r.priority, r.flags], ['Typed But Unsaved', newId, 'typed-tags', 'High', 'Blocked']);
+    assert.equal(await modalCount(), 0);
     assert.deepEqual(errors, []);
   });
 
@@ -710,6 +795,8 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await openProject(id);
     const logs = await logCount();
     await page.click(`[data-act="remove-project-instrument"][data-id="${spec}"]`);
+    await page.click('.modal [data-act="yes"]');
+    await page.waitForTimeout(200);
     assert.equal(await lastToast(), 'Instrument unassigned');
     assert.equal((await links(id)).includes(spec), false);
     assert.equal(await page.locator(`[data-act="remove-project-instrument"][data-id="${spec}"]`).count(), 0);
@@ -718,7 +805,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.deepEqual(errors, []);
   });
 
-  test('instruments on an archived project: assigning asks "Project Archived" first; unassigning does not', async () => {
+  test('instruments on an archived project: assigning asks "Project Archived" first; unassigning asks only to remove', async () => {
     const arch = await projectId("Arch O'Proj <i>"); const spec = await instId('Spec Scope');
     await openProject(arch);
     await page.click('[data-act="add-project-instrument"]');
@@ -734,6 +821,9 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.deepEqual(await links(arch), [spec]);
 
     await page.click(`[data-act="remove-project-instrument"][data-id="${spec}"]`);
+    assert.equal(await page.textContent(`${top} .head`), 'Remove Instrument', 'only the removal question, not "Project Archived"');
+    await page.click(`${top} [data-act="yes"]`);
+    await page.waitForTimeout(200);
     assert.equal(await modalCount(), 0);
     assert.equal(await lastToast(), 'Instrument unassigned');
     assert.deepEqual(errors, []);
@@ -975,6 +1065,314 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.equal(await page.textContent('.modal .body'), 'Delete milestone "Q\'uote <b>bold</b>"? This cannot be undone.');
     assert.equal(await page.locator('.modal .body b').count(), 0, 'no tag was injected');
     await page.click('.modal [data-act="no"]');
+    assert.deepEqual(errors, []);
+  });
+
+  /* ------------------------------ Values a form cannot show must survive an unrelated edit ------------------------------ */
+
+  // A project row with a value the Edit Project form has no ordinary choice for, written the way an
+  // older version of the app could have left it. Then: open Edit Project, change only the tags, save.
+  const legacyProject = (o) => page.evaluate((x) => {
+    DB.run('INSERT INTO projects (code, title, status, priority, flags, grant_id) VALUES (?,?,?,?,?,?)', [x.code, x.title, x.status, x.priority, x.flags, x.grant == null ? null : x.grant]);
+    return DB.row('SELECT last_insert_rowid() AS id').id;
+  }, Object.assign({ status: 'Active', priority: 'Medium', flags: '' }, o));
+  const editTagsOnly = async (id) => {
+    await clickEditProject(id);
+    await page.fill('.modal #ep-tags', 'only-tags');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    return projectRow(id);
+  };
+
+  test('edit project: a stored priority outside Low / Medium / High, and a blank one, survive an edit of the tags', async () => {
+    const odd = await legacyProject({ code: 'LEG-P1', title: 'Legacy Priority', priority: 'Urgent' });
+    await clickEditProject(odd);
+    assert.equal(await page.inputValue('.modal #ep-priority'), 'Urgent', 'the stored value is the selected option');
+    assert.deepEqual(await optionsOf('.modal #ep-priority'), ['Urgent', 'Low', 'Medium', 'High'], 'no blank choice for a stored value');
+    await page.evaluate(() => UI.closeAllModals());
+    let r = await editTagsOnly(odd);
+    assert.deepEqual([r.priority, r.tags], ['Urgent', 'only-tags']);
+
+    const blank = await legacyProject({ code: 'LEG-P2', title: 'Blank Priority', priority: '' });
+    await clickEditProject(blank);
+    assert.equal(await page.inputValue('.modal #ep-priority'), '');
+    assert.deepEqual(await optionsOf('.modal #ep-priority'), ['-- Not Set --', 'Low', 'Medium', 'High']);
+    await page.evaluate(() => UI.closeAllModals());
+    r = await editTagsOnly(blank);
+    assert.deepEqual([r.priority, r.tags], ['', 'only-tags']);
+
+    // A project with an ordinary priority gets neither extra option, and a chosen priority still saves.
+    const fine = await legacyProject({ code: 'LEG-P3', title: 'Ordinary Priority', priority: 'High' });
+    await clickEditProject(fine);
+    assert.deepEqual(await optionsOf('.modal #ep-priority'), ['Low', 'Medium', 'High']);
+    await page.selectOption('.modal #ep-priority', 'Low');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal((await projectRow(fine)).priority, 'Low');
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit project: a stored flag that is not on the chip list stays a selected chip and survives an edit of the tags; clicking it off removes it', async () => {
+    const id = await legacyProject({ code: 'LEG-F1', title: 'Legacy Flag', flags: 'Blocked,Legacy-flag <b>' });
+    await clickEditProject(id);
+    assert.equal(await page.locator('.modal [data-flag="Legacy-flag <b>"].on').count(), 1, 'a selected chip for the unknown flag');
+    assert.equal(await page.textContent('.modal [data-flag="Legacy-flag <b>"]'), 'Legacy-flag <b>');
+    assert.equal(await page.locator('.modal .chips b').count(), 0, 'its text is escaped');
+    assert.equal(await page.locator('.modal [data-flag="Blocked"].on').count(), 1);
+    assert.equal(await page.locator('.modal [data-flag="At-risk"].on').count(), 0);
+    await page.evaluate(() => UI.closeAllModals());
+    let r = await editTagsOnly(id);
+    assert.deepEqual([r.flags, r.tags], ['Blocked,Legacy-flag <b>', 'only-tags']);
+
+    await clickEditProject(id);
+    await page.click('.modal [data-flag="Legacy-flag <b>"]');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    assert.equal((await projectRow(id)).flags, 'Blocked', 'the person can still remove it on purpose');
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit project: a grant id whose grant no longer exists stays selected, labelled as missing, and survives an edit of the tags', async () => {
+    const id = await legacyProject({ code: 'LEG-G1', title: 'Legacy Grant', grant: 9999 });
+    await clickEditProject(id);
+    assert.equal(await page.inputValue('.modal #ep-grant'), '9999');
+    assert.equal(await page.textContent('.modal #ep-grant option:checked'), 'Grant no longer on record');
+    await page.evaluate(() => UI.closeAllModals());
+    const r = await editTagsOnly(id);
+    assert.deepEqual([r.grant_id, r.tags], [9999, 'only-tags']);
+
+    // A project with a real grant, or none, gets no such option; choosing "No Grant" still clears it.
+    const real = await page.evaluate(() => DB.row("SELECT id FROM grants WHERE name='Spec Grant'").id);
+    const withGrant = await legacyProject({ code: 'LEG-G2', title: 'Real Grant', grant: real });
+    await clickEditProject(withGrant);
+    assert.equal(await page.locator('.modal #ep-grant option', { hasText: 'no longer on record' }).count(), 0);
+    await page.selectOption('.modal #ep-grant', '');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal((await projectRow(withGrant)).grant_id, null);
+    assert.deepEqual(errors, []);
+  });
+
+  test('edit project: a stored status of Other (or off the list) stays selected and survives an edit of the tags', async () => {
+    const other = await legacyProject({ code: 'LEG-S1', title: 'Status Other', status: 'Other' });
+    await clickEditProject(other);
+    assert.equal(await page.inputValue('.modal #ep-status'), 'Other');
+    await page.evaluate(() => UI.closeAllModals());
+    let r = await editTagsOnly(other);
+    assert.deepEqual([r.status, r.tags], ['Other', 'only-tags']);
+
+    const off = await legacyProject({ code: 'LEG-S2', title: 'Status Off List', status: 'Legacy Phase' });
+    await clickEditProject(off);
+    assert.equal(await page.inputValue('.modal #ep-status'), 'Legacy Phase');
+    await page.evaluate(() => UI.closeAllModals());
+    r = await editTagsOnly(off);
+    assert.deepEqual([r.status, r.tags], ['Legacy Phase', 'only-tags']);
+
+    // Choosing another status still works from a stored 'Other'.
+    await clickEditProject(other);
+    await page.selectOption('.modal #ep-status', 'Completed');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal((await projectRow(other)).status, 'Completed');
+    assert.deepEqual(errors, []);
+  });
+
+  const legacyMilestone = (name, status) => page.evaluate(([n, st]) => {
+    DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (1,?,'2030-01-01',?)", [n, st]);
+    return DB.row('SELECT last_insert_rowid() AS id').id;
+  }, [name, status]);
+
+  test('edit milestone: a stored status outside pending / in-progress / done (or blank) survives an edit of the note; the status picker shows it as current and Cancel keeps it', async () => {
+    const odd = await legacyMilestone('Legacy Status Ms', 'blocked');
+    await openProject(1);
+    await page.click(`[data-act="edit-milestone"][data-id="${odd}"]`);
+    assert.equal(await page.inputValue('.modal #mse-status'), 'blocked', 'the stored status is the selected option');
+    assert.deepEqual(await optionsOf('.modal #mse-status'), ['blocked', 'Pending', 'In Progress', 'Done']);
+    await page.fill('.modal #mse-note', 'only the note');
+    await page.click('.modal [data-act="ms-edit-save"]');
+    assert.equal(await lastToast(), 'Milestone updated');
+    let r = await msRow('Legacy Status Ms');
+    assert.deepEqual([r.status, r.note], ['blocked', 'only the note']);
+
+    // The picker shows it as the current status (not a choice), and opening then cancelling changes nothing.
+    await page.click(`.ms[data-ms-id="${odd}"] .badge[data-act="toggle-ms-status"]`);
+    assert.equal(await modalCount(), 1);
+    assert.equal((await page.textContent('.modal .ms-status-current')).trim(), 'blocked');
+    assert.equal(await page.isDisabled('.modal .ms-status-current'), true);
+    assert.equal(await page.locator('.modal .ms-status-choice.btn-primary').count(), 0, 'none of the three is marked current');
+    assert.equal(await page.locator('.modal .ms-status-choice').count(), 3);
+    await page.click('.modal [data-act="close"]');
+    assert.equal((await msRow('Legacy Status Ms')).status, 'blocked');
+    // Choosing one of the three still works from there.
+    await page.click(`.ms[data-ms-id="${odd}"] .badge[data-act="toggle-ms-status"]`);
+    await page.click('.modal .ms-status-choice[data-status="in-progress"]');
+    assert.equal((await msRow('Legacy Status Ms')).status, 'in-progress');
+
+    const blank = await legacyMilestone('Blank Status Ms', '');
+    await openProject(1);
+    await page.click(`[data-act="edit-milestone"][data-id="${blank}"]`);
+    assert.equal(await page.inputValue('.modal #mse-status'), '');
+    assert.deepEqual(await optionsOf('.modal #mse-status'), ['-- Not Set --', 'Pending', 'In Progress', 'Done']);
+    await page.fill('.modal #mse-note', 'blank stays');
+    await page.click('.modal [data-act="ms-edit-save"]');
+    r = await msRow('Blank Status Ms');
+    assert.deepEqual([r.status, r.note], ['', 'blank stays']);
+    await page.click(`.ms[data-ms-id="${blank}"] .badge[data-act="toggle-ms-status"]`);
+    assert.equal((await page.textContent('.modal .ms-status-current')).trim(), 'Not Set');
+    await page.click('.modal [data-act="close"]');
+    assert.equal((await msRow('Blank Status Ms')).status, '');
+    assert.deepEqual(errors, []);
+  });
+
+  /* ------------------------------ Today's Agenda follows what is changed on top of it ------------------------------ */
+
+  const openAgenda = async () => {
+    await page.evaluate(() => App.route('calendar'));
+    await page.waitForTimeout(150);
+    await page.click('[data-act="open-today-modal"]');
+    await page.waitForSelector('.modal:has-text("Today\'s Agenda")');
+  };
+  const agendaText = () => page.evaluate(() => document.querySelector('.modal[data-agenda="today"]').innerText);
+  const todayMilestone = (name) => page.evaluate((n) => {
+    DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (1,?,?,'pending')", [n, UI.today()]);
+    return DB.row('SELECT last_insert_rowid() AS id').id;
+  }, name);
+
+  test('Today\'s Agenda: a status changed in the picker opened on top of it shows in the agenda without closing it', async () => {
+    const id = await todayMilestone('Agenda Status Ms');
+    await openAgenda();
+    const badge = `.modal[data-agenda="today"] [data-act="toggle-ms-status"][data-id="${id}"]`;
+    assert.match(await page.textContent(badge), /Pending/);
+    await page.click(badge);
+    assert.equal(await modalCount(), 2, 'the picker stacks on the agenda');
+    await page.click('.modal-dim:last-child .ms-status-choice[data-status="done"]');
+    await page.waitForTimeout(200);
+    assert.equal(await modalCount(), 1, 'the agenda is still open');
+    assert.match(await page.textContent(badge), /Done/, 'and shows the new status');
+    assert.equal((await msRow('Agenda Status Ms')).status, 'done');
+    assert.deepEqual(errors, []);
+  });
+
+  test('Today\'s Agenda: a milestone edited in Edit Milestone on top of it shows its new title and status; an edited booking shows its new title', async () => {
+    const id = await todayMilestone('Agenda Edit Ms');
+    const bk = await page.evaluate(() => {
+      DB.run("INSERT INTO meetings (project_id, title, date, start_time, end_time, attendees, note, actions) VALUES (1,'Agenda Edit Booking',?,'09:00','10:00','','','')", [UI.today()]);
+      return DB.row('SELECT last_insert_rowid() AS id').id;
+    });
+    await openAgenda();
+    await page.evaluate(() => { document.querySelector('.modal[data-agenda="today"] .body').scrollTop = 0; });
+    await page.click(`.modal[data-agenda="today"] [data-act="edit-milestone"][data-id="${id}"]`);
+    await page.waitForSelector('#mse-name');
+    await page.fill('#mse-name', 'Agenda Edit Ms Renamed');
+    await page.selectOption('#mse-status', 'in-progress');
+    await page.click(`${top} [data-act="ms-edit-save"]`);
+    await page.waitForTimeout(200);
+    assert.equal(await modalCount(), 1);
+    let text = await agendaText();
+    assert.match(text, /Agenda Edit Ms Renamed/);
+    assert.doesNotMatch(text, /Agenda Edit Ms(?! Renamed)/);
+    assert.match(await page.textContent(`.modal[data-agenda="today"] [data-act="toggle-ms-status"][data-id="${id}"]`), /In Progress/);
+
+    await page.click(`.modal[data-agenda="today"] [data-act="edit-booking"][data-id="${bk}"]`);
+    await page.waitForSelector('#bke-title');
+    await page.fill('#bke-title', 'Agenda Edit Booking Renamed');
+    await page.click(`${top} [data-act="booking-edit-save"]`);
+    await page.waitForTimeout(300);
+    assert.equal(await modalCount(), 1);
+    text = await agendaText();
+    assert.match(text, /Agenda Edit Booking Renamed/);
+    assert.doesNotMatch(text, /Agenda Edit Booking(?! Renamed)/);
+    assert.deepEqual(errors, []);
+  });
+
+  /* ------------------------------ Removing a member or an instrument asks first ------------------------------ */
+
+  test('remove team member: the question names the person (escaped once), the red button is Cancel, Cancel keeps the member, Remove removes exactly that one', async () => {
+    const pia = await personId('Pia Pi'); const nell = await personId("Nell O'Namesake <b>"); const tia = await personId('Tia Team'); const q = await personId('Quentin Other');
+    const id = await makeProject({ code: 'RM-1', title: 'Remove Members', pi: pia });
+    await page.evaluate(([p, a, b, c]) => [a, b, c].forEach((x) => DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'Student')", [p, x])), [id, nell, tia, q]);
+    await openProject(id);
+    await page.click(`[data-act="remove-project-person"][data-id="${nell}"]`);
+    assert.equal(await page.textContent('.modal .head'), 'Remove Team Member');
+    assert.equal(await page.textContent('.modal .body'), "Remove Nell O'Namesake <b> from this project's team? Their milestones and bookings are not affected.");
+    assert.equal(await page.locator('.modal .body b').count(), 0, 'no tag was injected');
+    assert.equal(await page.textContent('.modal [data-act="yes"]'), 'Remove');
+    assert.equal(await isDanger('.modal [data-act="no"]'), true, 'the red button is Cancel');
+    assert.equal(await isDanger('.modal [data-act="yes"]'), false);
+    const logs = await logCount();
+    await page.click('.modal [data-act="no"]');
+    assert.equal(await modalCount(), 0);
+    assert.deepEqual((await team(id)).map((r) => r.person_id).sort(), [pia, nell, tia, q].sort(), 'Cancel keeps everyone');
+    assert.equal(await logCount(), logs);
+
+    await page.click(`[data-act="remove-project-person"][data-id="${nell}"]`);
+    await page.click('.modal [data-act="yes"]');
+    await page.waitForTimeout(200);
+    assert.equal(await lastToast(), 'Member removed');
+    assert.deepEqual((await team(id)).map((r) => r.person_id).sort(), [pia, tia, q].sort(), 'exactly one member went');
+    assert.equal(await logCount(), logs + 1);
+    assert.deepEqual(errors, []);
+  });
+
+  test('remove team member: a double click on the remove icon removes one member at most, never the one who moves up into its place', async () => {
+    const pia = await personId('Pia Pi'); const nell = await personId("Nell O'Namesake <b>"); const tia = await personId('Tia Team'); const q = await personId('Quentin Other');
+    const id = await makeProject({ code: 'RM-2', title: 'Double Click Members', pi: pia });
+    await page.evaluate(([p, a, b, c]) => [a, b, c].forEach((x) => DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'Student')", [p, x])), [id, nell, tia, q]);
+    await openProject(id);
+    await page.dblclick(`[data-act="remove-project-person"][data-id="${nell}"]`);
+    await page.waitForTimeout(300);
+    const left = async () => (await team(id)).map((r) => r.person_id);
+    // Whether the second click lands on the dialog's backdrop (dismissing it) or on the dialog, the
+    // question is the only thing the double click can have produced; nobody is gone yet.
+    assert.deepEqual((await left()).sort(), [pia, nell, tia, q].sort(), 'a double click removes nobody by itself');
+    if (await modalCount()) {
+      await page.click('.modal [data-act="yes"]');
+      await page.waitForTimeout(200);
+    }
+    const after = await left();
+    assert.ok(after.includes(tia) && after.includes(q) && after.includes(pia), 'the members who moved up are still there');
+    assert.ok(after.length >= 3);
+    assert.deepEqual(errors, []);
+  });
+
+  test('remove instrument: the question names the instrument (escaped once), the red button is Cancel, Cancel keeps it, Remove unlinks exactly that one', async () => {
+    const pia = await personId('Pia Pi');
+    const id = await makeProject({ code: 'RM-3', title: 'Remove Instruments', pi: pia });
+    const [odd, spec, spare] = await page.evaluate(([p]) => {
+      DB.run("INSERT INTO instruments (name, status) VALUES (?, 'Available')", ["Scope O'Odd <b>"]);
+      const a = DB.row('SELECT last_insert_rowid() AS id').id;
+      const b = DB.row("SELECT id FROM instruments WHERE name='Spec Scope'").id;
+      const c = DB.row("SELECT id FROM instruments WHERE name='Spare Scope'").id;
+      [a, b, c].forEach((x) => DB.run('INSERT INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [p, x]));
+      return [a, b, c];
+    }, [id]);
+    await openProject(id);
+    await page.click(`[data-act="remove-project-instrument"][data-id="${odd}"]`);
+    assert.equal(await page.textContent('.modal .head'), 'Remove Instrument');
+    assert.equal(await page.textContent('.modal .body'), "Remove Scope O'Odd <b> from this project? Milestones that mention it and past bookings are not affected.");
+    assert.equal(await page.locator('.modal .body b').count(), 0, 'no tag was injected');
+    assert.equal(await page.textContent('.modal [data-act="yes"]'), 'Remove');
+    assert.equal(await isDanger('.modal [data-act="no"]'), true, 'the red button is Cancel');
+    assert.equal(await isDanger('.modal [data-act="yes"]'), false);
+    await page.click('.modal [data-act="no"]');
+    assert.deepEqual((await links(id)).sort(), [odd, spec, spare].sort(), 'Cancel keeps all three');
+
+    await page.click(`[data-act="remove-project-instrument"][data-id="${odd}"]`);
+    await page.click('.modal [data-act="yes"]');
+    await page.waitForTimeout(200);
+    assert.equal(await lastToast(), 'Instrument unassigned');
+    assert.deepEqual((await links(id)).sort(), [spec, spare].sort(), 'exactly one instrument went');
+    assert.deepEqual(errors, []);
+  });
+
+  test('remove instrument: a double click on the remove icon cannot remove the next instrument as the cards move up', async () => {
+    const pia = await personId('Pia Pi');
+    const id = await makeProject({ code: 'RM-4', title: 'Double Click Instruments', pi: pia });
+    const [spec, spare] = [await instId('Spec Scope'), await instId('Spare Scope')];
+    await page.evaluate(([p, a, b]) => [a, b].forEach((x) => DB.run('INSERT INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [p, x])), [id, spec, spare]);
+    await openProject(id);
+    await page.dblclick(`[data-act="remove-project-instrument"][data-id="${spec}"]`);
+    await page.waitForTimeout(300);
+    assert.deepEqual((await links(id)).sort(), [spec, spare].sort(), 'a double click removes nothing by itself');
+    if (await modalCount()) { await page.click('.modal [data-act="yes"]'); await page.waitForTimeout(200); }
+    assert.ok((await links(id)).includes(spare), 'the instrument that moved up is still there');
     assert.deepEqual(errors, []);
   });
 

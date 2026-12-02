@@ -557,7 +557,7 @@
     }
   }
 
-  function refresh() { renderView(); }
+  function refresh() { renderView(); refreshTodayAgenda(); }
 
   /* ---------------- Startup Welcome Modal ---------------- */
   // afterChoice (optional): runs once the user has made a choice here (or dismissed this modal),
@@ -1474,7 +1474,8 @@
       case 'np-save': return npSave();
       case 'edit-project': return editProject(el.dataset.id || ctx.project);
       case 'ep-save': return epSave(el.dataset.id);
-      case 'ep-add-person': return editProjectAddPerson(el.dataset.projectId);
+      case 'ep-add-person': return editProjectAddPerson();
+      case 'app-add-person': return addProjectPersonRegister();
       case 'set-project-status': return setProjectStatus(el.dataset.status);
       case 'duplicate-project': return duplicateProject(el.dataset.id || ctx.project);
       case 'archive-project': return archiveProject();
@@ -1742,15 +1743,34 @@
     route('project', res.id);
   }
 
-  function editProject(id, selectPersonId = null) {
+  // Priority <select> options for Edit Project: the three on the list, plus whatever the project
+  // already holds if it is not one of them (older data) — and a blank choice only when the stored
+  // priority is itself blank. Without that the select would show the first option and an unrelated
+  // save would overwrite the stored value (the same reason vocabField keeps a stored term).
+  function priorityOptions(current) {
+    const list = C.PRIORITY.slice();
+    const stored = current == null ? '' : String(current);
+    const extra = stored && !list.includes(stored) ? `<option value="${esc(stored)}" selected>${esc(stored)}</option>` : '';
+    const blank = stored === '' ? '<option value="" selected>-- Not Set --</option>' : '';
+    return blank + extra + list.map((pr) => `<option value="${pr}" ${pr === stored ? 'selected' : ''}>${pr}</option>`).join('');
+  }
+
+  // One line of a person <option>, shared by the pickers that inject a freshly registered person.
+  function personOptionHtml(pe, selected) {
+    return `<option value="${pe.id}" ${selected ? 'selected' : ''}>${esc(UI.retiredName(pe.name, pe.is_retired))} (${esc(pe.type)}${pe.organization ? ' • ' + esc(pe.organization) : ''})</option>`;
+  }
+
+  function editProject(id) {
     const p = DB.row('SELECT * FROM projects WHERE id=?', [id]);
     if (!p) return;
     const currentFlags = (p.flags || '').split(',').filter(Boolean);
-    const activePiId = selectPersonId !== null ? selectPersonId : p.pi_id;
+    // A flag the project holds that is not on the chip list (older data) still gets a selected
+    // chip, so saving the form sends it back instead of removing it.
+    const otherFlags = currentFlags.filter((fl) => !C.FLAGS.includes(fl));
     // A retired person stays listed only if they are this project's current PI — otherwise
     // re-saving the form would quietly drop the PI this project historically had.
     const pis = DB.rows('SELECT id, name, type, organization, is_retired FROM people ORDER BY name')
-      .filter((pe) => !pe.is_retired || pe.id === activePiId);
+      .filter((pe) => !pe.is_retired || pe.id === p.pi_id);
 
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('edit')} Edit Project Details</span></div>
@@ -1759,18 +1779,18 @@
         <div class="grid cols-3">
           <div class="field"><label>Project Code</label><input class="input" id="ep-code" value="${esc(p.code)}" /></div>
           ${vocabField({ category: 'STATUS', id: 'ep-status', label: 'Status', selected: p.status, placeholder: '-- Select Status --' })}
-          <div class="field"><label>Priority</label><select class="input" id="ep-priority">${C.PRIORITY.map((pr) => `<option value="${pr}" ${pr === p.priority ? 'selected' : ''}>${pr}</option>`).join('')}</select></div>
+          <div class="field"><label>Priority</label><select class="input" id="ep-priority">${priorityOptions(p.priority)}</select></div>
         </div>
         
         <div class="grid cols-2">
           <div class="field">
             <div class="field-vocab-head">
               <label>Principal Investigator (PI)</label>
-              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person" data-project-id="${p.id}" data-tooltip="Register new researcher or PI">${ic('plus')} New Member</button>
+              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person" data-tooltip="Register new researcher or PI">${ic('plus')} New Member</button>
             </div>
             <select class="input" id="ep-pi">
               <option value="">-- Select or None --</option>
-              ${pis.map((pe) => `<option value="${pe.id}" ${pe.id === activePiId ? 'selected' : ''}>${esc(UI.retiredName(pe.name, pe.is_retired))} (${esc(pe.type)}${pe.organization ? ' • ' + esc(pe.organization) : ''})</option>`).join('')}
+              ${pis.map((pe) => personOptionHtml(pe, pe.id === p.pi_id)).join('')}
             </select>
           </div>
           ${vocabField({ category: 'MODALITY', id: 'ep-modality', label: 'Modality / Technique', selected: p.modality, placeholder: '-- Select Modality --' })}
@@ -1778,12 +1798,13 @@
         <div class="grid cols-3">
           ${vocabField({ category: 'FUNDING', id: 'ep-funding', label: 'Funding Source', selected: p.funding, placeholder: '-- Select Funding --' })}
           ${vocabField({ category: 'SAMPLE', id: 'ep-sample', label: 'Sample Type', selected: p.sample, placeholder: '-- Select Sample --' })}
-          ${grantSelectField('ep-grant', p.grant_id)}
+          ${grantSelectField('ep-grant', p.grant_id, { keepMissing: true })}
         </div>
         <div class="field">
           <label>Risk / Status Flags</label>
           <div class="chips">
             ${C.FLAGS.map((fl) => `<span class="chip ${currentFlags.includes(fl) ? 'on' : ''}" data-flag="${fl}">${fl}</span>`).join('')}
+            ${otherFlags.map((fl) => `<span class="chip on" data-flag="${esc(fl)}">${esc(fl)}</span>`).join('')}
           </div>
         </div>
         <div class="grid cols-2">
@@ -1801,10 +1822,27 @@
     });
   }
 
-  function editProjectAddPerson(projectId) {
-    addPerson((newPersonId) => {
-      editProject(projectId, newPersonId);
-    });
+  // "New Member" beside the PI select of an open Edit Project dialog. The person is registered in
+  // a dialog on top of it; when that saves, the new person joins the PI select of the SAME open
+  // form and is selected there — everything already typed stays, and nothing is saved until the
+  // person presses Save Changes.
+  function editProjectAddPerson() {
+    const form = UI.topModal();
+    addPerson((newPersonId) => injectPersonOption(form, '#ep-pi', newPersonId));
+  }
+
+  // Adds the person just registered to the <select> `selector` inside the still-open `form` and
+  // selects them. Does nothing if that form has been closed in the meantime.
+  function injectPersonOption(form, selector, personId) {
+    const sel = form && document.body.contains(form) ? form.querySelector(selector) : null;
+    const pe = DB.row('SELECT id, name, type, organization, is_retired FROM people WHERE id=?', [personId]);
+    if (!sel || !pe) return null;
+    // The "nobody to choose" placeholder of Add Team Member has an empty value; it goes once
+    // there is somebody to choose.
+    if (sel.id === 'app-person-id') [...sel.options].forEach((o) => { if (o.value === '') o.remove(); });
+    sel.insertAdjacentHTML('beforeend', personOptionHtml(pe, true));
+    sel.value = String(pe.id);
+    return sel;
   }
 
   async function epSave(id) {
@@ -1931,6 +1969,17 @@
     refresh();
   }
 
+  // Edit Milestone's Status options: pending / in-progress / done, plus the status the milestone
+  // already holds when it is not one of them (older data; blank counts) — selected, so an
+  // unrelated save sends it back instead of turning it into "pending". Used by the add dialog
+  // without a stored status, where it is just the three.
+  function msStatusOptions(current) {
+    const stored = current == null ? '' : String(current);
+    const known = C.MS_STATUS.includes(stored);
+    const extra = known ? '' : `<option value="${esc(stored)}" selected>${esc(stored === '' ? '-- Not Set --' : UI.msStatusLabel(stored))}</option>`;
+    return extra + C.MS_STATUS.map((s) => `<option value="${s}" ${s === stored ? 'selected' : ''}>${esc(UI.msStatusLabel(s))}</option>`).join('');
+  }
+
   function editMilestone(id) {
     const m = DB.row('SELECT * FROM milestones WHERE id=?', [id]);
     if (!m) return;
@@ -1951,7 +2000,7 @@
         <div class="field"><label>Milestone Title *</label><input class="input" id="mse-name" value="${esc(m.name)}" /></div>
         <div class="grid cols-2">
           <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}"${dateStored(m.due_date)} /></div>
-          <div class="field"><label>Status</label><select class="input" id="mse-status">${C.MS_STATUS.map((s) => `<option value="${s}" ${s === m.status ? 'selected' : ''}>${esc(UI.msStatusLabel(s))}</option>`).join('')}</select></div>
+          <div class="field"><label>Status</label><select class="input" id="mse-status">${msStatusOptions(m.status)}</select></div>
         </div>
         <div class="field"><label>Notes / Deliverables</label><input class="input" id="mse-note" value="${esc(m.note || '')}" /></div>
         <div class="field"><label>Assign Responsible People</label><div class="chips">${ppl.map((r) => `<span class="chip ${currentOwners.includes(r.id) ? 'on' : ''}" data-owner="${r.id}">${esc(UI.retiredName(r.name, r.is_retired))} (${esc(r.type)}${r.organization ? ' • ' + esc(r.organization) : ''})</span>`).join('')}</div></div>
@@ -1986,6 +2035,10 @@
       <div class="body"><div class="stack">
         <div class="faint small mb-8">Set milestone status</div>
         <div class="stack" style="gap:6px">
+          ${C.MS_STATUS.includes(m.status) ? '' : `
+            <button type="button" class="btn btn-primary ms-status-current" disabled style="justify-content:flex-start;gap:8px">
+              ${ic('check')}<span>${esc(m.status ? UI.msStatusLabel(m.status) : 'Not Set')}</span>
+            </button>`}
           ${C.MS_STATUS.map((s) => `
             <button type="button" class="btn ${s === m.status ? 'btn-primary' : 'btn-secondary'} ms-status-choice" data-status="${esc(s)}" style="justify-content:flex-start;gap:8px">
               ${s === m.status ? ic('check') : ''}<span>${esc(UI.msStatusLabel(s))}</span>
@@ -2423,7 +2476,7 @@
         <div class="field">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:2px">
             <label style="margin-bottom:0">Select Person *</label>
-            <button type="button" class="btn btn-secondary btn-sm" data-act="ep-add-person" data-project-id="${ctx.project}" data-tooltip="Register new researcher or staff" style="padding:2px 7px;font-size:11px">
+            <button type="button" class="btn btn-secondary btn-sm" data-act="app-add-person" data-tooltip="Register new researcher or staff" style="padding:2px 7px;font-size:11px">
               ${ic('plus')} New Person
             </button>
           </div>
@@ -2442,6 +2495,17 @@
       // vocabulary.
       const pi = m.querySelector('#app-person-role option[value="Principal Investigator"]');
       if (pi) pi.remove();
+    });
+  }
+
+  // "New Person" inside Add Team Member: register someone, then come back to THIS dialog with
+  // them in the list and chosen. The role already picked is left alone, and nothing else opens.
+  function addProjectPersonRegister() {
+    const form = UI.topModal();
+    addPerson((newPersonId) => {
+      const sel = injectPersonOption(form, '#app-person-id', newPersonId);
+      const save = sel && form.querySelector('[data-act="app-person-save"]');
+      if (save) save.disabled = false;
     });
   }
 
@@ -5182,10 +5246,12 @@
   }
 
   /* ---------------- Day Focus / Today Agenda Modal ---------------- */
-  function openTodayModal() {
+  /* The agenda's content is built by one function so it can be built again: a dialog opened on
+     top of the agenda (a milestone's status picker, Edit Milestone, Edit Booking) changes what the
+     agenda lists, and refresh() — which every such dialog calls once it saves — re-renders the
+     agenda's body in place instead of leaving the old statuses and titles on screen. */
+  function todayAgendaStack() {
     const todayStr = UI.today();
-    const dateObj = new Date();
-    const dateFormatted = UI.fmtLongDate(dateObj);
 
     // Milestones due today
     const msToday = DB.rows(`
@@ -5220,11 +5286,7 @@
       WHERE p.status = 'Active'
       ORDER BY p.updated_at DESC LIMIT 6`);
 
-    UI.openModal(`
-      <div class="head">
-        <span class="modal-title">${ic('calendar')} Today's Agenda &amp; Focus — ${esc(dateFormatted)}</span>
-      </div>
-      <div class="body" style="max-height:75vh">
+    return `
         <div class="stack">
           <!-- Milestones Section -->
           <div class="card" style="margin-top:0">
@@ -5296,11 +5358,29 @@
               </div>
             </div>
           </div>
-        </div>
+        </div>`;
+  }
+
+  function openTodayModal() {
+    const dateFormatted = UI.fmtLongDate(new Date());
+    UI.openModal(`
+      <div class="head">
+        <span class="modal-title">${ic('calendar')} Today's Agenda &amp; Focus — ${esc(dateFormatted)}</span>
       </div>
+      <div class="body" style="max-height:75vh">${todayAgendaStack()}</div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Close</button>
-      </div>`);
+      </div>`, (m) => { m.dataset.agenda = 'today'; });
+  }
+
+  // Re-renders the body of Today's Agenda if it is open (under whatever is stacked on top of it),
+  // keeping its scroll position.
+  function refreshTodayAgenda() {
+    const body = document.querySelector('.modal[data-agenda="today"] > .body');
+    if (!body) return;
+    const scroll = body.scrollTop;
+    body.innerHTML = todayAgendaStack();
+    body.scrollTop = scroll;
   }
 
   /* ---------------- Onboarding Tour (Multi-Screen Walkthrough) ---------------- */
