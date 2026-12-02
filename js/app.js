@@ -4388,17 +4388,16 @@
       </div>`);
   }
 
-  function kvSave() {
+  async function kvSave() {
     const m = UI.topModal();
-    const k = m.querySelector('#kv-k').value.trim();
-    const v = m.querySelector('#kv-v').value.trim();
-    if (!k || !v) { UI.toast('Both field name and value are required', 'error'); return; }
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="kv-save"]').dataset.projectId) || ctx.project;
-
-    DB.run('INSERT INTO kv (project_id, key, value) VALUES (?,?,?)', [projectId, k, v]);
+    const res = await runCommand('customFields.create', {
+      projectId, key: m.querySelector('#kv-k').value, value: m.querySelector('#kv-v').value
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Field added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4418,26 +4417,21 @@
       </div>`);
   }
 
-  function kvEditSave(id) {
+  async function kvEditSave(id) {
     const m = UI.topModal();
-    const k = m.querySelector('#kve-k').value.trim();
-    const v = m.querySelector('#kve-v').value.trim();
-    if (!k || !v) { UI.toast('Both field name and value are required', 'error'); return; }
-
-    DB.run('UPDATE kv SET key=?, value=? WHERE id=?', [k, v, id]);
+    const res = await runCommand('customFields.update', {
+      id: Number(id), key: m.querySelector('#kve-k').value, value: m.querySelector('#kve-v').value
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Field updated');
+    UI.toast(res.message);
     refresh();
   }
 
   async function kvDel(id) {
-    const item = DB.row('SELECT key FROM kv WHERE id=?', [id]);
-    if (!item) return;
-    const ok = await UI.confirmModal('Delete Field', `Delete custom field "${esc(item.key)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    DB.run('DELETE FROM kv WHERE id=?', [id]);
-    UI.toast('Field deleted');
+    const res = await runCommand('customFields.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4450,9 +4444,9 @@
      including the ones OUTPUT_TYPE_FIELDS (js/consts.js) may hide for the current type — each
      such field's wrapper carries `data-out-field="<name>"` naming exactly the string that map
      uses, so applyOutputTypeFields can show/hide by simple membership test. Hiding is display
-     only: a hidden field keeps whatever value it holds and is still read (and saved) by
-     outputSave/outputEditSave, so flipping Type and back never drops data entered under a
-     different type. */
+     only: a hidden field keeps whatever value it holds in the form, so flipping Type and
+     back never drops what was typed — but readOutputForm sends only the fields the dialog is
+     showing, and the outputs commands decide what a field the type does not use becomes. */
   function outputFieldsHtml(prefix, item = {}) {
     const file = item.file_id ? DB.row('SELECT * FROM files WHERE id=?', [item.file_id]) : null;
     const fileName = (file && file.name) || item.file_name || '';
@@ -4522,29 +4516,35 @@
     });
   }
 
-  function outputSave() {
+  // Reads the open Add/Edit Research Output dialog into the shape outputs.create / outputs.update
+  // take. `prefix` is 'out' for the add dialog and 'oute' for the edit one. It sends the fields the
+  // dialog SHOWS: one the chosen type hides (applyOutputTypeFields) is left out, so the command
+  // can tell "the person typed this" from "the form was merely carrying it" and an edit of
+  // something else does not erase a value an older record holds. The hidden #…-file-id input
+  // carries the linked file (the form has no control to detach it, so it round-trips on edit).
+  function readOutputForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const shown = (field) => { const wrap = m.querySelector(`[data-out-field="${field}"]`); return !wrap || !wrap.hidden; };
+    const fileIdRaw = el('file-id').value.trim();
+    const input = {
+      type: el('type').value, title: el('title').value, date: el('date').value, note: el('note').value,
+      fileId: fileIdRaw ? Number(fileIdRaw) : null
+    };
+    if (shown('reference')) input.reference = el('reference').value;
+    if (shown('doi')) input.doi = el('doi').value;
+    if (shown('url')) input.url = el('url').value;
+    if (shown('authors')) input.authors = el('authors').value;
+    if (shown('acknowledges_facility')) input.acknowledgesFacility = el('ack').checked;
+    return input;
+  }
+
+  async function outputSave() {
     const m = UI.topModal();
     const projectId = Number(m.querySelector('[data-act="output-save"]').dataset.projectId) || ctx.project;
-    const type = m.querySelector('#out-type').value.trim();
-    const title = m.querySelector('#out-title').value.trim();
-    const reference = m.querySelector('#out-reference').value.trim();
-    const doiRaw = m.querySelector('#out-doi').value.trim();
-    const url = m.querySelector('#out-url').value.trim();
-    const authors = m.querySelector('#out-authors').value.trim();
-    const ack = m.querySelector('#out-ack').checked ? 1 : 0;
-    const date = m.querySelector('#out-date').value;
-    const note = m.querySelector('#out-note').value.trim();
-    const fileIdRaw = m.querySelector('#out-file-id').value.trim();
-    if (!type || !title) { UI.toast('Type and title are required', 'error'); return; }
-    const doi = doiRaw ? UI.normalizeDoi(doiRaw) : '';
-    if (doiRaw && !doi) { UI.toast('Enter a valid DOI, e.g. 10.1000/xyz123', 'error'); return; }
-    if (url && !UI.isSafeUrl(url)) { UI.toast('Enter a full web address starting with http:// or https://', 'error'); return; }
-    const fileId = fileIdRaw ? Number(fileIdRaw) : null;
-
-    DB.run('INSERT INTO project_outputs (project_id, type, title, reference, date, note, doi, url, authors, acknowledges_facility, file_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)',
-      [projectId, type, title, reference, date, note, doi, url, authors, ack, fileId]);
+    const res = await runCommand('outputs.create', Object.assign({ projectId }, readOutputForm(m, 'out')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Output added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -4567,41 +4567,19 @@
     });
   }
 
-  function outputEditSave(id) {
+  async function outputEditSave(id) {
     const m = UI.topModal();
-    const type = m.querySelector('#oute-type').value.trim();
-    const title = m.querySelector('#oute-title').value.trim();
-    const reference = m.querySelector('#oute-reference').value.trim();
-    const doiRaw = m.querySelector('#oute-doi').value.trim();
-    const url = m.querySelector('#oute-url').value.trim();
-    const authors = m.querySelector('#oute-authors').value.trim();
-    const ack = m.querySelector('#oute-ack').checked ? 1 : 0;
-    const date = m.querySelector('#oute-date').value;
-    const note = m.querySelector('#oute-note').value.trim();
-    // The form has no control to detach a file, so the hidden input (pre-populated with the
-    // existing file_id by outputFieldsHtml) always round-trips it unchanged here.
-    const fileIdRaw = m.querySelector('#oute-file-id').value.trim();
-    if (!type || !title) { UI.toast('Type and title are required', 'error'); return; }
-    const doi = doiRaw ? UI.normalizeDoi(doiRaw) : '';
-    if (doiRaw && !doi) { UI.toast('Enter a valid DOI, e.g. 10.1000/xyz123', 'error'); return; }
-    if (url && !UI.isSafeUrl(url)) { UI.toast('Enter a full web address starting with http:// or https://', 'error'); return; }
-    const fileId = fileIdRaw ? Number(fileIdRaw) : null;
-
-    DB.run('UPDATE project_outputs SET type=?, title=?, reference=?, date=?, note=?, doi=?, url=?, authors=?, acknowledges_facility=?, file_id=? WHERE id=?',
-      [type, title, reference, date, note, doi, url, authors, ack, fileId, id]);
+    const res = await runCommand('outputs.update', Object.assign({ id: Number(id) }, readOutputForm(m, 'oute')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Output updated');
+    UI.toast(res.message);
     refresh();
   }
 
   async function outputDel(id) {
-    const item = DB.row('SELECT title FROM project_outputs WHERE id=?', [id]);
-    if (!item) return;
-    const ok = await UI.confirmModal('Delete Output', `Delete research output "${esc(item.title)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    DB.run('DELETE FROM project_outputs WHERE id=?', [id]);
-    UI.toast('Output deleted');
+    const res = await runCommand('outputs.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5177,23 +5155,20 @@
     });
   }
 
-  function gSave() {
+  // Reads the open Add/Edit Grant dialog into the shape grants.create / grants.update take.
+  // `prefix` is 'g' for the add dialog and 'ge' for the edit one. The Allowed Users list is sent
+  // whole, as the picker shows it.
+  function readGrantForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return { name: val('name'), number: val('number'), note: val('note'), userIds: readTokenIds(m, 'grant-users') };
+  }
+
+  async function gSave() {
     const m = UI.topModal();
-    const name = m.querySelector('#g-name').value.trim();
-    if (!name) { UI.toast('Grant name required', 'error'); return; }
-    const number = m.querySelector('#g-number').value.trim();
-    const note = m.querySelector('#g-note').value.trim();
-    // G1: the grant insert and its allowed-users join rows are one save.
-    DB.transaction(() => {
-      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, number, note]);
-      const inserted = DB.row('SELECT last_insert_rowid() as id');
-      const gid = inserted ? inserted.id : null;
-      if (gid) {
-        readTokenIds(m, 'grant-users').forEach((pid) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [gid, pid]));
-      }
-    });
+    const res = await runCommand('grants.create', readGrantForm(m, 'g'));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Grant added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5219,80 +5194,31 @@
     });
   }
 
-  function gEditSave(id) {
+  async function gEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#ge-name').value.trim();
-    if (!name) { UI.toast('Grant name required', 'error'); return; }
-    const number = m.querySelector('#ge-number').value.trim();
-    const note = m.querySelector('#ge-note').value.trim();
-    // G1: the grant update and the allowed-users rebuild are one save.
-    DB.transaction(() => {
-      DB.run('UPDATE grants SET name=?, number=?, note=? WHERE id=?', [name, number, note, id]);
-      // Rebuilt from the picker every save, same as every other join table here — an allowed user
-      // filtered out of the form (retired-but-assigned excepted, see grantUserItems) is dropped.
-      DB.run('DELETE FROM grant_users WHERE grant_id=?', [id]);
-      readTokenIds(m, 'grant-users').forEach((pid) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [id, pid]));
-    });
+    const res = await runCommand('grants.update', Object.assign({ id: Number(id) }, readGrantForm(m, 'ge')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Grant updated');
+    UI.toast(res.message);
     refresh();
   }
 
   /* Same reasoning as retirePerson/retireInstrument above: a grant that billed real projects or
-     bookings must stay on those records for reconciliation, so it's retired rather than deleted
-     once anything references it. Zero references (a mistyped entry, nothing billed against it
-     yet) is the only case a real delete is offered. */
+     bookings must stay on those records for reconciliation, so it is retired rather than deleted
+     once anything references it; a grant nothing refers to is deleted. Which of the two happens,
+     and the clean-up a delete does, is decided in grants.retire (js/commands-grants.js), which
+     also words the confirmation. */
   async function retireGrant(id) {
-    const g = DB.row('SELECT name FROM grants WHERE id=?', [id]);
-    if (!g) return;
-    const refs = DB.countGrantRefs(id);
-
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Grant',
-        `"${esc(g.name)}" isn't referenced by any project or booking, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // Explicit cleanup even though refs.total===0 already implies no meetings/projects point at
-      // this grant — the same belt-and-suspenders convention every delete path here follows (see
-      // CLAUDE.md's cascading-deletes section), and grant_id on both tables carries no REFERENCES
-      // clause (matches the projects.pi_id precedent) so cascade wouldn't null it out anyway.
-      DB.run('UPDATE meetings SET grant_id=NULL WHERE grant_id=?', [id]);
-      DB.run('UPDATE projects SET grant_id=NULL WHERE grant_id=?', [id]);
-      // service_entries.grant_id is the same soft link (no REFERENCES) as the two columns above —
-      // countGrantRefs now counts entries too, so this only runs when there are none, but the
-      // explicit null-out is the same belt-and-suspenders convention as the rest of this branch.
-      DB.run('UPDATE service_entries SET grant_id=NULL WHERE grant_id=?', [id]);
-      DB.run('DELETE FROM grant_users WHERE grant_id=?', [id]);
-      DB.run('DELETE FROM grants WHERE id=?', [id]);
-      UI.toast('Grant deleted');
-      refresh();
-      return;
-    }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const where = [];
-    if (refs.projects) where.push('billed on ' + plural(refs.projects, 'project'));
-    if (refs.bookings) where.push('billed on ' + plural(refs.bookings, 'booking'));
-    if (refs.entries) where.push('billed on ' + refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-
-    const ok = await UI.confirmModal(
-      'Retire Grant',
-      `"${esc(g.name)}" is ${where.join(', ')}. Those records are history and are kept exactly as they are — retiring only labels it "(Retired)" and stops it being offered for new work. Nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Retire' }
-    );
-    if (!ok) return;
-    DB.setRetired('grants', id, true);
-    UI.toast(`${g.name} retired`);
+    const res = await runCommand('grants.retire', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  function restoreGrant(id) {
-    const g = DB.row('SELECT name FROM grants WHERE id=?', [id]);
-    if (!g) return;
-    DB.setRetired('grants', id, false);
-    UI.toast(`${g.name} restored`);
+  async function restoreGrant(id) {
+    const res = await runCommand('grants.restore', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5362,8 +5288,12 @@
     const rateEl = m.querySelector('#' + prefix + '-rate');
     const qtyEl = m.querySelector('#' + prefix + '-qty');
     if (staffEl) staffEl.addEventListener('change', () => {
-      const opt = staffEl.options[staffEl.selectedIndex];
-      if (rateEl) rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
+      // A cancelled entry's rate is locked (serviceEntries.update refuses a change), so picking
+      // another staff member must not repaint it.
+      if (rateEl && !rateEl.disabled) {
+        const opt = staffEl.options[staffEl.selectedIndex];
+        rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
+      }
       recomputeServiceEntryTotal(m, prefix);
     });
     if (rateEl) rateEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
@@ -5408,34 +5338,29 @@
       </div>`, (m) => mountServiceEntryModal(m, 'se'));
   }
 
-  function seSave() {
-    const m = UI.topModal();
-    const desc = m.querySelector('#se-desc').value.trim();
-    if (!desc) { UI.toast('Description required', 'error'); return; }
-    const date = m.querySelector('#se-date').value || UI.today();
-    const staffVal = m.querySelector('#se-staff').value;
-    const personId = staffVal ? Number(staffVal) : null;
-    const projectVal = m.querySelector('#se-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#se-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const instVal = m.querySelector('#se-inst').value;
-    const instrumentId = instVal ? Number(instVal) : null;
-    const qty = Number(m.querySelector('#se-qty').value) || 0;
-    const unit = m.querySelector('#se-unit').value || 'hour';
-    const rate = Number(m.querySelector('#se-rate').value) || 0;
-    if (rejectNegative(qty, 'Quantity') || rejectNegative(rate, 'Rate')) return;
-    const total = UI.round2(qty * rate);
+  // Reads the open New/Edit Service Entry dialog into the shape serviceEntries.create / .update
+  // take. `prefix` is 'se' for the new dialog and 'see' for the edit one. An empty select is null,
+  // never ''. A locked input (quantity and rate on a cancelled entry) is not sent: the person
+  // cannot change it, so the command is not asked to.
+  function readServiceEntryForm(m, prefix) {
+    const el = (id) => m.querySelector(`#${prefix}-${id}`);
+    const val = (id) => (el(id) ? el(id).value : '');
+    const idOrNull = (id) => (val(id) ? Number(val(id)) : null);
+    const input = {
+      description: val('desc'), date: val('date'), staffId: idOrNull('staff'), projectId: idOrNull('project'),
+      grantId: idOrNull('grant'), instrumentId: idOrNull('inst'), unit: val('unit')
+    };
+    if (el('qty') && !el('qty').disabled) input.qty = Number(val('qty')) || 0;
+    if (el('rate') && !el('rate').disabled) input.rate = Number(val('rate')) || 0;
+    return input;
+  }
 
-    // G1: a single-statement write, but wrapped like every other saver here so a partial write
-    // (and a flagged-dirty autosave of it) is never possible even as the entry gains more fields.
-    DB.transaction(() => {
-      DB.run(`INSERT INTO service_entries (project_id, grant_id, person_id, instrument_id, date, description, qty, unit, rate, total_cost)
-              VALUES (?,?,?,?,?,?,?,?,?,?)`,
-        [projectId, grantId, personId, instrumentId, date, desc, qty, unit, rate, total]);
-    });
+  async function seSave() {
+    const m = UI.topModal();
+    const res = await runCommand('serviceEntries.create', readServiceEntryForm(m, 'se'));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Service entry saved');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -5462,10 +5387,11 @@
           ${serviceInstrumentSelectField('see-inst', e.instrument_id)}
         </div>
         <div class="grid cols-3">
-          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" /></div>
+          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
           ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || 'hour', placeholder: '-- Select Unit --' })}
-          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" /></div>
+          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
+        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
       </div></div>
       <div class="foot">
@@ -5477,48 +5403,29 @@
       </div>`, (m) => mountServiceEntryModal(m, 'see'));
   }
 
-  function seEditSave(id) {
+  async function seEditSave(id) {
     const m = UI.topModal();
-    const desc = m.querySelector('#see-desc').value.trim();
-    if (!desc) { UI.toast('Description required', 'error'); return; }
-    // Same default as seSave: a NULL date would drop out of Reports' date-range filters
-    // (se.date >= ?), silently hiding the entry from every ranged report and export.
-    const date = m.querySelector('#see-date').value || UI.today();
-    const staffVal = m.querySelector('#see-staff').value;
-    const personId = staffVal ? Number(staffVal) : null;
-    const projectVal = m.querySelector('#see-project').value;
-    const projectId = projectVal ? Number(projectVal) : null;
-    const grantVal = (m.querySelector('#see-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const instVal = m.querySelector('#see-inst').value;
-    const instrumentId = instVal ? Number(instVal) : null;
-    const qty = Number(m.querySelector('#see-qty').value) || 0;
-    const unit = m.querySelector('#see-unit').value || 'hour';
-    const rate = Number(m.querySelector('#see-rate').value) || 0;
-    if (rejectNegative(qty, 'Quantity') || rejectNegative(rate, 'Rate')) return;
-    const total = UI.round2(qty * rate);
-
-    DB.transaction(() => {
-      DB.run(`UPDATE service_entries SET project_id=?, grant_id=?, person_id=?, instrument_id=?, date=?, description=?, qty=?, unit=?, rate=?, total_cost=? WHERE id=?`,
-        [projectId, grantId, personId, instrumentId, date, desc, qty, unit, rate, total, id]);
-    });
+    const res = await runCommand('serviceEntries.update', Object.assign({ id: Number(id) }, readServiceEntryForm(m, 'see')));
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Service entry updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  // Two-way charge choice (no admin gate — entries carry no before/after-start timing rule to
-  // gate on in the first place), same red-Cancel-button convention and 3-button shape as
-  // chooseCancelBilling: the abort ("Keep Entry") is the safe way out, styled danger/red.
-  function chooseServiceEntryCancelBilling(desc, total) {
+  // Answers serviceEntries.cancel's `choice` (Admin Mode, an entry with a charge): the abort
+  // ("Keep Entry") is the safe way out, so it carries the danger colour, as on every dialog here.
+  // Resolves to 'keep', 'waive', or null when the person backs out. The wording comes from the
+  // command; this only lays it out.
+  function chooseServiceEntryCancelBilling(choice) {
+    const label = (value) => esc((choice.options.find((o) => o.value === value) || {}).label || value);
     return new Promise((resolve) => {
       const m = UI.openModal(`
-        <div class="head"><span class="t" style="font-weight:600">Cancel Service Entry</span></div>
-        <div class="body"><p class="mt-0 mb-8">"${esc(desc)}" stays on the record either way — does its ${esc(fmtMoney(total))} charge still count toward Project Costs?</p></div>
+        <div class="head"><span class="t" style="font-weight:600">${esc(choice.title)}</span></div>
+        <div class="body"><p class="mt-0 mb-8">${esc(choice.message)}</p></div>
         <div class="foot">
           <button class="btn btn-danger" data-act="abort">Keep Entry</button>
-          <button class="btn btn-secondary" data-act="waive">Cancel &amp; Waive Charge</button>
-          <button class="btn btn-secondary" data-act="keep">Cancel &amp; Keep Charge</button>
+          <button class="btn btn-secondary" data-act="waive">${label('waive')}</button>
+          <button class="btn btn-secondary" data-act="keep">${label('keep')}</button>
         </div>`, null, () => resolve(null));
       const dim = m.closest('.modal-dim');
       m.querySelector('[data-act="abort"]').onclick = () => { UI.closeDim(dim); resolve(null); };
@@ -5528,30 +5435,14 @@
   }
 
   /* Cancelling, not deleting — same reasoning as cancelBooking: the entry stays on the record
-     either way. Callable both from a list row (Project Costs / Reports — no modal open) and from
-     inside the edit modal's footer, so it closes whatever modal is open after acting, if any. */
+     either way. Whether a charge is kept or waived, and who may waive it, is decided in
+     serviceEntries.cancel (js/commands-grants.js). Callable both from a list row (Project Costs /
+     Reports — no modal open) and from inside the edit modal's footer, so it closes whatever modal
+     is open after acting, if any. */
   async function cancelServiceEntry(id) {
-    const e = DB.row('SELECT id, description, total_cost, is_cancelled FROM service_entries WHERE id=?', [id]);
-    if (!e) return;
-    if (e.is_cancelled) { reinstateServiceEntry(id); return; }
-
-    const total = e.total_cost || 0;
-    let retained;
-    if (total > 0) {
-      const choice = await chooseServiceEntryCancelBilling(e.description, total);
-      if (!choice) return;
-      retained = choice === 'keep';
-    } else {
-      const ok = await UI.confirmModal(
-        'Cancel Service Entry',
-        `Cancel "${esc(e.description)}"? It stays on the record; there's no charge to reconcile.`,
-        { confirmText: 'Cancel Entry', cancelText: 'Keep Entry' }
-      );
-      if (!ok) return;
-      retained = false;
-    }
-    DB.setServiceEntryCancelled(id, true, retained);
-    UI.toast(retained ? 'Service entry cancelled — charge kept' : 'Service entry cancelled');
+    const res = await runCommand('serviceEntries.cancel', { id: Number(id) }, { choose: chooseServiceEntryCancelBilling });
+    if (!res) return;
+    UI.toast(res.message);
     // Modals stack by appending dims, so the entry's own modal is the LAST one — closing the
     // first could take down a parent modal underneath it.
     const dims = document.querySelectorAll('.modal-dim');
@@ -5559,11 +5450,10 @@
     refresh();
   }
 
-  function reinstateServiceEntry(id) {
-    const e = DB.row('SELECT id FROM service_entries WHERE id=?', [id]);
-    if (!e) return;
-    DB.setServiceEntryCancelled(id, false, false);
-    UI.toast('Service entry reinstated');
+  async function reinstateServiceEntry(id) {
+    const res = await runCommand('serviceEntries.reinstate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     // Topmost dim, as in cancelServiceEntry above.
     const dims = document.querySelectorAll('.modal-dim');
     if (dims.length) UI.closeDim(dims[dims.length - 1]);
