@@ -451,6 +451,27 @@ describe('review fixes: the core cannot be talked round', () => {
     assert.equal(Commands.run('test.addPerson', circular).errors[0].code, 'invalid-input');
   });
 
+  test('a schema may only promise what is enforced: an unknown keyword or format is refused at define()', () => {
+    const def = (props) => Commands.define({ name: 'test.schema' + Math.random().toString(36).slice(2, 8).replace(/[0-9]/g, 'x'), title: 'T', description: 'D', input: { type: 'object', properties: props }, run: () => ({ message: '' }) });
+    assert.throws(() => def({ a: { type: 'string', pattern: '^a$' } }), /"pattern", which is not enforced/);
+    assert.throws(() => def({ a: { type: 'string', format: 'email' } }), /only "date" and "time"/);
+    assert.throws(() => def({ a: { description: 'no type' } }), /has no type/);
+    assert.throws(() => def({ a: { type: 'array', items: { type: 'object', properties: { b: { type: 'text' } } } } }), /unknown type "text"/);
+    assert.throws(() => Commands.define({ name: 'test.req', title: 'T', description: 'D', input: { type: 'object', properties: {}, required: ['ghost'] }, run: () => ({ message: '' }) }), /requires "ghost"/);
+  });
+
+  test('a misspelled key inside a nested object is refused like one at the top level', () => {
+    Commands.define({
+      name: 'test.nested', title: 'T', description: 'D', readOnly: true,
+      input: { type: 'object', properties: { staff: { type: 'array', minItems: 1, maxItems: 2, items: { type: 'object', properties: { id: { type: 'integer' }, start: { type: 'string', format: 'time' } }, required: ['id'] } } } },
+      run: () => ({ message: '' })
+    });
+    assert.equal(Commands.run('test.nested', { staff: [{ id: 1, start: '09:00' }] }).ok, true);
+    assert.deepEqual(Commands.run('test.nested', { staff: [{ id: 1, strat: '09:00' }] }).errors.map((e) => [e.code, e.field]), [['unknown-field', 'staff[0].strat']]);
+    assert.equal(Commands.run('test.nested', { staff: [] }).errors[0].code, 'too-few');
+    assert.equal(Commands.run('test.nested', { staff: [{ id: 1 }, { id: 2 }, { id: 3 }] }).errors[0].code, 'too-many');
+  });
+
   test('an integer field refuses a fraction', () => {
     defineNote();
     assert.equal(Commands.run('test.addPerson', { name: 'A', ids: [1.5] }).errors[0].code, 'invalid-type');

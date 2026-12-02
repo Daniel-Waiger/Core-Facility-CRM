@@ -89,7 +89,9 @@
   /* ---------------- Input checking (a small JSON Schema subset) ----------------
      Supported: type (string | integer | number | boolean | array | object, or a list of those plus
      'null'), enum, minimum, maximum, minLength, maxLength, format ('date' | 'time'), items,
-     properties, required, additionalProperties: false, uniqueItems. This is deliberately the
+     minItems, maxItems, uniqueItems, properties, required, additionalProperties (every object is
+     closed unless it says `true`), plus title / description / default, which only annotate.
+     define() refuses any other keyword — see closeSchema. This is deliberately the
      subset MCP tool definitions can carry verbatim, so the schema an AI is shown is the schema
      that is enforced. Domain rules (does this id exist? is this person retired?) are NOT schema —
      they belong in the handler, where they can read the database. */
@@ -159,6 +161,12 @@
       }
     }
     if (Array.isArray(value)) {
+      if (schema.minItems != null && value.length < schema.minItems) {
+        errors.push({ code: 'too-few', field: path, message: `${path} needs at least ${schema.minItems}` });
+      }
+      if (schema.maxItems != null && value.length > schema.maxItems) {
+        errors.push({ code: 'too-many', field: path, message: `${path} may have at most ${schema.maxItems}` });
+      }
       if (schema.items) value.forEach((item, i) => checkValue(item, schema.items, `${path}[${i}]`, errors));
       if (schema.uniqueItems && new Set(value.map((x) => JSON.stringify(x))).size !== value.length) {
         errors.push({ code: 'duplicate', field: path, message: `${path} must not repeat a value` });
@@ -209,9 +217,38 @@
       destructive: !!def.destructive,
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
-      input: deepFreeze(JSON.parse(JSON.stringify(Object.assign({ additionalProperties: false }, def.input)))),
+      input: deepFreeze(closeSchema(JSON.parse(JSON.stringify(def.input)), def.name, 'input')),
       run: def.run
     };
+  }
+
+  /* A schema is a promise to the caller, so it may only contain rules this file enforces. A
+     keyword the checker does not know (`pattern`, `oneOf`, `format: 'email'`, …) would be shown to
+     an AI as a rule and then silently not applied — so define() refuses it outright. Every object
+     level is also closed unless it explicitly says `additionalProperties: true`: a misspelled key
+     inside `staff: [{ id, strat }]` must be refused exactly like one at the top level. */
+  const SCHEMA_KEYWORDS = new Set([
+    'type', 'title', 'description', 'default', 'enum', 'minimum', 'maximum', 'minLength', 'maxLength',
+    'format', 'items', 'properties', 'required', 'additionalProperties', 'uniqueItems', 'minItems', 'maxItems'
+  ]);
+  const SCHEMA_TYPES = new Set(['string', 'integer', 'number', 'boolean', 'array', 'object', 'null']);
+
+  function closeSchema(schema, command, path) {
+    const bad = (why) => { throw new Error(`Commands.define: "${command}" schema at ${path} ${why}`); };
+    if (!schema || typeof schema !== 'object' || Array.isArray(schema)) bad('must be an object');
+    Object.keys(schema).forEach((k) => { if (!SCHEMA_KEYWORDS.has(k)) bad(`uses "${k}", which is not enforced — remove it or check it in the handler`); });
+    const types = Array.isArray(schema.type) ? schema.type : (schema.type ? [schema.type] : []);
+    if (!types.length) bad('has no type');
+    types.forEach((t) => { if (!SCHEMA_TYPES.has(t)) bad(`has unknown type "${t}"`); });
+    if (schema.format != null && schema.format !== 'date' && schema.format !== 'time') bad(`uses format "${schema.format}"; only "date" and "time" are enforced`);
+    if (types.includes('object')) {
+      if (schema.additionalProperties == null) schema.additionalProperties = false;
+      const props = schema.properties || {};
+      Object.keys(props).forEach((k) => closeSchema(props[k], command, `${path}.${k}`));
+      (schema.required || []).forEach((k) => { if (!Object.prototype.hasOwnProperty.call(props, k)) bad(`requires "${k}", which is not one of its properties`); });
+    }
+    if (types.includes('array') && schema.items) closeSchema(schema.items, command, `${path}[]`);
+    return schema;
   }
 
   // The stored schema is a private, frozen copy: neither the file that defined the command nor a

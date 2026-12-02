@@ -16,7 +16,8 @@
  *     dialog's chips do; an id already on the record is always accepted, retired or not, and a new
  *     one must not be retired.
  *   - Confirmations that guard different things use different codes, so a yes to one question can
- *     never answer another (archive vs delete; a namesake project vs a namesake PI).
+ *     never answer another (archive vs delete). The one exception is a namesake PI registered
+ *     together with a namesake project title: both ask with the standard 'duplicate-name'.
  *   - Milestones keep no display copy of their owners or instruments, so there is nothing to
  *     recompute: the two link tables are the whole truth.
  */
@@ -170,41 +171,29 @@
 
       if (input.piId != null && input.newPi) h.fail('pi-conflict', 'Choose an existing person as PI or register a new one, not both', 'piId');
       let piId = null;
-      let np = null;
+      let newName = null;
       if (input.piId != null) {
         piId = h.assignableOne('people', input.piId, { field: 'piId', label: 'Person' }).id;
       } else if (input.newPi) {
-        const first = clean(input.newPi.firstName);
-        const last = clean(input.newPi.lastName);
-        const name = `${first} ${last}`.trim();
-        if (!name) h.fail('required', 'Name required', 'newPi.firstName');
-        np = {
-          name,
-          type: h.vocab('PERSON_TYPES', clean(input.newPi.type === undefined ? 'PI' : input.newPi.type), { field: 'newPi.type', label: 'Position / Role' }),
-          organization: clean(input.newPi.organization),
-          email: clean(input.newPi.email)
-        };
+        newName = `${clean(input.newPi.firstName)} ${clean(input.newPi.lastName)}`.trim();
+        if (!newName) h.fail('required', 'Name required', 'newPi.firstName');
       }
 
       const code = generateProjectCode(h);
       checkCodeFree(code, h, null);
-
       h.distinctName('projects', 'title', v.title, { label: 'project' });
-      // A different code from the project namesake above: a yes to one question must not answer the other.
-      if (np && DB.row('SELECT id FROM people WHERE LOWER(TRIM(name)) = LOWER(?)', [np.name])) {
-        h.confirm('duplicate-person-name', {
-          title: 'Duplicate Name',
-          message: `There is already a person named "${np.name}". Continue anyway?`,
-          confirmText: 'Continue'
-        });
-      }
 
+      // The inline "Register New Person" form is people.create with the four fields the form has
+      // (name, position, lab, email), run as a step of this command so the person and the project
+      // are one all-or-nothing save and every People rule — position list, namesake question —
+      // applies here exactly as it does on the People screen. Its refusals name its own fields
+      // (name, type, …) because it is the one refusing.
       let createdPerson = null;
-      if (np) {
-        // Name, type, lab and email only — the columns the dialog's inline form has.
-        DB.run('INSERT INTO people (name, type, organization, email) VALUES (?,?,?,?)', [np.name, np.type, np.organization, np.email]);
-        piId = h.lastId();
-        createdPerson = { id: piId, name: np.name, type: np.type };
+      if (newName) {
+        const type = input.newPi.type === undefined ? 'PI' : input.newPi.type;
+        const out = h.call('people.create', { name: newName, type, organization: clean(input.newPi.organization), email: clean(input.newPi.email) });
+        piId = out.id;
+        createdPerson = { id: piId, name: newName, type: clean(type) };
       }
       DB.run(`
         INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
