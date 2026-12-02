@@ -81,6 +81,28 @@ kept, struck through in spirit, so the list reads as a record.
    rows shift up and there is no confirmation. Add a confirmation naming the person
    ("Remove X from this project's team?", confirmText "Remove"), asked by the command.
 
+## Open — third round (from the browser review of the booking rewire, which passed; all predate this work)
+
+11. **The cancellation rule can be changed without Admin Mode.** Settings → Cancellation Billing
+    Rules is open to everyone, so "only Admin Mode can waive a charge that stands" can be undone by
+    switching "after start" to "charge dropped" and then cancelling. Fixed means: saving those two
+    settings needs Admin Mode — the card's controls are disabled with a one-line hint when it is
+    off, and the save function refuses. (Consistent with the owner's rulings B13, B17 and S4.)
+12. **The live clash advisory checks only the first date of a repeat.** It can say "No conflicts"
+    and Save then refuses on occurrence 3. Fixed means: `bookings.conflicts` accepts the repeat
+    fields and reports clashes for every occurrence (date-prefixed, as the save does), and the
+    dialog passes them.
+13. **An untouched plain-text note is rewritten on every save.** A note stored as plain text
+    (`a < b & c`) comes back from the editor escaped and is stored escaped. Fixed means: the
+    booking dialog sends `note` only when the person changed it in the editor.
+14. **A kept (frozen) price shows dashes for every line.** Fixed means: `bookings.price` returns
+    the saved line amounts whenever it returns a saved total (not only for a cancelled booking),
+    and the dialog shows them.
+15. **Times and staff-hours problems are not shown before Save** (a negative amount is). The
+    breakdown should say what Save will refuse: have `bookings.price` return the list of problems
+    it can see (partial times, a one-sided / reversed / outside staff window), without refusing,
+    and show them under the breakdown.
+
 ## Open — wording
 
 4. **The Duplicate Name question quotes the name as typed**, not the existing record's name
