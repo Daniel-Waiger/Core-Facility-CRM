@@ -132,6 +132,18 @@ describe('instruments.create', () => {
     assert.equal(run('instruments.create', { name: '\n\r\n' }).errors[0].message, 'Instrument name required');
   });
 
+  test('an old instrument stored with a maximum below its minimum stays editable when the dialog resends both unchanged', () => {
+    const id = run('instruments.create', { name: 'Legacy Limits' }).id;
+    DB.run('UPDATE instruments SET min_duration_mins=120, max_duration_mins=30 WHERE id=?', [id]);
+    // The Edit dialog sends every field: the limits come back exactly as stored, only the location is new.
+    assert.equal(run('instruments.update', { id, location: 'Room 9', minDurationMins: 120, maxDurationMins: 30 }).ok, true);
+    assert.deepEqual([inst(id).location, inst(id).min_duration_mins, inst(id).max_duration_mins], ['Room 9', 120, 30]);
+    // Changing either limit while the pair is still wrong is refused.
+    assert.equal(run('instruments.update', { id, minDurationMins: 120, maxDurationMins: 20 }).errors[0].code, 'max-below-min');
+    assert.equal(run('instruments.update', { id, minDurationMins: 90 }).errors[0].code, 'max-below-min');
+    assert.equal(run('instruments.update', { id, maxDurationMins: 180 }).ok, true);
+  });
+
   test('a maximum duration shorter than the minimum is refused (it would make every booking fail)', () => {
     const refused = run('instruments.create', { name: 'X', minDurationMins: 60, maxDurationMins: 30 });
     assert.deepEqual(refused.errors, [{ code: 'max-below-min', message: 'Maximum duration cannot be shorter than the minimum duration', field: 'maxDurationMins' }]);

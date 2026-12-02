@@ -83,8 +83,13 @@
       }
     });
     // A maximum shorter than the minimum would make every booking on the instrument fail. Only
-    // checked when one of the two is being set, so a legacy row can still have other fields edited.
-    if ((!current || sent.has('minDurationMins') || sent.has('maxDurationMins')) && minDuration && maxDuration && maxDuration < minDuration) {
+    // checked when one of the two actually CHANGES — the Edit dialog sends every field every
+    // time, so "was it sent" cannot tell an edit of the location from an edit of the limits, and
+    // an old instrument stored with such a pair must still be editable.
+    const durationsChanged = !current
+      || minDuration !== (Number(current.min_duration_mins) || 0)
+      || maxDuration !== (Number(current.max_duration_mins) || 0);
+    if (durationsChanged && minDuration && maxDuration && maxDuration < minDuration) {
       h.fail('max-below-min', 'Maximum duration cannot be shorter than the minimum duration', 'maxDurationMins');
     }
 

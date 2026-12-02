@@ -131,6 +131,33 @@ describe('People dialogs save through the command layer', { skip }, () => {
     assert.deepEqual(errors, []);
   });
 
+  test('leaving the screen with a confirmation open counts as Cancel, and saving still works afterwards', async () => {
+    const id = await page.evaluate(() => DB.row('SELECT person_id AS id FROM meeting_people LIMIT 1').id);
+    const retire = `tr [data-act="retire-person"][data-id="${id}"]`;
+    await page.click(retire);
+    assert.equal(await page.textContent('.modal .head'), 'Retire Person');
+    // Navigate away and back while the confirmation is open: the app closes every dialog on a
+    // route change. That has to settle the confirmation as "no" — otherwise the command that
+    // asked is never finished, and every later save in this tab silently does nothing.
+    await page.evaluate(() => { location.hash = '#/dashboard'; });
+    await page.waitForTimeout(200);
+    await page.evaluate(() => { location.hash = '#/people'; });
+    await page.waitForTimeout(300);
+    assert.equal(await modalCount(), 0);
+    assert.equal(await page.evaluate((i) => DB.row('SELECT is_retired FROM people WHERE id=?', [i]).is_retired, id), 0, 'nothing was retired');
+
+    await page.click(retire);
+    assert.equal(await page.textContent('.modal .head'), 'Retire Person', 'the same button asks again');
+    await page.click('.modal [data-act="no"]');
+
+    await page.click('[data-act="add-person"]');
+    await page.fill('.modal #p-name', 'After Navigation');
+    await page.click('.modal [data-act="p-save"]');
+    assert.equal(await lastToast(), 'Registered After Navigation');
+    assert.ok(await personByName('After Navigation'));
+    assert.deepEqual(errors, []);
+  });
+
   test('a person with history: a Retire confirmation, then the flag is set and Restore clears it', async () => {
     const id = await page.evaluate(() => DB.row('SELECT person_id AS id FROM meeting_people LIMIT 1').id);
     const links = await page.evaluate((i) => DB.row('SELECT COUNT(*) AS c FROM meeting_people WHERE person_id=?', [i]).c, id);
