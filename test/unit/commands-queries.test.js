@@ -749,6 +749,13 @@ describe('text matching ignores case and accents in every script, not just A-Z',
     assert.deepEqual(found({ organization: 'ÉQUIPE LAB' }).sort(), [21, 22]);
   });
 
+  test('an exact filter also ignores a direction mark and composed-versus-decomposed accents', () => {
+    assert.deepEqual(found({ organization: 'E\u0301quipe Lab' }).sort(), [21, 22]);
+    assert.deepEqual(found({ organization: '\u200Féquipe lab\u200E' }).sort(), [21, 22]);
+    sql("INSERT INTO instruments (id,name,status) VALUES (22,'Sc','Éteint')");
+    assert.deepEqual(ids(data('instruments.find', { status: '\u200FE\u0301teint' }).items), [22]);
+  });
+
   test('lab and email are searched with the same folding', () => {
     assert.deepEqual(found({ query: 'ÉQUIPE' }).sort(), [21, 22]);
   });
@@ -857,10 +864,9 @@ describe('bookings.list money summary and order', () => {
 
   test('fractional totals are added then rounded to cents', () => {
     sql('UPDATE meetings SET total_cost=0.1 WHERE id=1');
-    sql('UPDATE meetings SET total_cost=0.4 WHERE id=2');
-    sql('UPDATE meetings SET total_cost=0.2 WHERE id=5');
-    sql('UPDATE meetings SET total_cost=0 WHERE id=6');
-    assert.equal(data('bookings.list', june).summary.countedTotal, 0.7); // 0.1 + 0.4 + 0.2 is 0.7000000000000001 unrounded
+    sql('UPDATE meetings SET total_cost=0.2 WHERE id=2');
+    sql('UPDATE meetings SET total_cost=0 WHERE id IN (5,6)');
+    assert.equal(data('bookings.list', june).summary.countedTotal, 0.3); // 0.1 + 0.2 is 0.30000000000000004 unrounded
   });
 
   test('rows come oldest first, and the description says so', () => {
