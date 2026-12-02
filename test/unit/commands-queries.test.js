@@ -9,7 +9,7 @@
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
-const { freshCommands } = require('./helpers/commands');
+const { sharedCommands } = require('./helpers/commands');
 const { sourcePath } = require('./helpers/load-module');
 
 let Commands; let DB; let UI; let Reports;
@@ -98,27 +98,17 @@ function seed() {
   se(5, '2026-06-10', 7, 0, 0, null);
 }
 
-// One booted database for the whole file (each boot of the asm.js engine keeps its memory, and a
-// boot per test runs the process out of it); every test starts from the same freshly seeded rows.
-const SEEDED = ['change_log', 'meeting_staff', 'meeting_instruments', 'meeting_people', 'meetings', 'service_entries',
-  'milestone_instruments', 'milestone_owners', 'milestones', 'person_instrument_training', 'project_outputs', 'kv',
-  'project_instruments', 'project_people', 'projects', 'grant_users', 'grants', 'instrument_staff', 'instruments',
-  'people', 'vocab', 'group_discounts', 'group_tiers'];
-const SEQ = ['people', 'instruments', 'projects', 'grants', 'milestones', 'meetings', 'service_entries', 'project_outputs',
-  'kv', 'person_instrument_training', 'change_log', 'vocab'];
-
+let shared;
 before(async () => {
-  const app = await freshCommands();
-  Commands = app.Commands; DB = app.DB; UI = app.UI;
+  shared = await sharedCommands();
   new Function(fs.readFileSync(sourcePath('reports'), 'utf8'))();
   Reports = globalThis.Reports;
 });
 
 beforeEach(() => {
-  SEEDED.forEach((t) => sql(`DELETE FROM ${t}`));
-  sql('DELETE FROM pricing_tiers WHERE id = 7');
+  const app = shared.reset();
+  Commands = app.Commands; DB = app.DB; UI = app.UI;
   sql("DELETE FROM app_config WHERE key LIKE 'hidden_vocab_%'");
-  sql(`DELETE FROM sqlite_sequence WHERE name IN (${SEQ.map((n) => `'${n}'`).join(',')})`);
   seed();
 });
 
@@ -407,19 +397,19 @@ describe('projects.get', () => {
     assert.deepEqual([r.project.code, r.project.title, r.project.status, r.project.priority, r.project.startDate, r.project.endDate, r.project.notes, r.project.isArchived],
       ['P-1', 'Live', 'Active', 'High', '2026-01-01', '2026-12-31', 'n1', false]);
     assert.equal(r.project.pi.name, 'Alice Adler');
-    assert.deepEqual(r.team.map((t) => [t.id, t.displayName, t.isRetired, t.role, t.isPi]), [
+    assert.deepEqual(r.team.items.map((t) => [t.id, t.displayName, t.isRetired, t.role, t.isPi]), [
       [1, 'Alice Adler', false, 'Principal Investigator', true],
       [2, 'Pat Doe', false, 'PhD', false],
       [3, 'Pat Doe (Retired)', true, 'PhD', false]
     ]);
-    assert.deepEqual(r.instruments.map((i) => [i.id, i.displayName]), [[1, 'Scope'], [2, 'Scope (Retired)']]);
-    assert.deepEqual(r.customFields.map((k) => [k.key, k.value]), [['Sample ID', 'S-77']]);
-    assert.deepEqual(r.outputs.map((o) => [o.type, o.title, o.doi, o.acknowledgesFacility]), [['publication', 'A paper', '10.1/x', true]]);
+    assert.deepEqual(r.instruments.items.map((i) => [i.id, i.displayName]), [[1, 'Scope'], [2, 'Scope (Retired)']]);
+    assert.deepEqual(r.customFields.items.map((k) => [k.key, k.value]), [['Sample ID', 'S-77']]);
+    assert.deepEqual(r.outputs.items.map((o) => [o.type, o.title, o.doi, o.acknowledgesFacility]), [['publication', 'A paper', '10.1/x', true]]);
     assert.deepEqual(r.grant, { id: 1, name: 'NIH R01', displayName: 'NIH R01', isRetired: false, number: 'R01-1' });
   });
 
   test('a milestone is overdue only when not done and due before today', () => {
-    const ms = Object.fromEntries(data('projects.get', { id: 1 }).milestones.map((m) => [m.name, m]));
+    const ms = Object.fromEntries(data('projects.get', { id: 1 }).milestones.items.map((m) => [m.name, m]));
     assert.equal(ms.Late.isOverdue, true);
     assert.equal(ms.Finished.isOverdue, false); // same due date, but done
     assert.equal(ms.Later.isOverdue, false);
@@ -427,7 +417,7 @@ describe('projects.get', () => {
   });
 
   test('overdue follows h.today(): a milestone due today is not yet overdue, tomorrow it is', () => {
-    const overdue = (now) => data('projects.get', { id: 1 }, { now }).milestones.find((m) => m.name === 'Later').isOverdue;
+    const overdue = (now) => data('projects.get', { id: 1 }, { now }).milestones.items.find((m) => m.name === 'Later').isOverdue;
     assert.equal(overdue(new Date(2026, 6, 1, 12)), false);
     assert.equal(overdue(new Date(2026, 6, 2, 12)), true);
   });
@@ -675,11 +665,11 @@ describe('lists.get', () => {
     assert.deepEqual(data('lists.get', { name: 'service-unit' }).values, ['hour', 'sample', 'unit', 'day', 'other']);
   });
 
-  test('the labs are the ones the facility knows, from every place a lab name appears', () => {
+  test('the labs are exactly Commands.knownLabs(): people\'s labs plus the facility lab list, not discount rows', () => {
     const labs = data('lists.get', { name: 'labs' }).values;
     assert.deepEqual(labs, ['Bio Lab', 'Core', 'Levi Lab']);
-    sql("INSERT INTO group_discounts (org, percent) VALUES ('Zed Lab', 10)");
-    assert.ok(data('lists.get', { name: 'labs' }).values.includes('Zed Lab'));
+    sql("INSERT INTO group_discounts (org, percent) VALUES ('Zed Lab', 10)"); // a discount row alone does not make a lab bookable
+    assert.equal(data('lists.get', { name: 'labs' }).values.includes('Zed Lab'), false);
   });
 });
 
@@ -692,7 +682,7 @@ describe('changes.list', () => {
   });
 
   test('newest first, with the recorded input decoded', () => {
-    const r = data('changes.list', {});
+    const r = data('changes.list', { includeInput: true });
     assert.deepEqual(r.items.map((c) => c.summary), ['Booked', 'Registered B', 'Registered A']);
     assert.deepEqual(r.items[1].input, { name: 'B' });
     assert.equal(r.items[0].input, 'not json');
@@ -707,7 +697,7 @@ describe('changes.list', () => {
 
   test('command, entity and entityId each narrow the list', () => {
     assert.deepEqual(data('changes.list', { command: 'people.create' }).items.length, 2);
-    assert.deepEqual(data('changes.list', { entity: 'meetings' }).items.map((c) => c.summary), ['Booked']);
+    assert.deepEqual(data('changes.list', { entity: 'bookings' }).items.map((c) => c.summary), ['Booked']);
     assert.deepEqual(data('changes.list', { entity: 'people', entityId: 11 }).items.map((c) => c.summary), ['Registered B']);
     assert.deepEqual(data('changes.list', { entityId: 11 }).items.length, 2);
   });

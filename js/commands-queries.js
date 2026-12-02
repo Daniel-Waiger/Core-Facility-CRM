@@ -2,16 +2,17 @@
  *
  * Part of the command layer; see js/commands.js for the contract every command follows.
  *
- * Every command here is readOnly: run() opens no transaction and writes no change_log row, and
+ * Every command here is readOnly: run() rolls back whatever it does and writes no change_log row, and
  * nothing below issues anything but SELECT. They exist so a caller that can only send ids to the
  * write commands (an AI assistant) can first turn "the confocal" and "Dana" into ids, see what is
  * already booked, and learn which values a field accepts.
  *
  * Safe to hand to an outside caller, by construction:
- *   - no SQL (or any fragment of it) is ever taken from input; every value is a bound parameter,
- *     and the caller's search text has % _ and \ escaped before it reaches LIKE;
- *   - every list is bounded: `limit` defaults to 50 and is capped at 200 by the schema, and the
- *     result says { items, total, truncated } so the caller knows when there is more;
+ *   - no SQL (or any fragment of it) is ever taken from input; every value is a bound parameter.
+ *     Text matching (names, labs, statuses) is done in JavaScript with Commands.fold on both sides,
+ *     because SQLite's LOWER() and LIKE only fold A-Z: 'Émilie' must be found by 'ÉMILIE';
+ *   - every list is bounded: `limit` defaults to 50 and is capped at 200 by the schema, `offset`
+ *     reaches the rows after that, and the result says { items, total, truncated, offset };
  *   - date ranges are capped (62 days for an instrument schedule, 366 for a booking list).
  *
  * Money: nothing here prices anything. A project's cost summary only ADDS UP stored totals under
@@ -36,23 +37,21 @@
 
   const DEFAULT_LIMIT = 50;
   const MAX_LIMIT = 200;
+  const SECTION_CAP = 100;
   const MAX_SCHEDULE_DAYS = 62;
   const MAX_BOOKING_LIST_DAYS = 366;
 
-  const LIMIT = { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `How many results to return at most (default ${DEFAULT_LIMIT}, never more than ${MAX_LIMIT}). The result's total and truncated say whether more exist.` };
+  const LIMIT = { type: 'integer', minimum: 1, maximum: MAX_LIMIT, description: `How many results to return at most (default ${DEFAULT_LIMIT}, never more than ${MAX_LIMIT}).` };
+  const OFFSET = { type: 'integer', minimum: 0, description: 'How many results to skip, to reach the next page: send the previous result\'s offset plus the number of items it returned. Default 0.' };
   const DATE = (what) => ({ type: 'string', format: 'date', minLength: 1, description: what });
   const OPT_DATE = (what) => ({ type: 'string', format: 'date', description: what });
+  const PAGING = ' The result says total (how many match), truncated (true when more remain after this page) and offset.';
 
   /* ---------------- helpers ---------------- */
 
   const lim = (input) => (input.limit == null ? DEFAULT_LIMIT : input.limit);
-
-  // Lower-cased, with LIKE's own wildcards (and the escape character) made literal, wrapped for
-  // "contains". Always used with ESCAPE '\'.
-  function likePattern(text) {
-    return '%' + String(text).trim().toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%';
-  }
-  const likeCol = (col) => `LOWER(COALESCE(${col},'')) LIKE ? ESCAPE '\\'`;
+  const off = (input) => (input.offset == null ? 0 : input.offset);
+  const fold = (v) => Commands.fold(v);
 
   // Days from a to b (both 'YYYY-MM-DD'), by calendar arithmetic only — no local-time Date, no
   // toISOString (CLAUDE.md, "Dates are local calendar days").
@@ -71,48 +70,70 @@
   }
 
   const ref = (id, name, retired) => ({ id, name: name == null ? '' : name, displayName: UI.retiredName(name, retired), isRetired: !!retired });
-  const refOrNull = (id, name, retired) => (id == null ? null : ref(id, name, retired));
+  // A reference to a record that may no longer exist (a plain id column with no foreign key): the
+  // joined name is NULL only when the row is gone, and then the answer is { id, missing: true } —
+  // never a nameless record that looks real.
+  const link = (id, name, retired) => (id == null ? null : (name == null ? { id, missing: true } : ref(id, name, retired)));
   const bool = (v) => !!v;
 
   // The Project Costs rule: counts unless cancelled AND the charge was waived.
   const counts = (r) => !(r.is_cancelled && !r.billing_retained);
 
-  // Runs a bounded, counted list query. `from` is everything after the column list (FROM … JOINs),
-  // `where` starts with 'WHERE'. Returns { items, total, truncated }.
-  function page(q, limit, map) {
-    const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
-    const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ?`, q.params.concat([limit]));
-    return { items: found.map(map), total, truncated: total > found.length };
-  }
-
   const inList = (ids) => ids.map(() => '?').join(',');
 
-  /* Joined name lists for a set of bookings, from the join tables. */
+  // Counted, paged SQL list. `from` is everything after the column list, `where` starts with WHERE.
+  function page(q, input, map) {
+    const limit = lim(input); const offset = off(input);
+    const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
+    const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ? OFFSET ?`, q.params.concat([limit, offset]));
+    return { items: found.map(map), total, truncated: offset + found.length < total, offset };
+  }
+  // The same result shape for rows already filtered in JavaScript (text matching).
+  function pageJs(list, input, map) {
+    const offset = off(input);
+    const items = list.slice(offset, offset + lim(input));
+    return { items: items.map(map), total: list.length, truncated: offset + items.length < list.length, offset };
+  }
+  // A capped section of a detail view.
+  function section(q, map) {
+    const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
+    const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ${SECTION_CAP}`, q.params);
+    return { items: found.map(map), total, truncated: total > found.length };
+  }
+  // Does this text appear in any of these values? Compared folded on both sides.
+  const matcher = (query) => {
+    const q = fold(query);
+    return q ? (...vals) => vals.some((v) => fold(v).includes(q)) : () => true;
+  };
+  const same = (a, b) => fold(a) === fold(b);
+
+  /* Joined name lists for a set of bookings, from the join tables. LEFT JOINs: a line whose
+     person or instrument no longer exists is reported as missing, not dropped. */
   function bookingPeople(ids) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT mp.meeting_id, p.id, p.name, p.is_retired FROM meeting_people mp JOIN people p ON p.id = mp.person_id
-             WHERE mp.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, p.id`, ids)
-      .forEach((r) => out.get(r.meeting_id).push(ref(r.id, r.name, r.is_retired)));
+    DB.rows(`SELECT mp.meeting_id, mp.person_id, p.name, p.is_retired FROM meeting_people mp LEFT JOIN people p ON p.id = mp.person_id
+             WHERE mp.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, mp.person_id`, ids)
+      .forEach((r) => out.get(r.meeting_id).push(link(r.person_id, r.name, r.is_retired)));
     return out;
   }
   function bookingInstruments(ids) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT mi.meeting_id, mi.amount, mi.line_cost, i.id, i.name, i.is_retired, i.cost_unit FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id
-             WHERE mi.meeting_id IN (${inList(ids)}) ORDER BY i.name COLLATE NOCASE, i.id`, ids)
-      .forEach((r) => out.get(r.meeting_id).push(Object.assign(ref(r.id, r.name, r.is_retired), { costUnit: r.cost_unit || '', amount: Number(r.amount) || 0, lineCost: Number(r.line_cost) || 0 })));
+    DB.rows(`SELECT mi.meeting_id, mi.instrument_id, mi.amount, mi.line_cost, i.name, i.is_retired, i.cost_unit FROM meeting_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
+             WHERE mi.meeting_id IN (${inList(ids)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, ids)
+      .forEach((r) => out.get(r.meeting_id).push(Object.assign(link(r.instrument_id, r.name, r.is_retired), { costUnit: r.cost_unit || '', amount: Number(r.amount) || 0, lineCost: Number(r.line_cost) || 0 })));
     return out;
   }
   function bookingStaff(ids) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT ms.meeting_id, ms.start_time, ms.end_time, ms.line_cost, p.id, p.name, p.is_retired FROM meeting_staff ms JOIN people p ON p.id = ms.person_id
-             WHERE ms.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, p.id`, ids)
+    DB.rows(`SELECT ms.meeting_id, ms.person_id, ms.start_time, ms.end_time, ms.line_cost, p.name, p.is_retired FROM meeting_staff ms LEFT JOIN people p ON p.id = ms.person_id
+             WHERE ms.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, ms.person_id`, ids)
       .forEach((r) => {
         // A blank start means the staff member is billed for the whole booking window — not zero.
         const whole = !r.start_time;
-        out.get(r.meeting_id).push(Object.assign(ref(r.id, r.name, r.is_retired), {
+        out.get(r.meeting_id).push(Object.assign(link(r.person_id, r.name, r.is_retired), {
           window: whole ? null : { start: r.start_time, end: r.end_time || '' },
           lineCost: Number(r.line_cost) || 0
         }));
@@ -124,15 +145,17 @@
   const BOOKING_FROM = `FROM meetings m LEFT JOIN projects p ON p.id = m.project_id`;
 
   function projectRef(r) {
-    return r.project_id == null ? null : { id: r.project_id, code: r.project_code == null ? '' : r.project_code, title: r.project_title == null ? '' : r.project_title };
+    if (r.project_id == null) return null;
+    if (r.project_code == null && r.project_title == null) return { id: r.project_id, missing: true };
+    return { id: r.project_id, code: r.project_code == null ? '' : r.project_code, title: r.project_title == null ? '' : r.project_title };
   }
+  const slim = (x) => (x && x.missing ? x : x && { id: x.id, name: x.name, displayName: x.displayName, isRetired: x.isRetired });
 
   function bookingSummary(r, ppl, ins, stf) {
     return {
       id: r.id, title: r.title, date: r.date || '', start: r.start_time || '', end: r.end_time || '',
       project: projectRef(r), category: r.category || '',
-      attendees: ppl.get(r.id), instruments: ins.get(r.id).map((x) => ({ id: x.id, name: x.name, displayName: x.displayName, isRetired: x.isRetired })),
-      staff: stf.get(r.id).map((x) => ({ id: x.id, name: x.name, displayName: x.displayName, isRetired: x.isRetired })),
+      attendees: ppl.get(r.id), instruments: ins.get(r.id).map(slim), staff: stf.get(r.id).map(slim),
       total: Number(r.total_cost) || 0, isCancelled: bool(r.is_cancelled), billingRetained: bool(r.billing_retained),
       countsTowardCosts: counts(r)
     };
@@ -146,36 +169,30 @@
   Commands.define({
     name: 'people.find',
     title: 'Find People',
-    description: 'Look up people by name, lab or email, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. Matching is case-insensitive and finds the text anywhere in the name, lab or email. Retired people are left out unless includeRetired is true. Each result has the person\'s id, which is what attendeeIds, staffIds or piId expect in the booking and project commands; staff members (isStaff) are the only people who can be put on a booking as billable staff, and their hourly rate is shown. If two results have the same name, ask which one is meant.',
+    description: 'Look up people by name, lab or email, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab or email. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
         query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, lab or email. Leave out to list everyone.' },
-        organization: { type: 'string', maxLength: 200, description: 'Only people whose lab / group is exactly this (case-insensitive). Use lists.get with name "labs" to see the labs.' },
+        organization: { type: 'string', maxLength: 200, description: 'Only people whose lab / group is exactly this (ignoring case and accents). Use lists.get with name "labs" to see the labs.' },
         staffOnly: { type: 'boolean', description: 'True to list only facility staff.' },
         includeRetired: { type: 'boolean', description: 'True to include retired people. Default false.' },
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       }
     },
     run(input) {
-      const where = ['1=1']; const params = [];
-      if (input.query && input.query.trim()) {
-        const pat = likePattern(input.query);
-        where.push(`(${likeCol('p.name')} OR ${likeCol('p.organization')} OR ${likeCol('p.email')})`);
-        params.push(pat, pat, pat);
-      }
-      if (input.organization && input.organization.trim()) { where.push('LOWER(TRIM(COALESCE(p.organization,\'\'))) = ?'); params.push(input.organization.trim().toLowerCase()); }
+      const where = ['1=1'];
       if (input.staffOnly) where.push('p.is_staff = 1');
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
-      const res = page({
-        select: 'SELECT p.*', from: 'FROM people p', where: 'WHERE ' + where.join(' AND '), params,
-        order: 'p.name COLLATE NOCASE, p.id'
-      }, lim(input), (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
+      const has = matcher(input.query);
+      const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
+        .filter((p) => has(p.name, p.organization, p.email))
+        .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
+      return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
         isStaff: bool(p.is_staff), rate: p.is_staff ? (Number(p.rate) || 0) : null
-      }));
-      return listResult(res, 'person');
+      })), 'person');
     }
   });
 
@@ -197,9 +214,9 @@
          ORDER BY 2`, [p.id, p.id, p.id])
         .map((r) => ({ id: r.id, code: r.code, title: r.title, status: r.status, isArchived: bool(r.is_archived), role: r.role || '', isPi: r.pi_id === p.id }));
       const training = DB.listPersonTraining(p.id).map((t) => ({
-        id: t.id, instrument: ref(t.instrument_id, t.instrument_name, t.instrument_retired), level: t.level || '',
+        id: t.id, instrument: link(t.instrument_id, t.instrument_name, t.instrument_retired), level: t.level || '',
         trainedOn: t.trained_on || '', expiresOn: t.expires_on || '',
-        trainer: refOrNull(t.trainer_id, t.trainer_name, t.trainer_retired), note: t.note || '',
+        trainer: link(t.trainer_id, t.trainer_name, t.trainer_retired), note: t.note || '',
         status: DB.trainingStatusOn(t, today), isValidToday: DB.trainingActiveOn(t, today)
       }));
       const n = (sql) => DB.row(sql, [p.id]).c;
@@ -234,38 +251,32 @@
   Commands.define({
     name: 'instruments.find',
     title: 'Find Instruments',
-    description: 'Look up instruments by name, to turn "the confocal" into an id. Matching is case-insensitive and finds the text anywhere in the name, modality or location. Each result has the id (use it as instrumentId or instrumentLines.instrumentId when booking), its status (Maintenance or Down means a booking will ask for confirmation), what it costs and per what (costUnit "time" is per hour; anything else is per amount entered on the booking), and the booking limits it carries (shortest and longest session, gap between sessions, notice needed; 0 means no limit). Retired instruments are left out unless includeRetired is true.',
+    description: 'Look up instruments by name, to turn "the confocal" into an id. Matching ignores upper/lower case and accents and finds the text anywhere in the name, modality or location. The id identifies the instrument in bookings.create, bookings.update, bookings.conflicts, instruments.schedule, training.create and projects.addInstrument. Each result also has its status (Maintenance or Down means a booking will ask for a person\'s confirmation), what it costs and per what (costUnit "time" is per hour; anything else is per amount entered on the booking), and the booking limits it carries (shortest and longest session in minutes, gap between sessions, notice in hours; 0 means no limit). Retired instruments are left out unless includeRetired is true.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
         query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, modality or location. Leave out to list all.' },
-        status: { type: 'string', maxLength: 100, description: 'Only instruments with exactly this status (case-insensitive). See lists.get "instrument-status".' },
+        status: { type: 'string', maxLength: 100, description: 'Only instruments with exactly this status (ignoring case and accents). See lists.get "instrument-status".' },
         includeRetired: { type: 'boolean', description: 'True to include retired instruments. Default false.' },
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       }
     },
     run(input) {
-      const where = ['1=1']; const params = [];
-      if (input.query && input.query.trim()) {
-        const pat = likePattern(input.query);
-        where.push(`(${likeCol('i.name')} OR ${likeCol('i.kind')} OR ${likeCol('i.location')})`);
-        params.push(pat, pat, pat);
-      }
-      if (input.status && input.status.trim()) { where.push('LOWER(TRIM(COALESCE(i.status,\'\'))) = ?'); params.push(input.status.trim().toLowerCase()); }
+      const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(i.is_retired,0) = 0');
-      const res = page({
-        select: 'SELECT i.*', from: 'FROM instruments i', where: 'WHERE ' + where.join(' AND '), params,
-        order: 'i.name COLLATE NOCASE, i.id'
-      }, lim(input), instrumentRow);
-      return listResult(res, 'instrument');
+      const has = matcher(input.query);
+      const list = DB.rows(`SELECT i.* FROM instruments i WHERE ${where.join(' AND ')} ORDER BY i.name COLLATE NOCASE, i.id`)
+        .filter((i) => has(i.name, i.kind, i.location))
+        .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status));
+      return listResult(pageJs(list, input, instrumentRow), 'instrument');
     }
   });
 
   Commands.define({
     name: 'instruments.schedule',
     title: 'Instrument Schedule',
-    description: 'What is already booked on one instrument between two dates (both days included, at most 62 days apart), so a new booking can pick a free time. Cancelled bookings are not shown: a cancellation frees the slot. Each result gives the booking id, title, date and start and end times (blank times mean the booking has no times). Use the id from instruments.find; see bookings.get for the full detail of one booking.',
+    description: 'Who holds one instrument between two dates (both days included, at most 62 days apart): the live bookings on it, with id, title, date, start and end. Cancelled bookings are not shown, because a cancellation frees the slot. Each row says blocks: true when it really holds the slot; a booking with no start or no end time is listed but never blocks. The instrument\'s own status and booking limits come back with the rows. This is a view of what is booked, NOT the answer to "can I book this?": that answer comes from bookings.conflicts, which also applies staff clashes, the instrument\'s minimum gap between sessions, its minimum and maximum length and its notice rule. The id from instruments.find identifies the instrument; see bookings.get for the full detail of one booking.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -273,7 +284,7 @@
         instrumentId: { type: 'integer', description: 'The instrument\'s id, from instruments.find.' },
         from: DATE('First day, YYYY-MM-DD.'),
         to: DATE('Last day, YYYY-MM-DD (included). At most 62 days after from.'),
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       },
       required: ['instrumentId', 'from', 'to']
     },
@@ -286,8 +297,11 @@
         where: 'WHERE mi.instrument_id = ? AND m.is_cancelled = 0 AND m.date >= ? AND m.date <= ?',
         params: [inst.id, input.from, input.to],
         order: 'm.date, m.start_time, m.id'
-      }, lim(input), (m) => ({ id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '', projectId: m.project_id }));
-      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: ref(inst.id, inst.name, inst.is_retired), from: input.from, to: input.to }, res) };
+      }, input, (m) => ({
+        id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
+        blocks: !!(m.start_time && m.end_time), projectId: m.project_id
+      }));
+      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: instrumentRow(inst), from: input.from, to: input.to }, res) };
     }
   });
 
@@ -296,75 +310,80 @@
   Commands.define({
     name: 'projects.find',
     title: 'Find Projects',
-    description: 'Look up projects by code, title or PI name, to turn "the STORM project" into an id. Matching is case-insensitive and finds the text anywhere. Each result has the id (use it as projectId in booking, service entry, milestone and team commands), the code, title, status and the PI. Archived projects are left out unless includeArchived is true; adding new work to an archived project needs a person\'s confirmation.',
+    description: 'Look up projects by code, title or PI name, to turn "the STORM project" into an id. Matching ignores upper/lower case and accents and finds the text anywhere. Each result has the id, the code, title, status and the PI. The id identifies the project in bookings.create, bookings.update, serviceEntries.create, milestones.create, projects.update, projects.addMember, projects.addInstrument and the other project commands. Archived projects are left out unless includeArchived is true; adding new work to an archived project needs a person\'s confirmation.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
         query: { type: 'string', maxLength: 200, description: 'Text to look for in the code, title or PI name. Leave out to list all.' },
-        status: { type: 'string', maxLength: 100, description: 'Only projects with exactly this status (case-insensitive). See lists.get "project-status".' },
+        status: { type: 'string', maxLength: 100, description: 'Only projects with exactly this status (ignoring case and accents). See lists.get "project-status".' },
         includeArchived: { type: 'boolean', description: 'True to include archived projects. Default false.' },
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       }
     },
     run(input) {
-      const where = ['1=1']; const params = [];
-      if (input.query && input.query.trim()) {
-        const pat = likePattern(input.query);
-        where.push(`(${likeCol('p.code')} OR ${likeCol('p.title')} OR ${likeCol('pi.name')})`);
-        params.push(pat, pat, pat);
-      }
-      if (input.status && input.status.trim()) { where.push('LOWER(TRIM(COALESCE(p.status,\'\'))) = ?'); params.push(input.status.trim().toLowerCase()); }
+      const where = ['1=1'];
       if (!input.includeArchived) where.push('COALESCE(p.is_archived,0) = 0');
-      const res = page({
-        select: 'SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired',
-        from: 'FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id', where: 'WHERE ' + where.join(' AND '), params,
-        order: 'p.code COLLATE NOCASE, p.id'
-      }, lim(input), (p) => ({
+      const has = matcher(input.query);
+      const list = DB.rows(`SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired
+                            FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id WHERE ${where.join(' AND ')} ORDER BY p.code COLLATE NOCASE, p.id`)
+        .filter((p) => has(p.code, p.title, p.pi_name))
+        .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status));
+      return listResult(pageJs(list, input, (p) => ({
         id: p.id, code: p.code, title: p.title, status: p.status || '', isArchived: bool(p.is_archived),
-        pi: refOrNull(p.pi_id, p.pi_name, p.pi_retired), piName: p.pi_id == null ? '' : UI.retiredName(p.pi_name, p.pi_retired)
-      }));
-      return listResult(res, 'project');
+        pi: link(p.pi_id, p.pi_name, p.pi_retired), piName: p.pi_name == null ? '' : UI.retiredName(p.pi_name, p.pi_retired)
+      })), 'project');
     }
   });
 
   Commands.define({
     name: 'projects.get',
     title: 'Get Project',
-    description: 'Everything about one project, by the id from projects.find: its details, PI, team with roles, linked instruments, milestones (with owners, status, due date and whether each is overdue today), custom fields, research outputs, grant, and a cost summary of the bookings and service entries billed to it. The cost summary counts every booking and service entry except those cancelled with the charge waived. Works for archived projects too, flagged as archived.',
+    description: 'Everything about one project, by the id from projects.find: its details, PI, team with roles, linked instruments, milestones (with owners, status, due date and whether each is overdue today), custom fields, research outputs, grant, and a cost summary of the bookings and service entries billed to it. The cost summary counts every booking and service entry except those cancelled with the charge waived. Team, instruments, milestones, custom fields and outputs each show at most 100 entries, with their own total and truncated flag. Works for archived projects too, flagged as archived.',
     readOnly: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The project\'s id, from projects.find.' } }, required: ['id'] },
     run(input, h) {
       const p = h.need('projects', input.id, 'Project');
       const today = h.today();
       const pi = p.pi_id == null ? null : DB.row('SELECT id, name, is_retired FROM people WHERE id=?', [p.pi_id]);
-      const team = DB.rows(`SELECT pe.id, pe.name, pe.is_retired, pp.role FROM project_people pp JOIN people pe ON pe.id = pp.person_id
-                            WHERE pp.project_id=? ORDER BY pe.name COLLATE NOCASE, pe.id`, [p.id])
-        .map((r) => Object.assign(ref(r.id, r.name, r.is_retired), { role: r.role || '', isPi: r.id === p.pi_id }));
-      const instruments = DB.rows(`SELECT i.id, i.name, i.is_retired, i.kind, i.status FROM project_instruments pi JOIN instruments i ON i.id = pi.instrument_id
-                                   WHERE pi.project_id=? ORDER BY i.name COLLATE NOCASE, i.id`, [p.id])
-        .map((r) => Object.assign(ref(r.id, r.name, r.is_retired), { modality: r.kind || '', status: r.status || '' }));
-      const msRows = DB.rows('SELECT * FROM milestones WHERE project_id=? ORDER BY due_date IS NULL, due_date, id', [p.id]);
+      const team = section({
+        select: 'SELECT pp.person_id, pe.name, pe.is_retired, pp.role', from: 'FROM project_people pp LEFT JOIN people pe ON pe.id = pp.person_id',
+        where: 'WHERE pp.project_id=?', params: [p.id], order: 'pe.name COLLATE NOCASE, pp.person_id'
+      }, (r) => Object.assign(link(r.person_id, r.name, r.is_retired), { role: r.role || '', isPi: r.person_id === p.pi_id }));
+      const instruments = section({
+        select: 'SELECT pi.instrument_id, i.name, i.is_retired, i.kind, i.status', from: 'FROM project_instruments pi LEFT JOIN instruments i ON i.id = pi.instrument_id',
+        where: 'WHERE pi.project_id=?', params: [p.id], order: 'i.name COLLATE NOCASE, pi.instrument_id'
+      }, (r) => Object.assign(link(r.instrument_id, r.name, r.is_retired), r.name == null ? {} : { modality: r.kind || '', status: r.status || '' }));
+
+      const msRows = DB.rows(`SELECT * FROM milestones WHERE project_id=? ORDER BY due_date IS NULL, due_date, id LIMIT ${SECTION_CAP}`, [p.id]);
+      const msTotal = DB.row('SELECT COUNT(*) AS c FROM milestones WHERE project_id=?', [p.id]).c;
+      const msIds = msRows.map((m) => m.id);
       const owners = new Map(); const msInst = new Map();
-      DB.rows(`SELECT mo.milestone_id, pe.id, pe.name, pe.is_retired FROM milestone_owners mo JOIN people pe ON pe.id = mo.person_id
-               JOIN milestones m ON m.id = mo.milestone_id WHERE m.project_id=? ORDER BY pe.name COLLATE NOCASE, pe.id`, [p.id])
-        .forEach((r) => { if (!owners.has(r.milestone_id)) owners.set(r.milestone_id, []); owners.get(r.milestone_id).push(ref(r.id, r.name, r.is_retired)); });
-      DB.rows(`SELECT mi.milestone_id, i.id, i.name, i.is_retired FROM milestone_instruments mi JOIN instruments i ON i.id = mi.instrument_id
-               JOIN milestones m ON m.id = mi.milestone_id WHERE m.project_id=? ORDER BY i.name COLLATE NOCASE, i.id`, [p.id])
-        .forEach((r) => { if (!msInst.has(r.milestone_id)) msInst.set(r.milestone_id, []); msInst.get(r.milestone_id).push(ref(r.id, r.name, r.is_retired)); });
-      const milestones = msRows.map((m) => ({
-        id: m.id, name: m.name, dueDate: m.due_date || '', status: m.status || '', note: m.note || '',
-        // Overdue = not done and due before today — the same rule as DB.projectFlags.
-        isOverdue: !!(m.due_date && m.status !== 'done' && m.due_date < today),
-        owners: owners.get(m.id) || [], instruments: msInst.get(m.id) || []
-      }));
-      const customFields = DB.rows('SELECT id, key, value FROM kv WHERE project_id=? ORDER BY id', [p.id]).map((r) => ({ id: r.id, key: r.key, value: r.value }));
-      const outputs = DB.rows('SELECT * FROM project_outputs WHERE project_id=? ORDER BY id', [p.id]).map((o) => ({
+      if (msIds.length) {
+        DB.rows(`SELECT mo.milestone_id, mo.person_id, pe.name, pe.is_retired FROM milestone_owners mo LEFT JOIN people pe ON pe.id = mo.person_id
+                 WHERE mo.milestone_id IN (${inList(msIds)}) ORDER BY pe.name COLLATE NOCASE, mo.person_id`, msIds)
+          .forEach((r) => { if (!owners.has(r.milestone_id)) owners.set(r.milestone_id, []); owners.get(r.milestone_id).push(link(r.person_id, r.name, r.is_retired)); });
+        DB.rows(`SELECT mi.milestone_id, mi.instrument_id, i.name, i.is_retired FROM milestone_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
+                 WHERE mi.milestone_id IN (${inList(msIds)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, msIds)
+          .forEach((r) => { if (!msInst.has(r.milestone_id)) msInst.set(r.milestone_id, []); msInst.get(r.milestone_id).push(link(r.instrument_id, r.name, r.is_retired)); });
+      }
+      const milestones = {
+        items: msRows.map((m) => ({
+          id: m.id, name: m.name, dueDate: m.due_date || '', status: m.status || '', note: m.note || '',
+          // Overdue = not done and due before today — the same rule as DB.projectFlags.
+          isOverdue: !!(m.due_date && m.status !== 'done' && m.due_date < today),
+          owners: owners.get(m.id) || [], instruments: msInst.get(m.id) || []
+        })),
+        total: msTotal, truncated: msTotal > msRows.length
+      };
+      const customFields = section({ select: 'SELECT id, key, value', from: 'FROM kv', where: 'WHERE project_id=?', params: [p.id], order: 'id' },
+        (r) => ({ id: r.id, key: r.key, value: r.value }));
+      const outputs = section({ select: 'SELECT *', from: 'FROM project_outputs', where: 'WHERE project_id=?', params: [p.id], order: 'id' }, (o) => ({
         id: o.id, type: o.type || '', title: o.title || '', reference: o.reference || '', date: o.date || '', note: o.note || '',
         doi: o.doi || '', url: o.url || '', authors: o.authors || '', acknowledgesFacility: bool(o.acknowledges_facility), fileId: o.file_id == null ? null : o.file_id
       }));
       const g = p.grant_id == null ? null : DB.row('SELECT id, name, number, is_retired FROM grants WHERE id=?', [p.grant_id]);
-      const grant = g ? Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '' }) : (p.grant_id == null ? null : { id: p.grant_id, name: '', displayName: '', isRetired: false, number: '' });
+      const grant = p.grant_id == null ? null : (g ? Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '' }) : { id: p.grant_id, missing: true });
 
       // Cost summary: only ADDS UP stored totals, under the Project Costs rule.
       const sum = (list) => {
@@ -385,7 +404,7 @@
         modality: p.modality || '', sample: p.sample || '', flags: p.flags || '', tags: p.tags || '',
         startDate: p.start_date || '', endDate: p.end_date || '', notes: p.notes || '',
         isArchived: bool(p.is_archived), archivedAt: p.archived_at || '',
-        pi: pi ? ref(pi.id, pi.name, pi.is_retired) : null
+        pi: p.pi_id == null ? null : (pi ? ref(pi.id, pi.name, pi.is_retired) : { id: p.pi_id, missing: true })
       };
       return { id: p.id, message: `${p.code} — ${p.title}`, data: { project, team, instruments, milestones, customFields, outputs, grant, cost, asOf: today } };
     }
@@ -396,7 +415,7 @@
   Commands.define({
     name: 'bookings.list',
     title: 'List Bookings',
-    description: 'The bookings between two dates (both days included, at most 366 days apart), newest information first by date: id, title, date, times, project (null for a booking that belongs to no project), category, attendees, instruments, staff, the saved total, and whether it is cancelled and whether the charge was kept. Use it to see what is on the calendar, to find a booking\'s id before bookings.get, or to answer "what did Dana book last month". Narrow it with projectId, instrumentId or personId (an attendee or a staff member). Cancelled bookings are left out unless includeCancelled is true. Ids of people, instruments and projects come from people.find, instruments.find and projects.find.',
+    description: 'The bookings between two dates (both days included, at most 366 days apart), oldest first: by date, then start time, then id. Each has the id, title, date, times, project (null for a booking that belongs to no project), category, attendees, instruments, staff, the saved total, and whether it is cancelled and whether the charge was kept. Use it to see what is on the calendar, to find a booking\'s id before bookings.get, bookings.update or bookings.cancel, or to answer "what did Dana book last month". Narrow it with projectId, instrumentId or personId (an attendee or a staff member). Cancelled bookings are only listed when includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching bookings that count toward costs, not just this page: a cancelled booking whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not. Ids of people, instruments and projects come from people.find, instruments.find and projects.find.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -406,8 +425,8 @@
         projectId: { type: 'integer', description: 'Only bookings of this project.' },
         instrumentId: { type: 'integer', description: 'Only bookings that use this instrument.' },
         personId: { type: 'integer', description: 'Only bookings this person attended or staffed.' },
-        includeCancelled: { type: 'boolean', description: 'True to include cancelled bookings. Default false.' },
-        limit: LIMIT
+        includeCancelled: { type: 'boolean', description: 'True to list cancelled bookings too. Default false.' },
+        limit: LIMIT, offset: OFFSET
       },
       required: ['from', 'to']
     },
@@ -420,13 +439,18 @@
         where.push('(EXISTS (SELECT 1 FROM meeting_people x WHERE x.meeting_id = m.id AND x.person_id = ?) OR EXISTS (SELECT 1 FROM meeting_staff y WHERE y.meeting_id = m.id AND y.person_id = ?))');
         params.push(input.personId, input.personId);
       }
+      // The money summary spans every matching booking, cancelled or not, under the Project Costs rule.
+      const moneyRows = DB.rows(`SELECT m.is_cancelled, m.billing_retained, m.total_cost ${BOOKING_FROM} WHERE ${where.join(' AND ')} ORDER BY m.date, m.id`, params);
+      const countedRows = moneyRows.filter(counts);
+      const summary = { countedTotal: UI.round2(countedRows.reduce((t, r) => t + (Number(r.total_cost) || 0), 0)), countedBookings: countedRows.length };
       if (!input.includeCancelled) where.push('m.is_cancelled = 0');
       const q = { select: BOOKING_SELECT, from: BOOKING_FROM, where: 'WHERE ' + where.join(' AND '), params, order: 'm.date, m.start_time, m.id' };
       const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
-      const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ?`, q.params.concat([lim(input)]));
+      const offset = off(input);
+      const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ? OFFSET ?`, q.params.concat([lim(input), offset]));
       const ids = found.map((r) => r.id);
       const ppl = bookingPeople(ids); const ins = bookingInstruments(ids); const stf = bookingStaff(ids);
-      const res = { items: found.map((r) => bookingSummary(r, ppl, ins, stf)), total, truncated: total > found.length };
+      const res = { items: found.map((r) => bookingSummary(r, ppl, ins, stf)), total, truncated: offset + found.length < total, offset, summary };
       return listResult(res, 'booking');
     }
   });
@@ -445,9 +469,9 @@
       const booking = {
         id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
         project: projectRef(m), category: m.category || '', tags: m.tags || '', note: m.note || '', actions: m.actions || '', link: m.link || '',
-        grant: m.grant_id == null ? null : { id: m.grant_id, name: m.grant_name == null ? '' : m.grant_name, displayName: UI.retiredName(m.grant_name, m.grant_retired), isRetired: !!m.grant_retired },
+        grant: link(m.grant_id, m.grant_name, m.grant_retired),
         groupOrg: m.group_org || '', groupDiscountPct: Number(m.group_discount_pct) || 0, manualDiscountPct: Number(m.discount_pct) || 0,
-        tier: m.tier_id == null ? null : { id: m.tier_id, name: m.tier_name == null ? '' : m.tier_name, overheadPct: m.tier_overhead_pct == null ? null : Number(m.tier_overhead_pct) },
+        tier: m.tier_id == null ? null : (m.tier_name == null ? { id: m.tier_id, missing: true } : { id: m.tier_id, name: m.tier_name, overheadPct: m.tier_overhead_pct == null ? null : Number(m.tier_overhead_pct) }),
         categoryStaffPct: m.category_staff_pct == null ? null : Number(m.category_staff_pct),
         subtotal: Number(m.subtotal) || 0, totalBeforeTax: Number(m.total_before_tax) || 0, total: Number(m.total_cost) || 0,
         isCancelled: bool(m.is_cancelled), cancelledAt: m.cancelled_at || '', billingRetained: bool(m.billing_retained),
@@ -463,35 +487,29 @@
   Commands.define({
     name: 'grants.find',
     title: 'Find Grants',
-    description: 'Look up grants by name or number, to get the id a booking, service entry or project takes as grantId. Matching is case-insensitive and finds the text anywhere. Retired grants are left out unless includeRetired is true; a retired grant cannot be put on new work.',
+    description: 'Look up grants by name or number. The id identifies the grant in bookings.create, bookings.update, serviceEntries.create, projects.create and projects.update. Matching ignores upper/lower case and accents and finds the text anywhere. Retired grants are left out unless includeRetired is true; a retired grant cannot be put on new work.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
         query: { type: 'string', maxLength: 200, description: 'Text to look for in the grant name or number. Leave out to list all.' },
         includeRetired: { type: 'boolean', description: 'True to include retired grants. Default false.' },
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       }
     },
     run(input) {
-      const where = ['1=1']; const params = [];
-      if (input.query && input.query.trim()) {
-        const pat = likePattern(input.query);
-        where.push(`(${likeCol('g.name')} OR ${likeCol('g.number')})`);
-        params.push(pat, pat);
-      }
+      const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(g.is_retired,0) = 0');
-      const res = page({
-        select: 'SELECT g.*', from: 'FROM grants g', where: 'WHERE ' + where.join(' AND '), params, order: 'g.name COLLATE NOCASE, g.id'
-      }, lim(input), (g) => Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '', note: g.note || '' }));
-      return listResult(res, 'grant');
+      const has = matcher(input.query);
+      const list = DB.rows(`SELECT g.* FROM grants g WHERE ${where.join(' AND ')} ORDER BY g.name COLLATE NOCASE, g.id`).filter((g) => has(g.name, g.number));
+      return listResult(pageJs(list, input, (g) => Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '', note: g.note || '' })), 'grant');
     }
   });
 
   Commands.define({
     name: 'serviceEntries.list',
     title: 'List Service Entries',
-    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true.',
+    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -500,7 +518,7 @@
         to: OPT_DATE('Only entries on or before this day, YYYY-MM-DD.'),
         projectId: { type: 'integer', description: 'Only entries of this project, from projects.find.' },
         includeCancelled: { type: 'boolean', description: 'True to include cancelled entries. Default false.' },
-        limit: LIMIT
+        limit: LIMIT, offset: OFFSET
       }
     },
     run(input, h) {
@@ -516,11 +534,11 @@
         from: `FROM service_entries se LEFT JOIN projects p ON p.id = se.project_id LEFT JOIN people pe ON pe.id = se.person_id
                LEFT JOIN instruments i ON i.id = se.instrument_id LEFT JOIN grants g ON g.id = se.grant_id`,
         where: 'WHERE ' + where.join(' AND '), params, order: 'se.date DESC, se.id DESC'
-      }, lim(input), (e) => ({
+      }, input, (e) => ({
         id: e.id, date: e.date || '', description: e.description || '', qty: Number(e.qty) || 0, unit: e.unit || '', rate: Number(e.rate) || 0,
         total: Number(e.total_cost) || 0, project: projectRef(e),
-        person: refOrNull(e.person_id, e.person_name, e.person_retired), instrument: refOrNull(e.instrument_id, e.instrument_name, e.instrument_retired),
-        grant: refOrNull(e.grant_id, e.grant_name, e.grant_retired),
+        person: link(e.person_id, e.person_name, e.person_retired), instrument: link(e.instrument_id, e.instrument_name, e.instrument_retired),
+        grant: link(e.grant_id, e.grant_name, e.grant_retired),
         isCancelled: bool(e.is_cancelled), billingRetained: bool(e.billing_retained), countsTowardCosts: counts(e)
       }));
       return listResult(res, 'service entry');
@@ -531,39 +549,39 @@
 
   // The values a field accepts. Managed lists come from DB.vocabList (built-ins plus the facility's
   // own terms, "Other" removed — it is the form's add-a-term button, never a storable value); the
-  // fixed lists come straight from CONST.
+  // fixed lists come straight from CONST. Each `about` says whether the storing command enforces it.
   const managed = (category) => () => DB.vocabList(category).filter((t) => t !== 'Other');
   const fixed = (key) => () => (global.CONST[key] || []).filter((t) => t !== 'Other');
   const LISTS = {
-    'project-status': { about: 'Status of a project.', get: managed('STATUS') },
-    'priority': { about: 'Priority of a project.', get: fixed('PRIORITY') },
-    'funding': { about: 'Funding source of a project.', get: managed('FUNDING') },
-    'project-role': { about: 'Role of a person on a project team.', get: managed('ROLE') },
-    'modality': { about: 'Modality / technique of a project or an instrument.', get: managed('MODALITY') },
-    'sample-type': { about: 'Sample type of a project.', get: managed('SAMPLE') },
-    'project-flags': { about: 'Flags a project can carry.', get: fixed('FLAGS') },
-    'person-position': { about: 'Position / Role of a person (the type field).', get: managed('PERSON_TYPES') },
-    'instrument-status': { about: 'Status of an instrument.', get: fixed('INSTRUMENT_STATUS') },
-    'cost-unit': { about: 'What an instrument is billed per. "time" is per hour; the others are per amount typed on the booking.', get: managed('UNIT') },
-    'booking-category': { about: 'Category of a booking.', get: managed('BOOKING_CATEGORY') },
-    'service-unit': { about: 'Unit of a service entry.', get: managed('SERVICE_UNIT') },
-    'output-type': { about: 'Type of a research output.', get: managed('OUTPUT_TYPE') },
-    'milestone-status': { about: 'Status of a milestone.', get: fixed('MS_STATUS') },
-    'training-level': { about: 'Level of an instrument training record.', get: fixed('TRAINING_LEVELS') },
-    'labs': { about: 'Labs / groups the facility knows (organization of a person, groupOrg of a booking).', get: () => DB.listAllOrgNames() },
-    'departments': { about: 'Departments the facility knows.', get: () => {
+    'project-status': { about: 'Status of a project. Enforced: projects.create, projects.update and projects.setStatus refuse a value not on this list.', get: managed('STATUS') },
+    'priority': { about: 'Priority of a project. Enforced by projects.create and projects.update.', get: fixed('PRIORITY') },
+    'funding': { about: 'Funding source of a project. Enforced by projects.create and projects.update.', get: managed('FUNDING') },
+    'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role.', get: () => managed('ROLE')().filter((t) => t !== 'Principal Investigator') },
+    'modality': { about: 'Modality / technique of a project or an instrument. Enforced by projects.create, projects.update, instruments.create and instruments.update.', get: managed('MODALITY') },
+    'sample-type': { about: 'Sample type of a project. Enforced by projects.create and projects.update.', get: managed('SAMPLE') },
+    'project-flags': { about: 'Flags a project can carry. Not enforced: informational.', get: fixed('FLAGS') },
+    'person-position': { about: 'Position / Role of a person (the type field). Enforced by people.create and people.update.', get: managed('PERSON_TYPES') },
+    'instrument-status': { about: 'Status of an instrument. Enforced by instruments.create and instruments.update.', get: fixed('INSTRUMENT_STATUS') },
+    'cost-unit': { about: 'What an instrument is billed per. "time" is per hour; the others are per amount typed on the booking. Enforced by instruments.create and instruments.update.', get: managed('UNIT') },
+    'booking-category': { about: 'Category of a booking. Enforced by bookings.create and bookings.update.', get: managed('BOOKING_CATEGORY') },
+    'service-unit': { about: 'Unit of a service entry. Enforced by serviceEntries.create and serviceEntries.update.', get: managed('SERVICE_UNIT') },
+    'output-type': { about: 'Type of a research output. Enforced by outputs.create and outputs.update.', get: managed('OUTPUT_TYPE') },
+    'milestone-status': { about: 'Status of a milestone. Enforced by milestones.create, milestones.update and milestones.setStatus.', get: fixed('MS_STATUS') },
+    'training-level': { about: 'Level of an instrument training record. Enforced by training.create and training.update.', get: fixed('TRAINING_LEVELS') },
+    'labs': { about: 'Labs / groups the facility knows: every lab a person belongs to plus the facility\'s own lab list. Enforced for the lab on a booking (bookings.create and bookings.update refuse any other). Not enforced for a person\'s lab: people.create and people.update take free text, and a new name creates a new lab.', get: () => Commands.knownLabs() },
+    'departments': { about: 'Departments the facility knows. Not enforced: a person\'s department is free text.', get: () => {
       const set = new Set(DB.vocabList('DEPT').filter((t) => t !== 'Other'));
       DB.rows("SELECT DISTINCT department AS d FROM people WHERE department IS NOT NULL AND TRIM(department) != ''").forEach((r) => set.add(r.d));
       return [...set].sort((a, b) => a.localeCompare(b));
     } },
-    'booking-tags': { about: 'Tags already used on bookings, most used first.', get: () => DB.bookingTagCounts().map((t) => t.tag) }
+    'booking-tags': { about: 'Tags already used on bookings, most used first. Not enforced: tags are free text.', get: () => DB.bookingTagCounts().map((t) => t.tag) }
   };
   const LIST_NAMES = Object.keys(LISTS);
 
   Commands.define({
     name: 'lists.get',
     title: 'Get Allowed Values',
-    description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists and what each is for. A value outside its list is refused by the command that stores it.',
+    description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its "about" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).',
     readOnly: true,
     input: {
       type: 'object',
@@ -581,33 +599,49 @@
 
   /* ================================================================ change log */
 
+  // The words an assistant would use, mapped to what the log stores.
+  const ENTITIES = {
+    people: 'people', instruments: 'instruments', training: 'person_instrument_training', projects: 'projects',
+    milestones: 'milestones', bookings: 'meetings', grants: 'grants', serviceEntries: 'service_entries',
+    customFields: 'kv', outputs: 'project_outputs'
+  };
+
   Commands.define({
     name: 'changes.list',
     title: 'Recent Changes',
-    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which record (entity and entityId) and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Filter by actor, command name, entity (for example "meetings") or entityId.',
+    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
-        limit: LIMIT,
+        limit: LIMIT, offset: OFFSET,
         actor: { type: 'string', enum: ['ui', 'ai'], description: '"ui" for changes made in the app, "ai" for changes made by the assistant.' },
-        command: { type: 'string', maxLength: 100, description: 'Only changes made by this command, for example "people.create".' },
-        entity: { type: 'string', maxLength: 100, description: 'Only changes to this kind of record, for example "people" or "meetings".' },
-        entityId: { type: 'integer', description: 'Only changes to the record with this id (best combined with entity).' }
+        command: { type: 'string', maxLength: 100, description: 'Only changes made by this command, for example "people.create". Must be a real command name.' },
+        entity: { type: 'string', enum: Object.keys(ENTITIES), description: 'Only changes to this kind of record.' },
+        entityId: { type: 'integer', description: 'Only changes to the record with this id (best combined with entity).' },
+        includeInput: { type: 'boolean', description: 'True to include the details that were sent with each change. Default false.' }
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1']; const params = [];
       if (input.actor) { where.push('actor = ?'); params.push(input.actor); }
-      if (input.command && input.command.trim()) { where.push('command = ?'); params.push(input.command.trim()); }
-      if (input.entity && input.entity.trim()) { where.push('entity = ?'); params.push(input.entity.trim()); }
+      if (input.command != null && input.command.trim()) {
+        const cmd = input.command.trim();
+        if (!Commands.list().some((c) => c.name === cmd)) h.fail('unknown-command', `There is no command named "${cmd}"`, 'command');
+        where.push('command = ?'); params.push(cmd);
+      }
+      if (input.entity) { where.push('entity = ?'); params.push(ENTITIES[input.entity]); }
       if (input.entityId != null) { where.push('entity_id = ?'); params.push(input.entityId); }
       const res = page({
         select: 'SELECT *', from: 'FROM change_log', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC'
-      }, lim(input), (c) => {
-        let inp = c.input;
-        try { inp = JSON.parse(c.input); } catch (_) { /* keep the stored text */ }
-        return { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '', input: inp };
+      }, input, (c) => {
+        const row = { id: c.id, at: c.at, actor: c.actor, command: c.command, entity: c.entity || '', entityId: c.entity_id == null ? null : c.entity_id, summary: c.summary || '' };
+        if (input.includeInput) {
+          let inp = c.input;
+          try { inp = JSON.parse(c.input); } catch (_) { /* keep the stored text */ }
+          row.input = inp;
+        }
+        return row;
       });
       return listResult(res, 'change');
     }
