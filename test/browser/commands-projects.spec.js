@@ -10,7 +10,7 @@
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -24,6 +24,8 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    // The facility's side needs Admin Mode (owner's ruling A1); a test about it being off turns it off itself.
+    await ctx.addInitScript(setFlagScript('admin-mode', '1'));
     page = await ctx.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', (e) => errors.push(e.message));

@@ -1875,7 +1875,7 @@
     <div class="card mb-16" id="assistant-card">
       <div class="card-title">${ic('sparkles')} Assistant Connection</div>
       <div class="card-body">
-        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode.</div>
+        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings, whatever Admin Mode is set to here.</div>
         <div class="row mb-8">
           <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
           <label class="row" style="cursor:pointer;gap:8px">
@@ -2094,7 +2094,7 @@
             ${global.DB.countBookingCategoryRefs(p.category) > 0 ? '' : `<button class="btn btn-ghost btn-xs" data-act="category-remove" data-category="${esc(p.category)}"${gate('remove a booking category', 'Remove Category')}>${ic('trash')}</button>`}`}
             <div class="field" style="margin:0">
               <label class="small faint">Staff %</label>
-              <input type="number" min="0" max="100" step="1" class="input cat-staff-pct" value="${esc(p.staff_pct)}" style="width:90px" ${(p.category === 'training' && p.follow_assisted) || !adminOn() ? 'disabled' : ''}${adminOn() ? '' : ` data-admin-gate="change category billing" title="${esc(adminHint('change category billing'))}"`} ${p.category === 'assisted session' ? 'oninput="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()"' : ''} />
+              <input type="number" min="0" max="100" step="1" class="input cat-staff-pct" value="${esc(p.staff_pct)}" style="width:90px" ${(p.category === 'training' && p.follow_assisted) || !adminOn ? 'disabled' : ''}${adminOn ? '' : ` data-admin-gate="change category billing" title="${esc(adminHint('change category billing'))}"`} ${p.category === 'assisted session' ? 'oninput="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()"' : ''} />
             </div>
             <label class="row small" style="gap:6px;align-items:center;cursor:pointer">
               <input type="checkbox" class="cat-requires-staff" ${p.requires_staff ? 'checked' : ''}${gateField('change category billing')} /> Requires facility staff

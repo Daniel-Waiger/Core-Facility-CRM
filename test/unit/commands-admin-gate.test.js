@@ -107,6 +107,17 @@ describe('the two lists cover every command', () => {
   });
 });
 
+describe('the screen half of the gate (js/app.js)', () => {
+  test('every data-act in ADMIN_ACTS is a real action the dispatcher handles, and is refused first', () => {
+    const src = readSource('app');
+    const start = src.indexOf('const ADMIN_ACTS = {');
+    const keys = [...src.slice(start, src.indexOf('};', start)).matchAll(/'([a-z-]+)':/g)].map((m) => m[1]);
+    assert.ok(keys.length > 40, 'the list was read');
+    for (const k of keys) assert.ok(src.includes(`case '${k}'`), `ADMIN_ACTS names "${k}" but handleAct has no such case`);
+    assert.match(src, /function handleAct\(act, el\) \{\n    if \(Object\.prototype\.hasOwnProperty\.call\(ADMIN_ACTS, act\) && !requireAdmin\(ADMIN_ACTS\[act\]\)\) return;/, 'handleAct consults the list before anything else');
+  });
+});
+
 describe('every gated command is refused without Admin Mode', () => {
   for (const name of ADMIN_COMMANDS) {
     test(`${name}: admin-required, and before any other refusal`, () => {

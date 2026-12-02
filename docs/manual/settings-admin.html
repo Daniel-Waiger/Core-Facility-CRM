@@ -23,7 +23,7 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 15</p>
       <h1>Settings, Admin Mode &amp; Discounts</h1>
-      <p class="lede">Set your preferences, decide how tax, overhead, staff time and cancellations are billed — and grants are tracked — unlock the extra billing controls with Admin Mode, and give labs their standing discounts.</p>
+      <p class="lede">Set your preferences, decide how tax, overhead, staff time and cancellations are billed — and grants are tracked — turn on Admin Mode to change them, and give labs their standing discounts.</p>
     </header>
 
     <section class="learn-box">
@@ -67,6 +67,7 @@
       <h2 id="billing-rates">Billing rates</h2>
       <p>This card used to hold four numbers — Internal Overhead %, External Overhead %, Tax % and Currency. It now holds two: overhead moved to <a href="#pricing-tiers">Pricing Tiers</a> below, where each lab can be given its own named overhead percentage instead of one flat facility-wide pair. Tax and currency still apply the same way to every booking, so they stayed here.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Billing Rates</strong>.</li>
         <li>Set <strong>Tax %</strong> — applied on top of a booking's after-overhead total.</li>
         <li>Set your <strong>Currency symbol</strong> so totals display the way your facility expects.</li>
@@ -83,13 +84,14 @@
 
       <div class="callout warn"><p><strong>⚠️ Careful.</strong> Changing tax or currency here only affects <em>new</em> bookings from that moment on. Every booking that's already been saved keeps the total it was calculated with when it was saved. Opening it and pressing Save without changing anything that affects the price keeps that total too; only a change to its times, instruments, staff, lab, category or a discount re-prices it, and then at today's rates. So changing today's tax rate will never quietly rewrite last month's invoices. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> for why, and <a href="costs-math.html#worked-example">the worked example</a> for how the numbers actually combine.</p></div>
 
-      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
+      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Turn on Admin Mode, change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
     </section>
 
     <section>
       <h2 id="pricing-tiers">Pricing tiers</h2>
       <p>A pricing tier is a name — Internal, Academia, Industry, or anything your facility calls its own rate categories — paired with one overhead percentage. Create as many as you need, then give each lab one of them so its bookings are overheaded at that lab's own rate instead of one facility-wide pair.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Pricing Tiers</strong>.</li>
         <li>Click <strong>Add Tier</strong>, give it a name and an overhead percentage, and save.</li>
         <li>Assign a tier to a lab from the <strong>Group (Lab / Organization) Discounts &amp; Pricing Tiers</strong> editor under <a href="#admin-mode">Admin Mode</a> — see <a href="#group-discounts">Group discounts</a> below. Each lab gets at most one tier.</li>
@@ -122,6 +124,7 @@
       <h2 id="category-billing">Category Billing</h2>
       <p>Every booking has a category — Sync, Consult, Assisted Session, Training, or anything else your facility has added. This card decides, per category, how much of a facility staff member's normal hourly rate that category's bookings actually bill.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Category Billing</strong>.</li>
         <li>For a category, set <strong>Staff %</strong> — 100% bills a staff member's full normal rate; a lower number (even 0%) bills less, or nothing, for that category's staff time.</li>
         <li>Tick <strong>Requires facility staff</strong> if a booking in that category should refuse to save unless at least one facility staff member is assigned to it.</li>
@@ -147,6 +150,7 @@
       <h2 id="grants">Grants</h2>
       <p>A grant records one funding source — a name, an optional grant number, and a free-text note — so it can be picked on a project or on a booking and later reconciled against everything billed to it.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Grants</strong>, then click <strong>Add Grant</strong>.</li>
         <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>. If another grant already has that name, the app asks whether to continue.</li>
         <li>Build the <strong>Allowed Users</strong> list — your record of who is authorised to spend this grant. It shows as a count in the Grants table. Be aware that the app does <em>not</em> enforce it: the grant stays pickable on any project or booking regardless of who is on the list. Treat it as a note to yourself, not a lock.</li>
@@ -193,14 +197,26 @@
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Changing the two Cancellation Billing Rules is behind Admin Mode as well. Pricing Tiers, Category Billing, the billing rates and Grants themselves are not — anyone can open those cards and change them without turning it on.</p>
+      <p>Admin Mode is a single switch, and it is the app's permission level. It starts <strong>off</strong>, even on a brand-new empty workspace. The switch is in the top bar of every screen, labelled <strong>Admin Mode</strong> with <strong>On</strong> or <strong>Off</strong> beside it, and there is a second one on this page.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Admin Mode off</th><th>Admin Mode on</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Make, edit, cancel and reinstate bookings (within the cancellation and charge rules). Work inside an existing project: edit its details and status, its milestones, team members, instrument links, custom fields, research outputs and files. Look at every screen and report, make every export, and export a backup.</td>
+            <td>Everything on the left, plus: add, edit, retire, delete and restore people (and a staff member's hourly rate), instruments, training records and grants; add, edit, cancel and reinstate service entries; create, archive, restore and duplicate projects; change every setting on this page; add a new term to a list; rename or merge a lab; restore a backup, clear all data and reset the demo sandbox; and use the billing decisions inside a booking (the manual discount, revoking or applying a lab's discount, waiving a charge, lowering the charge of a booking that has started).</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> and find the <strong>Admin Mode</strong> toggle.</li>
-        <li>Turn it on to reveal the Group Discounts editor, let you change the Cancellation Billing Rules, and show the extra billing controls elsewhere in the app.</li>
-        <li>Turn it off again once you're done — the controls disappear, but nothing you set with it on is undone.</li>
+        <li>Click the <strong>Admin Mode</strong> switch in the top bar (or the toggle on this page) to turn it on.</li>
+        <li>Do the facility work — add the first instruments and people, change a rate, and so on.</li>
+        <li>Turn it off again once you're done. Nothing you set with it on is undone.</li>
       </ol>
+      <p>With it off, the buttons that would be refused are greyed out, and hovering one says <em>Turn on Admin Mode (the switch in the top bar) to …</em>. A refusal, if you do manage to press one, says the same. The group discounts and the Rename / Merge Lab tool stay visible on this page so you can see what exists; they are greyed out until you turn it on. Because Admin Mode starts off, a new empty workspace tells you on its People, Instruments and Projects screens, and on the welcome screen, to turn it on before adding your first people and instruments.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Careful. This is not a lock.</strong> Admin Mode has no password, no login, and no per-person accounts behind it — there's no such thing as accounts in this app at all. Anyone using this browser on this device can flip the toggle on themselves in a few seconds. Treat it as a "billing controls, show/hide" switch that keeps day-to-day screens simple, not as security that keeps anyone out.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Careful. This is not a lock.</strong> Admin Mode has no password, no login, and no per-person accounts behind it — there's no such thing as accounts in this app at all. Anyone using this browser on this device can flip the toggle on themselves in a few seconds. Treat it as a safeguard that keeps day-to-day work away from facility settings, not as security that keeps anyone out.</p></div>
 
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> The whole app is <a href="big-ideas.html#your-data-lives-here">a single database sitting in one browser</a> with no server checking who's allowed to do what. Building a real permission system on top of that would be misleading — it would look like security without providing any. A plain toggle is honest about what it actually is: convenience, not protection. See <a href="big-ideas.html#admin-mode">Admin Mode isn't security</a> for more.</p></div>
     </section>

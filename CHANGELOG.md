@@ -3,6 +3,18 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- **Admin Mode now guards the facility's side of the app.** With Admin Mode off you can still make, edit, cancel and reinstate bookings, and work inside an existing project: its details and status, milestones, team members, instrument links, custom fields, research outputs and files. Everything else needs Admin Mode on.
+- **People, instruments, training records, grants and service entries need Admin Mode.** Adding, editing, retiring or deleting, and restoring them is refused without it, including registering a new person from inside a booking, a project or a team, and a staff member's hourly rate (which is part of the person). The buttons are greyed out with a note on what to do, and a refusal says where the switch is.
+- **Creating, archiving, restoring and duplicating a project need Admin Mode.** Editing an existing project does not.
+- **Every Settings change needs Admin Mode:** billing rates and tax, pricing tiers, category billing, group discounts and lab tiers, the cancellation rules (as before), adding a new term to a list (in Settings or with Add New in any dialog), renaming or removing a booking category, renaming or merging a lab, and the grant display setting. The group discounts and the lab rename tool are now always visible on the Settings page, greyed out until Admin Mode is on.
+- **Restoring a backup, clearing all data and resetting the demo sandbox need Admin Mode,** as does Start with Clean Database on the welcome screen when the browser already holds data. Exporting a backup, every report and export, and opening the demo sandbox stay open.
+- **An Admin Mode switch is now in the top bar of every screen,** showing On or Off in words, so the switch is one click away wherever you are. Admin Mode still starts off, including on a brand-new empty workspace, so the empty People, Instruments and Projects screens and the welcome screen now say how to turn it on.
+- **Lowering a service entry's charge and waiving it are no longer separate checks:** every service-entry action needs Admin Mode, so the note about lowering a charge on Edit Service Entry is gone, and cancelling an entry with a charge always offers the keep-or-waive choice.
+- **An assistant connected through the connector gets the same reach as a person without Admin Mode,** whatever Admin Mode is set to in the app: it can make and change bookings and work inside existing projects, and is told Admin Mode is needed for the rest.
+
 ## [1.14.0] — 2026-12-02
 
 ### Added

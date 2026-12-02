@@ -664,14 +664,14 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     // Lowering the charge (one hour of the scope, cut to half an hour).
     await page.fill(`${T} #bke-end`, '04:30');
     await save('bke');
-    assert.equal(await lastToast(), 'Only Admin Mode can lower the charge of a booking that has already started');
+    assert.equal(await lastToast(), 'Only Admin Mode can lower the charge of a booking that has already started. Turn on Admin Mode with the switch in the top bar.');
     assert.equal(await modalCount(), 1, 'the dialog stays open');
     assert.deepEqual(await meeting(started), before, 'nothing stored');
     // Moving it to a day that has not arrived.
     await page.fill(`${T} #bke-end`, '05:00');
     await page.fill(`${T} #bke-date`, await day(5));
     await save('bke');
-    assert.equal(await lastToast(), 'Only Admin Mode can move a booking that has already started to a time that has not started yet');
+    assert.equal(await lastToast(), 'Only Admin Mode can move a booking that has already started to a time that has not started yet. Turn on Admin Mode with the switch in the top bar.');
     assert.equal(await modalCount(), 1);
     assert.deepEqual(await meeting(started), before, 'nothing stored');
     // An unrelated edit is not blocked.
@@ -1236,7 +1236,8 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
       assert.equal(await page.evaluate(() => document.querySelectorAll('.ms img').length), 0);
       assert.match(await page.textContent('.ms:has-text("Spec Hostile Status")'), /<img src=x onerror=alert\(1\)>/);
       // A booking category that holds markup, in the question asked before it is removed.
-      await page.evaluate((c) => { DB.addVocab('BOOKING_CATEGORY', c); App.route('settings'); }, hostile);
+      // Removing a category needs Admin Mode (owner's ruling A1); the dialogs of this file otherwise run without it.
+      await page.evaluate((c) => { UI.storage.setItem('admin-mode', '1'); DB.addVocab('BOOKING_CATEGORY', c); App.route('settings'); }, hostile);
       await page.waitForSelector('[data-act="category-remove"]');
       await page.evaluate((c) => { document.querySelector(`[data-act="category-remove"][data-category="${CSS.escape(c)}"]`).click(); }, hostile);
       await page.waitForSelector(`${T} .modal .body`);

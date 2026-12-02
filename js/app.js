@@ -326,12 +326,20 @@
         ? 'Admin Mode is on: the facility\u2019s people, instruments, grants and settings can be changed. Click to turn it off.'
         : 'Admin Mode is off: only bookings and the work inside existing projects can be changed. Click to turn it on.';
     }
-    const np = document.querySelector('.sidebar-foot [data-act="new-project"]');
-    if (np) {
-      np.disabled = !on;
-      np.title = on ? 'Initiate Project' : 'Turn on Admin Mode (the switch in the top bar) to create a project.';
-      if (on) np.removeAttribute('data-admin-gate'); else np.setAttribute('data-admin-gate', 'create a project');
-    }
+    // Buttons outside the screen that depend on it: [selector, what it does, its usual tooltip].
+    [['.sidebar-foot [data-act="new-project"]', 'create a project', 'Initiate Project'],
+      ['#demo-session-banner [data-act="reset-demo-sandbox"]', 'reset the demo sandbox', '']].forEach(([sel, what, tip]) => {
+      const btn = document.querySelector(sel);
+      if (!btn) return;
+      btn.disabled = !on;
+      if (on) {
+        btn.removeAttribute('data-admin-gate');
+        if (tip) btn.title = tip; else btn.removeAttribute('title');
+      } else {
+        btn.setAttribute('data-admin-gate', what);
+        btn.title = `Turn on Admin Mode (the switch in the top bar) to ${what}.`;
+      }
+    });
   }
 
   function toggleSidebar() {
@@ -468,6 +476,9 @@
     if (active && active.id && v.contains(active)) {
       focusRestore = { id: active.id, selStart: active.selectionStart, selEnd: active.selectionEnd };
     }
+
+    // The top-bar switch and the buttons outside this view follow Admin Mode every time the screen is drawn.
+    paintAdminMode();
 
     v.innerHTML =
       name === 'project' ? Views.projectDetail(id) :
@@ -1050,10 +1061,11 @@
     bar.className = 'temp-session-banner demo-session-banner';
     bar.innerHTML = `
       <span class="temp-session-banner-ic">${ic('sparkles')}</span>
-      <span>Demo sandbox — practice data in its own separate storage. Nothing you do here touches your real facility records.</span>
+      <span>Demo sandbox — practice data in its own separate storage. Nothing you do here touches your real facility records. Admin Mode starts off here too: turn it on with the switch in the top bar to try adding people, instruments and projects.</span>
       <button class="btn btn-secondary btn-sm" type="button" id="demo-banner-why">Why a separate tab?</button>
       <button class="btn btn-secondary btn-sm" type="button" data-act="reset-demo-sandbox">Reset Sandbox</button>`;
     document.body.prepend(bar);
+    paintAdminMode();
 
     // "Reset Sandbox" is wired through the normal data-act dispatcher (see handleAct's
     // 'reset-demo-sandbox' case) rather than a one-off handler here, so the confirm-and-reseed
@@ -2441,8 +2453,8 @@
     refresh();
   }
 
-  // Admin-gated per-tier rate override table (roadmap 2.2), same admin-mode gate as the Group
-  // Discounts editor and the booking modal's manual discount override. "selectable" here isn't a
+  // Per-tier rate override table (roadmap 2.2). Editing an instrument at all needs Admin Mode
+  // (ruling A1), so the table is always in the form. "selectable" here isn't a
   // picker rule (there's no join row to silently drop) — but a tier this instrument already has an
   // override for stays listed even if it's since been retired, same union-with-current reasoning,
   // so a retired tier's saved rate is still visible (and still an explicit blank-to-clear away from
@@ -2481,7 +2493,6 @@
     const inst = DB.row('SELECT * FROM instruments WHERE id=?', [id]);
     if (!inst) return;
     const currentSupervisors = DB.rows('SELECT person_id FROM instrument_staff WHERE instrument_id=?', [id]).map((r) => r.person_id);
-    const adminOn = UI.storage.getItem('admin-mode') === '1';
 
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('edit')} Edit Instrument</span></div>
@@ -2506,7 +2517,7 @@
           </div>
         </div>
         ${tokenPickerField('supervisor', 'Supervising Staff', '+ Add staff…')}
-        ${adminOn ? instrumentTierRatesHtml(inst) : ''}
+        ${instrumentTierRatesHtml(inst)}
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>

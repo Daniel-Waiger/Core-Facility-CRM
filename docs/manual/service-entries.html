@@ -47,6 +47,7 @@
         <li>A per-unit charge — so many samples, so many plates, a flat consulting fee — that bills by count rather than by the hour.</li>
       </ul>
       <p>You can log a service entry from a project's <strong>Project Costs</strong> card (it prefills that project) or from the <strong>Reports &amp; Utilization</strong> screen (it starts facility-wide, with no project attached, until you pick one).</p>
+      <p>Every service-entry action — adding, editing, cancelling and reinstating — needs <a href="settings-admin.html#admin-mode">Admin Mode</a>. With it off the <strong>Service Entry</strong> button and each row's buttons are greyed out, with a hint on hover.</p>
       <figure class="shot">
         <img src="../screenshots/61-service-entries.png" alt="The New Service Entry form, with Description, Date, Performing Staff, Project, Grant, Instrument, Quantity, Unit, Rate and the live Total" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -89,16 +90,15 @@
       <p>There's no delete button for a service entry. Once one exists, the only way to take it off the books is to <strong>cancel</strong> it — the same idea as <a href="cancelling.html">cancelling a booking</a>: the entry stays on the record, but you decide whether its charge still counts.</p>
       <ol class="steps">
         <li>Open the entry (from a project's Costs card or the Reports screen) and choose <strong>Cancel Entry</strong>.</li>
-        <li>If the entry has a charge above zero and <a href="settings-admin.html#admin-mode">Admin Mode</a> is <strong>off</strong>, you get a plain confirmation that says the charge still counts toward Project Costs and that only Admin Mode can waive it.</li>
-        <li>If the entry has a charge above zero and Admin Mode is <strong>on</strong>, you're asked directly: <strong>Keep Entry</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</li>
+        <li>If the entry has a charge above zero, you're asked directly: <strong>Keep Entry</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</li>
         <li>If the entry's total is already zero, there's nothing to reconcile — a plain Cancel/Keep confirmation is all you get.</li>
       </ol>
       <p>A cancelled entry shows a <strong>"Cancelled"</strong> badge (charge dropped) or a <strong>"Cancelled · charged"</strong> badge (charge stands), the same two badges a cancelled booking uses on the Project Costs card. <strong>Reinstate</strong> undoes it, restoring the entry to active with no charge decision to make again.</p>
-      <div class="callout warn"><p><strong>⚠️ Careful — this is unlike a booking in one way.</strong> A booking's charge follows your facility's <a href="cancelling.html#settings-rule">cancellation rules</a>, which turn on whether its start time has already passed. A service entry has no start time to check, so there is no such rule: its charge simply stands unless someone in Admin Mode chooses to waive it. Without Admin Mode nobody can drop it by cancelling.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Careful — this is unlike a booking in one way.</strong> A booking's charge follows your facility's <a href="cancelling.html#settings-rule">cancellation rules</a>, which turn on whether its start time has already passed. A service entry has no start time to check, so there is no such rule: its charge simply stands unless the person cancelling it chooses to waive it. Since cancelling needs Admin Mode, nobody without it can drop a charge.</p></div>
       <p>Two more rules close the other ways of making a charge disappear:</p>
       <ul>
         <li><strong>A cancelled entry is locked for money.</strong> Its Quantity and Rate are greyed out, with a note, until you <strong>Reinstate</strong> it. Everything else on it (description, date, project, grant, staff, instrument) can still be edited.</li>
-        <li><strong>Lowering a live entry's charge needs Admin Mode.</strong> Without it, changing the Quantity or Rate so the Total goes down is refused (the edit dialog says so beside the Total). Raising the charge, or editing anything else, needs nothing. Otherwise anyone could set the Quantity to 0 and then cancel the entry to make the charge vanish.</li>
+        <li><strong>Lowering a live entry's charge needs Admin Mode</strong> — like every other change to a service entry, so there is no separate hint on the form any more. It is why editing entries needs Admin Mode at all: otherwise anyone could set the Quantity to 0 and then cancel the entry to make the charge vanish.</li>
       </ul>
       <p><strong>Older entries stay editable.</strong> An entry saved by an earlier version with no description, no date, a blank unit, a negative figure, or a staff member, instrument or grant that has since been removed can still be opened and have its other details changed. The rules for those apply only to the value you change, and the total is re-worked only when you change the Quantity or the Rate.</p>
     </section>
@@ -129,8 +129,8 @@
         <p>Today's date. Reports and exports only pick up rows that fall inside a date range, so an entry with no date at all would silently disappear from every one of them.</p>
       </details>
       <details class="quiz-q">
-        <summary>You cancel a service entry that has a charge, with Admin Mode off. Is the charge waived?</summary>
-        <p>No. Without Admin Mode the charge stays and the confirmation says so; only someone in Admin Mode is offered the choice to waive it.</p>
+        <summary>Can you cancel a service entry that has a charge with Admin Mode off?</summary>
+        <p>No. Cancelling a service entry needs Admin Mode: with it off the Cancel button is greyed out. With it on, you are asked whether to keep or waive the charge.</p>
       </details>
     </section>
 

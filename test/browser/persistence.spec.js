@@ -12,7 +12,7 @@
 
 const { test, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -33,6 +33,8 @@ describe('persistence: autosave flush and the multi-tab guard', { skip }, () => 
   async function freshContext() {
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    // Restoring a backup needs Admin Mode (owner's ruling A1).
+    await ctx.addInitScript(setFlagScript('admin-mode', '1'));
     return ctx;
   }
 

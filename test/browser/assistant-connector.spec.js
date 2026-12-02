@@ -99,7 +99,12 @@ describe('the assistant connector', { skip }, () => {
   const modalCount = () => page.evaluate(() => document.querySelectorAll('.modal').length);
   const dialog = () => page.waitForSelector('.modal-dim .modal', { timeout: 10000 });
   const goSettings = async () => { await page.evaluate(() => App.route('settings')); await page.waitForSelector('#assistant-card'); };
-  const personRow = (name) => page.evaluate((n) => DB.row('SELECT * FROM people WHERE name=?', [n]), name);
+  // The assistant's examples are bookings: a booking needs no Admin Mode, so the assistant can make
+  // one (after the person allows it). The facility's side is refused outright; see the Admin Mode
+  // test below.
+  const DAY = '2027-03-05';
+  const bookingRow = (title) => page.evaluate((t) => DB.row('SELECT * FROM meetings WHERE title=?', [t]), title);
+  const bookingCount = () => page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM meetings').c);
   const peopleCount = () => page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM people').c);
   const logRows = () => page.evaluate(() => DB.rows('SELECT actor, command, entity_id, summary FROM change_log ORDER BY id'));
   const lastToast = () => page.evaluate(() => {
@@ -200,17 +205,17 @@ describe('the assistant connector', { skip }, () => {
 
   test('a create shows the approval dialog; Allow makes the record, escaped once, with an assistant line in the log', async () => {
     const name = "Ann O'Neil <b>bold</b> & co";
-    const pending = helper.call('people_create', { name, email: 'ann@example.org', type: 'PhD', note: 'n'.repeat(400) });
+    const pending = helper.call('bookings_create', { title: name, date: DAY, tags: ['one', 'two'], note: 'n'.repeat(400) });
     const d = await approval();
     assert.equal(d.title, 'Assistant Request');
-    assert.equal(d.command, 'Add Person');
+    assert.equal(d.command, 'New Booking');
     assert.deepEqual(d.buttons, ['Deny', 'Allow']);
     assert.match(d.denyClass, /btn-secondary/);
     assert.match(d.allowClass, /btn-primary/);
-    // What was asked: each field and its value; the name reads as typed, not as markup, and not double-escaped.
+    // What was asked: each field and its value; the title reads as typed, not as markup, and not double-escaped.
     const asked = Object.fromEntries(d.rows);
-    assert.equal(asked.name, name);
-    assert.equal(asked.email, 'ann@example.org');
+    assert.equal(asked.title, name);
+    assert.equal(asked.date, DAY);
     assert.equal(asked.note.length, 301, 'long text is clipped to 300 characters and an ellipsis');
     assert.ok(asked.note.endsWith('…'));
     assert.ok(!d.html.includes('<b>bold</b>'), 'the assistant’s markup is not live in the dialog');
@@ -218,18 +223,18 @@ describe('the assistant connector', { skip }, () => {
     assert.ok(!d.html.includes('&amp;lt;'), 'not escaped twice');
     assert.ok(!d.html.includes('&amp;amp;'));
     // What will happen: the dry run's message.
-    assert.match(d.text, /What Will Happen Registered Ann O'Neil <b>bold<\/b> & co/);
-    assert.equal(await personRow(name), null, 'nothing is written while the dialog is open');
+    assert.match(d.text, /What Will Happen Booking saved/);
+    assert.equal(await bookingRow(name), null, 'nothing is written while the dialog is open');
 
     await page.click('.modal [data-act="yes"]');
     const r = await pending;
     assert.equal(r.isError, false);
     assert.equal(r.body.ok, true);
-    assert.equal(r.body.command, 'people.create');
-    const p = await personRow(name);
-    assert.equal(p.email, 'ann@example.org');
+    assert.equal(r.body.command, 'bookings.create');
+    const b = await bookingRow(name);
+    assert.equal(b.date, DAY);
     const log = (await logRows()).pop();
-    assert.deepEqual(log, { actor: 'ai', command: 'people.create', entity_id: p.id, summary: 'Registered ' + name });
+    assert.deepEqual(log, { actor: 'ai', command: 'bookings.create', entity_id: b.id, summary: 'Booking saved' });
     assert.equal(await modalCount(), 0);
     assert.deepEqual(errors, []);
   });
@@ -237,14 +242,14 @@ describe('the assistant connector', { skip }, () => {
   test('the Settings card lists what the assistant changed', async () => {
     await goSettings();
     const list = await page.textContent('#assistant-changes');
-    assert.match(list, /Registered Ann O'Neil <b>bold<\/b> & co/);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('#assistant-changes b').length), 0, 'a name with markup is text in the list');
+    assert.match(list, /Booking saved/);
+    assert.equal(await page.evaluate(() => document.querySelectorAll('#assistant-changes b').length), 0, 'nothing in the list is live markup');
   });
 
   test('Deny: nothing is created, the assistant is told "declined"', async () => {
-    const before = await peopleCount();
+    const before = await bookingCount();
     const logBefore = (await logRows()).length;
-    const pending = helper.call('people_create', { name: 'Denied Dee' });
+    const pending = helper.call('bookings_create', { title: 'Denied Dee', date: DAY });
     await approval();
     await page.click('.modal [data-act="no"]');
     const r = await pending;
@@ -252,121 +257,122 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(r.body.ok, false);
     assert.equal(r.body.errors[0].code, 'declined');
     assert.equal(r.body.errors[0].message, 'The person did not allow this change.');
-    assert.equal(await peopleCount(), before);
+    assert.equal(await bookingCount(), before);
     assert.equal((await logRows()).length, logBefore);
     assert.equal(await modalCount(), 0);
   });
 
   test('Esc counts as Deny', async () => {
-    const before = await peopleCount();
-    const pending = helper.call('people_create', { name: 'Escaped Esme' });
+    const before = await bookingCount();
+    const pending = helper.call('bookings_create', { title: 'Escaped Esme', date: DAY });
     await approval();
     await page.keyboard.press('Escape');
     const r = await pending;
     assert.equal(r.body.errors[0].code, 'declined');
-    assert.equal(await peopleCount(), before);
+    assert.equal(await bookingCount(), before);
     assert.equal(await modalCount(), 0);
   });
 
   test('a click outside the dialog counts as Deny', async () => {
-    const before = await peopleCount();
-    const pending = helper.call('people_create', { name: 'Outside Olga' });
+    const before = await bookingCount();
+    const pending = helper.call('bookings_create', { title: 'Outside Olga', date: DAY });
     await approval();
     await page.evaluate(() => { document.querySelector('.modal-dim').click(); });
     const r = await pending;
     assert.equal(r.body.errors[0].code, 'declined');
-    assert.equal(await peopleCount(), before);
+    assert.equal(await bookingCount(), before);
     assert.equal(await modalCount(), 0);
   });
 
   test('navigating away counts as Deny, and the next request still gets its dialog', async () => {
-    const before = await peopleCount();
-    const pending = helper.call('people_create', { name: 'Navigated Nina' });
+    const before = await bookingCount();
+    const pending = helper.call('bookings_create', { title: 'Navigated Nina', date: DAY });
     await approval();
     await page.evaluate(() => { location.hash = '#/instruments'; });
     const r = await pending;
     assert.equal(r.body.errors[0].code, 'declined');
-    assert.equal(await peopleCount(), before);
+    assert.equal(await bookingCount(), before);
     assert.equal(await modalCount(), 0);
-    const again = helper.call('people_create', { name: 'Navigated Nina' });
+    const again = helper.call('bookings_create', { title: 'Navigated Nina', date: DAY });
     await approval();
     await page.click('.modal [data-act="yes"]');
     assert.equal((await again).body.ok, true);
   });
 
   test('a delete shows a danger dialog: the red button is Deny, and the command’s own question is shown and answered by Allow', async () => {
-    const id = await page.evaluate(() => { DB.run("INSERT INTO people (name, type) VALUES ('Del Me', 'PhD')"); return DB.row("SELECT id FROM people WHERE name='Del Me'").id; });
-    const pending = helper.call('people_retire', { id });
+    const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Del Me', '2027-03-06')"); return DB.row("SELECT id FROM meetings WHERE title='Del Me'").id; });
+    const pending = helper.call('bookings_cancel', { id });
     const d = await approval();
-    assert.match(d.command, /^Retire or Delete Person/);
+    assert.match(d.command, /^Cancel Booking/);
     assert.match(d.denyClass, /btn-danger/, 'the safe way out is the red button');
     assert.doesNotMatch(d.allowClass, /btn-danger|btn-primary/);
-    assert.equal(d.rows.find((r) => r[0] === 'id')[1], `Del Me (#${id})`, 'the id is shown with the name it belongs to');
+    assert.equal(d.rows.find((r) => r[0] === 'id')[1], `Del Me, 2027-03-06 (#${id})`, 'the id is shown with the name it belongs to');
     assert.equal(d.questions.length, 1);
-    assert.equal(d.questions[0].title, 'Delete Person');
+    assert.equal(d.questions[0].title, 'Delete Booking');
     assert.equal(d.questions[0].danger, true);
     assert.match(d.questions[0].text, /Delete permanently\?/);
 
-    // Deny keeps the person.
+    // Deny keeps the booking.
     await page.click('.modal [data-act="no"]');
     assert.equal((await pending).body.errors[0].code, 'declined');
-    assert.notEqual(await personRow('Del Me'), null);
+    assert.notEqual(await bookingRow('Del Me'), null);
 
-    // Allow answers the question it showed: no second dialog, and the person is gone.
-    const again = helper.call('people_retire', { id });
+    // Allow answers the question it showed: no second dialog, and the booking is gone.
+    const again = helper.call('bookings_cancel', { id });
     await approval();
     await page.click('.modal [data-act="yes"]');
     const r = await again;
     assert.equal(r.body.ok, true);
     assert.equal(r.body.data.outcome, 'deleted');
-    assert.equal(await personRow('Del Me'), null);
+    assert.equal(await bookingRow('Del Me'), null);
     assert.equal(await modalCount(), 0);
     const log = (await logRows()).pop();
     assert.equal(log.actor, 'ai');
-    assert.equal(log.command, 'people.retire');
+    assert.equal(log.command, 'bookings.cancel');
   });
 
   test('a question the dialog did not show (the record changed meanwhile) is asked in its own dialog', async () => {
-    // A retire of a person with history asks nothing at dry-run time...
-    const id = await page.evaluate(() => { DB.run("INSERT INTO people (name, type) VALUES ('Shifty Sam', 'PhD')"); return DB.row("SELECT id FROM people WHERE name='Shifty Sam'").id; });
-    const pending = helper.call('people_retire', { id });
+    // Cancelling an empty note asks to delete it...
+    const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Shifty Sam', '2027-03-07')"); return DB.row("SELECT id FROM meetings WHERE title='Shifty Sam'").id; });
+    const pending = helper.call('bookings_cancel', { id });
     const d = await approval();
-    assert.equal(d.questions[0].title, 'Delete Person');
-    // ...then, while the person reads it, the person gains history: the real run asks something else.
-    await page.evaluate((pid) => {
-      DB.run("INSERT INTO projects (title, code, pi_id) VALUES ('Shift Project', 'SHIFT-1', ?)", [pid]);
+    assert.equal(d.questions[0].title, 'Delete Booking');
+    // ...then, while the person reads it, the booking gains an attendee: the real run asks something else.
+    await page.evaluate((mid) => {
+      DB.run("INSERT INTO people (name, type) VALUES ('Shift Guest', 'PhD')");
+      DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?, last_insert_rowid())', [mid]);
     }, id);
     await page.click('.modal [data-act="yes"]');
     const second = await page.waitForSelector('.modal-dim .modal .head .t', { timeout: 10000 });
     const title = await second.textContent();
-    assert.notEqual(title, 'Delete Person', 'the question is the new one, not the one that was shown');
-    await page.click('.modal [data-act="no"]');   // Cancel on the plain confirmation
+    assert.notEqual(title, 'Delete Booking', 'the question is the new one, not the one that was shown');
+    await page.click('.modal [data-act="no"]');   // Keep Booking on the plain confirmation
     const r = await pending;
     assert.equal(r.body.errors[0].code, 'declined');
-    assert.notEqual(await personRow('Shifty Sam'), null, 'declining the new question leaves the person alone');
-    await page.evaluate(() => { DB.run("DELETE FROM projects WHERE code='SHIFT-1'"); DB.run("DELETE FROM people WHERE name='Shifty Sam'"); });
+    assert.equal((await bookingRow('Shifty Sam')).is_cancelled, 0, 'declining the new question leaves the booking alone');
+    await page.evaluate(() => { DB.run("DELETE FROM meeting_people WHERE meeting_id IN (SELECT id FROM meetings WHERE title='Shifty Sam')"); DB.run("DELETE FROM meetings WHERE title='Shifty Sam'"); DB.run("DELETE FROM people WHERE name='Shift Guest'"); });
   });
 
   test('a dryRun call shows no dialog and writes nothing, and says what it would do', async () => {
-    const before = await peopleCount();
+    const before = await bookingCount();
     const logBefore = (await logRows()).length;
-    const r = await helper.call('people_create', { name: 'Dry Dora', dryRun: true });
+    const r = await helper.call('bookings_create', { title: 'Dry Dora', date: DAY, dryRun: true });
     assert.equal(r.isError, false);
     assert.equal(r.body.ok, true);
     assert.equal(r.body.dryRun, true);
-    assert.match(r.body.message, /Dry Dora/);
+    assert.match(r.body.message, /Booking saved/);
     assert.equal(await modalCount(), 0);
-    assert.equal(await peopleCount(), before);
+    assert.equal(await bookingCount(), before);
     assert.equal((await logRows()).length, logBefore);
     // A refused dry run is just the refusal.
-    const bad = await helper.call('people_create', { name: '', dryRun: true });
+    const bad = await helper.call('bookings_create', { title: '', date: DAY, dryRun: true });
     assert.equal(bad.isError, true);
     assert.equal(bad.body.ok, false);
     assert.equal(await modalCount(), 0);
   });
 
   test('a refusal is answered without asking the person anything', async () => {
-    const r = await helper.call('people_create', { name: '   ' });
+    const r = await helper.call('bookings_create', { title: '   ', date: DAY });
     assert.equal(r.isError, true);
     assert.equal(r.body.ok, false);
     assert.ok(r.body.errors.length);
@@ -389,21 +395,47 @@ describe('the assistant connector', { skip }, () => {
     }
   });
 
+  test('the facility\'s side is refused "admin-required" even with Admin Mode ON in this tab, with no approval dialog; a booking still goes through the approval dialog (ruling A1)', async () => {
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    try {
+      const people = await peopleCount();
+      const logBefore = (await logRows()).length;
+      for (const [tool, args] of [['people_create', { name: 'Assistant Person' }], ['instruments_create', { name: 'Assistant Scope' }], ['projects_create', { title: 'Assistant Project' }], ['serviceEntries_create', { description: 'Assistant work' }], ['grants_create', { name: 'Assistant Grant' }]]) {
+        const r = await helper.call(tool, args);
+        assert.equal(r.isError, true, tool);
+        assert.equal(r.body.errors[0].code, 'admin-required', tool);
+        assert.match(r.body.errors[0].message, /^Only Admin Mode can /, tool);
+      }
+      assert.equal(await modalCount(), 0, 'nothing to approve: it is refused outright');
+      assert.equal(await peopleCount(), people);
+      assert.equal((await logRows()).length, logBefore, 'nothing was written, so nothing is logged');
+      // A booking needs no Admin Mode and is still put to the person.
+      const pending = helper.call('bookings_create', { title: 'Allowed by a person', date: DAY });
+      const d = await approval();
+      assert.equal(d.command, 'New Booking');
+      await page.click('.modal [data-act="yes"]');
+      assert.equal((await pending).body.ok, true);
+      assert.notEqual(await bookingRow('Allowed by a person'), null);
+    } finally {
+      await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
+    }
+  });
+
   test('fields named admin, confirmed, actor or now in the arguments are refused as unknown', async () => {
     for (const field of ['admin', 'confirmed', 'actor', 'now']) {
-      const r = await helper.call('people_create', { name: 'Sneaky ' + field, [field]: field === 'confirmed' ? ['delete'] : (field === 'admin' ? true : 'ai') });
+      const r = await helper.call('bookings_create', { title: 'Sneaky ' + field, date: DAY, [field]: field === 'confirmed' ? ['delete'] : (field === 'admin' ? true : 'ai') });
       assert.equal(r.isError, true, field);
       assert.equal(r.body.ok, false, field);
       assert.match(JSON.stringify(r.body.errors), new RegExp(field), field + ' is named in the refusal');
-      assert.equal(await personRow('Sneaky ' + field), null);
+      assert.equal(await bookingRow('Sneaky ' + field), null);
     }
     assert.equal(await modalCount(), 0);
   });
 
   test('two calls in a row are handled one at a time: one dialog at a time, each answered in turn', async () => {
-    const before = await peopleCount();
-    const a = helper.call('people_create', { name: 'First Fay' });
-    const b = helper.call('people_create', { name: 'Second Sid' });
+    const before = await bookingCount();
+    const a = helper.call('bookings_create', { title: 'First Fay', date: DAY });
+    const b = helper.call('bookings_create', { title: 'Second Sid', date: '2027-03-08' });
     const d1 = await approval();
     assert.match(d1.text, /First Fay/);
     await page.waitForTimeout(400);
@@ -415,19 +447,20 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(await modalCount(), 1);
     await page.click('.modal [data-act="yes"]');
     assert.equal((await b).body.ok, true);
-    assert.equal(await peopleCount(), before + 2);
+    assert.equal(await bookingCount(), before + 2);
   });
 
   test('the screen re-renders after an allowed change', async () => {
-    await page.evaluate(() => App.route('people'));
-    await page.waitForSelector('[data-act="add-person"]');
+    await page.evaluate(() => App.route('calendar'));
+    await page.waitForSelector('.cal-grid');
     assert.equal(await page.locator('text=Rerender Rita').count(), 0);
-    const pending = helper.call('people_create', { name: 'Rerender Rita' });
+    const today = await page.evaluate(() => UI.today());
+    const pending = helper.call('bookings_create', { title: 'Rerender Rita', date: today });
     await approval();
     await page.click('.modal [data-act="yes"]');
     await pending;
     await page.waitForSelector('text=Rerender Rita');
-    assert.equal(await page.locator('#toasts .toast', { hasText: 'Assistant: Registered Rerender Rita' }).count() > 0, true);
+    assert.equal(await page.locator('#toasts .toast', { hasText: 'Assistant: Booking saved' }).count() > 0, true);
   });
 
   test('editing the pairing code field is not wiped when the status changes', async () => {
@@ -461,14 +494,14 @@ describe('the assistant connector', { skip }, () => {
     try {
       await page.evaluate(({ port }) => { Bridge.saveSettings({ port, code: 'browser-test-code' }); Bridge.start(); }, { port: quick.port });
       await waitStatus('connected');
-      const before = await peopleCount();
-      const pending = quick.call('people_create', { name: 'Too Slow Tess' });
+      const before = await bookingCount();
+      const pending = quick.call('bookings_create', { title: 'Too Slow Tess', date: DAY });
       await approval();
       const r = await pending;
       assert.equal(r.isError, true);
       assert.match(r.text, /not approved in time/);
       await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0, null, { timeout: 5000 });
-      assert.equal(await peopleCount(), before);
+      assert.equal(await bookingCount(), before);
     } finally {
       quick.stop();
       await page.evaluate(({ port }) => { Bridge.saveSettings({ port, code: 'browser-test-code' }); Bridge.start(); }, { port: helper.port });
@@ -506,13 +539,14 @@ describe('the assistant connector', { skip }, () => {
     await waitStatus('no-helper');
     await goSettings();
     assert.match(await page.textContent('#assistant-status'), /The helper is not running on this port/);
-    // The app is unaffected: a person adds a record through the ordinary dialog.
-    await page.evaluate(() => App.route('people'));
+    // The app is unaffected: a person (with Admin Mode on) adds a record through the ordinary dialog.
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('people'); });
     await page.click('[data-act="add-person"]');
     await page.fill('.modal #p-name', 'Still Works Wen');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
-    assert.notEqual(await personRow('Still Works Wen'), null);
+    assert.notEqual(await page.evaluate(() => DB.row("SELECT id FROM people WHERE name='Still Works Wen'")), null);
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
     assert.deepEqual(errors, []);
   });
 
