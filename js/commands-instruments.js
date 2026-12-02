@@ -23,20 +23,20 @@
   // instruments.update both read this, so a field added later cannot be accepted by one and
   // forgotten by the other. The four booking constraints are read by the booking conflict check.
   const FIELDS = {
-    name: { type: 'string', description: 'Instrument name. Required.' },
-    kind: { type: 'string', description: 'Modality / Technique — a term from the facility\'s Modality list (for example Confocal, SEM, TEM), or blank.' },
-    status: { type: 'string', description: 'Operational status: Available, In-use, Maintenance or Down. A new instrument is Available unless told otherwise. An instrument whose stored status is not one of these keeps it until you change it.' },
-    location: { type: 'string', description: 'Where the instrument is, for example a room number.' },
-    note: { type: 'string', description: 'Configuration notes, for example the laser lines.' },
+    name: { type: 'string', description: 'Instrument name, a single line. Required.' },
+    kind: { type: 'string', description: 'Modality / Technique — a term from the facility\'s Modality list (for example Confocal, SEM, TEM), or blank. An instrument that already holds a value that is no longer on the list keeps it, but it cannot be newly chosen.' },
+    status: { type: 'string', description: 'Operational status: Available, In-use, Maintenance or Down. A new instrument is Available unless told otherwise. An instrument that already holds some other status keeps it, but it cannot be newly chosen.' },
+    location: { type: 'string', description: 'Where the instrument is, for example a room number. A single line.' },
+    note: { type: 'string', description: 'Configuration notes, for example the laser lines. A single line.' },
     cost: { type: 'number', description: 'Price per billing unit. Cannot be negative. 0 means no charge.' },
-    costUnit: { type: 'string', description: 'What the cost is charged per, a term from the facility\'s Billed per list (time, unit, weight, other, or one the facility added). "time" bills per hour of the booking; any other unit bills per amount typed in on the booking. Blank means time.' },
-    minDurationMins: { type: 'integer', description: 'Shortest booking allowed, in whole minutes. 0 = no minimum. Cannot be negative.' },
-    maxDurationMins: { type: 'integer', description: 'Longest booking allowed, in whole minutes. 0 = no maximum. Cannot be negative.' },
-    minGapMins: { type: 'integer', description: 'Minimum gap required before and after another booking on this instrument, in whole minutes. 0 = no minimum. Cannot be negative.' },
+    costUnit: { type: 'string', description: 'What the cost is charged per, a term from the facility\'s Billed per list (time, unit, weight, other, or one the facility added). "time" bills per hour of the booking; any other unit bills per amount typed in on the booking. Blank means time. An instrument that already holds a unit that is no longer on the list keeps it, but it cannot be newly chosen.' },
+    minDurationMins: { type: 'number', description: 'Shortest booking allowed, in whole minutes. 0 = no minimum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum.' },
+    maxDurationMins: { type: 'number', description: 'Longest booking allowed, in whole minutes. 0 = no maximum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum.' },
+    minGapMins: { type: 'number', description: 'Minimum gap required before and after another booking on this instrument, in whole minutes. 0 = no minimum. Cannot be negative.' },
     minNoticeHours: { type: 'number', description: 'Minimum advance notice before a booking\'s start time, in hours. 0 = no minimum. Cannot be negative.' },
     supervisorIds: {
       type: 'array', items: { type: 'integer' }, uniqueItems: true,
-      description: 'Ids of the facility staff who supervise this instrument. When sent, this REPLACES the whole list (an id left out is removed; send an empty list to remove everyone); when omitted, supervisors are left as they are. Only facility staff who are not retired can be newly added; someone already supervising may stay even if since retired.'
+      description: 'Ids of the facility staff who supervise this instrument. When sent, this REPLACES the whole list (an id left out is removed; send an empty list to remove everyone), so read the current supervisors first with the instruments.get lookup and send the full list you want; when omitted, supervisors are left as they are. Only facility staff who are not retired can be newly added; an existing supervisor who has since retired or is no longer facility staff may stay, but cannot be newly added.'
     }
   };
 
@@ -44,17 +44,24 @@
   // stored" and validate the whole record, not just the changed part.
   function fromRow(r) {
     return {
-      name: r.name || '', kind: r.kind || '', status: r.status || '', location: r.location || '', note: r.note || '',
+      name: r.name || '', kind: r.kind || '', status: r.status || 'Available', location: r.location || '', note: r.note || '',
       cost: Number(r.cost) || 0, costUnit: r.cost_unit || 'time',
       minDurationMins: Number(r.min_duration_mins) || 0, maxDurationMins: Number(r.max_duration_mins) || 0,
       minGapMins: Number(r.min_gap_mins) || 0, minNoticeHours: Number(r.min_notice_hours) || 0
     };
   }
 
+  const MINUTE_FIELDS = [
+    ['minDurationMins', 'Min Duration', 'min_duration_mins'],
+    ['maxDurationMins', 'Max Duration', 'max_duration_mins'],
+    ['minGapMins', 'Min Gap', 'min_gap_mins']
+  ];
+
   // The checks both create and edit make. Returns the values ready to store. `current` is the
-  // stored row on an edit, null on a create.
-  function validate(v, h, current) {
-    const name = clean(v.name);
+  // stored row on an edit, null on a create. `sent` is the set of fields the caller actually sent,
+  // so a check that only makes sense for a change can leave a legacy row alone.
+  function validate(v, h, current, sent) {
+    const name = h.line(v.name);
     if (!name) h.fail('required', 'Instrument name required', 'name');
     const cost = Number(v.cost) || 0;
     const minDuration = Number(v.minDurationMins) || 0;
@@ -67,6 +74,19 @@
     if (maxDuration < 0) h.fail('negative', 'Max Duration cannot be negative', 'maxDurationMins');
     if (minGap < 0) h.fail('negative', 'Min Gap cannot be negative', 'minGapMins');
     if (minNotice < 0) h.fail('negative', 'Min Notice cannot be negative', 'minNoticeHours');
+    // Minutes are whole numbers (the form's step is 1). A fraction already stored is let through,
+    // so a dialog that sends back what it was given can still save.
+    MINUTE_FIELDS.forEach(([field, label, column]) => {
+      const n = Number(v[field]) || 0;
+      if (!Number.isInteger(n) && !(current && n === (Number(current[column]) || 0))) {
+        h.fail('not-whole', `${label} must be a whole number of minutes`, field);
+      }
+    });
+    // A maximum shorter than the minimum would make every booking on the instrument fail. Only
+    // checked when one of the two is being set, so a legacy row can still have other fields edited.
+    if ((!current || sent.has('minDurationMins') || sent.has('maxDurationMins')) && minDuration && maxDuration && maxDuration < minDuration) {
+      h.fail('max-below-min', 'Maximum duration cannot be shorter than the minimum duration', 'maxDurationMins');
+    }
 
     // The status select offers CONST.INSTRUMENT_STATUS and nothing else; a stored value outside the
     // list is allowed to stay (ruling I1) rather than being rewritten to 'Available'.
@@ -78,7 +98,7 @@
     // silently change how bookings are priced. Blank means time, as in the dialog.
     const costUnit = h.vocab('UNIT', clean(v.costUnit), { field: 'costUnit', label: 'cost unit', current: current ? current.cost_unit : null }) || 'time';
     return {
-      name, kind, status, location: clean(v.location), note: clean(v.note), cost, costUnit,
+      name, kind, status, location: h.line(v.location), note: h.line(v.note), cost, costUnit,
       minDuration, maxDuration, minGap, minNotice
     };
   }
@@ -98,7 +118,7 @@
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
       const defaults = { kind: '', status: 'Available', location: '', note: '', cost: 0, costUnit: 'time', minDurationMins: 0, maxDurationMins: 0, minGapMins: 0, minNoticeHours: 0 };
-      const v = validate(Object.assign(defaults, input), h, null);
+      const v = validate(Object.assign(defaults, input), h, null, new Set(Object.keys(input)));
       const supervisors = input.supervisorIds || [];
       h.assignable('people', supervisors, { field: 'supervisorIds', label: 'Person', staff: true, current: [] });
       h.distinctName('instruments', 'name', v.name, { label: 'instrument' });
@@ -113,7 +133,7 @@
   Commands.define({
     name: 'instruments.update',
     title: 'Edit Instrument',
-    description: 'Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list. tierRates sets per-tier price overrides (Admin Mode only): each entry is a pricing tier id and a rate, and a rate of null removes that tier\'s override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with.',
+    description: 'Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides and needs Admin Mode to be on (without it, any tierRates entry, including a removal, is refused): each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier\'s override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with.',
     input: {
       type: 'object',
       properties: Object.assign({ id: { type: 'integer', description: 'The instrument\'s id.' } }, FIELDS, {
@@ -138,7 +158,7 @@
       const id = input.id;
       const patch = Object.assign({}, input);
       delete patch.id; delete patch.supervisorIds; delete patch.tierRates;
-      const v = validate(Object.assign(fromRow(before), patch), h, before);
+      const v = validate(Object.assign(fromRow(before), patch), h, before, new Set(Object.keys(patch)));
 
       const tierRates = input.tierRates || [];
       if (tierRates.length) {
@@ -158,7 +178,7 @@
         });
       }
 
-      const sameName = v.name.toLowerCase() === String(before.name || '').trim().toLowerCase();
+      const sameName = Commands.fold(v.name) === Commands.fold(before.name || '');
       if (!sameName) h.distinctName('instruments', 'name', v.name, { label: 'instrument', exceptId: id });
 
       DB.run('UPDATE instruments SET name=?, kind=?, status=?, location=?, note=?, cost=?, cost_unit=?, min_duration_mins=?, max_duration_mins=?, min_gap_mins=?, min_notice_hours=? WHERE id=?',
@@ -238,10 +258,10 @@
   const TRAINING_FIELDS = {
     instrumentId: { type: 'integer', description: 'The instrument the person was trained on. Must not be retired (unless the record already points at it).' },
     level: { type: 'string', description: 'Training level: Regular (may run the instrument unsupervised) or Super User (may also train and supervise others). Defaults to Regular on a new record.' },
-    trainedOn: { type: 'string', format: 'date', description: 'The day the training happened, YYYY-MM-DD. Defaults to today on a new record. Required.' },
+    trainedOn: { type: 'string', format: 'date', description: 'The day the training happened, YYYY-MM-DD. Optional on a new record, where it defaults to today; it cannot be blanked.' },
     trainerId: { type: ['integer', 'null'], description: 'Id of the person who gave the training, or null for none. Cannot be the person being trained, and must not be retired (unless already recorded).' },
     expiresOn: { type: ['string', 'null'], format: 'date', description: 'The day the training lapses, YYYY-MM-DD, or blank / null if it does not expire. Cannot be before trainedOn.' },
-    note: { type: 'string', description: 'Free-text note.' }
+    note: { type: 'string', description: 'A one-line note.' }
   };
 
   // Stored row → the shape a caller sends, so an edit can overlay what was sent on what is stored.
@@ -253,8 +273,8 @@
   }
 
   // The checks create and edit share. `cur` is the stored record on an edit, null on a create;
-  // `personId` is the trainee either way.
-  function validateTraining(v, h, personId, cur) {
+  // `personId` is the trainee either way; `sent` is the set of fields the caller sent.
+  function validateTraining(v, h, personId, cur, sent) {
     if (!v.instrumentId) h.fail('required', 'Choose an instrument', 'instrumentId');
     const instrument = h.assignableOne('instruments', v.instrumentId, { field: 'instrumentId', label: 'Instrument', current: cur ? cur.instrument_id : null });
     const level = cur && v.level === cur.level
@@ -263,12 +283,20 @@
     const trainedOn = clean(v.trainedOn);
     if (!trainedOn) h.fail('required', 'Training date required', 'trainedOn');
     const expiresOn = clean(v.expiresOn);
-    // Both are real calendar days of the form YYYY-MM-DD, so a plain string comparison is a date comparison.
-    if (expiresOn && expiresOn < trainedOn) h.fail('expiry-before-training', 'Expiry cannot be before the training date', 'expiresOn');
+    // Both are real calendar days of the form YYYY-MM-DD, so a plain string comparison is a date
+    // comparison. The error names the field the caller sent: moving only the training date past a
+    // stored expiry is a problem with the training date.
+    if (expiresOn && expiresOn < trainedOn) {
+      h.fail('expiry-before-training', 'Expiry cannot be before the training date', sent.has('trainedOn') && !sent.has('expiresOn') ? 'trainedOn' : 'expiresOn');
+    }
     const trainerId = v.trainerId == null ? null : v.trainerId;
-    if (trainerId != null && trainerId === personId) h.fail('self-trainer', 'A person cannot be their own trainer', 'trainerId');
+    // Only a trainer being chosen is checked: a legacy record whose trainer is the trainee can still
+    // have its note edited, because the trainer is then not being changed.
+    if (trainerId != null && trainerId === personId && !(cur && trainerId === cur.trainer_id)) {
+      h.fail('self-trainer', 'A person cannot be their own trainer', 'trainerId');
+    }
     h.assignableOne('people', trainerId, { field: 'trainerId', label: 'Person', current: cur && cur.trainer_id != null ? cur.trainer_id : null });
-    return { instrumentId: instrument.id, level, trainedOn, trainerId, expiresOn, note: clean(v.note) };
+    return { instrumentId: instrument.id, level, trainedOn, trainerId, expiresOn, note: h.line(v.note) };
   }
 
   Commands.define({
@@ -283,7 +311,7 @@
     run(input, h) {
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person', current: null });
       const defaults = { level: 'Regular', trainedOn: h.today(), trainerId: null, expiresOn: '', note: '' };
-      const v = validateTraining(Object.assign(defaults, input), h, input.personId, null);
+      const v = validateTraining(Object.assign(defaults, input), h, input.personId, null, new Set(Object.keys(input)));
       DB.run('INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,?,?,?,?,?)',
         [person.id, v.instrumentId, v.level, v.trainedOn, v.trainerId, v.expiresOn, v.note]);
       return { id: h.lastId(), entity: 'person_instrument_training', message: 'Training record saved' };
@@ -303,7 +331,7 @@
       const cur = h.need('person_instrument_training', input.id, 'Training record');
       const patch = Object.assign({}, input);
       delete patch.id;
-      const v = validateTraining(Object.assign(trainingFromRow(cur), patch), h, cur.person_id, cur);
+      const v = validateTraining(Object.assign(trainingFromRow(cur), patch), h, cur.person_id, cur, new Set(Object.keys(patch)));
       DB.run('UPDATE person_instrument_training SET instrument_id=?, level=?, trained_on=?, trainer_id=?, expires_on=?, note=? WHERE id=?',
         [v.instrumentId, v.level, v.trainedOn, v.trainerId, v.expiresOn, v.note, input.id]);
       return { id: input.id, entity: 'person_instrument_training', message: 'Training record saved' };

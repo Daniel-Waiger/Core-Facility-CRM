@@ -53,6 +53,7 @@ function seed(db) {
 }
 
 let mainApp;
+before(async () => { mainApp = await freshCommands(); });
 const useMain = () => {
   Object.assign(globalThis, { DB: mainApp.DB, UI: mainApp.UI, Commands: mainApp.Commands });
   Commands = mainApp.Commands; DB = mainApp.DB;
@@ -121,7 +122,28 @@ describe('instruments.create', () => {
   });
 
   test('minutes are whole numbers (the form\'s step is 1)', () => {
-    assert.equal(run('instruments.create', { name: 'X', minDurationMins: 1.5 }).errors[0].code, 'invalid-type');
+    assert.deepEqual(run('instruments.create', { name: 'X', minDurationMins: 1.5 }).errors,
+      [{ code: 'not-whole', message: 'Min Duration must be a whole number of minutes', field: 'minDurationMins' }]);
+    assert.equal(run('instruments.create', { name: 'X', maxDurationMins: 90.5 }).errors[0].message, 'Max Duration must be a whole number of minutes');
+    assert.equal(run('instruments.create', { name: 'X', minGapMins: 0.5 }).errors[0].message, 'Min Gap must be a whole number of minutes');
+  });
+
+  test('ruling G17: name, location and configuration notes are one-line boxes — line breaks are removed', () => {
+    const r = inst(run('instruments.create', { name: ' Zeiss\nLSM \r\n', location: 'Room\r\n2', note: 'a\nb' }).id);
+    assert.deepEqual([r.name, r.location, r.note], ['ZeissLSM', 'Room2', 'ab']);
+  });
+
+  test('a name that is nothing but line breaks is a blank name', () => {
+    assert.equal(run('instruments.create', { name: '\n\r\n' }).errors[0].message, 'Instrument name required');
+  });
+
+  test('a maximum duration shorter than the minimum is refused (it would make every booking fail)', () => {
+    const refused = run('instruments.create', { name: 'X', minDurationMins: 60, maxDurationMins: 30 });
+    assert.deepEqual(refused.errors, [{ code: 'max-below-min', message: 'Maximum duration cannot be shorter than the minimum duration', field: 'maxDurationMins' }]);
+    assert.equal(count("instruments WHERE name='X'"), 0);
+    assert.equal(run('instruments.create', { name: 'Equal', minDurationMins: 60, maxDurationMins: 60 }).ok, true, 'equal is fine');
+    assert.equal(run('instruments.create', { name: 'NoMax', minDurationMins: 60, maxDurationMins: 0 }).ok, true, '0 means no maximum');
+    assert.equal(run('instruments.create', { name: 'NoMin', minDurationMins: 0, maxDurationMins: 30 }).ok, true, '0 means no minimum');
   });
 
   test('tier rates are not accepted on create — as today, they are set on an existing instrument', () => {
@@ -229,6 +251,53 @@ describe('instruments.update', () => {
 
   test('an unknown id is refused', () => {
     assert.equal(run('instruments.update', { id: 999, location: 'x' }).errors[0].code, 'not-found');
+  });
+
+  test('ruling G17: name, location and notes lose line breaks on edit too', () => {
+    run('instruments.update', { id: ids.scopeA, name: 'Scope\nA2', location: 'R\r\n1', note: 'x\ny' });
+    const r = inst(ids.scopeA);
+    assert.deepEqual([r.name, r.location, r.note], ['ScopeA2', 'R1', 'xy']);
+  });
+
+  test('an instrument stored with no status can still be edited: it is stored as Available, as the dialog always did', () => {
+    DB.run('UPDATE instruments SET status=NULL WHERE id=?', [ids.scopeA]);
+    assert.equal(run('instruments.update', { id: ids.scopeA, location: 'Room 3' }).ok, true);
+    assert.equal(inst(ids.scopeA).status, 'Available');
+    DB.run("UPDATE instruments SET status='' WHERE id=?", [ids.prepB]);
+    assert.equal(run('instruments.update', { id: ids.prepB, location: 'Room 3' }).ok, true);
+    assert.equal(inst(ids.prepB).status, 'Available');
+  });
+
+  test('an instrument stored with a blank or missing cost unit keeps billing by time when another field is edited', () => {
+    DB.run('UPDATE instruments SET cost_unit=NULL WHERE id=?', [ids.scopeA]);
+    DB.run("UPDATE instruments SET cost_unit='' WHERE id=?", [ids.prepB]);
+    run('instruments.update', { id: ids.scopeA, location: 'Room 3' });
+    run('instruments.update', { id: ids.prepB, location: 'Room 3' });
+    assert.equal(inst(ids.scopeA).cost_unit, 'time');
+    assert.equal(inst(ids.prepB).cost_unit, 'time');
+  });
+
+  test('a fraction of a minute already stored may be sent back, a new one is refused', () => {
+    DB.run('UPDATE instruments SET min_duration_mins=1.5, min_gap_mins=2.5 WHERE id=?', [ids.scopeA]);
+    assert.equal(run('instruments.update', { id: ids.scopeA, minDurationMins: 1.5, minGapMins: 2.5, location: 'x' }).ok, true);
+    assert.equal(inst(ids.scopeA).min_duration_mins, 1.5);
+    assert.equal(run('instruments.update', { id: ids.scopeA, minDurationMins: 1.75 }).errors[0].code, 'not-whole');
+    assert.equal(run('instruments.update', { id: ids.prepB, minDurationMins: 1.5 }).errors[0].code, 'not-whole', 'an otherwise identical instrument with no stored fraction');
+  });
+
+  test('a maximum below the minimum is refused when either is sent, whichever side is stored', () => {
+    DB.run('UPDATE instruments SET min_duration_mins=60, max_duration_mins=120 WHERE id=?', [ids.scopeA]);
+    assert.equal(run('instruments.update', { id: ids.scopeA, maxDurationMins: 30 }).errors[0].code, 'max-below-min');
+    assert.equal(run('instruments.update', { id: ids.scopeA, minDurationMins: 180 }).errors[0].field, 'maxDurationMins');
+    assert.equal(inst(ids.scopeA).max_duration_mins, 120);
+    assert.equal(run('instruments.update', { id: ids.scopeA, minDurationMins: 90, maxDurationMins: 90 }).ok, true);
+  });
+
+  test('a legacy instrument whose maximum is already below its minimum can still have other fields edited', () => {
+    DB.run('UPDATE instruments SET min_duration_mins=60, max_duration_mins=30 WHERE id=?', [ids.scopeA]);
+    assert.equal(run('instruments.update', { id: ids.scopeA, location: 'Room 3' }).ok, true);
+    assert.equal(run('instruments.update', { id: ids.scopeA, cost: 5 }).ok, true);
+    assert.equal(run('instruments.update', { id: ids.scopeA, maxDurationMins: 20 }).errors[0].code, 'max-below-min');
   });
 
   test('clearing the name is refused', () => {
@@ -357,6 +426,12 @@ describe('instruments.update: per-tier rate overrides', () => {
     assert.deepEqual(tierRates(ids.scopeA)[0], { tier_id: 1, cost: 0 });
   });
 
+  test('ruling I3: removing an override (rate null) needs Admin Mode too', () => {
+    const res = run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: ids.academic, rate: null }] });
+    assert.equal(res.errors[0].code, 'admin-required');
+    assert.deepEqual(tierRates(ids.scopeA), [{ tier_id: 1, cost: 50 }, { tier_id: 2, cost: 70 }]);
+  });
+
   test('ruling I3: the tier must exist', () => {
     const res = run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: 77, rate: 5 }] }, ADMIN);
     assert.deepEqual(res.errors, [{ code: 'not-found', message: 'Pricing tier 77 was not found', field: 'tierRates[0].tierId' }]);
@@ -370,8 +445,19 @@ describe('instruments.update: per-tier rate overrides', () => {
     assert.equal(inst(ids.scopeA).location, '');
   });
 
+  test('a retired tier\'s existing override can be removed with null', () => {
+    assert.equal(run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: ids.industry, rate: null }] }, ADMIN).ok, true);
+    assert.deepEqual(tierRates(ids.scopeA), [{ tier_id: 1, cost: 50 }]);
+  });
+
+  test('removing an override a retired tier never had is a harmless no-op, not a refusal', () => {
+    assert.equal(run('instruments.update', { id: ids.prepB, tierRates: [{ tierId: ids.industry, rate: null }] }, ADMIN).ok, true);
+    assert.deepEqual(tierRates(ids.prepB), []);
+  });
+
   test('a retired tier can keep, change or lose an override it already has, but cannot be given a new one', () => {
     assert.equal(run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: ids.industry, rate: 75 }] }, ADMIN).ok, true);
+    assert.equal(tierRates(ids.scopeA)[1].cost, 75);
     const refused = run('instruments.update', { id: ids.prepB, tierRates: [{ tierId: ids.industry, rate: 75 }] }, ADMIN);
     assert.equal(refused.errors[0].code, 'retired');
     assert.equal(run('instruments.update', { id: ids.prepB, tierRates: [{ tierId: ids.academic, rate: 75 }] }, ADMIN).ok, true, 'the active tier is fine');
@@ -405,6 +491,30 @@ describe('instruments.retire: an instrument with history is retired, never delet
     assert.equal(res.confirm.message,
       '"Scope A" is assigned to 2 projects. Those records are history and are kept exactly as they are, billing line items included — retiring only labels it "(Retired)" and stops it being offered for new bookings. Nothing is deleted, and you can restore it at any time.');
     assert.equal(inst(ids.scopeA).is_retired, 0);
+  });
+
+  describe('one reference of any kind is enough to retire instead of delete', () => {
+    const makers = {
+      'a project link': (db, i) => db.run('INSERT INTO project_instruments (project_id, instrument_id) VALUES (1, ?)', [i]),
+      'a milestone': (db, i) => { db.run("INSERT INTO milestones (project_id, name) VALUES (1, 'ms')"); db.run('INSERT INTO milestone_instruments (milestone_id, instrument_id) VALUES (1, ?)', [i]); },
+      'a booking': (db, i) => { db.run("INSERT INTO meetings (title, date) VALUES ('M', '2026-03-05')"); db.run('INSERT INTO meeting_instruments (meeting_id, instrument_id) VALUES (1, ?)', [i]); },
+      'a service entry': (db, i) => db.run("INSERT INTO service_entries (description, instrument_id) VALUES ('s', ?)", [i]),
+      'a training record': (db, i) => db.run('INSERT INTO person_instrument_training (person_id, instrument_id) VALUES (?, ?)', [ids.alice, i])
+    };
+    for (const [label, make] of Object.entries(makers)) {
+      test(`${label} alone`, () => {
+        DB.run("INSERT INTO instruments (name) VALUES ('Lone')");
+        const lone = DB.row('SELECT last_insert_rowid() AS id').id;
+        const bare = run('instruments.retire', { id: lone });
+        assert.equal(bare.confirm.code, 'delete', 'with nothing referring to it, the same instrument would be deleted');
+        make(DB, lone);
+        const res = run('instruments.retire', { id: lone }, { confirmed: ['delete'] });
+        assert.equal(res.confirm.code, 'retire', 'a delete confirmation does not delete it');
+        assert.ok(inst(lone));
+        assert.equal(run('instruments.retire', { id: lone }, { confirmed: ['retire'] }).data.outcome, 'retired');
+        assert.equal(inst(lone).is_retired, 1);
+      });
+    }
   });
 
   test('the message lists every kind of use, singular and plural', () => {
@@ -543,6 +653,16 @@ describe('training.create', () => {
     assert.deepEqual([t.trainer_id, t.expires_on], [null, '']);
   });
 
+  test('the default training day is the LOCAL calendar day, not the UTC one', () => {
+    // 00:30 local on 15 March is still 14 March in UTC at any UTC+ offset.
+    const res = run('training.create', { personId: ids.alice, instrumentId: ids.scopeA }, { now: new Date(2026, 2, 15, 0, 30) });
+    assert.equal(trainingRow(res.id).trained_on, '2026-03-15');
+  });
+
+  test('ruling G17: the training note is a one-line box — line breaks are removed', () => {
+    assert.equal(trainingRow(run('training.create', { personId: 1, instrumentId: 1, note: ' a\nb\r\n ' }).id).note, 'ab');
+  });
+
   test('no instrument is refused with the dialog\'s wording', () => {
     assert.deepEqual(run('training.create', { personId: 1 }).errors, [{ code: 'required', message: 'Choose an instrument', field: 'instrumentId' }]);
     assert.equal(run('training.create', { personId: 1, instrumentId: 0 }).errors[0].message, 'Choose an instrument');
@@ -654,8 +774,29 @@ describe('training.update', () => {
     assert.equal(trainingRow(tid).trained_on, '2026-03-01');
   });
 
-  test('ruling P4: an expiry before the stored training date is refused', () => {
-    assert.equal(run('training.update', { id: tid, expiresOn: '2026-02-01' }).errors[0].code, 'expiry-before-training');
+  test('ruling P4: an expiry before the stored training date is refused, on the expiry field', () => {
+    const res = run('training.update', { id: tid, expiresOn: '2026-02-01' });
+    assert.equal(res.errors[0].code, 'expiry-before-training');
+    assert.equal(res.errors[0].field, 'expiresOn');
+  });
+
+  test('ruling P4: when only the training date is sent, the error names the training date', () => {
+    assert.equal(run('training.update', { id: tid, trainedOn: '2027-06-01' }).errors[0].field, 'trainedOn');
+    assert.equal(run('training.update', { id: tid, trainedOn: '2027-06-01', expiresOn: '2027-01-01' }).errors[0].field, 'expiresOn', 'both sent: the expiry is the one that is wrong');
+  });
+
+  test('ruling G17: the training note loses line breaks on edit too', () => {
+    run('training.update', { id: tid, note: 'x\ny' });
+    assert.equal(trainingRow(tid).note, 'xy');
+  });
+
+  test('a legacy record whose trainer is the trainee can still have its note edited, but the trainee cannot be newly chosen', () => {
+    DB.run('UPDATE person_instrument_training SET trainer_id=? WHERE id=?', [ids.alice, tid]);
+    assert.equal(run('training.update', { id: tid, note: 'edited' }).ok, true);
+    assert.equal(trainingRow(tid).trainer_id, ids.alice);
+    assert.equal(run('training.update', { id: tid, trainerId: ids.alice, level: 'Super User' }).ok, true, 'the dialog sends the stored trainer back');
+    DB.run('UPDATE person_instrument_training SET trainer_id=? WHERE id=?', [ids.sam, tid]);
+    assert.equal(run('training.update', { id: tid, trainerId: ids.alice }).errors[0].code, 'self-trainer');
   });
 
   test('ruling P5: the trainee cannot be made their own trainer', () => {
@@ -777,7 +918,7 @@ async function bootOld() {
   const marker = '\n})(window);';
   const idx = src.lastIndexOf(marker);
   assert.ok(idx > -1, 'could not find the closing of app.js\'s IIFE');
-  src = src.slice(0, idx) + `\n  global.__B3_OLD__ = { ${OLD_NAMES.join(', ')} };\n` + src.slice(idx);
+  src = src.slice(0, idx) + `\n  global.__B3_OLD__ = { ${OLD_NAMES.map((n) => `${n}: typeof ${n} === 'function' ? ${n} : undefined`).join(', ')} };\n` + src.slice(idx);
   new Function(src)();
   await globalThis.DB.boot();
   const UI = globalThis.UI;
@@ -817,15 +958,40 @@ function snapshot(db) {
 
 // Run `oldFn(oldApp)` on one database and `newFn()` on another; both start from `prepare(db)`.
 // Returns both snapshots, the old toasts, and the command's result.
-let oldApp; let newApp;
-// Three databases, booted one after another (never concurrently — each boot rewrites the globals):
-// the one the command tests use, the old dialog code's, and the commands' own for the parity cases.
-before(async () => {
-  mainApp = await freshCommands();
-  oldApp = await bootOld();           // the old dialog code, on its own database
-  newApp = await freshCommands();
-  globalThis.document.getElementById = oldApp.getElementById; // refresh() in the old code needs somewhere to write
-});
+let oldApp; let newApp; let parityBoot;
+// The old dialog code and the commands each get their own database, booted one after another
+// (never concurrently — each boot rewrites the globals), and only when a parity group actually
+// runs: a file whose old save logic is gone must not boot — or fail — anything.
+function bootParity() {
+  parityBoot = parityBoot || (async () => {
+    oldApp = await bootOld();
+    newApp = await freshCommands();
+    globalThis.document.getElementById = oldApp.getElementById; // refresh() in the old code needs somewhere to write
+  })();
+  return parityBoot;
+}
+
+/* Ruling G18: these groups compare a command with the OLD save logic still in js/app.js. Once a
+   dialog has been rewired to call the command, that logic is gone and the comparison would be a
+   command with itself, so the group skips itself, saying why. */
+const APP_SRC = fs.readFileSync(sourcePath('app'), 'utf8');
+function funcSource(name) {
+  const m = new RegExp(`\\n  (?:async )?function ${name}\\(`).exec(APP_SRC);
+  if (!m) return null;
+  const rest = APP_SRC.slice(m.index + 1);
+  const next = rest.slice(10).search(/\n  (?:async )?function /);
+  return next < 0 ? rest : rest.slice(0, next + 10);
+}
+// `checks` is [[functionName, text only the old write logic contains], ...]. false = run the group.
+function skipWhenRewired(checks) {
+  for (const [fn, needle] of checks) {
+    const src = funcSource(fn);
+    if (!src || !src.includes(needle)) {
+      return `parity skipped: js/app.js no longer carries the old ${fn} save logic (the dialog now calls the command), so there is nothing left to compare the command with`;
+    }
+  }
+  return false;
+}
 
 async function bothWays(prepare, oldFn, newFn) {
   const o = oldApp;
@@ -876,7 +1042,8 @@ const editFields = (o) => Object.assign({
   'ie-min-duration': '0', 'ie-max-duration': '0', 'ie-min-gap': '0', 'ie-min-notice': '0'
 }, o);
 
-describe('parity: instruments.create does what iSave did', () => {
+describe('parity: instruments.create does what iSave did', { skip: skipWhenRewired([['iSave', 'INSERT INTO instruments']]) }, () => {
+  before(bootParity);
   const cases = [
     ['every field, two supervisors',
       { 'i-name': ' Zeiss LSM 980 ', 'i-kind': 'Confocal', 'i-status': 'Maintenance', 'i-location': ' Room 204 ', 'i-note': ' 405/488 ', 'i-cost': '120.5', 'i-cost-unit': 'unit', 'i-min-duration': '30', 'i-max-duration': '240', 'i-min-gap': '15', 'i-min-notice': '2.5' }, [2, 3],
@@ -915,7 +1082,8 @@ describe('parity: instruments.create does what iSave did', () => {
 
 function ids_sam() { return 2; }
 
-describe('parity: instruments.update does what iEditSave did', () => {
+describe('parity: instruments.update does what iEditSave did', { skip: skipWhenRewired([['iEditSave', 'UPDATE instruments SET']]) }, () => {
+  before(bootParity);
   // Scope A starts with supervisors sam (2) and RETIRED rita (4), a tier override on each tier.
   const prepare = (db) => {
     db.run('INSERT INTO instrument_staff VALUES (1, 2)');
@@ -966,7 +1134,8 @@ describe('parity: instruments.update does what iEditSave did', () => {
   });
 });
 
-describe('parity: instruments.retire and restore do what retireInstrument and restoreInstrument did', () => {
+describe('parity: instruments.retire and restore do what retireInstrument and restoreInstrument did', { skip: skipWhenRewired([['retireInstrument', 'DELETE FROM instruments'], ['restoreInstrument', "setRetired('instruments'"]]) }, () => {
+  before(bootParity);
   test('an instrument with history is retired', async () => {
     const r = await bothWays(null,
       async (o) => { await o.old.retireInstrument(1); },
@@ -1003,7 +1172,8 @@ describe('parity: instruments.retire and restore do what retireInstrument and re
   });
 });
 
-describe('parity: training.create and training.update do what trainingSave did', () => {
+describe('parity: training.create and training.update do what trainingSave did', { skip: skipWhenRewired([['trainingSave', 'INSERT INTO person_instrument_training']]) }, () => {
+  before(bootParity);
   const trFields = (o) => Object.assign({ 'tr-instrument': '1', 'tr-level': 'Regular', 'tr-trained-on': '2026-03-01', 'tr-expires-on': '', 'tr-trainer': '', 'tr-note': '' }, o);
   const prepare = (db) => db.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (1, 1, 'Regular', '2026-01-01', 2, '2027-01-01', 'first')");
 
@@ -1058,7 +1228,8 @@ describe('parity: training.create and training.update do what trainingSave did',
   });
 });
 
-describe('parity: training.delete does what removeTraining did', () => {
+describe('parity: training.delete does what removeTraining did', { skip: skipWhenRewired([['removeTraining', 'DELETE FROM person_instrument_training']]) }, () => {
+  before(bootParity);
   test('the record is removed and the message matches', async () => {
     const prepare = (db) => {
       db.run("INSERT INTO person_instrument_training (person_id, instrument_id, level) VALUES (1, 1, 'Super User')");
