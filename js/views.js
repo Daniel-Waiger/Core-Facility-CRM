@@ -444,7 +444,7 @@
                 <div style="font-weight:600">${esc(global.UI.retiredName(r.name, r.is_retired))} <span class="badge neutral" style="font-size:10.5px">${esc(r.type)}</span></div>
                 <div class="faint small">${r.role ? 'Role: ' + esc(r.role) + ' · ' : ''}${esc(r.email || '')}</div>
               </div>
-              <button class="btn btn-ghost btn-sm" data-act="remove-project-person" data-id="${r.id}" title="Remove Member">${ic('trash')}</button>
+              ${r.id === p.pi_id ? '' : `<button class="btn btn-ghost btn-sm" data-act="remove-project-person" data-id="${r.id}" title="Remove Member">${ic('trash')}</button>`}
             </div>`).join('') : emptyState('users', 'No team members', 'Add collaborators, PIs, or technicians to this project.')}
         </div>
       </div>

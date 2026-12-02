@@ -1587,20 +1587,6 @@
     }
   }
 
-  /* ---------------- Helper: Generate Unique Project Code ---------------- */
-  function generateProjectCode() {
-    const d = new Date();
-    const prefix = 'PRJ-' + d.getFullYear().toString().slice(2) + (d.getMonth() + 1).toString().padStart(2, '0');
-    const existing = DB.rows('SELECT code FROM projects WHERE code LIKE ?', [prefix + '-%']);
-    let maxSeq = 0;
-    for (const r of existing) {
-      const m = /-(\d+)$/.exec(r.code);
-      if (m) maxSeq = Math.max(maxSeq, parseInt(m[1], 10));
-    }
-    const seq = (maxSeq + 1).toString().padStart(3, '0');
-    return `${prefix}-${seq}`;
-  }
-
   /* ---------------- Project Creation with Inline Person Adding ---------------- */
   function newProject() {
     const peopleList = DB.rows('SELECT id, name, type, organization FROM people WHERE is_retired=0 ORDER BY name');
@@ -1673,70 +1659,48 @@
     });
   }
 
-  function npSave() {
+  // Reads the open New Project / Edit Project dialog into the shape projects.create / .update
+  // take. `prefix` is 'np' for the new dialog and 'ep' for the edit one — same fields, different ids.
+  function readProjectForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    const grantEl = m.querySelector(`#${prefix}-grant`);
+    return {
+      title: val('title'), status: val('status'), priority: val('priority'),
+      piId: val('pi') ? Number(val('pi')) : null,
+      modality: val('modality'), funding: val('funding'), sample: val('sample'),
+      grantId: grantEl && grantEl.value ? Number(grantEl.value) : null,
+      flags: [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag),
+      startDate: val('start'), endDate: val('end'), tags: val('tags'), notes: val('notes')
+    };
+  }
+  // The command names the field; the dialog knows which input that is. The new-person fields are
+  // the people.create step inside projects.create, which names its own fields (name, type, ...).
+  function markProjectField(m, prefix) {
+    const inputs = {
+      title: 'title', code: 'code', status: 'status', priority: 'priority', piId: 'pi', grantId: 'grant',
+      modality: 'modality', funding: 'funding', sample: 'sample', startDate: 'start', endDate: 'end',
+      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', organization: 'p-org'
+    };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+  }
+
+  async function npSave() {
     const m = UI.topModal();
-    const title = m.querySelector('#np-title').value.trim();
-    if (!title) { UI.toast('Project title is required', 'error'); m.querySelector('#np-title').classList.add('is-invalid'); return; }
-
-    // Check if new person is specified inline
-    let piId = m.querySelector('#np-pi').value ? Number(m.querySelector('#np-pi').value) : null;
-    const pFirst = m.querySelector('#np-p-first').value.trim();
-    const pLast = m.querySelector('#np-p-last').value.trim();
-
-    const fullName = `${pFirst} ${pLast}`.trim();
-    const pType = m.querySelector('#np-p-type').value;
-    const pOrg = m.querySelector('#np-p-org').value.trim();
-    const pEmail = m.querySelector('#np-p-email').value.trim();
-
-    const code = generateProjectCode();
-    const status = m.querySelector('#np-status').value;
-    const priority = m.querySelector('#np-priority').value;
-    const modality = m.querySelector('#np-modality').value;
-    const funding = m.querySelector('#np-funding').value;
-    const sample = m.querySelector('#np-sample').value;
-    const grantVal = (m.querySelector('#np-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const flags = [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag).join(',');
-    const start = m.querySelector('#np-start').value || null;
-    const end = m.querySelector('#np-end').value || null;
-    const tags = m.querySelector('#np-tags').value.trim();
-    const notes = m.querySelector('#np-notes').value.trim();
-
-    // G1: the inline "register a new person" insert, the project insert, and the new PI's
-    // project_people row are one save — if the project insert fails (e.g. a duplicate code), the
-    // person just registered above must not stick around as an orphan with no project attached to
-    // it. One transaction makes that atomic: any throw below rolls back every INSERT that ran so
-    // far, including the person, and leaves the database exactly as it was before Save was clicked.
-    let inserted, registeredPerson = false;
-    try {
-      DB.transaction(() => {
-        if (pFirst || pLast) {
-          DB.run('INSERT INTO people (name, type, organization, email) VALUES (?,?,?,?)', [fullName, pType, pOrg, pEmail]);
-          const newPerson = DB.row('SELECT last_insert_rowid() as id');
-          if (newPerson) {
-            piId = newPerson.id;
-            registeredPerson = true;
-          }
-        }
-        DB.run(`
-          INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-          [title, code, status, priority, piId, grantId, modality, funding, sample, flags, start, end, tags, notes]
-        );
-        inserted = DB.row('SELECT id FROM projects WHERE code=?', [code]);
-        if (piId && inserted) {
-          DB.run('INSERT OR IGNORE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [inserted.id, piId, 'Principal Investigator']);
-        }
-      });
-    } catch (e) {
-      UI.toast('Could not create project: ' + (e.message || 'unknown error'), 'error');
-      return;
+    const input = readProjectForm(m, 'np');
+    // A person typed into the inline "register new" form becomes the PI instead of the select's
+    // choice; the command refuses both at once, so only one of the two is sent.
+    const val = (id) => m.querySelector(`#np-${id}`).value;
+    if (val('p-first').trim() || val('p-last').trim()) {
+      delete input.piId;
+      input.newPi = { firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'), email: val('p-email') };
     }
+    const res = await runCommand('projects.create', input, { onError: markProjectField(m, 'np') });
+    if (!res) return;
 
-    if (registeredPerson) UI.toast(`Registered ${fullName} (${pType})`);
+    if (res.data && res.data.person) UI.toast(`Registered ${res.data.person.name} (${res.data.person.type})`);
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Project created successfully');
-    route('project', inserted ? inserted.id : null);
+    UI.toast(res.message);
+    route('project', res.id);
   }
 
   function editProject(id, selectPersonId = null) {
@@ -1804,215 +1768,72 @@
     });
   }
 
-  function epSave(id) {
+  async function epSave(id) {
     const m = UI.topModal();
-    const title = m.querySelector('#ep-title').value.trim();
-    if (!title) { UI.toast('Title is required', 'error'); m.querySelector('#ep-title').classList.add('is-invalid'); return; }
-
-    const priorPiId = (DB.row('SELECT pi_id FROM projects WHERE id=?', [id]) || {}).pi_id;
-    const code = m.querySelector('#ep-code').value.trim() || generateProjectCode();
-    const status = m.querySelector('#ep-status').value;
-    const priority = m.querySelector('#ep-priority').value;
-    const piId = m.querySelector('#ep-pi').value ? Number(m.querySelector('#ep-pi').value) : null;
-    const modality = m.querySelector('#ep-modality').value;
-    const funding = m.querySelector('#ep-funding').value;
-    const sample = m.querySelector('#ep-sample').value;
-    const grantVal = (m.querySelector('#ep-grant') || {}).value;
-    const grantId = grantVal ? Number(grantVal) : null;
-    const flags = [...m.querySelectorAll('[data-flag].on')].map((c) => c.dataset.flag).join(',');
-    const start = m.querySelector('#ep-start').value || null;
-    const end = m.querySelector('#ep-end').value || null;
-    const tags = m.querySelector('#ep-tags').value.trim();
-    const notes = m.querySelector('#ep-notes').value.trim();
-
-    // G1: the project row update and the two project_people rewrites below (clearing the old PI's
-    // role, upserting the new one) are one save — wrapped so a failure partway (say the UPDATE
-    // succeeds but a later step throws) can never leave the project record and its PI role rows
-    // disagreeing about who the PI is.
-    try {
-      DB.transaction(() => {
-        DB.run(`
-          UPDATE projects
-          SET title=?, code=?, status=?, priority=?, pi_id=?, grant_id=?, modality=?, funding=?, sample=?, flags=?, start_date=?, end_date=?, tags=?, notes=?, updated_at=datetime('now')
-          WHERE id=?`,
-          [title, code, status, priority, piId, grantId, modality, funding, sample, flags, start, end, tags, notes, id]
-        );
-
-        // The PI is tracked in two places: projects.pi_id (just written above) and a
-        // project_people row carrying the 'Principal Investigator' role. If the PI changed, the OLD
-        // PI's role row must be cleared — but only the role, not the person: if they hold some other
-        // role on this project too (added via "Add Team Member"), that membership stays. If the new
-        // PI was already a team member under a different role, an upsert (not INSERT OR IGNORE) is
-        // required or their role would silently stay whatever it was instead of becoming PI.
-        if (priorPiId && priorPiId !== piId) {
-          const oldRow = DB.row('SELECT role FROM project_people WHERE project_id=? AND person_id=?', [id, priorPiId]);
-          if (oldRow && oldRow.role === 'Principal Investigator') {
-            DB.run('DELETE FROM project_people WHERE project_id=? AND person_id=?', [id, priorPiId]);
-          }
-        }
-        if (piId) {
-          DB.run(`INSERT INTO project_people (project_id, person_id, role) VALUES (?,?,'Principal Investigator')
-                  ON CONFLICT(project_id, person_id) DO UPDATE SET role='Principal Investigator'`, [id, piId]);
-        }
-      });
-    } catch (e) {
-      UI.toast('Could not save project: ' + (e.message || 'unknown error'), 'error');
-      return;
-    }
+    // The PI is always sent (null when the select is blank): the command re-syncs the PI's team
+    // row only when it is sent, and this dialog always has shown who the PI is.
+    const input = Object.assign({ id: Number(id), code: m.querySelector('#ep-code').value }, readProjectForm(m, 'ep'));
+    const res = await runCommand('projects.update', input, { onError: markProjectField(m, 'ep') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Project updated');
+    UI.toast(res.message);
     refresh();
   }
 
-  function setProjectStatus(status) {
+  async function setProjectStatus(status) {
     if (!ctx.project) return;
-    DB.run("UPDATE projects SET status=?, updated_at=datetime('now') WHERE id=?", [status, ctx.project]);
-    UI.toast(`Status updated to ${status}`);
+    const res = await runCommand('projects.setStatus', { id: ctx.project, status });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
   /* Archiving, not deleting. A project is the thread tying together who worked on it, which
      instruments ran, and what was billed — deleting it would destroy the facility's record of
      work it actually did and money it actually charged. Archiving keeps every one of those
-     records (title, team, instruments, milestones, files, custom fields, and every booking with
-     its cost snapshot) and only takes the project out of the day-to-day registry. Reversible.
+     records and only takes the project out of the day-to-day registry. Reversible.
 
      As with people and instruments, an empty project nothing references — a mistyped entry —
-     can still be deleted outright, since there is no history to protect. */
+     can still be deleted outright. Which of the two happens, the wording of the question and the
+     explicit child-row cleanup are all in projects.archive (js/commands-projects.js); this only
+     asks, reports and navigates. */
   async function archiveProject() {
-    const pid = ctx.project;
-    const p = DB.row('SELECT title, is_archived FROM projects WHERE id=?', [pid]);
-    if (!p) return;
-    const refs = DB.countProjectRefs(pid);
+    if (!ctx.project) return;
+    const res = await runCommand('projects.archive', { id: ctx.project });
+    if (!res) return;
 
-    if (!refs.total) {
-      const ok = await UI.confirmModal(
-        'Delete Project',
-        `"${esc(p.title)}" has no team, instruments, milestones, bookings, files or custom fields recorded against it, so there's no history to keep. Delete permanently?`,
-        { danger: true, confirmText: 'Delete' }
-      );
-      if (!ok) return;
-      // service_entries.project_id normally carries ON DELETE SET NULL, but countProjectRefs now
-      // counts entries too, so this branch only runs when there are none anyway — the explicit
-      // delete is the same belt-and-suspenders convention every other delete path here follows.
-      // project_outputs carries a real ON DELETE CASCADE, but this branch only runs when
-      // countProjectRefs already counted zero of them, so the explicit delete here is a no-op in
-      // practice and purely the same belt-and-suspenders convention as the line above.
-      // Same for files/uploads (M9): refs.total===0 already implies refs.files===0, so this is a
-      // no-op today too, but reads the same as every other belt-and-suspenders delete here — and
-      // it's what actually cleans up if a future path ever lets refs.total be 0 with files present.
-      const uploadPaths = DB.rows("SELECT path FROM files WHERE project_id=? AND kind='upload'", [pid]).map((r) => r.path);
-      // G1: the explicit child-row cleanup and the project row itself are one delete — see the
-      // belt-and-suspenders comments above for why these DELETEs exist at all even with cascade
-      // verified working.
-      DB.transaction(() => {
-        DB.run('DELETE FROM files WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM service_entries WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM project_outputs WHERE project_id=?', [pid]);
-        DB.run('DELETE FROM projects WHERE id=?', [pid]);
-      });
-      // Awaited AFTER the transaction commits (blob cleanup isn't part of the SQL transaction and
-      // must never run inside DB.transaction()) — and awaited, not fire-and-forget, so a failure
-      // here is reported rather than silently assumed away by the "deleted" toast below.
-      if (uploadPaths.length) {
-        try {
-          await DB.deleteUploads(uploadPaths);
-        } catch (e) {
-          console.error('deleteUploads failed', e);
-          UI.toast('Project deleted, but some of its attached files could not be fully cleared from local storage.', 'error');
-          route('projects');
-          return;
-        }
+    // Uploaded files are blobs in the browser's storage, not rows, so clearing them is not part
+    // of the command's database save: the command names them, and this clears them once the
+    // delete is done — awaited, so a failure is reported rather than assumed away.
+    const uploadPaths = (res.data && res.data.uploadPaths) || [];
+    if (res.data && res.data.outcome === 'deleted' && uploadPaths.length) {
+      try {
+        await DB.deleteUploads(uploadPaths);
+      } catch (e) {
+        console.error('deleteUploads failed', e);
+        UI.toast('Project deleted, but some of its attached files could not be fully cleared from local storage.', 'error');
+        route('projects');
+        return;
       }
-      UI.toast('Project deleted');
-      route('projects');
-      return;
     }
-
-    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-    const holds = [];
-    if (refs.team) holds.push(plural(refs.team, 'team member'));
-    if (refs.instruments) holds.push(plural(refs.instruments, 'assigned instrument'));
-    if (refs.milestones) holds.push(plural(refs.milestones, 'milestone'));
-    if (refs.bookings) holds.push(plural(refs.bookings, 'booking'));
-    if (refs.entries) holds.push(refs.entries + ' service ' + (refs.entries === 1 ? 'entry' : 'entries'));
-    if (refs.files) holds.push(plural(refs.files, 'file'));
-    if (refs.fields) holds.push(plural(refs.fields, 'custom field'));
-    if (refs.outputs) holds.push(plural(refs.outputs, 'research output'));
-    const billed = refs.billed > 0 ? ` It carries ${fmtMoney(refs.billed)} of billing (bookings and service entries), which stays on the record.` : '';
-
-    const ok = await UI.confirmModal(
-      'Archive Project',
-      `"${esc(p.title)}" holds ${holds.join(', ')}.${billed} Archiving keeps all of it exactly as it is and only takes the project out of the active registry — nothing is deleted, and you can restore it at any time.`,
-      { confirmText: 'Archive' }
-    );
-    if (!ok) return;
-    DB.setProjectArchived(pid, true);
-    UI.toast('Project archived');
+    UI.toast(res.message);
     route('projects');
   }
 
-  function restoreProject(id) {
-    const pid = id || ctx.project;
-    const p = DB.row('SELECT title FROM projects WHERE id=?', [pid]);
-    if (!p) return;
-    DB.setProjectArchived(pid, false);
-    UI.toast(`${p.title} restored`);
+  async function restoreProject(id) {
+    const res = await runCommand('projects.restore', { id: id ? Number(id) : ctx.project });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
-  // Clone a project as a starting template: copies the project fields, team, instruments,
-  // custom metadata, and milestones (reset to pending, dates cleared). Meetings and files
-  // are historical/one-off, so they are intentionally NOT copied. Reuses generateProjectCode()
-  // and the same insert + last_insert_rowid() pattern used elsewhere in this file.
+  // Clone a project as a starting template. What is copied, what is left out (retired assignees
+  // included) and the "(Copy)" title question are all in projects.duplicate; this opens the copy.
   async function duplicateProject(id) {
-    const src = DB.row('SELECT * FROM projects WHERE id=?', [id]);
-    if (!src) { UI.toast('Project not found', 'error'); return; }
-
-    const ok = await UI.confirmModal(
-      'Duplicate Project',
-      `Create a copy of "${esc(src.title)}" as a new template? This copies the project details, team, assigned instruments, custom fields, and milestones (reset to pending, dates cleared). Bookings and files are not copied.`
-    );
-    if (!ok) return;
-
-    const newCode = generateProjectCode();
-    try {
-      DB.run(`
-        INSERT INTO projects (title, code, status, priority, pi_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-        [src.title + ' (Copy)', newCode, 'Initiated', src.priority, src.pi_id, src.modality, src.funding, src.sample, src.flags, null, null, src.tags, src.notes]
-      );
-    } catch (e) {
-      UI.toast('Could not duplicate project: ' + (e.message || 'unknown error'), 'error');
-      return;
-    }
-
-    const created = DB.row('SELECT id FROM projects WHERE code=?', [newCode]);
-    if (!created) { UI.toast('Could not duplicate project', 'error'); return; }
-    const newId = created.id;
-
-    // Associations
-    DB.rows('SELECT person_id, role FROM project_people WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT OR IGNORE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [newId, r.person_id, r.role]));
-    DB.rows('SELECT instrument_id FROM project_instruments WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT OR IGNORE INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [newId, r.instrument_id]));
-    DB.rows('SELECT key, value FROM kv WHERE project_id=?', [id]).forEach((r) =>
-      DB.run('INSERT INTO kv (project_id, key, value) VALUES (?,?,?)', [newId, r.key, r.value]));
-
-    // Milestones — reset status to pending and clear due dates; carry over owners/instruments.
-    DB.rows('SELECT * FROM milestones WHERE project_id=? ORDER BY id ASC', [id]).forEach((m) => {
-      DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)', [newId, m.name, null, 'pending', m.note]);
-      const nm = DB.row('SELECT last_insert_rowid() as id');
-      if (!nm) return;
-      const newMid = nm.id;
-      DB.rows('SELECT person_id FROM milestone_owners WHERE milestone_id=?', [m.id]).forEach((o) =>
-        DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [newMid, o.person_id]));
-      DB.rows('SELECT instrument_id FROM milestone_instruments WHERE milestone_id=?', [m.id]).forEach((mi) =>
-        DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [newMid, mi.instrument_id]));
-    });
-
-    UI.toast('Project duplicated');
-    route('project', newId);
+    const res = await runCommand('projects.duplicate', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
+    route('project', res.id);
   }
 
   /* ---------------- Milestone Modals & Status Toggle ---------------- */
@@ -2041,40 +1862,32 @@
     });
   }
 
-  function msSave() {
-    const m = UI.topModal();
-    const name = m.querySelector('#ms-name').value.trim();
-    if (!name) { UI.toast('Milestone title required', 'error'); m.querySelector('#ms-name').classList.add('is-invalid'); return; }
+  // Reads the Add / Edit Milestone dialog into the shape milestones.create / .update take. `prefix`
+  // is 'ms' for the add dialog and 'mse' for the edit one. Both lists are sent whole, as the chips
+  // show them: the chips of an edit dialog include a retired assignee already on the milestone.
+  function readMilestoneForm(m, prefix) {
+    const val = (id) => m.querySelector(`#${prefix}-${id}`).value;
+    return {
+      name: val('name'), dueDate: val('due'), status: val('status'), note: val('note'),
+      ownerIds: [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner)),
+      instrumentIds: [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst))
+    };
+  }
+  function markMilestoneField(m, prefix) {
+    const inputs = { name: 'name', dueDate: 'due', status: 'status', note: 'note' };
+    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+  }
 
+  async function msSave() {
+    const m = UI.topModal();
     // Bound to whichever project was current when this modal was OPENED, not whatever ctx.project
     // reads now — the route can only have changed away since then if the modal survived navigation,
     // and it can't (hashchange closes every open modal; see onHashChange).
-    const pid = Number(m.querySelector('[data-act="ms-save"]').dataset.projectId) || ctx.project;
-    const due = m.querySelector('#ms-due').value || null;
-    const status = m.querySelector('#ms-status').value;
-    const note = m.querySelector('#ms-note').value.trim();
-
-    // G1: the milestone insert and its owner/instrument join rows are one save — if an owner or
-    // instrument insert throws partway (e.g. a stale chip referencing a since-deleted id), the
-    // milestone row itself must not survive half-assigned.
-    DB.transaction(() => {
-      DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)', [pid, name, due, status, note]);
-      // DB.q1 reads back via stmt.getArray(), a method the bundled sql.js build's Statement
-      // prototype never exposes (only .get/.getAsObject/...) — it throws the moment it's called,
-      // which meant "Add Milestone" (like "Add Instrument" below) silently failed after the INSERT
-      // and before the owner/instrument join rows or the modal's own close ever ran. DB.row(...).id
-      // is the same last_insert_rowid() lookup every OTHER saver in this file already uses.
-      const mid = DB.row('SELECT last_insert_rowid() as id').id;
-
-      const owners = [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner));
-      const insts = [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst));
-
-      owners.forEach((oid) => DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [mid, oid]));
-      insts.forEach((iid) => DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [mid, iid]));
-    });
-
+    const projectId = Number(m.querySelector('[data-act="ms-save"]').dataset.projectId) || ctx.project;
+    const res = await runCommand('milestones.create', Object.assign({ projectId }, readMilestoneForm(m, 'ms')), { onError: markMilestoneField(m, 'ms') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Milestone added');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2113,33 +1926,12 @@
     });
   }
 
-  function msEditSave(id) {
+  async function msEditSave(id) {
     const m = UI.topModal();
-    const name = m.querySelector('#mse-name').value.trim();
-    if (!name) { UI.toast('Milestone title required', 'error'); m.querySelector('#mse-name').classList.add('is-invalid'); return; }
-
-    const due = m.querySelector('#mse-due').value || null;
-    const status = m.querySelector('#mse-status').value;
-    const note = m.querySelector('#mse-note').value.trim();
-
-    // G1: the update and the owner/instrument rebuild are one save — without this, a throw after
-    // the DELETEs but before every re-INSERT (e.g. a bad id from a stale chip) would leave the
-    // milestone with NO owners/instruments rather than either its old set or its new one.
-    DB.transaction(() => {
-      DB.run("UPDATE milestones SET name=?, due_date=?, status=?, note=?, updated_at=datetime('now') WHERE id=?", [name, due, status, note, id]);
-
-      DB.run('DELETE FROM milestone_owners WHERE milestone_id=?', [id]);
-      DB.run('DELETE FROM milestone_instruments WHERE milestone_id=?', [id]);
-
-      const owners = [...m.querySelectorAll('[data-owner].on')].map((c) => Number(c.dataset.owner));
-      const insts = [...m.querySelectorAll('[data-inst].on')].map((c) => Number(c.dataset.inst));
-
-      owners.forEach((oid) => DB.run('INSERT OR IGNORE INTO milestone_owners (milestone_id, person_id) VALUES (?,?)', [id, oid]));
-      insts.forEach((iid) => DB.run('INSERT OR IGNORE INTO milestone_instruments (milestone_id, instrument_id) VALUES (?,?)', [id, iid]));
-    });
-
+    const res = await runCommand('milestones.update', Object.assign({ id: Number(id) }, readMilestoneForm(m, 'mse')), { onError: markMilestoneField(m, 'mse') });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Milestone updated');
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2164,10 +1956,11 @@
         <button class="btn btn-secondary" data-act="close">Cancel</button>
       </div>`, (modalEl, dim) => {
       modalEl.querySelectorAll('.ms-status-choice').forEach((btn) => {
-        btn.onclick = () => {
-          DB.run("UPDATE milestones SET status=?, updated_at=datetime('now') WHERE id=?", [btn.dataset.status, id]);
+        btn.onclick = async () => {
+          const res = await runCommand('milestones.setStatus', { id: Number(id), status: btn.dataset.status });
+          if (!res) return;
           UI.closeDim(dim);
-          UI.toast(`Milestone marked ${btn.dataset.status}`);
+          UI.toast(res.message);
           refresh();
         };
       });
@@ -2175,17 +1968,9 @@
   }
 
   async function msDel(id) {
-    const ms = DB.row('SELECT name FROM milestones WHERE id=?', [id]);
-    if (!ms) return;
-    const ok = await UI.confirmModal('Delete Milestone', `Delete milestone "${esc(ms.name)}"? This cannot be undone.`, { danger: true, confirmText: 'Delete' });
-    if (!ok) return;
-
-    // Defensive explicit cleanup as a belt-and-suspenders guard even though cascade is
-    // verified working (see CLAUDE.md's cascading-deletes section).
-    DB.run('DELETE FROM milestone_owners WHERE milestone_id=?', [id]);
-    DB.run('DELETE FROM milestone_instruments WHERE milestone_id=?', [id]);
-    DB.run('DELETE FROM milestones WHERE id=?', [id]);
-    UI.toast('Milestone removed');
+    const res = await runCommand('milestones.delete', { id: Number(id) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2601,26 +2386,39 @@
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
         <button class="btn btn-primary" data-act="app-person-save" data-project-id="${ctx.project}" ${!available.length ? 'disabled' : ''}>Add Member</button>
-      </div>`);
+      </div>`, (m) => {
+      // The PI is set in Edit Project, never handed out as a team role (projects.addMember refuses
+      // it), so this dialog does not offer it. Only this dialog's list: the term stays in the Role
+      // vocabulary.
+      const pi = m.querySelector('#app-person-role option[value="Principal Investigator"]');
+      if (pi) pi.remove();
+    });
   }
 
-  function appPersonSave() {
+  async function appPersonSave() {
     const m = UI.topModal();
-    const personId = Number(m.querySelector('#app-person-id').value);
-    if (!personId) { UI.toast('Please select a person', 'error'); return; }
-    const role = m.querySelector('#app-person-role').value.trim();
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="app-person-save"]').dataset.projectId) || ctx.project;
-
-    DB.run('INSERT OR REPLACE INTO project_people (project_id, person_id, role) VALUES (?,?,?)', [projectId, personId, role]);
+    const input = { projectId, role: m.querySelector('#app-person-role').value };
+    // No choice is left out rather than sent as 0: the command words that refusal itself.
+    const personId = Number(m.querySelector('#app-person-id').value);
+    if (personId) input.personId = personId;
+    const res = await runCommand('projects.addMember', input, {
+      onError: (error) => {
+        const el = { personId: '#app-person-id', role: '#app-person-role' }[error.field];
+        if (el && m.querySelector(el)) m.querySelector(el).classList.add('is-invalid');
+      }
+    });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Team member added');
+    UI.toast(res.message);
     refresh();
   }
 
-  function removeProjectPerson(personId) {
-    DB.run('DELETE FROM project_people WHERE project_id=? AND person_id=?', [ctx.project, personId]);
-    UI.toast('Member removed');
+  async function removeProjectPerson(personId) {
+    const res = await runCommand('projects.removeMember', { projectId: ctx.project, personId: Number(personId) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
@@ -2649,20 +2447,21 @@
       </div>`);
   }
 
-  function appInstSave() {
+  async function appInstSave() {
     const m = UI.topModal();
-    const instId = Number(m.querySelector('#app-inst-id').value);
     // Bound to the project this modal was opened for, not whatever ctx.project reads now.
     const projectId = Number(m.querySelector('[data-act="app-inst-save"]').dataset.projectId) || ctx.project;
-    DB.run('INSERT OR IGNORE INTO project_instruments (project_id, instrument_id) VALUES (?,?)', [projectId, instId]);
+    const res = await runCommand('projects.addInstrument', { projectId, instrumentId: Number(m.querySelector('#app-inst-id').value) });
+    if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
-    UI.toast('Instrument assigned');
+    UI.toast(res.message);
     refresh();
   }
 
-  function removeProjectInstrument(instId) {
-    DB.run('DELETE FROM project_instruments WHERE project_id=? AND instrument_id=?', [ctx.project, instId]);
-    UI.toast('Instrument unassigned');
+  async function removeProjectInstrument(instId) {
+    const res = await runCommand('projects.removeInstrument', { projectId: ctx.project, instrumentId: Number(instId) });
+    if (!res) return;
+    UI.toast(res.message);
     refresh();
   }
 
