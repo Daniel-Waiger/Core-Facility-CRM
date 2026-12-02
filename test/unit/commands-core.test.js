@@ -249,6 +249,25 @@ describe('Commands.run: confirmations and choices', () => {
     assert.equal(res.confirm.code, 'sure');
   });
 
+  test('one yes answers one question: a second question under the same code is asked in its turn', () => {
+    defineNote({
+      run(input, h) {
+        h.confirm('same', { title: 'First', message: 'first question' });
+        h.call('test.inner', {});
+        DB.run("INSERT INTO people (name, type) VALUES (?, 'PI')", [input.name]);
+        return { message: 'ok' };
+      }
+    });
+    Commands.define({
+      name: 'test.inner', title: 'T', description: 'D', input: { type: 'object', properties: {} },
+      run(input, h) { h.confirm('same', { title: 'Second', message: 'second question' }); return {}; }
+    });
+    assert.equal(Commands.run('test.addPerson', { name: 'A' }).confirm.title, 'First');
+    assert.equal(Commands.run('test.addPerson', { name: 'A' }, { confirmed: ['same'] }).confirm.title, 'Second');
+    assert.equal(count('people'), 0);
+    assert.equal(Commands.run('test.addPerson', { name: 'A' }, { confirmed: ['same', 'same'] }).ok, true);
+  });
+
   test('once confirmed, a missing choice stops with its options', () => {
     defineGuarded();
     const res = Commands.run('test.addPerson', { name: 'Dana' }, { confirmed: ['sure'] });

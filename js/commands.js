@@ -311,6 +311,7 @@
       admin: c.admin === true,
       dryRun: c.dryRun === true,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
+      asked: {},          // how many times each confirmation code has been asked in this run
       now: c.now instanceof Date ? c.now : null
     };
   }
@@ -361,8 +362,13 @@
 
       fail: stop,
 
+      // One yes answers one question. If a command asks two different things under the same
+      // code — a namesake project title, then a namesake for the new PI it creates — the second
+      // is asked in its turn: the Nth question with a code needs that code confirmed N times.
+      // The tally lives on ctx, so a step run through h.call counts against the same answers.
       confirm(code, opts) {
-        if (ctx.confirmed.includes(code)) return;
+        ctx.asked[code] = (ctx.asked[code] || 0) + 1;
+        if (ctx.confirmed.filter((c) => c === code).length >= ctx.asked[code]) return;
         const o = opts || {};
         const c = { code, title: o.title || 'Please Confirm', message: o.message || '', confirmText: o.confirmText || 'Confirm' };
         if (o.cancelText) c.cancelText = o.cancelText;
