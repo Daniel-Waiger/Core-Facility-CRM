@@ -113,7 +113,7 @@ beforeEach(() => {
 });
 
 describe('every lookup is read-only', () => {
-  const MINE = ['people.find', 'people.get', 'instruments.find', 'instruments.schedule', 'projects.find', 'projects.get',
+  const MINE = ['people.find', 'people.get', 'instruments.find', 'instruments.get', 'instruments.schedule', 'projects.find', 'projects.get',
     'bookings.list', 'bookings.get', 'grants.find', 'serviceEntries.list', 'lists.get', 'changes.list'];
 
   test('each command of this file is registered, and flagged readOnly in Commands.list()', () => {
@@ -144,7 +144,7 @@ describe('every lookup is read-only', () => {
     const before = dump();
     const calls = [
       ['people.find', {}], ['people.find', { query: 'pat', includeRetired: true }], ['people.get', { id: 2 }], ['people.get', { id: 999 }],
-      ['instruments.find', {}], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }],
+      ['instruments.find', {}], ['instruments.get', { id: 1 }], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }],
       ['instruments.schedule', { instrumentId: 1, from: '2026-06-30', to: '2026-06-01' }],
       ['projects.find', { includeArchived: true }], ['projects.get', { id: 1 }], ['projects.get', { id: 2 }],
       ['bookings.list', { from: '2026-01-01', to: '2026-12-31', includeCancelled: true }], ['bookings.get', { id: 1 }], ['bookings.get', { id: 999 }],
@@ -1082,9 +1082,9 @@ describe('no lookup writes — checked by the calls it makes, because the core r
     const real = {}; const calls = [];
     writers.forEach((w) => { if (typeof DB[w] === 'function') { real[w] = DB[w]; DB[w] = (...a) => { calls.push(w); return real[w](...a); }; } });
     try {
-      [['people.find', {}], ['people.get', { id: 2 }], ['instruments.find', {}], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }],
+      [['people.find', {}], ['people.get', { id: 2 }], ['instruments.find', {}], ['instruments.get', { id: 1 }], ['instruments.schedule', { instrumentId: 1, from: '2026-06-01', to: '2026-06-30' }],
         ['projects.find', {}], ['projects.get', { id: 1 }], ['bookings.list', { from: '2026-06-01', to: '2026-06-30' }], ['bookings.get', { id: 1 }],
-        ['grants.find', {}], ['serviceEntries.list', {}], ['lists.get', {}], ['lists.get', { name: 'labs' }], ['lists.get', { name: 'booking-tags' }], ['changes.list', {}]
+        ['grants.find', {}], ['serviceEntries.list', {}], ['lists.get', {}], ['lists.get', { name: 'labs' }], ['lists.get', { name: 'pricing-tiers' }], ['lists.get', { name: 'booking-tags' }], ['changes.list', {}]
       ].forEach(([n, i]) => { assert.equal(run(n, i, { actor: 'ai' }).ok, true, n); });
     } finally { Object.keys(real).forEach((w) => { DB[w] = real[w]; }); }
     assert.deepEqual(calls, []);
@@ -1094,5 +1094,90 @@ describe('no lookup writes — checked by the calls it makes, because the core r
     const src = fs.readFileSync(sourcePath('commands-queries'), 'utf8');
     assert.doesNotMatch(src, /\bDB\.(run|addVocab|set[A-Z]\w*|transaction|preview|exec|refresh\w*|rename\w*|remove\w*|save\w*)\b/);
     assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s/);
+  });
+});
+
+describe('instruments.get', () => {
+  beforeEach(() => {
+    sql("INSERT INTO pricing_tiers (id,name,overhead_pct,is_retired) VALUES (1,'Academic',10,0)");
+    sql("INSERT INTO pricing_tiers (id,name,overhead_pct,is_retired) VALUES (2,'Legacy',50,1)");
+    sql('INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,150)');
+    sql('INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,2,300)');
+    sql('INSERT INTO instrument_staff (instrument_id,person_id) VALUES (1,4)');
+    sql('INSERT INTO instrument_staff (instrument_id,person_id) VALUES (1,3)'); // a retired supervisor
+  });
+
+  test('returns everything instruments.find shows, plus note', () => {
+    const r = data('instruments.get', { id: 1 });
+    const found = data('instruments.find', { query: 'scope' }).items.find((i) => i.id === 1);
+    assert.deepEqual(r.instrument.bookingConstraints, found.bookingConstraints);
+    assert.deepEqual([r.instrument.name, r.instrument.modality, r.instrument.status, r.instrument.location, r.instrument.cost, r.instrument.costUnit],
+      [found.name, found.modality, found.status, found.location, found.cost, found.costUnit]);
+  });
+
+  test('supervisors are listed with their flags, and a retired supervisor stays in the list', () => {
+    const s = data('instruments.get', { id: 1 }).supervisors;
+    assert.deepEqual(s.map((x) => [x.id, x.name, x.displayName, x.isRetired, x.isStaff]), [[3, 'Pat Doe', 'Pat Doe (Retired)', true, false], [4, 'Sam Able', 'Sam Able', false, true]]);
+    assert.deepEqual(data('instruments.get', { id: 3 }).supervisors, []);
+  });
+
+  test('per-tier rates are listed, and a retired tier\'s override stays in the list', () => {
+    assert.deepEqual(data('instruments.get', { id: 1 }).tierRates.map((r) => [r.tierId, r.tierName, r.rate, r.tierIsRetired]), [[1, 'Academic', 150, false], [2, 'Legacy', 300, true]]);
+    assert.deepEqual(data('instruments.get', { id: 3 }).tierRates, []);
+  });
+
+  test('training: the record count and the people valid today (expired and not-yet-started are counted but not valid)', () => {
+    sql("INSERT INTO person_instrument_training (person_id,instrument_id,level,trained_on,expires_on) VALUES (2,1,'Regular','2026-01-01','')");
+    sql("INSERT INTO person_instrument_training (person_id,instrument_id,level,trained_on,expires_on) VALUES (1,1,'Regular','2026-01-01','2026-05-01')");
+    sql("INSERT INTO person_instrument_training (person_id,instrument_id,level,trained_on,expires_on) VALUES (5,1,'Super User','2026-09-01','')");
+    const t = data('instruments.get', { id: 1 }).training;
+    assert.deepEqual([t.records, t.validToday], [4, 1 + 1]); // seeded: person 2 valid; plus the new person 2 row
+    assert.deepEqual(ids(t.people), [2, 2]);
+  });
+
+  test('validity moves with today', () => {
+    sql("INSERT INTO person_instrument_training (person_id,instrument_id,level,trained_on,expires_on) VALUES (1,3,'Regular','2026-01-01','2026-06-20')");
+    const on = (d) => data('instruments.get', { id: 3 }, { now: d }).training.validToday;
+    assert.equal(on(new Date(2026, 5, 20, 12)), 1);
+    assert.equal(on(new Date(2026, 5, 21, 12)), 0);
+  });
+
+  test('booking counts separate live from cancelled', () => {
+    assert.deepEqual(data('instruments.get', { id: 1 }).bookings, { live: 3, cancelled: 2 });
+    assert.deepEqual(data('instruments.get', { id: 3 }).bookings, { live: 1, cancelled: 0 });
+  });
+
+  test('a retired instrument is returned, flagged; an unknown id is not-found', () => {
+    const r = data('instruments.get', { id: 2 });
+    assert.deepEqual([r.instrument.isRetired, r.instrument.displayName], [true, 'Scope (Retired)']);
+    assert.equal(run('instruments.get', { id: 999 }).errors[0].code, 'not-found');
+  });
+
+  test('the description says to read it before changing supervisors or per-tier rates', () => {
+    const d = Commands.list().find((c) => c.name === 'instruments.get').description;
+    assert.match(d, /supervisors/); assert.match(d, /replaced as a whole/); assert.match(d, /per-tier rates/);
+  });
+});
+
+describe('lists.get pricing-tiers and lab billing details', () => {
+  test('pricing-tiers lists id, name, overhead percent and retired flag for every tier, retired included', () => {
+    sql("INSERT INTO pricing_tiers (id,name,overhead_pct,is_retired) VALUES (1,'Academic',10,0)");
+    sql("INSERT INTO pricing_tiers (id,name,overhead_pct,is_retired) VALUES (2,'Legacy',50,1)");
+    const r = data('lists.get', { name: 'pricing-tiers' });
+    assert.deepEqual(r.details, [{ id: 1, name: 'Academic', overheadPct: 10, isRetired: false }, { id: 2, name: 'Legacy', overheadPct: 50, isRetired: true }]);
+    assert.deepEqual(r.values, ['Academic', 'Legacy']);
+  });
+
+  test('each lab carries its standing group discount and pricing tier; values stay plain names', () => {
+    sql("INSERT INTO pricing_tiers (id,name,overhead_pct) VALUES (1,'Academic',10)");
+    sql("INSERT INTO group_discounts (org,percent) VALUES ('Levi Lab', 15)");
+    sql("INSERT INTO group_tiers (org,tier_id) VALUES ('Levi Lab', 1)");
+    const r = data('lists.get', { name: 'labs' });
+    assert.deepEqual(r.values, ['Bio Lab', 'Core', 'Levi Lab']);
+    assert.deepEqual(r.details, [
+      { name: 'Bio Lab', groupDiscountPct: 0, tier: null },
+      { name: 'Core', groupDiscountPct: 0, tier: null },
+      { name: 'Levi Lab', groupDiscountPct: 15, tier: { id: 1, name: 'Academic', overheadPct: 10 } }
+    ]);
   });
 });

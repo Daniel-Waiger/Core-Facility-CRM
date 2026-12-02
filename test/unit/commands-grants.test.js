@@ -120,6 +120,20 @@ describe('grants.create', () => {
     assert.equal(run('grants.create', { name: 'G', userIds: [ids.alice, ids.alice] }).errors[0].code, 'duplicate');
   });
 
+  test('(ruling G17) name, number and note are single-line boxes: line breaks are removed, and a name of nothing but line breaks is blank', () => {
+    const res = run('grants.create', { name: '  CAR-T\nR01\r\n ', number: 'NIH\n123', note: 'for\r\nimaging' });
+    const g = grant(res.id);
+    assert.deepEqual([g.name, g.number, g.note], ['CAR-TR01', 'NIH123', 'forimaging']);
+    assert.equal(run('grants.create', { name: '\n\r\n' }).errors[0].message, 'Grant name required');
+  });
+
+  test('a refused allowed-users list is reported before the duplicate-name question, so nobody is asked about something that would fail', () => {
+    const res = run('grants.create', { name: 'NIH R01', userIds: [999] });
+    assert.equal(res.confirm, undefined);
+    assert.equal(res.errors[0].code, 'not-found');
+    assert.equal(run('grants.create', { name: 'NIH R01', userIds: [ids.dov] }).errors[0].code, 'retired');
+  });
+
   test('(ruling G9) a grant with the name of an existing one asks first; confirmed, the second is added', () => {
     const res = run('grants.create', { name: ' nih r01 ' });
     assert.equal(res.confirm.code, 'duplicate-name');
@@ -185,6 +199,22 @@ describe('grants.update', () => {
     assert.equal(grant(ids.grant).name, 'NIH R01');
   });
 
+  test('(ruling G17) name, number and note lose their line breaks on edit too; a stored value is not rewritten when it is not sent', () => {
+    run('grants.update', { id: ids.grant, name: 'Re\nnamed', number: 'R\r\n2', note: 'a\nb' });
+    const g = grant(ids.grant);
+    assert.deepEqual([g.name, g.number, g.note], ['Renamed', 'R2', 'ab']);
+    assert.equal(run('grants.update', { id: ids.grant, name: '\n' }).errors[0].message, 'Grant name required');
+  });
+
+  test('(ruling G9) whether a name changed is judged the way names are compared everywhere: accents and invisible direction marks are not a rename', () => {
+    DB.run("INSERT INTO grants (name) VALUES ('Émilie Grant'), ('Émilie Grant')"); // two namesakes, ids 3 and 4
+    // Same name written with a decomposed accent, then with a right-to-left mark in front: neither is a rename.
+    assert.equal(run('grants.update', { id: 3, name: 'E\u0301milie Grant' }).ok, true);
+    assert.equal(run('grants.update', { id: 3, name: '\u200fÉmilie Grant' }).ok, true);
+    assert.equal(run('grants.update', { id: 3, name: 'Another' }).ok, true);
+    assert.equal(run('grants.update', { id: 3, name: 'émilie grant' }).confirm.code, 'duplicate-name', 'a genuine rename onto a namesake still asks');
+  });
+
   test('a retired grant can still be edited', () => {
     assert.equal(run('grants.update', { id: ids.retiredGrant, note: 'archival' }).ok, true);
     assert.equal(grant(ids.retiredGrant).note, 'archival');
@@ -207,7 +237,7 @@ describe('grants.update', () => {
   });
 });
 
-describe('grants.retire: a grant with history is retired, never deleted', () => {
+describe('grants.retire: a grant that is billed anywhere is retired, never deleted', () => {
   beforeEach(() => {
     DB.run('UPDATE projects SET grant_id=1 WHERE id=1');
     DB.run("INSERT INTO meetings (title, date, grant_id) VALUES ('B1','2026-03-05',1), ('B2','2026-03-06',1)");
@@ -258,6 +288,36 @@ describe('grants.retire: a grant with history is retired, never deleted', () => 
 
   test('an unknown grant is refused', () => {
     assert.equal(run('grants.retire', { id: 999 }).errors[0].code, 'not-found');
+  });
+});
+
+describe('grants.retire: any ONE kind of reference is enough to retire instead of delete (ruling G7)', () => {
+  // A fresh grant (id 3) with exactly one reference of exactly one kind.
+  const refKinds = {
+    'a project': { make: () => DB.run('UPDATE projects SET grant_id=3 WHERE id=1'), says: /is billed on 1 project\. Those records/ },
+    'a booking': { make: () => DB.run("INSERT INTO meetings (title, date, grant_id) VALUES ('B','2026-03-05',3)"), says: /is billed on 1 booking\. Those records/ },
+    'a service entry': { make: () => addEntry({ grant_id: 3 }), says: /is billed on 1 service entry\. Those records/ }
+  };
+  for (const [kind, { make, says }] of Object.entries(refKinds)) {
+    test(`a grant referenced only by ${kind} asks to RETIRE, and a "delete" confirmation does not delete it`, () => {
+      DB.run("INSERT INTO grants (name) VALUES ('Only one')");
+      make();
+      const ask = run('grants.retire', { id: 3 });
+      assert.equal(ask.confirm.code, 'retire');
+      assert.match(ask.confirm.message, says);
+      const sneaky = run('grants.retire', { id: 3 }, { confirmed: ['delete'] });
+      assert.equal(sneaky.confirm.code, 'retire', 'the delete code must not get past');
+      assert.ok(grant(3), 'the grant still exists');
+      assert.equal(grant(3).is_retired, 0);
+      const done = run('grants.retire', { id: 3 }, { confirmed: ['retire'] });
+      assert.equal(done.data.outcome, 'retired');
+      assert.equal(grant(3).is_retired, 1);
+    });
+  }
+
+  test('the same grant with no reference at all is the one that asks to delete', () => {
+    DB.run("INSERT INTO grants (name) VALUES ('Unused')");
+    assert.equal(run('grants.retire', { id: 3 }).confirm.code, 'delete');
   });
 });
 
@@ -391,6 +451,19 @@ describe('serviceEntries.create', () => {
     assert.equal(entry(run('serviceEntries.create', { description: 'x', staffId: null }).id).rate, 0);
   });
 
+  test('(ruling G17) the description is a single-line box: line breaks are removed, and one of nothing but line breaks is blank', () => {
+    assert.equal(entry(run('serviceEntries.create', { description: '  Image\nanalysis\r\n ' }).id).description, 'Imageanalysis');
+    assert.equal(run('serviceEntries.create', { description: '\n\r\n' }).errors[0].message, 'Description required');
+  });
+
+  test('a staff member whose stored rate is negative (old data) gives a rate of 0 rather than a refusal on a field the caller never sent', () => {
+    DB.run('UPDATE people SET rate=-5 WHERE id=?', [ids.sam]);
+    const res = run('serviceEntries.create', { description: 'x', staffId: ids.sam, qty: 2 });
+    assert.equal(res.ok, true);
+    assert.deepEqual(cols(entry(res.id), ['person_id', 'rate', 'total_cost']), [ids.sam, 0, 0]);
+    assert.equal(run('serviceEntries.create', { description: 'x', staffId: ids.sam, rate: -1 }).errors[0].code, 'negative', 'a negative rate that IS sent is still refused');
+  });
+
   test('a blank description is refused with the dialog\'s wording', () => {
     assert.deepEqual(run('serviceEntries.create', { description: '  ' }).errors, [{ code: 'required', message: 'Description required', field: 'description' }]);
     assert.equal(count('service_entries'), 0);
@@ -478,6 +551,21 @@ describe('serviceEntries.update', () => {
     const res = run('serviceEntries.update', { id: e, description: 'Renamed' });
     assert.equal(res.message, 'Service entry updated');
     assert.deepEqual(cols(entry(e), FULL), cols(before, FULL).map((v, i) => (FULL[i] === 'description' ? 'Renamed' : v)));
+  });
+
+  test('(ruling G17) editing the description removes line breaks, and a description of nothing but line breaks is refused', () => {
+    run('serviceEntries.update', { id: e, description: 'Re\nnamed\r\n' });
+    assert.equal(entry(e).description, 'Renamed');
+    assert.equal(run('serviceEntries.update', { id: e, description: '\n' }).errors[0].message, 'Description required');
+  });
+
+  test('a refusal is reported before the archived-project question on an edit too', () => {
+    const res = run('serviceEntries.update', { id: e, projectId: ids.archivedProject, qty: -1 });
+    assert.equal(res.confirm, undefined);
+    assert.equal(res.errors[0].code, 'negative');
+    assert.equal(run('serviceEntries.update', { id: e, projectId: ids.archivedProject, unit: 'parsec' }).errors[0].code, 'invalid-value');
+    assert.equal(run('serviceEntries.update', { id: e, projectId: ids.archivedProject, staffId: ids.rita }).errors[0].code, 'retired');
+    assert.equal(entry(e).project_id, ids.liveProject);
   });
 
   test('(ruling S1) sending the quantity re-prices at the stored rate; sending the rate, at the stored quantity', () => {
@@ -601,6 +689,14 @@ describe('serviceEntries.update', () => {
     assert.equal(entry(cancelled).total_cost, 450);
   });
 
+  test('(ruling S3) the lock is exact: a resent figure that differs by a tenth of a unit or by 0.0001 is still a change', () => {
+    const cancelled = addEntry({ is_cancelled: 1, billing_retained: 1 }); // qty 2, rate 50
+    for (const qty of [2.4, 2.0001, 1.9999]) assert.equal(run('serviceEntries.update', { id: cancelled, qty }).errors[0].code, 'cancelled-locked', `qty ${qty}`);
+    for (const rate of [50.4, 50.0001, 49.9999]) assert.equal(run('serviceEntries.update', { id: cancelled, rate }).errors[0].code, 'cancelled-locked', `rate ${rate}`);
+    assert.deepEqual(cols(entry(cancelled), ['qty', 'rate', 'total_cost']), [2, 50, 100]);
+    assert.equal(run('serviceEntries.update', { id: cancelled, qty: 2, rate: 50 }).ok, true, 'the exact stored figures are not a change');
+  });
+
   test('(ruling S3) everything except quantity and rate stays editable on a cancelled entry, and resending the stored figures is not a change', () => {
     const cancelled = addEntry({ is_cancelled: 1, billing_retained: 1, qty: 1, rate: 1, total_cost: 100 });
     const res = run('serviceEntries.update', {
@@ -690,6 +786,36 @@ describe('serviceEntries.cancel', () => {
     }
   });
 
+  test('(ruling S2) whether there is a charge is the STORED total, not quantity times rate: an old row of 2 x 50 with a total of 0 gets the no-charge confirmation', () => {
+    const legacy = addEntry({ description: 'Old row', qty: 2, rate: 50, total_cost: 0 });
+    const res = run('serviceEntries.cancel', { id: legacy });
+    assert.equal(res.confirm.message, 'Cancel "Old row"? It stays on the record; there\'s no charge to reconcile.');
+    assert.equal(run('serviceEntries.cancel', { id: legacy }, { admin: true }).confirm.code, 'cancel', 'no keep-or-waive choice even in Admin Mode');
+    // And the other way round: nothing to multiply, but a stored charge.
+    const charged = addEntry({ description: 'Odd row', qty: 0, rate: 0, total_cost: 80 });
+    assert.match(run('serviceEntries.cancel', { id: charged }).confirm.message, /\$80\.00 charge still counts/);
+  });
+
+  test('billing on an entry with no charge is ignored: in Admin Mode, "keep" still needs only the plain confirmation and keeps nothing', () => {
+    for (const actor of ['ui', 'ai']) {
+      const row = addEntry({ description: 'No charge', qty: 0, total_cost: 0 });
+      const ask = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { admin: true, actor });
+      assert.equal(ask.confirm.code, 'cancel');
+      assert.equal(ask.confirm.message, 'Cancel "No charge"? It stays on the record; there\'s no charge to reconcile.');
+      const done = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { admin: true, actor, confirmed: ['cancel'] });
+      assert.equal(done.data.billingRetained, false);
+      assert.deepEqual(state(row), [1, 0]);
+    }
+  });
+
+  test('an outside caller that fills in `billing` itself is put to a person by the core before anything is written', () => {
+    const ask = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai' });
+    assert.equal(ask.confirm.code, 'choice-billing-waive');
+    assert.deepEqual(state(paid), [0, 0]);
+    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['choice-billing-waive'] }).data.billingRetained, false);
+    assert.deepEqual(state(paid), [1, 0]);
+  });
+
   test('(ruling G6) cancelling a cancelled entry is refused, not turned into a reinstate', () => {
     run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'] });
     const stamp = entry(paid).cancelled_at;
@@ -710,14 +836,23 @@ describe('serviceEntries.cancel', () => {
     assert.deepEqual(state(paid), [0, 0]);
   });
 
-  test('the Project Costs rule still reads what is stored: a waived charge stops counting, a kept one does not', () => {
-    const waived = addEntry({ project_id: ids.liveProject, total_cost: 70 });
-    const kept = addEntry({ project_id: ids.liveProject, total_cost: 30 });
+  test('the Project Costs rule, read through Reports: a waived charge stops counting, a kept one still does', () => {
+    new Function(fs.readFileSync(path.join(REPO, 'js', 'reports.js'), 'utf8'))(); // binds to this file's database
+    const Reports = globalThis.Reports;
+    const waived = addEntry({ project_id: ids.liveProject, description: 'Waived', total_cost: 50 });
+    const kept = addEntry({ project_id: ids.liveProject, description: 'Kept', total_cost: 50 });
+    const plain = addEntry({ project_id: ids.liveProject, description: 'Plain', total_cost: 25 });
     run('serviceEntries.cancel', { id: waived, billing: 'waive' }, { admin: true });
     run('serviceEntries.cancel', { id: kept }, { confirmed: ['cancel'] });
-    const counted = DB.row(`SELECT SUM(CASE WHEN is_cancelled=1 AND billing_retained=0 THEN 0 ELSE total_cost END) AS t
-                            FROM service_entries WHERE id IN (?, ?)`, [waived, kept]).t;
-    assert.equal(counted, 30);
+    const { rows, totalRevenue } = Reports.computeServiceEntryRows('2026-03-01', '2026-03-31');
+    const byId = (id) => rows.find((r) => r.id === id);
+    assert.deepEqual([byId(waived).moneyCounts, byId(waived).countedCost], [false, 0]);
+    assert.deepEqual([byId(kept).moneyCounts, byId(kept).countedCost], [true, 50]);
+    assert.deepEqual([byId(plain).moneyCounts, byId(plain).countedCost], [true, 25]);
+    const others = 100; // "Paid work" from this group's beforeEach is not on a project but is in the range
+    assert.equal(totalRevenue, others + 75, 'two entries of 50 differ only in how they were cancelled');
+    const live = Reports.computeProjectRows('2026-03-01', '2026-03-31').projects.find((p) => p.key === String(ids.liveProject));
+    assert.equal(live.cost, 75, 'the project row counts the kept and plain entries and not the waived one');
   });
 });
 

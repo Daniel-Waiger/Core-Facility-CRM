@@ -274,6 +274,37 @@
   });
 
   Commands.define({
+    name: 'instruments.get',
+    title: 'Get Instrument',
+    description: 'Everything about one instrument, by the id from instruments.find: what instruments.find shows, plus its current supervisors, its per-tier rate overrides (the price a pricing tier pays instead of the standard cost), how many training records it has and which people are cleared on it today, and how many bookings hold it. Read this before changing an instrument\'s supervisors with instruments.update (the supervisor list is replaced as a whole, so you need the current one) or its per-tier rates (only the tiers you send change; the ids of the tiers come from lists.get "pricing-tiers"). Works for retired instruments too, flagged as retired, and keeps a retired supervisor or a retired tier\'s override in the lists.',
+    readOnly: true,
+    input: { type: 'object', properties: { id: { type: 'integer', description: 'The instrument\'s id, from instruments.find.' } }, required: ['id'] },
+    run(input, h) {
+      const inst = h.need('instruments', input.id, 'Instrument');
+      const today = h.today();
+      const supervisors = DB.rows(`SELECT s.person_id, p.name, p.is_retired, p.is_staff FROM instrument_staff s LEFT JOIN people p ON p.id = s.person_id
+                                   WHERE s.instrument_id = ? ORDER BY p.name COLLATE NOCASE, s.person_id`, [inst.id])
+        .map((r) => (r.name == null ? { id: r.person_id, missing: true } : Object.assign(ref(r.person_id, r.name, r.is_retired), { isStaff: bool(r.is_staff) })));
+      const tierRates = DB.rows(`SELECT r.tier_id, r.cost, t.name, t.is_retired FROM instrument_tier_rates r LEFT JOIN pricing_tiers t ON t.id = r.tier_id
+                                 WHERE r.instrument_id = ? ORDER BY t.name COLLATE NOCASE, r.tier_id`, [inst.id])
+        .map((r) => ({ tierId: r.tier_id, tierName: r.name == null ? null : r.name, rate: Number(r.cost) || 0, tierIsRetired: bool(r.is_retired), missing: r.name == null }));
+      const records = DB.listInstrumentTraining(inst.id);
+      const validNow = records.filter((t) => DB.trainingActiveOn(t, today)).map((t) => Object.assign(link(t.person_id, t.person_name, t.person_retired) || { id: t.person_id, missing: true }, { level: t.level || '', expiresOn: t.expires_on || '' }));
+      const n = (cancelled) => DB.row('SELECT COUNT(*) AS c FROM meetings m JOIN meeting_instruments mi ON mi.meeting_id = m.id WHERE mi.instrument_id = ? AND m.is_cancelled = ?', [inst.id, cancelled]).c;
+      return {
+        id: inst.id, message: inst.name,
+        data: {
+          instrument: Object.assign(instrumentRow(inst), { retiredAt: inst.retired_at || '', note: inst.note || '' }),
+          supervisors, tierRates,
+          training: { records: records.length, validToday: validNow.length, people: validNow },
+          bookings: { live: n(0), cancelled: n(1) },
+          asOf: today
+        }
+      };
+    }
+  });
+
+  Commands.define({
     name: 'instruments.schedule',
     title: 'Instrument Schedule',
     description: 'Who holds one instrument between two dates (both days included, at most 62 days apart): the live bookings on it, with id, title, date, start and end. Cancelled bookings are not shown, because a cancellation frees the slot. Each row says blocks: true when it really holds the slot; a booking with no start or no end time is listed but never blocks. The instrument\'s own status and booking limits come back with the rows. This is a view of what is booked, NOT the answer to "can I book this?": that answer comes from bookings.conflicts, which also applies staff clashes, the instrument\'s minimum gap between sessions, its minimum and maximum length and its notice rule. The id from instruments.find identifies the instrument; see bookings.get for the full detail of one booking.' + PAGING,
@@ -568,7 +599,13 @@
     'output-type': { about: 'Type of a research output. Enforced by outputs.create and outputs.update.', get: managed('OUTPUT_TYPE') },
     'milestone-status': { about: 'Status of a milestone. Enforced by milestones.create, milestones.update and milestones.setStatus.', get: fixed('MS_STATUS') },
     'training-level': { about: 'Level of an instrument training record. Enforced by training.create and training.update.', get: fixed('TRAINING_LEVELS') },
-    'labs': { about: 'Labs / groups the facility knows: every lab a person belongs to plus the facility\'s own lab list. Enforced for the lab on a booking (bookings.create and bookings.update refuse any other). Not enforced for a person\'s lab: people.create and people.update take free text, and a new name creates a new lab.', get: () => Commands.knownLabs() },
+    'pricing-tiers': { about: 'Pricing tiers. Not enforced as a stored value: the id is what a per-tier rate refers to, overheadPct is added to a booking of a lab on that tier. Not a value to store as text; see instruments.get for an instrument\'s per-tier rates.', get: () => DB.rows('SELECT name FROM pricing_tiers ORDER BY name COLLATE NOCASE, id').map((t) => t.name),
+      details: () => DB.rows('SELECT id, name, overhead_pct, is_retired FROM pricing_tiers ORDER BY name COLLATE NOCASE, id').map((t) => ({ id: t.id, name: t.name, overheadPct: Number(t.overhead_pct) || 0, isRetired: bool(t.is_retired) })) },
+    'labs': { details: () => Commands.knownLabs().map((lab) => {
+        const t = DB.getTierForOrg(lab);
+        const tr = t ? DB.row('SELECT name FROM pricing_tiers WHERE id=?', [t.tier_id]) : null;
+        return { name: lab, groupDiscountPct: DB.getGroupDiscount(lab), tier: t ? { id: t.tier_id, name: tr ? tr.name : '', overheadPct: t.overhead_pct } : null };
+      }), about: 'Labs / groups the facility knows: every lab a person belongs to plus the facility\'s own lab list. Enforced for the lab on a booking (bookings.create and bookings.update refuse any other). Not enforced for a person\'s lab: people.create and people.update take free text, and a new name creates a new lab. details gives each lab\'s standing group discount percent and pricing tier, which is what a booking for that lab is billed with.', get: () => Commands.knownLabs() },
     'departments': { about: 'Departments the facility knows. Not enforced: a person\'s department is free text.', get: () => {
       const set = new Set(DB.vocabList('DEPT').filter((t) => t !== 'Other'));
       DB.rows("SELECT DISTINCT department AS d FROM people WHERE department IS NOT NULL AND TRIM(department) != ''").forEach((r) => set.add(r.d));
@@ -593,7 +630,9 @@
         return { message: `${lists.length} lists`, data: { lists } };
       }
       const values = LISTS[input.name].get();
-      return { message: `${values.length} value${values.length === 1 ? '' : 's'} in ${input.name}`, data: { name: input.name, about: LISTS[input.name].about, values } };
+      const data = { name: input.name, about: LISTS[input.name].about, values };
+      if (LISTS[input.name].details) data.details = LISTS[input.name].details();
+      return { message: `${values.length} value${values.length === 1 ? '' : 's'} in ${input.name}`, data };
     }
   });
 
