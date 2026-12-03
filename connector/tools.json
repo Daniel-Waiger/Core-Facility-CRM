@@ -1730,7 +1730,7 @@
   {
     "name": "people.find",
     "title": "Find People",
-    "description": "Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said (\"Dana\", \"the postdoc from the Levi lab\") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so \"emilie\" finds \"Émilie\") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "description": "Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said (\"Dana\", \"the postdoc from the Levi lab\") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so \"emilie\" finds \"Émilie\") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, or by any part of them, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant. The result says total (how many match), truncated (true when more remain after this page) and offset.",
     "readOnly": true,
     "destructive": false,
     "inputSchema": {
@@ -2380,38 +2380,6 @@
       "required": [
         "id"
       ],
-      "additionalProperties": false
-    }
-  },
-  {
-    "name": "security.flags",
-    "title": "Security Flags",
-    "description": "The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor \"ui\" = a person in the app, \"ai\" = the assistant), which command, which kind of record (entity) and its id, which field, and how many characters. A flag never holds a copy of the text. Filter by actor. The result says total (how many match), truncated (true when more remain after this page) and offset. Needs Admin Mode.",
-    "readOnly": true,
-    "destructive": false,
-    "inputSchema": {
-      "type": "object",
-      "properties": {
-        "limit": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 200,
-          "description": "How many results to return at most (default 50, never more than 200)."
-        },
-        "offset": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
-        },
-        "actor": {
-          "type": "string",
-          "enum": [
-            "ui",
-            "ai"
-          ],
-          "description": "\"ui\" for flags raised by a person in the app, \"ai\" for flags raised by the assistant."
-        }
-      },
       "additionalProperties": false
     }
   },

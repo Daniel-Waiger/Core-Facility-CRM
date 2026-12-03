@@ -12,7 +12,6 @@
   const DB = global.DB;
   const UI = global.UI;
 
-  const clean = (v) => String(v == null ? '' : v).trim();
   const has = (input, key) => input[key] !== undefined;
 
   /* ---------------- Custom fields (kv) ---------------- */
@@ -158,9 +157,9 @@
     const url = uses.includes('url') ? h.line(v.url) : (ku ? ku.value : '');
     const urlKept = !!(current && url && url === h.line(current.url));
     if (uses.includes('url') && url && !urlKept && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
-    const authors = uses.includes('authors') ? clean(v.authors) : (ka ? ka.value : '');
+    const authors = uses.includes('authors') ? h.clean(v.authors) : (ka ? ka.value : '');
     const ack = uses.includes('acknowledges_facility') ? (v.acknowledgesFacility ? 1 : 0) : (kk ? kk.value : 0);
-    return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: clean(v.note) };
+    return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: h.clean(v.note) };
   }
 
   // A linked file must be a file of the same project (ruling O1).

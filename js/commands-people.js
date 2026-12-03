@@ -29,10 +29,6 @@
     rate: { type: 'number', description: 'Hourly rate, used only for facility staff. Cannot be negative.' }
   };
 
-  // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
-  // loses any line break a caller put in it (a box like that cannot hold one).
-  const clean = (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, '').trim();
-
   // Stored row → the same shape a caller sends, so an edit can overlay "what was sent" on "what is
   // stored" and validate the whole record, not just the changed part.
   function fromRow(p) {
@@ -52,10 +48,14 @@
 
   // An ORCID is compared and stored in its dashed form; a stored value that is not one (it cannot
   // be, unless it came from outside) is compared as the text it is.
-  const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
+  const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.foldLoose(v);
 
   // The checks both add and edit make. Returns the values ready to store.
   function validate(v, h, current) {
+    // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
+    // loses any line break a caller put in it (a box like that cannot hold one). The core's own
+    // h.line does it, so what it removes can never join into a hidden character unnoticed.
+    const clean = (x) => h.line(x);
     const name = clean(v.name);
     if (!name) h.fail('required', 'Name required', 'name');
     const rate = Number(v.rate) || 0;
@@ -111,28 +111,30 @@
   }
 
   function askAboutLookAlikes(v, h, exceptId, compare) {
-    const name = Commands.fold(v.name);
-    const email = Commands.fold(v.email);
+    // Looked at without the "_" the cleaner puts where a hidden character was (foldLoose), so a name
+    // pasted from a right-to-left document is still the namesake of the one on record.
+    const name = Commands.foldLoose(v.name);
+    const email = Commands.foldLoose(v.email);
     const mobile = digits(v.mobile);
-    const workId = Commands.fold(v.workId);
+    const workId = Commands.foldLoose(v.workId);
     const orcid = v.orcid ? orcidKey(v.orcid) : '';
-    const otherId = Commands.fold(v.otherId);
+    const otherId = Commands.foldLoose(v.otherId);
     const others = DB.rows('SELECT id, name, organization, email, mobile, work_id, orcid, other_id, is_retired FROM people ORDER BY id')
       .filter((p) => p.id !== exceptId);
     const sameContact = (p) => {
       const why = [];
-      if (email && Commands.fold(p.email) === email) why.push('email address');
+      if (email && Commands.foldLoose(p.email) === email) why.push('email address');
       if (mobile.length >= 7 && digits(p.mobile) === mobile) why.push('mobile number');
-      if (workId && Commands.fold(p.work_id) === workId) why.push('work ID');
+      if (workId && Commands.foldLoose(p.work_id) === workId) why.push('work ID');
       if (orcid && p.orcid && orcidKey(p.orcid) === orcid) why.push('ORCID iD');
-      if (otherId && Commands.fold(p.other_id) === otherId) why.push('other ID');
+      if (otherId && Commands.foldLoose(p.other_id) === otherId) why.push('other ID');
       return why;
     };
     // "email address and mobile number", "email address, work ID and ORCID iD".
     const sayList = (list) => (list.length > 2 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list.join(' and '));
 
     if (compare.name) {
-      const namesakes = others.filter((p) => Commands.fold(p.name) === name)
+      const namesakes = others.filter((p) => Commands.foldLoose(p.name) === name)
         .filter((p) => compare.name !== 'shared' || sameContact(p).length);
       if (namesakes.length) {
         const shared = namesakes.filter((p) => sameContact(p).length);
@@ -149,7 +151,7 @@
       }
     }
     if (compare.contact) {
-      const match = others.find((p) => Commands.fold(p.name) !== name && sameContact(p).length);
+      const match = others.find((p) => Commands.foldLoose(p.name) !== name && sameContact(p).length);
       if (match) {
         const why = sameContact(match);
         h.confirm('duplicate-contact', {

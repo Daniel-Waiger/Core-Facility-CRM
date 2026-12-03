@@ -45,10 +45,10 @@ describe('what is replaced and flagged', () => {
   const REPLACED = {
     'a tag character': '\u{E0041}', 'a direction override (RLO)': '‮', 'a direction embedding (LRE)': '‪',
     'a direction isolate': '⁦', 'the word joiner': '⁠', 'an invisible operator': '⁤', 'the byte-order mark': '﻿',
-    'the combining grapheme joiner': '͏', 'a Hangul filler': 'ᅟ', 'the Hangul jungseong filler': 'ᅠ',
+    'a Hangul filler': 'ᅟ', 'the Hangul jungseong filler': 'ᅠ',
     'U+3164': 'ㅤ', 'U+FFA0': 'ﾠ', 'the Mongolian vowel separator': '᠎',
-    'a variation selector from the supplement': '\u{E0100}', 'a NUL': '\u0000', 'a bell': '\u0007', 'a vertical tab': '\u000B',
-    'a form feed': '\u000C', 'DEL': '\u007F', 'a C1 control': '\u0085', 'the last C1 control': '\u009F'
+    'a variation selector from the supplement': '\u{E0100}', 'a NUL': '\u0000', 'a bell': '\u0007',
+    'DEL': '\u007F', 'a C1 control': '\u0085', 'the last C1 control': '\u009F'
   };
   for (const [what, ch] of Object.entries(REPLACED)) {
     test(`${what} becomes one underscore, is counted and is flagged`, () => {
@@ -81,7 +81,7 @@ describe('what is replaced and flagged', () => {
     assert.deepEqual(res.data.tags, ['fine', 'bad_']);
     assert.deepEqual(res.data.lines, [{ label: 'x' }, { label: 'y_' }]);
     assert.deepEqual(res.hiddenCharacters, { count: 3, fields: ['tags[1]', 'lines[1].label'] });
-    assert.deepEqual(flags().map((f) => [f.field, f.count]), [['tags[1]', 1], ['lines[1].label', 2]]);
+    assert.deepEqual(flags().map((f) => [f.field, f.count]), [['tags[1], lines[1].label', 3]], 'one row for the whole save, naming its fields');
   });
 
   test('the check reads what would be stored: a value of only hidden characters is not "blank"', () => {
@@ -96,7 +96,7 @@ describe('what is replaced and flagged', () => {
     assert.deepEqual([p.name, p.email], ['Dana_ Levi', 'dana_@x.org']);
     assert.match(res.message, /^Registered Dana_ Levi 2 hidden characters were stored as _\.$/);
     assert.deepEqual(flags().map((f) => [f.actor, f.command, f.entity, f.entity_id, f.field, f.kind, f.count]),
-      [['ui', 'people.create', 'people', res.id, 'name', 'hidden-characters', 1], ['ui', 'people.create', 'people', res.id, 'email', 'hidden-characters', 1]]);
+      [['ui', 'people.create', 'people', res.id, 'name, email', 'hidden-characters', 2]]);
   });
 });
 
@@ -202,7 +202,7 @@ describe('the flag survives a refusal', () => {
   test('a refusal by the input checker is flagged as well', () => {
     const res = Commands.run('people.create', { name: 'Dana', email: 'a@x.org', shoeSize: 'big‮' }, ADMIN);
     assert.equal(res.errors[0].code, 'unknown-field');
-    assert.deepEqual(flags().map((f) => [f.command, f.field]), [['people.create', 'shoeSize']]);
+    assert.deepEqual(flags().map((f) => [f.command, f.field]), [['people.create', '(unknown field)']], 'a key the command does not have is never repeated');
   });
 
   test('a handler that throws still leaves the flag, and the error reaches the caller', () => {
@@ -272,23 +272,25 @@ describe('the flag holds no copy of the text, and is bounded', () => {
   test('only the newest 500 rows are kept', () => {
     for (let i = 0; i < 499; i++) DB.run("INSERT INTO security_flags (at, actor, command, field, kind, count) VALUES ('2026-01-01T00:00:00.000Z','ui','x.y','f','hidden-characters',1)");
     probe();
+    echo({ text: 'a‮' });
     echo({ text: 'a‮', tags: ['b‮', 'c‮'] });
     const rows = flags();
     assert.equal(rows.length, 500);
-    assert.equal(rows[rows.length - 1].field, 'tags[1]', 'the newest is kept');
-    assert.equal(rows.filter((r) => r.command === 'x.y').length, 497, 'the two oldest went');
+    assert.equal(rows[rows.length - 1].field, 'text, tags[0], tags[1]', 'the newest is kept');
+    assert.equal(rows.filter((r) => r.command === 'x.y').length, 498, 'the two oldest went');
   });
 
-  test('a request with very many flagged fields writes a bounded number of rows and says "more fields"', () => {
+  test('a request with very many flagged fields writes ONE row that names 25 of them and says how many more', () => {
     probe();
     const tags = Array.from({ length: 40 }, () => 'x‮');
     const res = echo({ tags });
     assert.equal(res.hiddenCharacters.count, 40);
     assert.equal(res.hiddenCharacters.fields.length, 25);
     const rows = flags();
-    assert.equal(rows.length, 25);
-    assert.equal(rows[rows.length - 1].field, '(16 more fields)');
-    assert.equal(rows.reduce((n, r) => n + r.count, 0), 40);
+    assert.equal(rows.length, 1, 'one save, one row: it cannot push older flags out');
+    assert.equal(rows[0].count, 40);
+    assert.equal(rows[0].field.split(', ').length, 26, '25 names and the "(15 more fields)" note');
+    assert.ok(rows[0].field.endsWith(', (15 more fields)'), rows[0].field);
   });
 
   test('Clear All Data empties the flags like any other table', async () => {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* build-tools.js — writes connector/tools.json, the snapshot of Commands.list() the helper serves.
+/* build-tools.js — writes connector/tools.json, the snapshot of Commands.list({ assistant: true }) the helper serves.
  *
  * The helper (server.js) has no copy of the app's rules and must not load the app, so it reads this
  * file. Run this after adding or changing a command:
@@ -17,11 +17,12 @@ const path = require('node:path');
 
 const OUT = path.join(__dirname, 'tools.json');
 
-// What Commands.list() says right now, as the plain data tools.json would hold.
+// What Commands.list({ assistant: true }) says right now, as the plain data tools.json would hold:
+// every command except the ones marked `internal` (a lookup only a person at the app can use).
 async function liveTools() {
   const { freshCommands } = require('../test/unit/helpers/commands');
   const app = await freshCommands();
-  return JSON.parse(JSON.stringify(app.Commands.list()));
+  return JSON.parse(JSON.stringify(app.Commands.list({ assistant: true })));
 }
 
 const render = (tools) => JSON.stringify(tools, null, 2) + '\n';

@@ -15,7 +15,7 @@
  *                     /events and /result carry `Authorization: Bearer <session token>`; the token is
  *                     made by the tab from the pairing code and the challenge (see "Handshake").
  *
- * The tools are connector/tools.json, a snapshot of Commands.list() written by build-tools.js; a
+ * The tools are connector/tools.json, a snapshot of Commands.list({ assistant: true }) written by build-tools.js; a
  * unit test fails when the snapshot and the live command list differ.
  *
  * The pairing code itself is never sent over HTTP by either side and never put in a tool result.

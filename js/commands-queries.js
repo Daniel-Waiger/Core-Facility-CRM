@@ -101,9 +101,15 @@
     return { items: found.map(map), total, truncated: total > found.length };
   }
   // Does this text appear in any of these values? Compared folded on both sides.
+  // Compared folded on both sides. A query that has no "_" of its own is also compared with the
+  // "_" the cleaner stores where a hidden character was taken out of the stored value, so text
+  // pasted from a right-to-left document (whose direction controls a lookup drops) still finds
+  // the name it was stored under; a query that has one is matched literally ("und_" is not "und").
   const matcher = (query) => {
     const q = fold(query);
-    return q ? (...vals) => vals.some((v) => fold(v).includes(q)) : () => true;
+    if (!q) return () => true;
+    const loose = !q.includes('_');
+    return (...vals) => vals.some((v) => { const f = fold(v); return f.includes(q) || (loose && f.includes('_') && f.replace(/_+/g, '').includes(q)); });
   };
   const same = (a, b) => fold(a) === fold(b);
 
@@ -173,7 +179,7 @@
   Commands.define({
     name: 'people.find',
     title: 'Find People',
-    description: 'Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
+    description: 'Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, or by any part of them, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -191,10 +197,12 @@
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
       const has = matcher(input.query);
       const queryOrcid = Commands.normalizeOrcid(input.query);
+      // The same ORCID search the People screen has: any part of the 16 characters, with or without dashes.
+      const queryOrcidPart = String(input.query || '').trim().toLowerCase().replace(/-/g, '');
       const queryDigits = /[a-z@]/i.test(String(input.query || '')) ? '' : String(input.query || '').replace(/\D+/g, '');
       const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
-        .filter((p) => has(p.name, p.organization, p.email, p.work_id, p.other_id) || (queryOrcid && p.orcid === queryOrcid) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
+        .filter((p) => has(p.name, p.organization, p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
         .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
       return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
@@ -765,8 +773,9 @@
   Commands.define({
     name: 'security.flags',
     title: 'Security Flags',
-    description: 'The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id, which field, and how many characters. A flag never holds a copy of the text. Filter by actor.' + PAGING + ' Needs Admin Mode.',
+    description: 'The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id, which fields (one flag for each save or request, naming its fields), and how many characters. A flag never holds a copy of the text. Filter by actor.' + PAGING + ' Needs Admin Mode.',
     readOnly: true,
+    internal: true,       // a person at the app reads it; the assistant never has Admin Mode, so it is not offered the tool
     input: {
       type: 'object',
       properties: {

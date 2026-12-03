@@ -92,47 +92,91 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         sees it, for every actor ('ui' and 'ai'). No domain file has a rule of its own. A read-only
         lookup is cleaned too (so a search for text that was stored as "_" still works) but is
         never flagged and never annotated.
-      Which characters (DEFAULT; the facility writes Hebrew and English):
-        replaced by ONE "_" per consecutive run, and flagged: tag characters U+E0000-E007F; direction
-          embeddings, overrides and isolates U+202A-202E and U+2066-2069; U+2060-2064; U+FEFF; U+034F;
-          U+115F, U+1160, U+3164, U+FFA0; U+180E; U+E0100-E01EF; the C0 and C1 controls except tab,
-          line feed and carriage return.
-        removed silently, not flagged (they arrive with text pasted from Word and web pages): the soft
-          hyphen U+00AD and the zero-width space U+200B.
+      Which characters (DEFAULT; the facility writes Hebrew and English). Corrected after an
+        independent review: the first version flagged ordinary paste leftovers, missed a way round
+        the rule, and left holes in what was cleaned. The sets are now:
+        replaced by ONE "_" per consecutive run, and flagged: a LONE SURROGATE half U+D800-DFFF (the
+          review's blocker: two halves a line break separated rejoined into a tag character once the
+          break was removed, so each is replaced first); tag characters U+E0000-E007F, except the
+          England, Scotland and Wales flag emoji (U+1F3F4 followed by exactly gbeng, gbsct or gbwls
+          and U+E007F, kept whole: any other run of tag letters after the flag could carry a message,
+          so only these three are kept); direction embeddings, overrides and isolates U+202A-202E and
+          U+2066-2069; U+2060-2064; U+FEFF in the MIDDLE of a value; U+115F, U+1160, U+3164, U+FFA0;
+          U+2800 (Braille blank) only when it is all a value holds (a "blank" name; Braille text may
+          contain it); U+180E; U+E0100-E01EF; the C0 and C1 controls except tab, line feed, carriage
+          return, vertical tab and form feed.
+        removed or converted silently, not flagged (they arrive with text pasted from Word,
+          PowerPoint, PDFs and web pages): the soft hyphen U+00AD, the zero-width space U+200B, the
+          combining grapheme joiner U+034F, a U+FEFF at the very start or end of a value; the vertical
+          tab U+000B and form feed U+000C become a space in a single-line field and a line break in a
+          multi-line one (h.line / h.clean decide, because only they know which a field is); the line
+          and paragraph separators U+2028 and U+2029 are removed from a single-line field like a line
+          break (kept in a multi-line one).
         kept: U+200E, U+200F, U+061C (the direction marks Hebrew and Arabic text next to numbers and
           Latin words needs), U+200C and U+200D (the joiners emoji and some scripts need), U+FE00-FE0F
-          (the emoji variation selectors).
-        The three sets are named constants in commands.js, each with the reason it is where it is.
-        Commands.fold still removes the marks and, now, the soft hyphen and zero-width space, so an
-        older stored value and new input still compare equal.
+          (the emoji variation selectors), the no-break and thin spaces (U+00A0, U+202F, U+2009...)
+          and Hebrew points.
+        The sets are named constants in commands.js, each with the reason it is where it is.
+        Commands.fold still removes the marks, the soft hyphen, the zero-width space, U+034F and a
+        byte-order mark, so an older stored value and new input still compare equal; Commands.foldLoose
+        also removes the "_" the cleaner inserts, and is what the duplicate checks (a person's name
+        and identifiers, h.distinctName) use, so "_דנה לוי_" (pasted with direction controls around
+        it) is still the namesake of "דנה לוי".
+      Order of cleaning and transforms (DESIGN, from the review): every input string is cleaned
+        FIRST, in the core. A handler then either only removes whitespace and line breaks (h.line,
+        h.clean, trim), which cannot join characters into a flagged one now that no lone surrogate
+        survives, or builds new text from the input (the booking note is sanitised as HTML, which
+        turns "&#x202E;" into a real override). Both are covered by the core: h.line and h.clean clean
+        again a result that holds a flagged character the value it came from did not, and h.cleanText
+        cleans text a handler builds; what they find is added to the same tally, the same
+        `hiddenCharacters` (also on a dry run) and the same flag. The booking note goes through
+        h.cleanText.
+      A LOOKUP (DEFAULT, from the review): a read-only command drops direction controls and a
+        byte-order mark instead of replacing them, so text pasted from a right-to-left document finds
+        the person it names; other flagged characters still become "_", so the old behaviour holds for
+        them. A query without a "_" of its own also matches a stored value with its "_" runs removed
+        (so "Ann<RLO>Bee" finds "Ann_Bee"); one with a "_" matches literally. A lookup is never flagged.
       Stored values that already hold such a character are not touched until a person changes that
-        field. An Edit dialog sends every field back, so the core leaves a top-level text field
-        exactly as it arrived when it is exactly what one of the named record's stored columns holds
-        (`id` plus the domain's table): nothing new can be stored that way, it is not flagged, and an
-        untouched name is not "renamed". test/unit/commands-legacy-rows.test.js plants such rows.
+        field. An Edit dialog sends every field back, so for actor 'ui' ONLY the core leaves a
+        top-level text field exactly as it arrived when it is exactly what THAT FIELD's own column of
+        the named record holds (`id` plus the domain's table; workId against work_id, and so on).
+        Nothing new can be stored that way, it is not flagged, and an untouched name is not "renamed".
+        It is never given to the assistant, which sends only what it changes, and a note's text never
+        excuses the same text in a name. test/unit/commands-legacy-rows.test.js plants such rows.
       What the caller is told (DEFAULT): a successful run's `message` gets one plain sentence,
         "N hidden characters were stored as _." ("1 hidden character was stored as _."), and every
         result of a real, dry or refused run carries `hiddenCharacters: { count, fields }` (field
-        paths such as `tags[1]`, at most 25). `count` is characters, not runs. A dry run reports it
-        too, so the assistant's approval dialog can say so. The dialogs' toast shows `message`.
+        paths such as `tags[1]`, at most 25; a key the command does not have is reported as
+        "(unknown field)", never as the text the caller made up). `count` is characters, not runs. A
+        dry run reports it too, so the assistant's approval dialog can say so. The dialogs' toast
+        shows `message`.
       The flag (DEFAULT, "in a safe way"): table security_flags (at, actor, command, entity,
-        entity_id, field, kind, count). No copy of the text, no REFERENCES, the newest 500 rows kept
-        (one row per flagged field, at most 25 per request). It is written for a real run whether the
+        entity_id, field, kind, count). No copy of the text, no REFERENCES, the newest 500 rows kept.
+        ONE row per save or request (corrected after the review: one row per field let a single save
+        push 25 older flags out), its `field` listing the fields, at most 25 names and then "(N more
+        fields)", its `count` the characters in all. It is written for a real run whether the
         command succeeds or is refused, so it is written in its OWN small transaction AFTER the
         command's transaction has ended: a refusal rolls the command's writes back, and a flag
         written inside it would go with them. A confirmation that is answered and run again, and a
-        request that needed several questions, are flagged once. Never for a dry run or a lookup.
-        It is part of the database, so backup and restore carry it, and Clear All Data empties it.
-        Settings has a "Security Flags" card (visible to all; "Clear Flags" needs Admin Mode) and the
-        lookup `security.flags` lists them (Needs Admin Mode; the assistant never has it).
+        request that needed several questions, are flagged once. Never for a dry run or a lookup run
+        by Commands.run / runExternal. It is part of the database, so backup and restore carry it,
+        and Clear All Data empties it. Settings has a "Security Flags" card (visible to all; "Clear
+        Flags" needs Admin Mode) and the lookup `security.flags` lists them (Needs Admin Mode). The
+        lookup is marked `internal` in its definition and left out of the assistant's tool list
+        (`Commands.list({ assistant: true })`, which connector/build-tools.js writes to tools.json);
+        a request for it by name would be refused for want of Admin Mode all the same.
       "Abusive users lose their access" (DEFAULT): there are no accounts, so
         for the ASSISTANT the bridge counts the requests that carried hidden characters (real runs and
         dry runs alike, from `hiddenCharacters`, once per request, kept in this browser's storage).
         The approval dialog shows "This request contains hidden characters. They will be stored as _."
         in red. At the THIRD such request the bridge declines it and everything queued, turns the
         connection off and marks it suspended; switching it back on needs Admin Mode, which also clears
-        the mark and the count. The bridge writes nothing about records, so a request that is only ever
-        dry-run (and so never reaches a real run) is counted by the bridge but leaves no flag row.
+        the mark and the count. Every request the bridge counts has its flag row (corrected after the
+        review: before Allow the bridge only dry-runs, so a request that was denied, refused or was
+        the third strike left none): when it counts one it asks the command layer for the row
+        (`Commands.recordExternalFlag`, actor 'ai', the fields and the count, no text), and the same
+        request, if it then runs for real, is told not to flag again (`flagRecorded`). The bridge still
+        writes nothing about records itself.
         for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
         user-management feature will act on.
 
@@ -212,18 +256,20 @@ P10 (OWNER, 1.15.0; extends P9). A person must have at least one identifier.
         none stays editable in every other field. projects.create with an inline new PI (it takes all
         five) goes through people.create and inherits the rule, and so do the register-a-person paths
         of the booking and team dialogs, which open the same dialog.
-      ORCID (DEFAULT shape): accepted with or without dashes or the https://orcid.org/ address (any
-        case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
+      ORCID (DEFAULT shape): accepted with or without dashes (an en dash or a space between the groups
+        too), with an "ORCID:" label in front, and with the https://orcid.org/ address in front and a
+        slash after it (any case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
         final digit or X is refused (`invalid-orcid`), and only when the value changes. No checksum.
       Telling people apart: the same Work ID, ORCID iD or Other ID on another person asks exactly as
         the same email or mobile does (`duplicate-contact` under a different name; the namesake
         question says "so this looks like the same person" when one is shared), compared with
-        Commands.fold (an ORCID iD in its dashed form), and on an edit only when that identifier
-        changes. Retired people count. The questions show the identifiers they matched.
+        Commands.foldLoose (an ORCID iD in its dashed form; foldLoose is fold without the "_" the
+        hidden-character rule, H1, leaves), and on an edit only when that identifier changes. Retired people count. The questions show the identifiers they matched.
       Where the new three belong (DEFAULT): the Add and Edit Person dialogs (one group of five
         boxes), the inline new-PI form of New Project, the Person Profile, the People list's search
         (which now also searches mobile), people.find and people.get (search and return them; an
-        ORCID iD is found with or without dashes), the full People sheet of the workbook export and the
+        ORCID iD is found by any part of its 16 characters, with or without dashes, the same as the
+        People screen's search, and in full also as the address or with a label), the full People sheet of the workbook export and the
         Activity Certificate. NOT in a project report's team list (one contact column, email: the
         report is made to be shared and a Work ID is internal). The demo dataset gives every person an
         email and adds Work IDs and two ORCID iDs. The change log blanks a deleted person's typed input

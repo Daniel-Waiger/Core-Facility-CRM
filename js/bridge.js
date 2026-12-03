@@ -30,7 +30,9 @@
  *     one declines it and everything queued, turns the connection off and marks it suspended. A
  *     suspended connection is switched back on only by a person with Admin Mode (app.js asks for
  *     it). The count and the mark live in this browser's storage, so a reload resets neither. This
- *     is its own on/off state, not a rule or a write about records.
+ *     is its own on/off state, not a rule or a write about records. Each request it counts also
+ *     gets its Security Flags row, whatever becomes of it (denied, refused, the third strike): it
+ *     asks the command layer for it (Commands.recordExternalFlag) and writes nothing itself.
  *
  * Whatever the assistant sends is untrusted text. Every string that reaches the page is escaped;
  * nothing from a request is used as HTML, a selector, a data-act, or looked up on anything but
@@ -476,12 +478,12 @@
     if (def.readOnly) return Commands.runExternal(name, input, {}, trusted);
     if (dryRun) {
       const looked = await Commands.runExternal(name, input, { dryRun: true }, trusted);
-      return countHidden(state, looked) ? suspend(state, name) : looked;
+      return countHidden(state, looked, name, input) ? suspend(state, name) : looked;
     }
 
     // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes.
     const first = await Commands.runExternal(name, input, { dryRun: true }, trusted);
-    if (countHidden(state, first)) return suspend(state, name);
+    if (countHidden(state, first, name, input)) return suspend(state, name);
     if (!first.ok) return first;
 
     state.timer = setTimeout(cancelActive, TIMING.askTimeoutMs);
@@ -518,7 +520,8 @@
         if (at >= 0) { remaining.splice(at, 1); return true; }
         return askConfirmation(state, confirm);
       };
-      const result = await Commands.runExternal(name, input, {}, { admin: false, approve });
+      // `flagRecorded`: a request that carried hidden characters already has its flag (countHidden).
+      const result = await Commands.runExternal(name, input, {}, { admin: false, approve, flagRecorded: state.counted === true });
       if (result.ok) {
         state.changed = true;
         UI().toast('Assistant: ' + (result.message || def.title));
@@ -534,9 +537,13 @@
 
   // Counts this request once, the first time a result says it carried hidden characters (every run
   // of the same request says the same). True when that was the request that reaches the limit.
-  function countHidden(state, res) {
+  // Every request that is counted gets its flag, whatever becomes of it: before the person has said
+  // Allow the bridge only dry-runs, and a request that is denied, refused or is the third strike
+  // would otherwise leave no row. The command layer writes it (the bridge writes no record itself).
+  function countHidden(state, res, name, input) {
     if (state.counted || !res || !res.hiddenCharacters) return false;
     state.counted = true;
+    global.Commands.recordExternalFlag(name, res.hiddenCharacters, input);
     const n = flaggedCount() + 1;
     UI().storage.setItem(KEY_FLAGGED, String(n));
     return n >= FLAG_LIMIT;

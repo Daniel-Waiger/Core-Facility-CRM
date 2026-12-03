@@ -757,7 +757,7 @@ describe('text matching ignores case and accents in every script, not just A-Z',
 
   test('Hebrew names are found, and a query carrying a right-to-left mark finds them', () => {
     assert.deepEqual(found({ query: 'לוי' }), [23]);
-    assert.deepEqual(found({ query: '\u200fדנה' }).sort(), [23, 24]);
+    assert.deepEqual(found({ query: '‫דנה' }).sort(), [23, 24]);
     assert.deepEqual(found({ query: 'דנה כהן' }), [24]);   // the stored name has a mark, the query has none
     assert.deepEqual(found({ query: '‏דנה לוי' }), [23]);
   });

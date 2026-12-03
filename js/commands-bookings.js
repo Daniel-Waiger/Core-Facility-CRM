@@ -129,7 +129,9 @@
     if (v.grantId == null) v.grantId = null;
     // B14: the note is HTML from the rich-text editor and is always sanitised before it is stored.
     // UI.sanitizeHtml('') is '' too; skipping the call for an empty note only spares a DOMParser.
-    v.note = has(input, 'note') ? (input.note ? UI.sanitizeHtml(input.note) : '') : (s ? (s.note || '') : '');
+    // The sanitiser turns an HTML entity such as &#x202E; into the real character, so what comes out is
+    // cleaned and counted like the input was (H1): h.cleanText.
+    v.note = has(input, 'note') ? (input.note ? h.cleanText(UI.sanitizeHtml(input.note), 'note') : '') : (s ? (s.note || '') : '');
     // BK-49: tags trimmed, blanks dropped, exact repeats dropped, case kept — UI.joinTags is the
     // dialog's own normaliser. G17: a tag is typed into a one-line box, so line breaks go first.
     // Title, actions and tags are plain text (B14).
@@ -139,10 +141,11 @@
 
   function checkLab(value, h, s) {
     if (!value) return '';
-    const wanted = Commands.fold(value);
-    if (s && s.group_org && Commands.fold(s.group_org) === wanted) return s.group_org;
+    // foldLoose: a lab name pasted with a direction mark around it arrives as "_Bio Lab_" (H1) and is still that lab.
+    const wanted = Commands.foldLoose(value);
+    if (s && s.group_org && Commands.foldLoose(s.group_org) === wanted) return s.group_org;
     const labs = h.labs();
-    const hit = labs.find((l) => Commands.fold(l) === wanted);
+    const hit = labs.find((l) => Commands.foldLoose(l) === wanted);
     if (hit == null) h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
     return hit;
   }

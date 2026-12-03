@@ -173,7 +173,8 @@ level the app will use when users are managed later. It is held in three places,
    (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
    gated ones refuse `admin-required` first with nothing written, open ones still work. The one
    read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test (the
-   assistant never has Admin Mode, so it can never read the flags).
+   assistant never has Admin Mode, so it can never read the flags) and is defined `internal: true`, so
+   `Commands.list({ assistant: true })`, and with it `connector/tools.json`, leaves it out.
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
    list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
@@ -196,26 +197,43 @@ everything the form prevents (ruling G1). The dialog may *also* hint (the Edit B
 **Hidden characters (ruling H1) are cleaned in ONE place, the core.** `Commands.run` and `runExternal`
 clean every string anywhere in a command's input (any depth) before the handler sees it, for every
 actor, so a domain file has no rule of its own about them and a new text field needs nothing. A run of
-the characters in `REPLACED_AND_FLAGGED` (tag characters, direction overrides and isolates, invisible
-operators, controls; each set has its reason in the comment in `commands.js`) becomes ONE `_` and is
-flagged; `REMOVED_SILENTLY` (soft hyphen, zero-width space) is dropped; the direction marks, the joiners
-and the emoji selectors are kept, because Hebrew and emoji need them. The result carries
-`hiddenCharacters: { count, fields }` (also on a dry run and a refusal) and a success adds one sentence
-to `message`, which the dialogs' toast shows. The flag is a `security_flags` row (no copy of the text,
-no `REFERENCES`, newest 500) written by `recordFlags` in its OWN transaction AFTER the command's has
-ended, because a refusal rolls its writes back and a flag written inside would go with them; a dry run
-and a lookup never write one, and a confirmed save run again is flagged once. A stored value that
-already holds such a character is untouched until changed: an Edit dialog echoes every field back, so a
-top-level text field that arrives exactly as one of the named record's stored columns holds it is left
-as it arrived (`restoreEchoes`); that keeps "changed, not sent" true for H1, and
-`commands-legacy-rows.test.js` plants such rows. A person at the app is only flagged (there are no
-accounts to lock out); for the assistant see "Assistant connector".
+the characters in `REPLACED_AND_FLAGGED` (lone surrogate halves, tag characters, direction overrides and
+isolates, invisible operators, a byte-order mark in the middle of a value, controls; each set has its
+reason in the comment in `commands.js`) becomes ONE `_` and is flagged; `REMOVED_SILENTLY` (soft hyphen,
+zero-width space, U+034F, a byte-order mark at the very start or end) is dropped; a vertical tab or form
+feed is a space (`h.line`) or a line break (`h.clean`) and U+2028/2029 go from a single-line field, all
+without a flag; the direction marks, the joiners, the emoji selectors, the England/Scotland/Wales flag
+emoji and the no-break spaces are kept, because Hebrew and emoji need them.
+**Order, and why it is sound:** the input is cleaned FIRST; whatever a handler then does either only
+removes whitespace and line breaks (`h.line`, `h.clean`, trim) or builds new text (the booking note is
+sanitised as HTML, which turns `&#x202E;` into a real override). The core covers both: `h.line` and
+`h.clean` clean again a result holding a flagged character the value it came from did not, and
+`h.cleanText(text, field)` cleans text a handler builds (the note goes through it); what they find joins
+the same count, `hiddenCharacters` and flag. **A new transform that can add characters (decoding,
+sanitising, normalising) must go through `h.cleanText`.** A lookup (a read-only command) is cleaned more
+gently: direction controls and a byte-order mark are dropped, not replaced, so pasted right-to-left text
+still finds the person; duplicate checks compare with `Commands.foldLoose` (`fold` without the `_`).
+The result carries `hiddenCharacters: { count, fields }` (also on a dry run and a refusal; a key the
+command does not have is reported as `(unknown field)`, never as the caller's text) and a success adds one
+sentence to `message`, which the dialogs' toast shows. The flag is ONE `security_flags` row per save
+(its `field` lists the fields; no copy of the text, no `REFERENCES`, newest 500) written by `recordFlags` in
+its OWN transaction AFTER the command's has ended, because a refusal rolls its writes back and a flag
+written inside would go with them; a dry run and a lookup never write one through `run`/`runExternal`
+(the bridge asks for the rows of the requests it counts, see "Assistant connector"), and a confirmed save
+run again is flagged once. A stored value that already holds such a character is untouched until changed:
+an Edit dialog echoes every field back, so, for actor `ui` only, a top-level text field that arrives
+exactly as ITS OWN column of the named record holds it is left as it arrived (`restoreEchoes`; a field is
+compared with its own column, never any column, and the assistant never gets it); that keeps "changed, not
+sent" true for H1, and `commands-legacy-rows.test.js` plants such rows. A person at the app is only flagged
+(there are no accounts to lock out); for the assistant see "Assistant connector".
 
 **A person needs one of five identifiers (ruling P10).** Email, mobile, Work ID (`work_id`), ORCID iD
 (`orcid`) and Other ID (`other_id`). `people.create` refuses none (`identifier-required`); `people.update`
 refuses only an edit that REMOVES the last one of a person who had one, so a person saved with none stays
 editable. An ORCID iD is stored as `0000-0000-0000-000X` (`Commands.normalizeOrcid`, in the core because
-the people lookup searches by it too) and is checked only when it changes. The same Work ID, ORCID iD or
+the people lookup searches by it too; it accepts dashes, spaces, an `ORCID:` label and the
+`https://orcid.org/` address with a trailing slash, and `people.find` also finds any part of it, as the
+People screen does) and is checked only when it changes. The same Work ID, ORCID iD or
 Other ID on another person asks `duplicate-contact` exactly as an email does (P9). A new place that shows
 or reads a person's email or mobile must decide about the other three (the exports decided: the full
 People sheet and the Activity Certificate carry them, a project report's team list does not).
@@ -484,7 +502,7 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
 1. **The helper**, `connector/server.js`: plain Node 18+, **no dependencies**, speaks MCP (JSON-RPC,
    one object per line) on stdin/stdout to Claude Desktop and HTTP + Server-Sent Events on
    `127.0.0.1` to the tab. It holds no data. Its tools are `connector/tools.json`, a snapshot of
-   `Commands.list()` (MCP name `bookings_create` for `bookings.create`; every write tool also takes an
+   `Commands.list({ assistant: true })` (every command except those defined `internal: true`; MCP name `bookings_create` for `bookings.create`; every write tool also takes an
    optional `dryRun` the helper strips out), plus its own `connector_status`.
 2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
    the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
@@ -518,8 +536,11 @@ selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the
 (real runs and dry runs, once per request, in `UI.storage` `assistant-bridge-flagged`), shows a red line in
 the approval dialog, and at the third declines it and everything queued, turns the connection off and sets
 `assistant-bridge-suspended`; the Settings card then shows the `suspended` status line and switching it on
-again needs Admin Mode (`toggleAssistant`), which clears the mark and the count. A request that is only
-ever dry-run is counted by the bridge but, being a dry run, leaves no `security_flags` row.
+again needs Admin Mode (`toggleAssistant`), which clears the mark and the count. Every request the
+bridge counts has its `security_flags` row, whatever becomes of it (denied, refused, the third strike):
+before Allow the bridge only dry-runs, so `countHidden` asks the core for it (`Commands.recordExternalFlag`:
+actor `ai`, the fields and the count, no text) and the same request, if it then runs for real, is told not
+to flag again (`trusted.flagRecorded`). The bridge writes no record itself.
 **Timeouts:** the helper waits 5 minutes for the person and the tab lets go
 at 290 s; to cope with a client that gives up sooner, it sends `notifications/progress` every 15 s
 when the call carries `_meta.progressToken`, honours `notifications/cancelled` (the tab is told, so a
@@ -529,7 +550,7 @@ blindly. Whether Claude Desktop resets its timer on progress is **UNVERIFIED** (
 **After adding or changing a command, rebuild both files, in this order:**
 
 ```bash
-node connector/build-tools.js      # rewrites connector/tools.json from Commands.list()
+node connector/build-tools.js      # rewrites connector/tools.json from Commands.list({ assistant: true })
 node connector/build-bundle.js     # rewrites connector/dist/core-facility-connector.mcpb
 ```
 
@@ -541,7 +562,7 @@ with no tools. **A release rebuilds it**: the manifest `version`, `HELPER_VERSIO
 
 **Tests that guard it:** `connector-server.test.js` (the helper as a real process: MCP, the HTTP
 face, the handshake, queueing, cancellation, progress), `connector-tools.test.js` (`tools.json`
-equals the live `Commands.list()`), `connector-bundle.test.js` (the archive reads back; its content
+equals the live `Commands.list({ assistant: true })`), `connector-bundle.test.js` (the archive reads back; its content
 equals its sources, compared by content, so a stale bundle fails; manifest fields follow the
 published format; one version; the unpacked bundle answers MCP), `commands-admin-gate.test.js` (every
 command is classed admin or open), `assistant-docs.test.js` (the manual chapter quotes the app's own

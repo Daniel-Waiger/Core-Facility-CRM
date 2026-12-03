@@ -1637,6 +1637,25 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(await status(), 'connected');
   });
 
+  test('a hidden-character request the person DENIES still leaves its flag; one that is allowed is flagged once, not twice', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send(hiddenCall('dn1', 'Denied‮Dora'));
+    await dialogText();
+    await page.click('.modal [data-act="no"]');
+    await until(() => f.resultFor('dn1'));
+    assert.equal(f.resultFor('dn1').result.errors[0].code, 'declined');
+    assert.deepEqual(await page.evaluate(() => DB.rows('SELECT actor, command, entity, field, count FROM security_flags')), [{ actor: 'ai', command: 'bookings.create', entity: 'meetings', field: 'title', count: 1 }], 'the request never ran for real, and has its flag');
+    f.send(hiddenCall('dn2', 'Allowed⁦Alma'));
+    await dialogText();
+    await page.click('.modal [data-act="yes"]');
+    await until(() => f.resultFor('dn2'));
+    assert.equal(f.resultFor('dn2').result.ok, true);
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 2, 'one row per counted request: the allowed one is flagged once, not twice');
+  });
+
   test('a clean request has no red line, and is not counted', async () => {
     await resetHidden();
     const f = await make({});
@@ -1664,6 +1683,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
       assert.equal(f.resultFor('s' + n).result.errors[0].code, 'declined');
     }
     assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '2');
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 2, 'each denied request has its flag');
     const before = await bookingCount();
     f.send(hiddenCall('s3', 'Strike⁩3'));
     f.send(create('q1', 'Queued Quinn'));
@@ -1673,6 +1693,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(f.resultFor('q1').result.errors[0].code, 'declined', 'what was queued is declined too');
     assert.equal(await modalCount(), 0, 'no dialog was shown for the third');
     assert.equal(await bookingCount(), before);
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags WHERE actor=\'ai\'').c), 3, 'the request that was the third strike has its flag too');
     await waitStatus('suspended');
     assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-suspended')), '1');
     assert.equal(await page.evaluate(() => Bridge.enabled()), false);
@@ -1706,7 +1727,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
   });
 
-  test('a dry run with hidden characters counts as a flagged request too, and writes no flag', async () => {
+  test('a dry run with hidden characters counts as a flagged request too, and has its flag (recorded by the command layer at the bridge\'s asking)', async () => {
     await resetHidden();
     const f = await make({});
     await connect(f);
@@ -1716,6 +1737,6 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(f.resultFor('d1').result.dryRun, true);
     assert.deepEqual(f.resultFor('d1').result.hiddenCharacters, { count: 1, fields: ['title'] });
     assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '1');
-    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 0);
+    assert.deepEqual(await page.evaluate(() => DB.rows('SELECT actor, command, field, count FROM security_flags')), [{ actor: 'ai', command: 'bookings.create', field: 'title', count: 1 }]);
   });
 });

@@ -74,7 +74,9 @@ why it must be long and random.
 
 ## The tool list
 
-The tools are `tools.json`, a snapshot of `Commands.list()`. After adding or changing a command:
+The tools are `tools.json`, a snapshot of `Commands.list({ assistant: true })`: every command except those
+defined with `internal: true`, a lookup only a person at the app can use (`security.flags` needs Admin Mode, which
+the assistant never has, so it is not offered, and would be refused if asked for). After adding or changing a command:
 
 ```bash
 node connector/build-tools.js
