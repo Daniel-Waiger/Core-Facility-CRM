@@ -134,24 +134,48 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
               (a) At the very start of the value and at the very end (nothing but spaces before or after
                   it): one at each. Pasted Hebrew often has one.
               (b) In the stretch of non-letters (spaces, punctuation, digits) between two letters that
-                  read in DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko are right to left;
-                  every other letter left to right): ONE mark per stretch, the first.
+                  read in DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko, and, from the fourth
+                  review, Samaritan, Mandaic, Adlam and Hanifi Rohingya are right to left; every other
+                  letter left to right): ONE mark per stretch, the first.
             Everywhere else it is replaced and flagged, as is a second mark in a stretch, a mark beside
             another hidden character, and two in a row. Why: between two letters of one direction a mark
             changes nothing visible, so the only reason to put one there is to carry a bit.
             What this leaves (stated plainly; the earlier wording "a kept character can never carry a
             message" was false): per value, 2 bits at each end (none, LRM, RLM or ALM) and, per change of
             direction in the text itself, the mark's kind and where it stands in that stretch. One-language
-            text: 4 bits a value, however long. The non-joiner is the larger residual (see U+200C above:
-            one bit per letter pair in Arabic-script and Indic words) and the emoji joiner and selector
-            are one bit per emoji; neither was changed.
+            text: 4 bits a value, however long. The worst case (fourth review, measured): a text that
+            changes direction at nearly every letter, alternating Hebrew and Latin letters, keeps about
+            853 marks in 1,990 characters, about 2 bits a change and roughly 300 bytes in 2,000
+            characters; it reads as gibberish and the mark's place is all that is hidden. The non-joiner
+            is the larger residual (see U+200C above: one bit per letter pair in Arabic-script and Indic
+            words) and the emoji joiner and selector are one bit per emoji; neither was changed.
+            A BOOKING'S NOTE IS HTML (fourth review, DESIGN): the rule above ran on the raw HTML, so the
+            letters of a tag or an entity (the "b" of <b>, the "nbsp" of &nbsp;) counted as English
+            letters, and a Hebrew note with <b> </b> between two words and a mark on each side kept about
+            four bits a word gap, unflagged (a key was decoded from the stored note). Two designs were
+            possible: judge the note's text content (parse it, map the positions back), or treat the
+            markup as neutral in place. The second was chosen: no parse is needed in the core, the
+            positions stay those of the string, and the text as it will be stored (the sanitised note,
+            through h.cleanText) is judged by the same rule, where every "<" starts a real tag and every
+            "&" a real entity, so what is stored always satisfies it and the sanitiser cannot make a kept
+            mark. In a note a tag (from "<" to its ">") and an entity are skipped: their letters count as
+            neither direction and a mark inside one is not kept; a mark beside or among tags is judged by
+            the text on each side. Only the booking `note` is treated this way (`HTML_NOTE_COMMANDS`, and
+            `h.cleanText(text, field, { html: true })` for the sanitised result); in any other field
+            "<b>" is visible text. A mark at the very start of a note is still judged at the start of the
+            string, so one placed after the opening <p> is not an edge mark (unchanged).
           The England, Scotland and Wales flag emoji (U+1F3F4, then exactly gbeng, gbsct or gbwls in
             tag letters, then U+E007F), whole. A black flag followed by any other tag letters is not a
             flag: the tags are replaced.
         A VALUE THAT IS ONLY INVISIBLE (third review, DEFAULT): a value holding nothing but spaces and
           direction marks, silently removed characters, direction controls or the Braille blank is
           replaced (each run by "_") and flagged, so a name, a title or a tag cannot look empty. This
-          replaces the Braille-only rule. Whitespace alone is not hidden and is left as it is.
+          replaces the Braille-only rule. Whitespace alone is not hidden and is left as it is. Fourth
+          review: the question is asked again on what would be STORED, after the silent drops (the
+          bullet, the edge wrappers, the soft hyphen): "<bullet><RLM>" and "<bullet><Braille blank>"
+          had been stored as a lone mark (a name that looked empty, and no flag) because the test ran
+          before the bullet was dropped. A lookup whose query is only invisible becomes "", which is
+          what leaving the query out is.
         DROPPED SILENTLY AT THE ENDS (third review, DEFAULT): the direction embedding, override and
           isolate controls U+202A-202E and U+2066-2069, up to FOUR at the very start and four at the very
           end of a value, balanced or not. A chat app (WhatsApp, Android, iOS) wraps a copied phone number
@@ -163,7 +187,9 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         DROPPED SILENTLY, WORD LIST BULLETS (third review, DEFAULT): a private-use character of the
           Symbol / Wingdings range U+F020-F0FF (U+F0B7 and U+F0A7 are the usual) at the start of a
           value, of a line, or of an HTML paragraph or list item (right after a ">"), with only
-          spaces or tabs before it. Anywhere else private use stays flagged.
+          spaces or tabs before it. Anywhere else private use stays flagged. The "right after a >"
+          case is not limited to notes: in a one-line field too a bullet right after a ">" is dropped
+          (fourth review: said plainly; it is dropped, never stored, so it carries nothing).
         REMOVED OR CONVERTED SILENTLY, never flagged (they arrive with text pasted from Word,
           PowerPoint, PDFs and web pages): the soft hyphen U+00AD, the zero-width space U+200B, the
           combining grapheme joiner U+034F, a U+FEFF at the very start or end of a value; the vertical
@@ -200,7 +226,18 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         fold, and if labs that differ by more than capitals and accents match, none is picked and the
         person is asked for the exact name (the answer says which one holds a hidden character); then
         foldLoose only when no lab matches yet ("_Bio Lab_" is "Bio Lab"); several are refused with
-        the labs it could be, so the lab that decides the discount is never guessed. A lab picked from
+        the labs it could be, so the lab that decides the discount is never guessed. Fourth review:
+        labs that differ ONLY in capitals ("BioLab" at 20%, "biolab" at 0%) were one lab to that rule, so
+        "BIOLAB" silently took the first's discount. Now a name that matches none of them exactly and
+        fits several is refused, in the same plain words, unless they bill the same (the same group
+        discount and the same pricing tier), when the first is used (DEFAULT; it does not matter which);
+        the booking's own lab sent in another case is that lab, nothing being chosen. Labs that differ by
+        a hidden character or an accent are refused whatever they bill (stricter than that, unchanged).
+        The lab a booking already holds comes back untouched when the value is that stored text as the
+        one-line box shows it (line breaks and outer spaces taken off): an old "BioLab " (billed at 5%)
+        was read back as "BioLab", another lab at 20%, by an edit of the title, and re-priced. The booking's
+        category, grant and project cannot do this: the category is compared with its stored value and
+        returned as stored, and a grant and a project are ids. A lab picked from
         the list arrives exactly as an existing lab is spelled, so it is that lab chosen again and is
         left as it arrived, not cleaned or flagged (the `groupOrg` and `organization` fields only):
         nothing new is stored by it. The other lookups that name one record (a project code, a
@@ -211,8 +248,9 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         (a structure thousands of levels deep overflowed the stack of the cleaner). The cleaner is a loop
         over the matches of one simple pattern, so a ten-million-character value costs time in proportion
         and cannot overflow. An outside caller's size limits (20,000 characters a text, 500 a list) are
-        applied BEFORE any text is scanned (third review), so a text over them is refused without being
-        cleaned or flagged; a list of 500 texts of 20,000 characters is within the limits and is the
+        applied BEFORE any text is scanned (third review), to what ARRIVED, so a text over them is refused without being
+        cleaned or flagged (fourth review: the test uses 20,002 direction overrides, which are one "_" once
+        cleaned, so it can tell the order apart; the old one's text kept its length); a list of 500 texts of 20,000 characters is within the limits and is the
         most the cleaner is ever handed (about 1.5 s of scanning in a browser-class engine, DEFAULT:
         no new limit was invented). A field's name in a result and a flag is cut at 60 code points (then an
         ellipsis); the change log's cut falls on a code point and never leaves tag letters at its end.

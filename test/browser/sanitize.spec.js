@@ -169,4 +169,29 @@ describe('note sanitizer and link guard', { skip }, () => {
     assert.equal(out.flagsAfterDry, 0, 'and writes no flag');
     assert.deepEqual(out.flags, [{ actor: 'ai', command: 'bookings.create', field: 'note', count: 5 }]);
   });
+
+  test('the letters of a tag or an entity do not count as text: a Hebrew note with <b> </b>, <span></span> or &nbsp; and marks around it keeps none (ruling H1, fourth review)', async () => {
+    await page.waitForFunction(() => { try { return !!(window.Commands && window.DB && DB.row('SELECT 1 AS x')); } catch (_) { return false; } }, null, { timeout: 30000 });
+    const out = await page.evaluate(() => {
+      const RLM = '\u200F'; const LRM = '\u200E';
+      const marks = (s) => (s.match(/[\u200E\u200F\u061C]/g) || []).length;
+      const save = (note, n) => {
+        const r = Commands.run('bookings.create', { title: 'Marks ' + n, date: '2027-06-' + String(n).padStart(2, '0'), note }, { actor: 'ui', admin: false });
+        return { ok: r.ok, stored: r.ok ? DB.row('SELECT note FROM meetings WHERE id=?', [r.id]).note : '', hc: r.hiddenCharacters ? r.hiddenCharacters.count : 0 };
+      };
+      const he = (inner) => '<p>\u05D4\u05D5\u05D6\u05DE\u05DF' + RLM + inner + RLM + '\u05DE\u05D9\u05E7\u05E8\u05D5</p>';
+      const en = (inner) => '<p>ordered' + LRM + inner + LRM + 'scope</p>';
+      const res = { shapes: [] };
+      let n = 0;
+      for (const inner of ['<b> </b>', '<span></span> ', '&nbsp;']) {
+        for (const make of [he, en]) { const r = save(make(inner), ++n); res.shapes.push({ inner, ok: r.ok, marks: marks(r.stored), hc: r.hc }); }
+      }
+      const legit = '<p>\u05D4\u05D5\u05D6\u05DE\u05DF ' + RLM + '<b>Zeiss LSM 980</b> \u05DC\u05E9\u05DC\u05D5\u05E9 \u05E9\u05E2\u05D5\u05EA</p>';
+      const l = save(legit, ++n);
+      res.legit = { ok: l.ok, same: l.stored === legit, hc: l.hc };
+      return res;
+    });
+    out.shapes.forEach((r) => { assert.equal(r.ok, true); assert.equal(r.marks, 0, JSON.stringify(r)); assert.equal(r.hc, 2, JSON.stringify(r)); });
+    assert.deepEqual(out.legit, { ok: true, same: true, hc: 0 }, 'one mark at the change of direction stays');
+  });
 });

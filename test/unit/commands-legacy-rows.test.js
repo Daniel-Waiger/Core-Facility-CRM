@@ -175,6 +175,76 @@ describe('hidden characters (ruling H1): a stored list element comes back unchan
   });
 });
 
+describe('bookings.update: a lab stored with a trailing space keeps its spelling, its discount and its total (fourth review)', () => {
+  // "BioLab " (a trailing space) was stored by an older version and billed at 5%; "BioLab" is another lab
+  // at 20%. Every value arrives trimmed, so the stored lab was read back as "BioLab" and the edit of the
+  // title moved the booking to the other lab and re-priced it (380 became 320).
+  let id;
+  beforeEach(() => {
+    insert("INSERT INTO people (name, organization, type) VALUES ('Bio One', 'BioLab', 'Internal')");
+    DB.setGroupDiscount('BioLab', 20);
+    DB.setGroupDiscount('BioLab ', 5);
+    id = ok('bookings.create', { title: 'Old', date: '2027-03-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }], groupOrg: 'BioLab' }).id;
+    DB.run("UPDATE meetings SET group_org='BioLab ', group_discount_pct=5, total_cost=380 WHERE id=?", [id]);
+  });
+  const lab = () => { const m = row('meetings', id); return [m.group_org, m.group_discount_pct, m.total_cost]; };
+  const legacy = ['BioLab ', 5, 380];
+
+  test('a person\'s edit of the title alone', () => {
+    const res = ok('bookings.update', { id, title: 'Renamed' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.deepEqual(lab(), legacy);
+    assert.equal(row('meetings', id).title, 'Renamed');
+  });
+
+  test('a person\'s Edit dialog, which sends the lab back as stored (and again trimmed)', () => {
+    for (const groupOrg of ['BioLab ', 'BioLab']) {
+      const res = ok('bookings.update', { id, title: 'Renamed ' + groupOrg.length, groupOrg }, { actor: 'ui', admin: false });
+      assert.equal(res.data.repriced, false);
+      assert.deepEqual(lab(), legacy);
+    }
+  });
+
+  test('the assistant\'s edit of the title alone, and its own request to resend the lab', async () => {
+    const trusted = { admin: false, approve: async () => true };
+    const a = await Commands.runExternal('bookings.update', { id, title: 'By assistant' }, {}, trusted);
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.deepEqual(lab(), legacy);
+    const b = await Commands.runExternal('bookings.update', { id, title: 'By assistant 2', groupOrg: 'BioLab' }, {}, trusted);
+    assert.equal(b.ok, true, JSON.stringify(b));
+    assert.deepEqual(lab(), legacy);
+  });
+
+  test('bookings.price for the same edit still says the saved price is kept', () => {
+    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab' });
+    assert.equal(q.data.frozen, true);
+    assert.equal(q.data.saved.total, 380);
+    assert.equal(q.data.groupPct, 5);
+  });
+
+  test('a genuine change of lab still re-prices: another lab, or the same name with a different spelling that is a different lab', () => {
+    insert("INSERT INTO people (name, organization, type) VALUES ('Chem One', 'ChemLab', 'Internal')");
+    DB.setGroupDiscount('ChemLab', 50);
+    const res = ok('bookings.update', { id, groupOrg: 'ChemLab' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, true);
+    assert.deepEqual(lab().slice(0, 2), ['ChemLab', 50]);
+  });
+
+  test('a lab that is only spaces is just as untouched by an edit of something else', () => {
+    DB.run("UPDATE meetings SET group_org='  ', group_discount_pct=5, total_cost=380 WHERE id=?", [id]);
+    ok('bookings.update', { id, title: 'Spaces', groupOrg: '' }, { actor: 'ui', admin: false });
+    assert.deepEqual(lab(), ['  ', 5, 380]);
+  });
+
+  test('the booking\'s other priced text fields do not behave this way: the category comes back as stored', () => {
+    DB.run("UPDATE meetings SET category='Assisted ' WHERE id=?", [id]);
+    DB.addVocab('BOOKING_CATEGORY', 'Assisted');
+    const res = ok('bookings.update', { id, title: 'Cat', category: 'Assisted' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.equal(row('meetings', id).category, 'Assisted ');
+  });
+});
+
 describe('projects.update: an old record is editable', () => {
   test('an end before the start, an unlisted status, flag and modality, a blank priority, and a grant and PI that no longer exist are sent back; nothing else moves', () => {
     const id = insert(`INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)

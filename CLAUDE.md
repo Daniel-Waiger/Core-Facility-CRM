@@ -206,18 +206,23 @@ stand before it), ONE ZWNJ between two letters of a script that uses it (Arabic,
 Khmer, Myanmar, Sinhala; a combining mark such as a virama may stand before it), a direction mark
 (U+200E/200F/061C) in exactly two kinds of place (`directionMarksKept`): one at the very start and one at the
 very end of a value, and ONE (the first) in the stretch of non-letters between two letters that read in
-DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko right to left; every other letter left to right), never
-beside another hidden character; and the England, Scotland and Wales flag emoji whole. Everything else of these
+DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya right to
+left; every other letter left to right), never beside another hidden character; in a booking's note, which is HTML
+(`HTML_NOTE_COMMANDS`, the top-level `note` of every `bookings.*` command, and `h.cleanText(text, field, { html: true })`
+for the sanitised result), a tag (`<` to `>`) and an entity (`&nbsp;`) are NOT text: their letters count as neither
+direction and a mark inside one is never kept, so `<b> </b>` between two Hebrew words is not "a change of direction"
+(the fourth review decoded a key from exactly that); no other field gets this, because there `<b>` is visible text; and the England, Scotland and Wales flag emoji whole. Everything else of these
 classes, every other variation selector included, is flagged. That keeps what a kept character can carry small,
 not at nothing (the third review found a mark was kept beside every space, about four bits a space): direction
 marks give 2 bits at each end of a value and the mark's kind and place at each change of direction, so one-language
-text carries 4 bits a value; the ZWNJ in Arabic-script and Indic words (one bit per letter pair) and the emoji
+text carries 4 bits a value, and the worst case, a text that changes direction at nearly every letter, about 2 bits a
+change (roughly 850 marks, 300 bytes, in 2,000 characters); the ZWNJ in Arabic-script and Indic words (one bit per letter pair) and the emoji
 joiner and selector (one bit per emoji) are the larger residuals and were not tightened. Never write that a
 kept character "can never carry a message". `REMOVED_SILENTLY` (soft hyphen, zero-width space, U+034F, a byte-order mark at the
 very start or end, up to four direction embedding / override / isolate controls U+202A-202E and U+2066-2069 at each
 end of a value — a chat app wraps a copied phone number or address in one — and a Word list bullet, a private-use
 character U+F020-F0FF, at the start of a value, a line or a paragraph, `dropEdges` and `WORD_BULLET`) is dropped;
-a value of ONLY invisible characters and spaces (a name that is only U+200F) is replaced and flagged so a name cannot look empty; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
+a value of ONLY invisible characters and spaces (a name that is only U+200F) is replaced and flagged so a name cannot look empty, and that question is asked AGAIN after the bullet, the wrappers and the silent characters have been dropped (`cleanHidden` checks the text that would be stored: `<bullet><RLM>` is a lone mark); `WORD_BULLET`'s "right after a `>`" case applies in a one-line field too, where it only drops a bullet that is never stored (so it carries nothing); a lookup whose query is only invisible becomes `""`, which every lookup treats as no query; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
 and U+2028/2029 go from a single-line field, all without a flag; the no-break spaces and Hebrew points are
 untouched. The scan is a loop over the matches of one simple pattern (`SCAN`), so a ten-million-character
 value is cleaned in time proportional to its length and cannot overflow the stack; input nested deeper than 32
@@ -227,11 +232,15 @@ one cannot make two names differ. Which comparison: a NAME (people, instruments,
 custom field's key) uses `foldLoose` (`fold` without the `_`, whose question wording is neutral); an
 IDENTIFIER (email, Work ID, Other ID, ORCID fallback, a project code) uses `fold`. A lab (`checkLab`) is looked up
 by its exact spelling FIRST (`===`, hidden characters included, the booking's own stored spelling before the list),
-then by `fold`, refusing as ambiguous when labs differing by more than capitals and accents match, then by
-`foldLoose` only when none matched; a value that arrives exactly as an existing lab (the `groupOrg` and
+then by `fold`, refusing as ambiguous when labs differing by more than capitals and accents match, and also when labs
+differing only in capitals match but do not bill the same (a different group discount or pricing tier; the same
+bill: the first), the booking's own stored lab always being that lab, then by `foldLoose` only when none matched;
+the lab a booking already holds comes back untouched when the value is that stored text as the one-line box shows
+it (`asLine`: a stored `BioLab ` is not turned into `BioLab`, another lab at another discount); a value that arrives exactly as an existing lab (the `groupOrg` and
 `organization` fields only, `restoreKnownLabs`) is that lab picked again and is left as it arrived, so an old
 lab with a hidden character stays choosable and nothing is flagged. An outside caller's size limits are applied
-BEFORE the cleaner scans anything. `recordExternalFlag` and the echo read `input.id` only for a command whose schema
+BEFORE the cleaner scans anything, to what ARRIVED (a test must use text that collapses when cleaned, such as 20,002
+direction overrides, or it cannot tell the order apart). `recordExternalFlag` and the echo read `input.id` only for a command whose schema
 has an `id` field. `Bridge.timing` is a frozen copy; tests shorten it through `Bridge.setTiming`, which exists only
 when the page's harness set `window.__CFT_TEST_HOOKS__` before the scripts loaded (`TEST_HOOKS` in
 `test/browser/helpers/browser.js`). The full sets and their reasons

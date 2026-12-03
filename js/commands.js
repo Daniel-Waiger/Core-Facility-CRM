@@ -388,7 +388,11 @@
                              direction, beside a space in a sentence that never changes direction, a second
                              one in the same stretch, two in a row, beside another hidden character) does
                              nothing, so it is flagged. Letters count by script: Hebrew, Arabic, Syriac,
-                             Thaana and N'Ko read right to left; every other letter reads left to right
+                             Thaana, N'Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to
+                             left; every other letter reads left to right. In a booking's note, which is
+                             HTML, a tag or an entity is not text: its letters (the "b" of <b>, the "nbsp"
+                             of &nbsp;) count as neither direction, a mark inside one is never kept, and a
+                             mark beside or among tags is judged by the text on each side of it
        U+1F3F4 + gbeng / gbsct / gbwls + U+E007F    the England, Scotland and Wales flag emoji, whole.
                              Any other run of tag letters after the flag could carry a message, so only
                              these three are kept
@@ -404,10 +408,13 @@
        A Word list bullet — a private-use character of the Symbol / Wingdings range U+F020-F0FF (U+F0B7
        and U+F0A7 are the usual ones) — at the start of a value, of a line, or of a paragraph or list item
        of a note (right after a ">"), with nothing but spaces before it (DEFAULT). Anywhere else a
-       private-use character is flagged.
+       private-use character is flagged. (The "right after a >" case is not limited to notes: in a one-line
+       field too a bullet right after a ">" is dropped. It is DROPPED, never stored, so it carries nothing.)
      A VALUE THAT HOLDS NOTHING BUT THESE — only direction marks, silently removed characters, the
        direction controls, the Braille blank and spaces — is flagged and each run becomes "_", so that a
-       name or a title cannot look empty. (Whitespace alone is not hidden, and stays as it is.)
+       name or a title cannot look empty. (Whitespace alone is not hidden, and stays as it is.) The
+       question is asked about the text that would be STORED, after the bullet and the edge wrappers have
+       been dropped: "<bullet><mark>" is a lone mark, exactly as if it had arrived alone.
      HANDLED BY THE TEXT HELPERS, never flagged — h.line / h.clean decide, because only they know
        whether a field is one line or many:
        U+000B U+000C   vertical tab (PowerPoint's soft line break) and form feed (PDF page breaks):
@@ -424,7 +431,12 @@
          or Arabic letter mark, so 2 bits at each end) and once in each stretch where the reading
          direction changes between two letters (the mark's kind, and where in the stretch it stands). In
          one-language text that is 4 bits per value, whatever its length. A text that really alternates
-         Hebrew and English has one such place per change, and the changes show in the text itself.
+         Hebrew and English has one such place per change, and the changes show in the text itself. The
+         worst case is a text that changes direction at nearly every letter (one Hebrew letter, one
+         Latin letter, and so on): about 2 bits per change, so roughly 850 marks and 300 bytes in 2,000
+         characters; it reads as gibberish, and the mark's own place in it is the only thing hidden. The
+         markup of a note adds nothing: a tag is not text, so it has no edges of its own, and what counts
+         is the change of direction between the letters on either side of it.
        emoji joiner and variation selector: one bit (there or not) at each place an emoji sequence can
          hold one (between two emoji, after an emoji). A text without emoji has none.
        zero-width non-joiner: one bit at EVERY pair of adjacent letters of an Arabic-script, Indic, Khmer,
@@ -448,7 +460,13 @@
 
      A LOOKUP (a read-only command) is cleaned too, but more gently: direction controls and a
      byte-order mark are DROPPED, not replaced, so text pasted from a right-to-left document still
-     finds the person it names. A lookup is never flagged.
+     finds the person it names. A lookup is never flagged. A query with nothing visible in it (only
+     direction marks, a Braille blank, spaces) is no query at all: it becomes "", which is what leaving
+     it out is, for every lookup alike.
+
+     SIZE comes before all of it. An outside caller's text may be at most 20,000 characters and a list at
+     most 500 entries, judged on what ARRIVED, before anything is scanned or cleaned: a run of 20,002
+     direction overrides is one "_" once cleaned, and is refused all the same.
 
      The scanner is a loop over the matches of one simple pattern (no nested or unbounded repeats),
      so a ten-million-character value costs time in proportion and cannot overflow the stack. */
@@ -494,7 +512,7 @@
   // Scripts whose words use the zero-width non-joiner. A letter of any other script (Latin, Hebrew, Greek,
   // Cyrillic, CJK ...) with a non-joiner beside it has no use for one, so it is flagged.
   const NONJOINER_SCRIPT = /^[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
-  const RIGHT_TO_LEFT = /^[\p{scx=Hebrew}\p{scx=Arabic}\p{scx=Syriac}\p{scx=Thaana}\p{scx=Nko}]$/u;
+  const RIGHT_TO_LEFT = /^[\p{scx=Hebrew}\p{scx=Arabic}\p{scx=Syriac}\p{scx=Thaana}\p{scx=Nko}\p{scx=Samaritan}\p{scx=Mandaic}\p{scx=Adlam}\p{scx=Hanifi_Rohingya}]$/u;
   const hasProp = (re, cp) => cp != null && re.test(String.fromCodePoint(cp));
 
   const isLowSurrogate = (c) => c >= 0xDC00 && c <= 0xDFFF;
@@ -512,7 +530,7 @@
   const isDirectionMark = (cp) => cp === 0x200E || cp === 0x200F || cp === 0x061C;
 
   // Is the character at t[i..i+len) one the allowlist keeps? (Only the five contextual characters ask.)
-  function keptHere(t, i, len, cp) {
+  function keptHere(t, i, len, cp, html) {
     const prev = cpBefore(t, i);
     const next = cpAt(t, i + len);
     if (cp === VS15 || cp === VS16) {
@@ -535,7 +553,7 @@
     // A left-to-right mark, a right-to-left mark or an Arabic letter mark.
     const bad = (n) => !!n && (isDirectionMark(n.cp) || (!(n.cp >= 0x20 && n.cp < 0x7F) && HIDDEN_ONE.test(String.fromCodePoint(n.cp))));
     if (bad(prev) || bad(next)) return false;                 // never two in a row, never beside another hidden character
-    return directionMarksKept(t).has(i);
+    return directionMarksKept(t, html).has(i);
   }
 
   /* Where a direction mark is kept (ruling H1, DEFAULT). A mark has a job in two places only:
@@ -545,6 +563,14 @@
          other letter left to right): ONE mark per stretch, the first.
      Everywhere else it changes nothing about how the text reads, so it is not kept: a mark beside a
      space in an all-English sentence is exactly how a hidden message would be spelled out.
+     `html` is true for a booking's note, which is HTML: there the markup itself (a tag, from "<" to its
+     ">", and an entity such as &nbsp;) is NOT text, so the letters in it are neither Hebrew nor English
+     and a mark inside it is never kept. Without that, the "b" of <b> and the "nbsp" of &nbsp; would
+     count as English letters and every gap between two Hebrew words that holds a tag or an entity
+     would be a place where "the direction changes" (the review's way to spell out a key in a note).
+     A mark beside or among the tags is judged by the text on each side of it, tags skipped. The check
+     is made on the text as it will be STORED too (h.cleanText runs on the sanitised note), and there
+     every "<" starts a real tag and every "&" a real entity, so the rule is exact where it matters.
      Returns the set of indexes (in `t`) of the marks to keep. Worked out once per string, linear in
      its length: the last answer is remembered, because the scanner asks once per mark. */
   // What a character is for this: 1 not a letter (a space, punctuation, a digit, a mark, an emoji), 2 a letter
@@ -558,9 +584,17 @@
     return d;
   }
   let marksFor = null;
+  let marksHtml = false;
   let marksKept = null;
-  function directionMarksKept(t) {
-    if (marksFor === t) return marksKept;
+  // An HTML entity ("&nbsp;", "&#x200F;", "&#1488;") written out at t[i]: its length, or 0.
+  const ENTITY_AT = /^&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
+  function entityLength(t, i) {
+    const m = ENTITY_AT.exec(t.slice(i, i + 40));
+    return m ? m[0].length : 0;
+  }
+  function directionMarksKept(t, html) {
+    html = !!html;
+    if (marksFor === t && marksHtml === html) return marksKept;
     const keep = new Set();
     const n = t.length;
     let first = 0;
@@ -576,6 +610,19 @@
     for (let i = 0; i < n; i++) {
       const c = t.charCodeAt(i);
       if (c === 0x200E || c === 0x200F || c === 0x061C) { if (pending < 0) pending = i; continue; }
+      if (html) {
+        // Markup is not text: skip a whole tag or entity, so nothing in it counts as a letter or a mark.
+        if (c === 0x3C && i + 1 < n) {
+          const k = t.charCodeAt(i + 1);
+          if ((k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k === 0x2F) {
+            const close = t.indexOf('>', i + 2);
+            if (close !== -1) { i = close; continue; }
+          }
+        } else if (c === 0x26) {
+          const len = entityLength(t, i);
+          if (len) { i += len - 1; continue; }
+        }
+      }
       let d;
       if (c < 0x80) d = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ? 2 : 1;
       else if (isHighSurrogate(c) && i + 1 < n && isLowSurrogate(t.charCodeAt(i + 1))) { d = directionOfText(t.slice(i, i + 2)); i++; }
@@ -586,6 +633,7 @@
       prevDir = d;
     }
     marksFor = t;
+    marksHtml = html;
     marksKept = keep;
     return keep;
   }
@@ -595,27 +643,35 @@
   const isBlankChar = (c) => c === 0x20 || (c >= 0x09 && c <= 0x0D) || c === 0xA0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A)
     || c === 0x2028 || c === 0x2029 || c === 0x202F || c === 0x205F || c === 0x3000 || c === 0xFEFF || c === 0x2800;
 
+  /* A value that holds nothing but spaces and the invisible characters would look empty on the screen: a
+     name, a title or a tag must not be able to. Each run becomes "_" and is counted. (A lookup is only a
+     question: a query with nothing visible in it is no query at all, "", which is what leaving it out is.) */
+  function blankValue(t, lookup, replaced) {
+    if (lookup) return { text: '', count: 0 };
+    let n = 0;
+    const text = t.replace(INVISIBLE_RUN, (run) => {
+      n += run.length;
+      if (replaced) for (let k = 0; k < run.length; k++) replaced.push(run[k]);
+      return '_';
+    });
+    return { text, count: n };
+  }
+
   // The text as it is stored, and how many flagged characters it held. `lookup`: drop the
   // direction controls and the byte-order mark instead of replacing them (a read-only command).
   // `replaced`, when given, receives each character that was replaced (settle compares them).
-  function cleanHidden(s, lookup, replaced) {
+  // `html`: the text is HTML (a booking's note), see directionMarksKept.
+  function cleanHidden(s, lookup, replaced, html) {
     if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
-    // A value that holds nothing but spaces and these characters would look empty on the screen: a
-    // name, a title or a tag must not be able to. Each run becomes "_" and is counted (a lookup is
-    // only a question, and is dropped to nothing below instead).
-    if (!lookup && INVISIBLE_ONLY.test(s)) {
-      let n = 0;
-      const text = s.replace(INVISIBLE_RUN, (run) => {
-        n += run.length;
-        if (replaced) for (let k = 0; k < run.length; k++) replaced.push(run[k]);
-        return '_';
-      });
-      return { text, count: n };
-    }
+    if (INVISIBLE_ONLY.test(s)) return blankValue(s, lookup, replaced);
     let t = s.replace(SILENT_CHARS, '');
     // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
     if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
     t = dropEdges(t);
+    // The same question again, on what would now be stored: a bullet or a wrapper dropped from in front of
+    // a lone direction mark (or a Braille blank) leaves a value that looks empty, exactly as if the mark had
+    // arrived alone. (Asked after every silent drop, not before them: "<bullet><RLM>" was kept as "<RLM>".)
+    if (t !== s && INVISIBLE_ONLY.test(t)) return blankValue(t, lookup, replaced);
     if (lookup) t = t.replace(LOOKUP_DROP, '');
     let count = 0;
     const parts = [];
@@ -628,7 +684,7 @@
       const len = m[0].length;
       if (m[1]) continue;                                     // a flag emoji, kept whole
       const cp = m[0].codePointAt(0);
-      if (CONTEXTUAL.has(cp) && keptHere(t, at, len, cp)) continue;
+      if (CONTEXTUAL.has(cp) && keptHere(t, at, len, cp, html)) continue;
       count++;
       if (replaced) replaced.push(m[0]);
       if (at !== runEnd) { if (at > kept) parts.push(t.slice(kept, at)); parts.push('_'); }
@@ -676,6 +732,10 @@
     return head + t.slice(i, j + 1) + tail;
   }
 
+  // The one field that holds HTML rather than text: a booking's `note` (see directionMarksKept). Its
+  // top-level key of any bookings.* command; every other field is plain text, "<" and ">" included.
+  const HTML_NOTE_COMMANDS = /^bookings\./;
+
   // A tally is a Map from the field as it is NAMED to the number of characters replaced there.
   const tallyAdd = (tally, field, n) => { tally.set(field, (tally.get(field) || 0) + n); };
 
@@ -685,7 +745,7 @@
      does not know. A field is named from the SCHEMA: a key the command does not have is reported
      as "(unknown field)", so a flag or a result never repeats text a caller made up. */
   function cleanDeep(v, path, shown, schema, st) {
-    if (typeof v === 'string') return cleanHidden(v, st.lookup);
+    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note');
     const apply = (container, key, at, name, sub) => {
       const r = cleanDeep(container[key], at, name, sub, st);
       if (r && r.text !== container[key]) {
@@ -773,7 +833,7 @@
   // Cleans `data` in place. Returns { tally } (empty when nothing was flagged); the tally is
   // summarised, with whatever a handler adds while it runs, by summarize().
   function cleanInput(def, data, ctx) {
-    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly };
+    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name) };
     cleanDeep(data, '', '', def.input, st);
     if (st.changed.size && data && typeof data === 'object') {
       restoreEchoes(def, data, st, ctx);
@@ -1080,8 +1140,8 @@
       // Text a handler BUILDS from what it was given (the booking note is sanitised as HTML, which
       // turns "&#x202E;" into a real direction override): cleaned and counted exactly as the input
       // was, so the count, the result's `hiddenCharacters` and the flag include it.
-      cleanText: (v, field) => {
-        const r = cleanHidden(String(v == null ? '' : v));
+      cleanText: (v, field, opts) => {
+        const r = cleanHidden(String(v == null ? '' : v), false, null, !!(opts && opts.html));
         if (r.count) tallyAdd(ctx.derived, field || DERIVED_FIELD, r.count);
         return r.text;
       },

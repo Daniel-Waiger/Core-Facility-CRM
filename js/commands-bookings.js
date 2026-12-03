@@ -131,7 +131,7 @@
     // UI.sanitizeHtml('') is '' too; skipping the call for an empty note only spares a DOMParser.
     // The sanitiser turns an HTML entity such as &#x202E; into the real character, so what comes out is
     // cleaned and counted like the input was (H1): h.cleanText.
-    v.note = has(input, 'note') ? (input.note ? h.cleanText(UI.sanitizeHtml(input.note), 'note') : '') : (s ? (s.note || '') : '');
+    v.note = has(input, 'note') ? (input.note ? h.cleanText(UI.sanitizeHtml(input.note), 'note', { html: true }) : '') : (s ? (s.note || '') : '');
     // BK-49: tags trimmed, blanks dropped, exact repeats dropped, case kept — UI.joinTags is the
     // dialog's own normaliser. G17: a tag is typed into a one-line box, so line breaks go first.
     // Title, actions and tags are plain text (B14).
@@ -141,17 +141,28 @@
 
   /* The lab decides the discount, so the right lab is never a guess. In this order, the first that
      answers wins:
+       0. the lab the booking already holds, when the value is that lab as the single-line box shows it
+          (the stored text with its line breaks and outer spaces taken off, which is how every value
+          arrives): the STORED spelling comes back untouched, so an old "BioLab " (a trailing space) is
+          not turned into "BioLab", which may be another lab with another discount, by an edit of the title;
        1. the spelling the booking already holds, exactly, and then a lab on the list, exactly (every
           character, hidden ones included: "BioLab" is not "Bio" + a hidden character + "Lab");
-       2. the same name with case, accents and hidden characters set aside. If labs that differ by more
-          than capital letters and accents read the same that way (one has a hidden character the other
-          has not), none is picked: the person is asked for the exact name;
+       2. the same name with case, accents and hidden characters set aside. Labs that differ by more than
+          capital letters and accents read the same that way (one has a hidden character the other has not):
+          none is picked, the person is asked for the exact name. Labs that differ ONLY in capital letters
+          ("BioLab" and "biolab") are picked between only when they bill identically, the same group
+          discount and the same pricing tier: then it does not matter which, and the booking's own spelling
+          is used if it is one of them, else the first. If they bill differently, none is picked either;
        3. only when no lab matches so far, the "_" the cleaner puts where a hidden character was (H1)
           is ignored too, so a name pasted with a direction mark around it ("_Bio Lab_") is still that lab.
      Two labs that differ only by an underscore ("Bio_Lab" and "BioLab") are never mixed up. */
+  // What the single-line box makes of a stored text: h.line without the hidden-character check.
+  const asLine = (v) => String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim();
   function checkLab(value, h, s) {
-    if (!value) return '';
     const stored = s && s.group_org ? s.group_org : null;
+    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
+    if (stored !== null && asLine(stored) === value) return stored;
+    if (!value) return '';
     if (stored !== null && stored === value) return stored;
     const labs = h.labs();
     if (labs.includes(value)) return value;
@@ -162,11 +173,17 @@
     const same = labs.filter((l) => Commands.fold(l) === exact);
     if (stored !== null && !same.includes(stored) && Commands.fold(stored) === exact) same.push(stored);
     if (same.length) {
-      // Labs that differ only in capital letters or accents are one lab (the booking's own spelling, if it is
-      // one of them, else the first); labs that differ in a hidden character are not, and none is picked.
+      // Labs that differ in a hidden character or an accent are different labs: none is picked.
       const spelling = (l) => String(l).normalize('NFC').trim().toLowerCase();
       if (new Set(same.map(spelling)).size > 1) return ambiguous(same);
-      return stored !== null && same.includes(stored) ? stored : same[0];
+      // What is left differs in capital letters only. The booking's own lab, sent in another case, is that
+      // lab: nothing is being chosen. A lab being chosen: one match is that lab; several, only when they bill
+      // the same (the same group discount and the same pricing tier), so that it does not matter which — the
+      // first of them; otherwise none is picked and the person is asked.
+      if (stored !== null && same.includes(stored)) return stored;
+      const billing = (l) => `${DB.getGroupDiscount(l)}|${DB.getGroupTierId(l)}`;
+      if (same.length > 1 && new Set(same.map(billing)).size > 1) return ambiguous(same);
+      return same[0];
     }
     const loose = Commands.foldLoose(value);
     const near = labs.filter((l) => Commands.foldLoose(l) === loose);
