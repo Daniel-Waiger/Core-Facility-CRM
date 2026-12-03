@@ -173,12 +173,12 @@
   Commands.define({
     name: 'people.find',
     title: 'Find People',
-    description: 'Look up people by name, lab, email or mobile number, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab, email and mobile that tell them apart; search by email or mobile when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab or email. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
+    description: 'Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
-        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, lab or email, or digits of a mobile number. Leave out to list everyone.' },
+        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, lab, email, work ID or other ID, an ORCID iD, or digits of a mobile number. Leave out to list everyone.' },
         organization: { type: 'string', maxLength: 200, description: 'Only people whose lab / group is exactly this (ignoring case and accents). Use lists.get with name "labs" to see the labs.' },
         staffOnly: { type: 'boolean', description: 'True to list only facility staff.' },
         includeRetired: { type: 'boolean', description: 'True to include retired people. Default false.' },
@@ -190,14 +190,15 @@
       if (input.staffOnly) where.push('p.is_staff = 1');
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
       const has = matcher(input.query);
+      const queryOrcid = Commands.normalizeOrcid(input.query);
       const queryDigits = /[a-z@]/i.test(String(input.query || '')) ? '' : String(input.query || '').replace(/\D+/g, '');
       const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
-        .filter((p) => has(p.name, p.organization, p.email) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
+        .filter((p) => has(p.name, p.organization, p.email, p.work_id, p.other_id) || (queryOrcid && p.orcid === queryOrcid) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
         .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
       return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
-        mobile: p.mobile || '',
+        mobile: p.mobile || '', workId: p.work_id || '', orcid: p.orcid || '', otherId: p.other_id || '',
         isStaff: bool(p.is_staff), rate: p.is_staff ? (Number(p.rate) || 0) : null
       })), ['person', 'people']);
     }
@@ -235,7 +236,7 @@
       };
       const person = Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
-        mobile: p.mobile || '', campus: p.campus || '', note: p.note || '',
+        mobile: p.mobile || '', workId: p.work_id || '', orcid: p.orcid || '', otherId: p.other_id || '', campus: p.campus || '', note: p.note || '',
         isStaff: bool(p.is_staff), rate: p.is_staff ? (Number(p.rate) || 0) : null, retiredAt: p.retired_at || ''
       });
       return { id: p.id, message: `${p.name}`, data: { person, projects, training, bookings, asOf: today } };
@@ -664,7 +665,7 @@
       DB.rows("SELECT DISTINCT department AS d FROM people WHERE department IS NOT NULL AND TRIM(department) != ''").forEach((r) => set.add(r.d));
       return [...set].sort((a, b) => a.localeCompare(b));
     } },
-    'booking-tags': { about: 'Tags already used on bookings, most used first. Not enforced: tags are free text.', get: () => DB.bookingTagCounts().map((t) => t.tag) }
+    'booking-tags': { about: 'The facility\'s tag list: tags already used on bookings, most used first. Not enforced: tags are free text. A tag that is not on this list is kept on the one booking it was sent with (a one-off tag) and does not appear here.', get: () => DB.bookingTagCounts().map((t) => t.tag) }
   };
   const LIST_NAMES = Object.keys(LISTS);
 
@@ -756,6 +757,32 @@
         res = page({ select: 'SELECT *', from: 'FROM change_log', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC' }, input, mapRow);
       }
       return listResult(res, 'change');
+    }
+  });
+
+  /* ================================================================ security flags */
+
+  Commands.define({
+    name: 'security.flags',
+    title: 'Security Flags',
+    description: 'The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id, which field, and how many characters. A flag never holds a copy of the text. Filter by actor.' + PAGING + ' Needs Admin Mode.',
+    readOnly: true,
+    input: {
+      type: 'object',
+      properties: {
+        limit: LIMIT, offset: OFFSET,
+        actor: { type: 'string', enum: ['ui', 'ai'], description: '"ui" for flags raised by a person in the app, "ai" for flags raised by the assistant.' }
+      }
+    },
+    run(input, h) {
+      h.admin('Only Admin Mode can read the security flags');
+      const where = ['1=1']; const params = [];
+      if (input.actor) { where.push('actor = ?'); params.push(input.actor); }
+      const res = page({ select: 'SELECT *', from: 'FROM security_flags', where: 'WHERE ' + where.join(' AND '), params, order: 'id DESC' }, input, (f) => ({
+        id: f.id, at: f.at, actor: f.actor, command: f.command, entity: ENTITY_WORDS[f.entity] || f.entity || '',
+        entityId: f.entity_id == null ? null : f.entity_id, field: f.field || '', kind: f.kind, count: f.count
+      }));
+      return listResult(res, 'flag');
     }
   });
 })(window);

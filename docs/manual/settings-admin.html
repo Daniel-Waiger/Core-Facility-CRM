@@ -39,6 +39,7 @@
         <li>Set a standing discount percentage for a lab or group</li>
         <li>Rename or merge a lab/group everywhere it appears, in one step</li>
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
+        <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
         <li>Find the About panel when you need your version number</li>
       </ul>
     </section>
@@ -283,6 +284,25 @@
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A lab name is written in three different places at once — on each person, on the discount editor, and stamped onto every past booking — precisely because it's meant to read the same everywhere. A rename that only fixed the people list would leave old bookings and the discount editor still showing the stale spelling, right back where the duplicate-lab problem started.</p></div>
       <div class="callout warn"><p><strong>⚠️ Careful.</strong> Renaming a lab only changes its <em>label</em> — it never recalculates anything. A past booking's total cost stays exactly the frozen number it was saved with (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>), even if that booking's Lab/Group label now reads differently and even if you merged it into a lab with a different discount percentage.</p></div>
       <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, with Admin Mode on, open Rename / Merge Lab, pick any existing lab, and rename it to a brand-new spelling. Check the People directory, Group Discounts, and one of that lab's past bookings — all three now show the new name, and the booking's total is unchanged.</p></div>
+    </section>
+
+    <section>
+      <h2 id="booking-tags">Booking Tags</h2>
+      <p>The <strong>Booking Tags</strong> card shows the facility's tag list, which every tag dropdown on a booking offers, with how many bookings carry each tag. Below it, a group called <strong>One-Off Tags</strong> lists the tags that were typed on a booking without Admin Mode (or sent by the assistant): each is kept on its booking and offered nowhere else. Each row shows how many bookings use it.</p>
+      <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong>.</li>
+        <li>In the One-Off Tags group, press <strong>Keep in List</strong> beside a tag you want everyone to be offered.</li>
+      </ol>
+      <p>The tag is then an ordinary tag. A one-off tag that no booking uses any more disappears from the group by itself. See <a href="bookings.html#one-off-tags">One-off tags</a> in the Bookings chapter for how a tag becomes one.</p>
+    </section>
+
+    <section>
+      <h2 id="security-flags">Security Flags</h2>
+      <p>Some characters are not drawn on screen but are there: they can hide a message inside an ordinary-looking name, or make text read in a different order from the way it is stored. The app never stores them. Whatever is typed into a dialog, or sent by an <a href="ai-assistant.html#hidden-characters">AI assistant</a>, each run of such characters is stored as one underscore (<code>_</code>), so you can see that something was there. The save still goes through, and its message adds a sentence such as <em>2 hidden characters were stored as _.</em></p>
+      <p>Each time this happens a line is added to the <strong>Security Flags</strong> card on this page. It lists <strong>When</strong> it happened, <strong>Who</strong> did it (<em>Person at This Computer</em> or <em>Assistant</em>), <strong>What</strong> was being done, which <strong>Record</strong> and which <strong>Field</strong>, and how many <strong>Hidden Characters</strong>. A flag never keeps a copy of the hidden text, and the newest 500 are kept. A flag is written even when the save is then refused. Looking something up is never flagged, and neither is trying a change without making it.</p>
+      <p>Anyone can read the list. <strong>Clear Flags</strong> empties it and needs Admin Mode.</p>
+      <p>Characters that ordinary Hebrew, Arabic and emoji text needs (the left-to-right and right-to-left marks, the joiners and the emoji selectors) are kept and never flagged, and a soft hyphen or zero-width space pasted from Word or a web page is dropped without a flag. A record saved before this rule existed that already holds such a character is left alone until you change that field.</p>
+      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> There are no separate accounts in this app, so there is nobody to lock out. For a person at the computer the flag is only a record, for whoever later has to act on it. The assistant is different: after it sends hidden characters in three requests, its connection is turned off and only Admin Mode can turn it back on (see <a href="ai-assistant.html#hidden-characters">Hidden characters, and three strikes</a>).</p></div>
     </section>
 
     <section>

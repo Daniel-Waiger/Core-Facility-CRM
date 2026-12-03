@@ -96,6 +96,7 @@
         <li>Adding, editing and deleting a custom field or a research output.</li>
       </ul>
       <p>That includes every delete. Nothing the assistant changes happens until you press <strong>Allow</strong>; after a change is made the screen you are on refreshes so you can see it. The app's Settings card keeps a list of the last ten changes the assistant made: <strong>Recent Assistant Changes</strong>.</p>
+      <p>Because the assistant never has Admin Mode, a new tag in a booking it makes or edits is a <a href="bookings.html#one-off-tags">one-off tag</a>: it stays on that booking and is not added to your tag list. The sentence saying so appears in the dialog, under <strong>What Will Happen</strong>.</p>
       <p>The app's usual questions still apply. If a change would, for example, put a booking on an instrument already booked at that time, or add work to an archived project, the request is refused or the question is shown to you inside the same dialog, exactly as it would be if you made the change yourself.</p>
     </section>
 
@@ -110,6 +111,7 @@
         <li><strong>About This Record</strong> — when a request removes or cancels something, this says what it belongs to: the project a booking, custom field, milestone or research output sits in, and a custom field's current value, so you are never asked to approve a bare number.</li>
         <li><strong>Allowing This Also Answers Yes To</strong> — if the change would make the app ask you a question (for example about a charge, or a possible duplicate), the question is listed here. Pressing Allow answers yes to it.</li>
       </ul>
+      <p>If the request contains hidden characters, a red line at the top of the dialog says <strong>This request contains hidden characters. They will be stored as _.</strong> See <a href="#hidden-characters">Hidden characters</a> below.</p>
       <p>The dialog is worked out from your records <em>at the moment it opens</em>, not when the assistant asked. If something it showed would read differently by the time you press Allow (for example, a booking's price moved while you were reading), nothing is changed: the dialog opens again with the new content and the line <strong>This request changed while you were deciding.</strong>, and Allow waits a second again. Read it afresh before you allow it.</p>
       <p>The buttons are:</p>
       <ul>
@@ -123,6 +125,14 @@
     </section>
 
     <section>
+      <h2 id="hidden-characters">Hidden characters, and three strikes</h2>
+      <p>Some characters are not drawn on screen but are there. They can hide a message inside an ordinary-looking name, or make text read in a different order from the way it is stored. The app never stores them, whoever sends them: each run of such characters is stored as one underscore (<code>_</code>), so you can see that something was there, and the attempt is written to the <strong>Security Flags</strong> list in Settings (see <a href="settings-admin.html#security-flags">Settings and Admin Mode</a>). Ordinary text is not affected: Hebrew and Arabic text keeps the direction marks it needs, and emoji keep their joiners. Two harmless leftovers that arrive when text is pasted from Word or a web page (a soft hyphen and a zero-width space) are simply dropped, without a flag.</p>
+      <p>For the assistant there is one more step, because it is the one thing here that can send text you did not type. The app counts the requests that contained hidden characters. A request counts whether or not you allow it, and a trial run counts too, but each request counts once. The first two are shown to you with the red line described above. At the <strong>third</strong>, the app refuses that request and any others waiting, turns the Assistant Connection off, and the status line says <em>The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.</em> The assistant is told the connection was turned off.</p>
+      <p>To bring it back, turn on Admin Mode (the switch in the top bar), then turn the Assistant Connection switch on again. Without Admin Mode the switch will not turn on, and the app says so. The count starts again from zero when you do this. The count is kept in this browser, so closing or reloading the page does not reset it.</p>
+      <p>When a person types hidden characters into the app, the text is stored the same way and the attempt is flagged, but nobody loses access: there are no separate accounts yet. The flags are kept so that they can be acted on when there are.</p>
+    </section>
+
+    <section>
       <h2 id="never">What it can never do</h2>
       <p>The assistant never has Admin Mode. It stays off for the assistant even when it is switched on in the app, and there is no setting to change that. So the assistant can <strong>never</strong>:</p>
       <ul>
@@ -131,6 +141,7 @@
         <li><strong>create, archive, restore or duplicate a project</strong> (it can edit an existing one);</li>
         <li>make a <strong>billing decision</strong>: give a booking a manual discount, revoke or re-apply a lab's discount, waive a charge, or lower the charge of a booking that has started;</li>
         <li>change anything in <strong>Settings</strong>: rates and tax, pricing tiers, category billing, group discounts, the cancellation rules, lists of allowed terms, renaming a lab or a category;</li>
+        <li>read the <strong>Security Flags</strong> list in Settings, or turn its own connection back on after it was suspended;</li>
         <li>touch a project's <strong>files</strong>, make an <strong>export</strong>, take or restore a <strong>backup</strong>, clear all data, or reset the demo sandbox.</li>
       </ul>
       <p>If you ask for any of these, the assistant is told <em>Only Admin Mode can …</em> and should tell you to do it yourself in the app. These are the same things the app keeps behind Admin Mode for a person who has it switched off. The list matches <a href="settings-admin.html#admin-mode">the Admin Mode table</a>.</p>
@@ -151,6 +162,7 @@
           <tr><td>The helper is not running on this port. Start it from Claude Desktop, and this page connects on its own.</td><td>Claude Desktop is not running, the extension is off, or it uses a different port. Open Claude Desktop, check the extension, and check that both ports match.</td></tr>
           <tr><td>This tab is read-only because the database is open in another tab, so it is not connected. The assistant can connect from the other tab.</td><td>The app is open in another tab that holds your records. Use that tab; this one stays disconnected so the two cannot disagree.</td></tr>
           <tr><td>Another browser tab took over the connection. This tab tries to take it back every 30 seconds; turn the connection off here to stop that.</td><td>You switched the connection on in a second tab. Close the extra tab, or turn the connection off in the one you do not want.</td></tr>
+          <tr><td>The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.</td><td>Three requests from the assistant contained hidden characters (see <a href="#hidden-characters">Hidden characters</a>). Check Security Flags in Settings, then turn on Admin Mode and switch the Assistant Connection on again if you want to carry on.</td></tr>
           <tr><td>The connection needs this app to be opened from a web address (https://, or http://localhost), not as a file on your computer. Open it from a web address, then turn the connection on again.</td><td>You opened the app as a file from your computer. Open it from its web address, or from a copy served on your computer (an address starting http://localhost), and switch the connection on again.</td></tr>
         </tbody>
       </table>

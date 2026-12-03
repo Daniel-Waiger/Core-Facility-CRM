@@ -393,7 +393,8 @@ describe('the assistant connector', { skip }, () => {
     const b = await bookingRow(name);
     assert.equal(b.date, DAY);
     const log = (await logRows()).pop();
-    assert.deepEqual(log, { actor: 'ai', command: 'bookings.create', entity_id: b.id, summary: 'Booking saved' });
+    // The assistant never has Admin Mode, so its two new tags are one-off tags, and the summary says so (ruling B18).
+    assert.deepEqual(log, { actor: 'ai', command: 'bookings.create', entity_id: b.id, summary: 'Booking saved The new tags "one" and "two" are one-off tags: kept on this booking only and not added to the tag list, because only Admin Mode can add a tag to the list.' });
     assert.equal(await modalCount(), 0);
     assert.deepEqual(errors, []);
   });
@@ -1159,6 +1160,7 @@ describe('the assistant connector', { skip }, () => {
     await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('people'); });
     await page.click('[data-act="add-person"]');
     await page.fill('.modal #p-name', 'Still Works Wen');
+    await page.fill('.modal #p-email', 'wen@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
     assert.notEqual(await page.evaluate(() => DB.row("SELECT id FROM people WHERE name='Still Works Wen'")), null);
@@ -1605,5 +1607,115 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(await page.locator('#ar-banner').count(), 0, 'the notice is gone');
     await page.click('.modal [data-act="no"]');
     assert.ok(await until(() => f.resultFor('t9')));
+  });
+
+  /* Owner's ruling H1: hidden characters. The command layer stores them as "_"; the bridge only counts
+     the requests that carried any, says so in the dialog, and at the third turns the connection off. */
+  const hiddenCall = (id, title) => ({ id, name: 'bookings.create', input: { title, date: DAY }, dryRun: false });
+  const resetHidden = () => page.evaluate(() => { UI.storage.setItem('assistant-bridge-flagged', '0'); UI.storage.setItem('assistant-bridge-suspended', '0'); DB.run('DELETE FROM security_flags'); });
+
+  test('hidden characters in a request: a red line in the dialog, stored as "_" after Allow, flagged as the assistant, and the assistant is told', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send(hiddenCall('h1', 'Hidden‮Hank'));
+    const text = await dialogText();
+    assert.match(text, /This request contains hidden characters\. They will be stored as _\./);
+    assert.equal(await page.evaluate(() => document.querySelector('.modal .ar-hidden').getAttribute('role')), 'alert');
+    assert.match(text, /1 hidden character was stored as _\./, 'What Will Happen carries the sentence too');
+    assert.match(text, /\[RLO\]/, 'the raw request is still shown with its marker');
+    await page.click('.modal [data-act="yes"]');
+    await until(() => f.resultFor('h1'));
+    const res = f.resultFor('h1').result;
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['title'] });
+    assert.match(res.message, /1 hidden character was stored as _\.$/);
+    assert.equal(await page.evaluate(() => DB.row("SELECT title FROM meetings WHERE title LIKE 'Hidden%'").title), 'Hidden_Hank');
+    assert.deepEqual(await page.evaluate(() => DB.rows('SELECT actor, command, entity, field, count FROM security_flags')), [{ actor: 'ai', command: 'bookings.create', entity: 'meetings', field: 'title', count: 1 }]);
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '1', 'the count survives in this browser');
+    assert.equal(await status(), 'connected');
+  });
+
+  test('a clean request has no red line, and is not counted', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send(create('c1', 'Clean Clara'));
+    const text = await dialogText();
+    assert.doesNotMatch(text, /hidden characters/);
+    await page.click('.modal [data-act="no"]');
+    await until(() => f.resultFor('c1'));
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '0');
+  });
+
+  test('the third request with hidden characters is declined with everything queued, the connection is turned off and suspended, and only Admin Mode turns it back on', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    // Two flagged requests are shown to the person (who denies them), the third is not.
+    for (const n of [1, 2]) {
+      f.send(hiddenCall('s' + n, 'Strike⁦' + n));
+      assert.match(await dialogText(), /hidden characters/);
+      await page.click('.modal [data-act="no"]');
+      await until(() => f.resultFor('s' + n));
+      assert.equal(f.resultFor('s' + n).result.errors[0].code, 'declined');
+    }
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '2');
+    const before = await bookingCount();
+    f.send(hiddenCall('s3', 'Strike⁩3'));
+    f.send(create('q1', 'Queued Quinn'));
+    assert.ok(await until(() => f.resultFor('s3') && f.resultFor('q1')), 'both were answered');
+    assert.equal(f.resultFor('s3').result.errors[0].code, 'suspended');
+    assert.match(f.resultFor('s3').result.errors[0].message, /hidden characters, and the assistant has now sent them three times/);
+    assert.equal(f.resultFor('q1').result.errors[0].code, 'declined', 'what was queued is declined too');
+    assert.equal(await modalCount(), 0, 'no dialog was shown for the third');
+    assert.equal(await bookingCount(), before);
+    await waitStatus('suspended');
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-suspended')), '1');
+    assert.equal(await page.evaluate(() => Bridge.enabled()), false);
+    assert.equal(await page.evaluate(() => Bridge.describe()), 'The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.');
+
+    // The Settings card says so, with the switch off.
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); App.route('settings'); });
+    await page.waitForSelector('#assistant-card');
+    assert.equal(await page.isChecked('#assistant-on'), false);
+    assert.match(await page.textContent('#assistant-status'), /The connection was turned off because the assistant sent hidden characters three times\. Turn on Admin Mode to turn it back on\./);
+    // Switching it on without Admin Mode does nothing but say why.
+    await page.fill('#assistant-port', String(f.port));
+    await page.fill('#assistant-code', CODE);
+    await page.click('#assistant-on');
+    assert.equal(await page.evaluate(() => { const all = document.querySelectorAll('#toasts .toast span:last-child'); return all[all.length - 1].textContent; }), 'Turn on Admin Mode (the switch in the top bar) to turn the assistant connection back on.');
+    assert.equal(await page.isChecked('#assistant-on'), false);
+    assert.equal(await status(), 'suspended');
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-suspended')), '1');
+    // A reload does not forget it.
+    await page.reload();
+    await waitForAppReady(page);
+    assert.equal(await status(), 'suspended');
+    // With Admin Mode on, it comes back, and the count starts again.
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('settings'); });
+    await page.waitForSelector('#assistant-card');
+    await page.fill('#assistant-port', String(f.port));
+    await page.fill('#assistant-code', CODE);
+    await page.click('#assistant-on');
+    await waitStatus('connected');
+    assert.equal(await page.evaluate(() => [UI.storage.getItem('assistant-bridge-suspended'), UI.storage.getItem('assistant-bridge-flagged')]).then((v) => v.join()), '0,0');
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
+  });
+
+  test('a dry run with hidden characters counts as a flagged request too, and writes no flag', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send({ id: 'd1', name: 'bookings.create', input: { title: 'Dry‮Run', date: DAY }, dryRun: true });
+    await until(() => f.resultFor('d1'));
+    assert.equal(f.resultFor('d1').result.dryRun, true);
+    assert.deepEqual(f.resultFor('d1').result.hiddenCharacters, { count: 1, fields: ['title'] });
+    assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '1');
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 0);
   });
 });

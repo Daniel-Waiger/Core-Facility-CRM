@@ -101,7 +101,11 @@
       lastName: { type: 'string', description: 'Last name.' },
       type: { type: 'string', description: 'Position / Role — a term from the Position / Role list. Defaults to PI.' },
       organization: { type: 'string', description: 'Lab / Group / Company. Free text.' },
-      email: { type: 'string', description: 'Email address.' }
+      email: { type: 'string', description: 'Email address. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId.' },
+      mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
+      workId: { type: 'string', description: 'Work ID: employee, student or staff number at their institution. One of the five identifiers.' },
+      orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), with or without dashes or the https://orcid.org/ address. One of the five identifiers.' },
+      otherId: { type: 'string', description: 'Any other identifier. One of the five identifiers.' }
     }
   };
 
@@ -166,7 +170,7 @@
   Commands.define({
     name: 'projects.create',
     title: 'Create Project',
-    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.',
+    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step, who needs at least one of email, mobile, workId, orcid or otherId), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({}, PROJECT_FIELDS, { piId: PI_FIELD, newPi: NEW_PI_SCHEMA })
@@ -188,8 +192,8 @@
       const code = generateProjectCode(h);
       checkCodeFree(code, h, null);
 
-      // The inline "Register New Person" form is people.create with the four fields the form has
-      // (name, position, lab, email), run as a step of this command so the person and the project
+      // The inline "Register New Person" form is people.create with the fields the form has
+      // (name, position, lab and the five identifiers), run as a step of this command so the person and the project
       // are one all-or-nothing save and every People rule — position list, namesake question —
       // applies here exactly as it does on the People screen. Its refusals name its own fields
       // (name, type, …) because it is the one refusing. It runs BEFORE the project's own
@@ -198,7 +202,9 @@
       let createdPerson = null;
       if (newName) {
         const type = input.newPi.type === undefined ? 'PI' : h.line(input.newPi.type);
-        const out = h.call('people.create', { name: newName, type, organization: h.line(input.newPi.organization), email: h.line(input.newPi.email) });
+        const np = input.newPi;
+        const out = h.call('people.create', { name: newName, type, organization: h.line(np.organization), email: h.line(np.email),
+          mobile: h.line(np.mobile), workId: h.line(np.workId), orcid: h.line(np.orcid), otherId: h.line(np.otherId) });
         piId = out.id;
         const stored = DB.row('SELECT name, type FROM people WHERE id=?', [piId]);
         createdPerson = { id: piId, name: stored.name, type: stored.type };

@@ -24,6 +24,13 @@
  *   • trusted.admin is ALWAYS false, whatever Admin Mode is in this tab. A billing decision stays
  *     in the app.
  *   • Requests are handled strictly one at a time, and only a few may wait.
+ *   • Hidden characters (owner's ruling H1): the command layer stores them as "_" and reports it in
+ *     the result's `hiddenCharacters`. The bridge only COUNTS the requests that carried any (a real
+ *     run and a dry run alike, once per request), says so in the approval dialog, and at the third
+ *     one declines it and everything queued, turns the connection off and marks it suspended. A
+ *     suspended connection is switched back on only by a person with Admin Mode (app.js asks for
+ *     it). The count and the mark live in this browser's storage, so a reload resets neither. This
+ *     is its own on/off state, not a rule or a write about records.
  *
  * Whatever the assistant sends is untrusted text. Every string that reaches the page is escaped;
  * nothing from a request is used as HTML, a selector, a data-act, or looked up on anything but
@@ -58,6 +65,9 @@
   const KEY_ON = 'assistant-bridge';
   const KEY_PORT = 'assistant-bridge-port';
   const KEY_CODE = 'assistant-bridge-code';
+  const KEY_FLAGGED = 'assistant-bridge-flagged';        // how many requests carried hidden characters
+  const KEY_SUSPENDED = 'assistant-bridge-suspended';    // '1' once the limit was reached
+  const FLAG_LIMIT = 3;
 
   const STATUS_TEXT = {
     off: 'Off. The assistant cannot see or change anything.',
@@ -68,6 +78,7 @@
     'no-helper': 'The helper is not running on this port. Start it from Claude Desktop, and this page connects on its own.',
     'read-only': 'This tab is read-only because the database is open in another tab, so it is not connected. The assistant can connect from the other tab.',
     replaced: 'Another browser tab took over the connection. This tab tries to take it back every 30 seconds; turn the connection off here to stop that.',
+    suspended: 'The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.',
     'needs-web-address': 'The connection needs this app to be opened from a web address (https://, or http://localhost), not as a file on your computer. Open it from a web address, then turn the connection on again.'
   };
 
@@ -86,7 +97,9 @@
 
   /* ---------------- Settings (this browser only) ---------------- */
 
-  function enabled() { return UI().storage.getItem(KEY_ON) === '1'; }
+  function suspended() { return UI().storage.getItem(KEY_SUSPENDED) === '1'; }
+  function flaggedCount() { const n = Number(UI().storage.getItem(KEY_FLAGGED)); return Number.isInteger(n) && n > 0 ? n : 0; }
+  function enabled() { return UI().storage.getItem(KEY_ON) === '1' && !suspended(); }
   function port() {
     const n = Number(UI().storage.getItem(KEY_PORT));
     return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : DEFAULT_PORT;
@@ -317,7 +330,7 @@
   // the app opening: it gives the multi-tab guard a moment to say whether this tab may write.
   function start(opts) {
     stop();
-    if (!enabled()) { setStatus('off'); return; }
+    if (!enabled()) { setStatus(suspended() ? 'suspended' : 'off'); return; }
     const gen = generation;
     loop(gen, !!(opts && opts.atBoot));
   }
@@ -331,9 +344,19 @@
     setStatus('off');
   }
 
+  // Switching on does nothing while the connection is suspended: only clearSuspension() (which the
+  // app calls once Admin Mode has been checked) lifts that. Returns whether the setting was applied.
   function setEnabled(on) {
+    if (on && suspended()) { start(); return false; }
     UI().storage.setItem(KEY_ON, on ? '1' : '0');
     start();
+    return true;
+  }
+
+  // A person with Admin Mode has said the connection may come back: the mark and the count go.
+  function clearSuspension() {
+    UI().storage.setItem(KEY_SUSPENDED, '0');
+    UI().storage.setItem(KEY_FLAGGED, '0');
   }
 
   function saveSettings({ port: p, code: c }) {
@@ -451,10 +474,14 @@
     const trusted = { admin: false };
 
     if (def.readOnly) return Commands.runExternal(name, input, {}, trusted);
-    if (dryRun) return Commands.runExternal(name, input, { dryRun: true }, trusted);
+    if (dryRun) {
+      const looked = await Commands.runExternal(name, input, { dryRun: true }, trusted);
+      return countHidden(state, looked) ? suspend(state, name) : looked;
+    }
 
     // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes.
     const first = await Commands.runExternal(name, input, { dryRun: true }, trusted);
+    if (countHidden(state, first)) return suspend(state, name);
     if (!first.ok) return first;
 
     state.timer = setTimeout(cancelActive, TIMING.askTimeoutMs);
@@ -502,6 +529,31 @@
   }
 
   const CHANGED_NOTICE = 'This request changed while you were deciding.';
+
+  /* ---------------- Hidden characters: counting and suspending ---------------- */
+
+  // Counts this request once, the first time a result says it carried hidden characters (every run
+  // of the same request says the same). True when that was the request that reaches the limit.
+  function countHidden(state, res) {
+    if (state.counted || !res || !res.hiddenCharacters) return false;
+    state.counted = true;
+    const n = flaggedCount() + 1;
+    UI().storage.setItem(KEY_FLAGGED, String(n));
+    return n >= FLAG_LIMIT;
+  }
+
+  // The limit was reached: this request and everything queued behind it is declined, then the
+  // connection is turned off and marked suspended (the same way "Deny and Turn Off" ends).
+  function suspend(state, name) {
+    UI().storage.setItem(KEY_SUSPENDED, '1');
+    if (state.session) state.session.declineAll = true;
+    chain = chain.then(() => {
+      setEnabled(false);
+      UI().toast('Assistant connection turned off: it sent hidden characters three times', 'error');
+      if (global.App && typeof global.App.refresh === 'function') global.App.refresh();
+    }).catch((e) => console.error(e));
+    return failure(name, 'suspended', 'Not done: this request contained hidden characters, and the assistant has now sent them three times. The connection was turned off, and only a person with Admin Mode can turn it back on.');
+  }
 
   // The same identity the command layer binds a yes to: code, title and message together.
   const questionKey = (c) => [c.code, c.title, c.message].join('\u0000');
@@ -660,7 +712,7 @@
       table: 'people',
       cols: {
         name: col('name'), type: col('type'), organization: col('organization'), department: col('department'),
-        email: col('email'), mobile: col('mobile'), campus: col('campus'), note: col('note'),
+        email: col('email'), mobile: col('mobile'), workId: col('work_id'), orcid: col('orcid'), otherId: col('other_id'), campus: col('campus'), note: col('note'),
         isStaff: col('is_staff', 'bool'), rate: col('rate', 'num')
       },
       lists: {}
@@ -880,6 +932,7 @@
       <div class="head"><span class="modal-title">${ic(danger ? 'alert' : 'sparkles')} Assistant Request</span>${demo}</div>
       <div class="body"><div class="stack">
         ${notice ? `<div class="ar-changed" role="alert">${esc(notice)}</div>` : ''}
+        ${dry.hiddenCharacters ? '<div class="ar-hidden" role="alert">This request contains hidden characters. They will be stored as _.</div>' : ''}
         <div class="ar-command">${esc(visible(def.title))}${def.destructive ? ' <span class="badge danger">Removes or cancels something</span>' : ''}</div>
         <div>
           <div class="ar-heading">What Was Asked</div>
@@ -1038,6 +1091,7 @@
     start, stop, setEnabled, saveSettings,
     status: () => status,
     enabled, port, code,
+    suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,
     describe,
     onChange(fn) { listeners.push(fn); },
     timing: TIMING,

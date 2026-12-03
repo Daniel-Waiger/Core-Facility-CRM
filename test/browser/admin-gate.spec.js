@@ -457,6 +457,7 @@ describe('Admin Mode gates the facility\'s side', { skip }, () => {
       await route('people');
       await page.click('[data-act="add-person"]');
       await page.fill('.modal #p-name', 'Gate Person');
+      await page.fill('.modal #p-email', 'gate@example.org');
       await page.click('.modal [data-act="p-save"]');
       await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
       assert.equal(await count("people WHERE name='Gate Person'"), 1);
@@ -575,6 +576,7 @@ describe('a brand-new, empty app explains how to start', { skip }, () => {
     await page.evaluate(() => App.route('people'));
     await page.click('[data-act="add-person"]');
     await page.fill('.modal #p-name', 'First Person');
+    await page.fill('.modal #p-email', 'first@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForFunction(() => document.querySelectorAll('.modal').length === 0);
     assert.equal(await page.evaluate(() => DB.row("SELECT COUNT(*) AS c FROM people WHERE name='First Person'").c), 1);

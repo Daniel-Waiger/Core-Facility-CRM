@@ -114,7 +114,7 @@ beforeEach(() => {
 
 describe('every lookup is read-only', () => {
   const MINE = ['people.find', 'people.get', 'instruments.find', 'instruments.get', 'instruments.schedule', 'projects.find', 'projects.get',
-    'bookings.list', 'bookings.get', 'grants.find', 'serviceEntries.list', 'lists.get', 'changes.list', 'facility.now'];
+    'bookings.list', 'bookings.get', 'grants.find', 'serviceEntries.list', 'lists.get', 'changes.list', 'security.flags', 'facility.now'];
 
   test('each command of this file is registered, and flagged readOnly in Commands.list()', () => {
     const listed = Commands.list();
@@ -149,7 +149,7 @@ describe('every lookup is read-only', () => {
       ['projects.find', { includeArchived: true }], ['projects.get', { id: 1 }], ['projects.get', { id: 2 }],
       ['bookings.list', { from: '2026-01-01', to: '2026-12-31', includeCancelled: true }], ['bookings.get', { id: 1 }], ['bookings.get', { id: 999 }],
       ['grants.find', { includeRetired: true }], ['serviceEntries.list', { includeCancelled: true }],
-      ['lists.get', {}], ['lists.get', { name: 'labs' }], ['changes.list', {}], ['facility.now', {}],
+      ['lists.get', {}], ['lists.get', { name: 'labs' }], ['changes.list', {}], ['security.flags', {}], ['facility.now', {}],
       ['people.find', { query: "'; DROP TABLE people; --" }], ['people.find', { sql: 'DELETE FROM people' }]
     ];
     calls.forEach(([n, i]) => run(n, i, { actor: 'ai' }));
@@ -229,9 +229,22 @@ describe('people.find', () => {
     assert.deepEqual(ids(data('people.find', { organization: 'levi' }).items), []);
   });
 
-  test('every result carries id, name, type, organization, department, email, mobile, isStaff, rate, isRetired', () => {
+  test('every result carries id, name, type, organization, department, the five identifiers, isStaff, rate, isRetired', () => {
     const p = data('people.find', { query: 'alice' }).items[0];
-    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', mobile: '', isStaff: false, rate: null });
+    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', mobile: '', workId: '', orcid: '', otherId: '', isStaff: false, rate: null });
+  });
+
+  test('a person is found by Work ID, Other ID and ORCID iD (with or without dashes or the address), and the lookups return them', () => {
+    DB.run("UPDATE people SET work_id='E-1042', other_id='Badge-9', orcid='0000-0002-1825-0097' WHERE id=1");
+    assert.deepEqual(ids(data('people.find', { query: 'e-1042' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: 'BADGE-9' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: '0000-0002-1825-0097' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: '0000000218250097' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: 'https://orcid.org/0000-0002-1825-0097' }).items), [1]);
+    const hit = data('people.find', { query: 'e-1042' }).items[0];
+    assert.deepEqual([hit.workId, hit.orcid, hit.otherId], ['E-1042', '0000-0002-1825-0097', 'Badge-9']);
+    const got = data('people.get', { id: 1 }).person;
+    assert.deepEqual([got.workId, got.orcid, got.otherId], ['E-1042', '0000-0002-1825-0097', 'Badge-9']);
   });
 
   test('a mobile number is found by its digits however it is punctuated; a short run of digits is not a phone search', () => {
@@ -717,7 +730,7 @@ describe('changes.list', () => {
   });
 
   test('a real command that writes shows up here, attributed to its actor', () => {
-    run('people.create', { name: 'Zoe Zed' }, { actor: 'ai', admin: true, confirmed: ['admin-decision'] });
+    run('people.create', { name: 'Zoe Zed', email: 'zoe@x.org' }, { actor: 'ai', admin: true, confirmed: ['admin-decision'] });
     const top = data('changes.list', {}).items[0];
     assert.deepEqual([top.actor, top.command, top.entity, top.summary], ['ai', 'people.create', 'people', 'Registered Zoe Zed']);
   });
@@ -744,7 +757,7 @@ describe('text matching ignores case and accents in every script, not just A-Z',
 
   test('Hebrew names are found, and a query carrying a right-to-left mark finds them', () => {
     assert.deepEqual(found({ query: 'לוי' }), [23]);
-    assert.deepEqual(found({ query: '‫דנה' }).sort(), [23, 24]);
+    assert.deepEqual(found({ query: '\u200fדנה' }).sort(), [23, 24]);
     assert.deepEqual(found({ query: 'דנה כהן' }), [24]);   // the stored name has a mark, the query has none
     assert.deepEqual(found({ query: '‏דנה לוי' }), [23]);
   });

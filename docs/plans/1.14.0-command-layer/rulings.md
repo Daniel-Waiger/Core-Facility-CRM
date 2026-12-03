@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN).
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -84,6 +84,58 @@ G19 (DESIGN, added after review). `ctx` passed to Commands.run is trusted in-app
     caller goes through Commands.runExternal and can supply nothing but the command's input and
     `dryRun`. No description may tell a caller it can pass admin, now, actor or confirmations.
 
+H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attempt is flagged.
+    OWNER: "replace with underscore, and raise a flag in a safe way, so abusive users lose their
+    access." Everything below that is not that sentence is DEFAULT.
+      Where: ONE place, js/commands.js. Commands.run and Commands.runExternal clean every string
+        anywhere in a command's input (any depth: list items, nested lines) before the handler
+        sees it, for every actor ('ui' and 'ai'). No domain file has a rule of its own. A read-only
+        lookup is cleaned too (so a search for text that was stored as "_" still works) but is
+        never flagged and never annotated.
+      Which characters (DEFAULT; the facility writes Hebrew and English):
+        replaced by ONE "_" per consecutive run, and flagged: tag characters U+E0000-E007F; direction
+          embeddings, overrides and isolates U+202A-202E and U+2066-2069; U+2060-2064; U+FEFF; U+034F;
+          U+115F, U+1160, U+3164, U+FFA0; U+180E; U+E0100-E01EF; the C0 and C1 controls except tab,
+          line feed and carriage return.
+        removed silently, not flagged (they arrive with text pasted from Word and web pages): the soft
+          hyphen U+00AD and the zero-width space U+200B.
+        kept: U+200E, U+200F, U+061C (the direction marks Hebrew and Arabic text next to numbers and
+          Latin words needs), U+200C and U+200D (the joiners emoji and some scripts need), U+FE00-FE0F
+          (the emoji variation selectors).
+        The three sets are named constants in commands.js, each with the reason it is where it is.
+        Commands.fold still removes the marks and, now, the soft hyphen and zero-width space, so an
+        older stored value and new input still compare equal.
+      Stored values that already hold such a character are not touched until a person changes that
+        field. An Edit dialog sends every field back, so the core leaves a top-level text field
+        exactly as it arrived when it is exactly what one of the named record's stored columns holds
+        (`id` plus the domain's table): nothing new can be stored that way, it is not flagged, and an
+        untouched name is not "renamed". test/unit/commands-legacy-rows.test.js plants such rows.
+      What the caller is told (DEFAULT): a successful run's `message` gets one plain sentence,
+        "N hidden characters were stored as _." ("1 hidden character was stored as _."), and every
+        result of a real, dry or refused run carries `hiddenCharacters: { count, fields }` (field
+        paths such as `tags[1]`, at most 25). `count` is characters, not runs. A dry run reports it
+        too, so the assistant's approval dialog can say so. The dialogs' toast shows `message`.
+      The flag (DEFAULT, "in a safe way"): table security_flags (at, actor, command, entity,
+        entity_id, field, kind, count). No copy of the text, no REFERENCES, the newest 500 rows kept
+        (one row per flagged field, at most 25 per request). It is written for a real run whether the
+        command succeeds or is refused, so it is written in its OWN small transaction AFTER the
+        command's transaction has ended: a refusal rolls the command's writes back, and a flag
+        written inside it would go with them. A confirmation that is answered and run again, and a
+        request that needed several questions, are flagged once. Never for a dry run or a lookup.
+        It is part of the database, so backup and restore carry it, and Clear All Data empties it.
+        Settings has a "Security Flags" card (visible to all; "Clear Flags" needs Admin Mode) and the
+        lookup `security.flags` lists them (Needs Admin Mode; the assistant never has it).
+      "Abusive users lose their access" (DEFAULT): there are no accounts, so
+        for the ASSISTANT the bridge counts the requests that carried hidden characters (real runs and
+        dry runs alike, from `hiddenCharacters`, once per request, kept in this browser's storage).
+        The approval dialog shows "This request contains hidden characters. They will be stored as _."
+        in red. At the THIRD such request the bridge declines it and everything queued, turns the
+        connection off and marks it suspended; switching it back on needs Admin Mode, which also clears
+        the mark and the count. The bridge writes nothing about records, so a request that is only ever
+        dry-run (and so never reaches a real run) is counted by the bridge but leaves no flag row.
+        for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
+        user-management feature will act on.
+
 ## 2. Bookings
 
 B1 (OWNER: tighten). Times: start and end are given together or not at all. A booking with any
@@ -144,11 +196,70 @@ B16 (DESIGN). Pricing must be callable WITHOUT writing: export a read-only comma
     on the same internal function create/update use. The dialog's live total will call it.
     The 490 / 546.25 / 589.95 figures in test/unit/money.test.js must be reproducible through it.
 
-B17 (OWNER, decided after the reviews). Once a booking has started its charge stands unless
-    Admin Mode waives it — so the two edits that could undo it need Admin Mode too: moving a
-    booking that has started (cancelled or not) to a date or start time that has not arrived yet,
-    and any change that lowers the total of a booking that has started. Moving it within the
-    past, raising its total, and every edit of a booking that has not started are unaffected.
+    Emails and names compare with Commands.fold; mobiles by digits only (7 or more). The people
+    lookup searches and returns email and mobile. (A dedicated ID-number field does not exist in
+    the data today; adding one is a separate change.) [The ID-number field now exists: see P10.]
+P10 (OWNER, 1.15.0; extends P9). A person must have at least one identifier.
+    OWNER: "it can be multiple fields, but at least [one] has to be filled. Work ID, phone number,
+    or something else you suggest. up to 5 options."
+      The five: Email and Mobile (exist), Work ID (`work_id`), ORCID iD (`orcid`) and Other ID
+        (`other_id`). DEFAULT: the three new ones, their names, and ORCID as the "something else"
+        (a researcher's persistent identifier, usually known) with Other ID as the catch-all. They are
+        additive columns on people.
+      people.create refuses a person with none of the five (`identifier-required`, field `email`:
+        "Give at least one of: email, mobile, work ID, ORCID iD or other ID."). people.update refuses
+        only an edit that REMOVES the last identifier of a person who had one; a person stored with
+        none stays editable in every other field. projects.create with an inline new PI (it takes all
+        five) goes through people.create and inherits the rule, and so do the register-a-person paths
+        of the booking and team dialogs, which open the same dialog.
+      ORCID (DEFAULT shape): accepted with or without dashes or the https://orcid.org/ address (any
+        case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
+        final digit or X is refused (`invalid-orcid`), and only when the value changes. No checksum.
+      Telling people apart: the same Work ID, ORCID iD or Other ID on another person asks exactly as
+        the same email or mobile does (`duplicate-contact` under a different name; the namesake
+        question says "so this looks like the same person" when one is shared), compared with
+        Commands.fold (an ORCID iD in its dashed form), and on an edit only when that identifier
+        changes. Retired people count. The questions show the identifiers they matched.
+      Where the new three belong (DEFAULT): the Add and Edit Person dialogs (one group of five
+        boxes), the inline new-PI form of New Project, the Person Profile, the People list's search
+        (which now also searches mobile), people.find and people.get (search and return them; an
+        ORCID iD is found with or without dashes), the full People sheet of the workbook export and the
+        Activity Certificate. NOT in a project report's team list (one contact column, email: the
+        report is made to be shared and a Work ID is internal). The demo dataset gives every person an
+        email and adds Work IDs and two ORCID iDs. The change log blanks a deleted person's typed input
+        whole, so the new fields need nothing of their own.
+
+B18 (OWNER, 1.15.0). A new tag typed without Admin Mode is a one-off tag.
+    OWNER: adding a new tag while saving a booking does not need Admin Mode, "but it won't stay in
+    the vocabulary after this time, and will have a DB flag on it, as unique tag."
+      With Admin Mode a new tag joins the BOOKING_TAG list as it always did (and a one-off tag typed
+        by someone with Admin Mode becomes an ordinary term). Without Admin Mode, and always for the
+        assistant (whatever Admin Mode is in the tab), the tag is kept ON THAT BOOKING and recorded as
+        one-off. A tag the list already has is simply used.
+      The flag (DEFAULT): a column `vocab.one_off` (0 or 1) on the tag's own vocab row. A tag is one
+        word several bookings can carry, so whether it is on the list is a fact about the word; one
+        row answers "listed, one-off, or new?", Admin Mode can promote it (one_off = 0) with no
+        booking touched, and DB.vocabList, the only reader of the list, needs one more condition.
+        A tag already in use on some booking with no row (older data) is "used": every picker has
+        always offered it, so it is not one-off.
+      A one-off tag is not offered by any tag picker (DB.bookingTagCounts leaves it out), not returned
+        by lists.get "booking-tags", and not accepted as an existing term on ANOTHER booking by a
+        caller without Admin Mode: there it becomes that booking's own one-off tag again (one row,
+        two bookings). The booking that holds it keeps and shows it through every edit (the stored
+        value is always allowed), and reports and exports that group by tag read the bookings, so
+        they still show it.
+      Sent versus changed: only a tag that is NEW TO THAT BOOKING is decided about. An edit that sends
+        back the tags the booking already holds promotes nothing, flags nothing and says nothing.
+      Settings (DEFAULT): a "Booking Tags" card with the tag list and a separate group "One-Off Tags",
+        each with the number of bookings using it; "Keep in List" (Admin Mode, `keep-tag` in
+        ADMIN_ACTS) promotes one. A one-off tag no booking uses any more is removed: after a booking
+        is saved, or deleted as an empty note, and by Clear All Data.
+      The message of a save that made one-off tags says so in one plain sentence, and the result's
+        data.oneOffTags names them.
+      Other open commands: none adds a term to a managed list. Only bookings.create and bookings.update
+        write to the vocab table or call DB.addVocab. Milestones, projects, custom fields and outputs
+        refuse a value that is not on its list (h.vocab / h.oneOf); a person's lab and department
+        are free text but only through the people commands, which need Admin Mode.
 
 ## 3. People, training, projects, milestones
 

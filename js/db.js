@@ -35,6 +35,9 @@
     email TEXT DEFAULT '',
     mobile TEXT DEFAULT '',
     campus TEXT DEFAULT '',
+    work_id TEXT DEFAULT '',
+    orcid TEXT DEFAULT '',
+    other_id TEXT DEFAULT '',
     note TEXT DEFAULT '',
     is_staff INTEGER DEFAULT 0,
     rate REAL DEFAULT 0,
@@ -177,6 +180,7 @@
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     category TEXT NOT NULL,
     value TEXT NOT NULL,
+    one_off INTEGER NOT NULL DEFAULT 0,
     UNIQUE(category, value)
   );
   CREATE TABLE IF NOT EXISTS app_config (
@@ -267,6 +271,17 @@
     input TEXT DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS ix_change_log_at ON change_log(at);
+  CREATE TABLE IF NOT EXISTS security_flags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    at TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'ui',
+    command TEXT NOT NULL,
+    entity TEXT DEFAULT '',
+    entity_id INTEGER,
+    field TEXT DEFAULT '',
+    kind TEXT NOT NULL DEFAULT 'hidden-characters',
+    count INTEGER NOT NULL DEFAULT 0
+  );
   CREATE INDEX IF NOT EXISTS ix_milestones_project ON milestones(project_id);
   CREATE INDEX IF NOT EXISTS ix_meetings_project ON meetings(project_id);
   CREATE INDEX IF NOT EXISTS ix_files_project ON files(project_id);
@@ -702,6 +717,37 @@
       `);
     } catch (_) {}
     // --- 1.14 end ---
+    // --- 1.15 begin ---
+    // Three more ways to identify a person (owner's ruling P10: at least one of email, mobile and
+    // these three must be filled): a Work ID, an ORCID iD and an Other ID. Additive, like the rest.
+    try { db.exec("ALTER TABLE people ADD COLUMN work_id TEXT DEFAULT ''"); } catch (_) {}
+    try { db.exec("ALTER TABLE people ADD COLUMN orcid TEXT DEFAULT ''"); } catch (_) {}
+    try { db.exec("ALTER TABLE people ADD COLUMN other_id TEXT DEFAULT ''"); } catch (_) {}
+    // One-off tags (owner's ruling B18): a booking tag typed without Admin Mode is kept on that
+    // booking only. It is a row of the vocab list marked one_off = 1, so the mark travels with the
+    // term itself, is looked up by the same text the tag has, and the list a picker offers (every
+    // row with one_off = 0) is unchanged for every existing database.
+    try { db.exec("ALTER TABLE vocab ADD COLUMN one_off INTEGER NOT NULL DEFAULT 0"); } catch (_) {}
+    // security_flags (owner's ruling H1): one row each time hidden characters were found in what a
+    // person typed or an assistant sent — when, who, which command, which record and field, how
+    // many characters. It holds NO copy of the text and carries no REFERENCES: it must outlive
+    // the record it describes. Only the newest 500 rows are kept (see recordFlags in commands.js).
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS security_flags (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          at TEXT NOT NULL,
+          actor TEXT NOT NULL DEFAULT 'ui',
+          command TEXT NOT NULL,
+          entity TEXT DEFAULT '',
+          entity_id INTEGER,
+          field TEXT DEFAULT '',
+          kind TEXT NOT NULL DEFAULT 'hidden-characters',
+          count INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+    } catch (_) {}
+    // --- 1.15 end ---
   }
 
   // Seeds the four built-in categories' default policies exactly once (idempotent: no-ops once
@@ -2074,7 +2120,8 @@
   }
   function vocabList(category) {
     const defaults = (global.CONST && global.CONST[category]) || [];
-    const custom = rows('SELECT value FROM vocab WHERE category=? ORDER BY value', [category]).map((r) => r.value);
+    // A one-off tag (see "One-off booking tags" below) is on no list: it is never offered.
+    const custom = rows('SELECT value FROM vocab WHERE category=? AND one_off=0 ORDER BY value', [category]).map((r) => r.value);
     const hasOther = defaults.includes('Other') || custom.includes('Other');
     const hidden = new Set(hiddenVocab(category));
     const seen = new Set();
@@ -2103,10 +2150,12 @@
   // later one's), then any BOOKING_TAG vocab terms not yet seen (added at count 0).
   function bookingTagCounts() {
     const counts = new Map(); // lowercased tag -> { tag, count }
+    const oneOff = new Set(oneOffRows().map((r) => foldTag(r.value)));
     const meetingRows = rows("SELECT tags FROM meetings WHERE TRIM(COALESCE(tags,''))!='' ORDER BY id");
     for (const r of meetingRows) {
       const tags = global.UI.parseTags(r.tags);
       for (const t of tags) {
+        if (oneOff.has(foldTag(t))) continue;     // a one-off tag is not offered by any picker
         const key = t.toLowerCase();
         const entry = counts.get(key);
         if (entry) entry.count += 1;
@@ -2118,6 +2167,68 @@
       if (!counts.has(key)) counts.set(key, { tag: t, count: 0 });
     }
     return Array.from(counts.values()).sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag));
+  }
+
+  /* ---------------- One-off booking tags (owner's ruling B18) ----------------
+     A new tag typed while saving a booking joins the facility's tag list only when Admin Mode is on.
+     Without it (and always for the assistant) the tag is kept ON THAT BOOKING and recorded as
+     one-off: a vocab row for the tag with one_off = 1. Why a mark on the vocab row and not a flag on
+     the booking: a tag is one word that several bookings can carry, so whether it is on the list is
+     a fact about the word. Keeping it beside the list's own rows means one lookup answers "is this
+     tag listed, one-off, or new?", a person with Admin Mode can promote it (one_off = 0) with no
+     booking touched, and vocabList() — the only reader of the list — needs one more condition.
+     A one-off row exists only while a booking uses it (pruneOneOffTags). The rule that decides
+     which tag becomes which is in js/commands-bookings.js; these are only its building blocks. */
+  function foldTag(v) {
+    return global.Commands && global.Commands.fold ? global.Commands.fold(v) : String(v == null ? '' : v).normalize('NFC').trim().toLowerCase();
+  }
+  function oneOffRows() {
+    return rows("SELECT id, value FROM vocab WHERE category='BOOKING_TAG' AND one_off=1 ORDER BY value");
+  }
+  // How many bookings carry each tag (cancelled ones too: the tag is still on them), by folded text.
+  function tagUsage() {
+    const usage = new Map();
+    for (const r of rows("SELECT tags FROM meetings WHERE TRIM(COALESCE(tags,''))!=''")) {
+      for (const t of global.UI.parseTags(r.tags)) { const k = foldTag(t); usage.set(k, (usage.get(k) || 0) + 1); }
+    }
+    return usage;
+  }
+  // 'listed' (an ordinary term), 'one-off', 'used' (on some booking but on no list: the tags that
+  // were in use before lists existed, which every picker has always offered) or 'new'.
+  function tagStatus(tag) {
+    const key = foldTag(tag);
+    const hit = rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG'").find((r) => foldTag(r.value) === key);
+    if (hit) return hit.one_off ? 'one-off' : 'listed';
+    return tagUsage().has(key) ? 'used' : 'new';
+  }
+  // Records a tag as one-off, unless a row for it (in any capitalisation) is already there.
+  function addOneOffTag(tag) {
+    const v = String(tag || '').trim();
+    if (!v) return;
+    const key = foldTag(v);
+    if (rows("SELECT value FROM vocab WHERE category='BOOKING_TAG'").some((r) => foldTag(r.value) === key)) return;
+    run("INSERT OR IGNORE INTO vocab (category, value, one_off) VALUES ('BOOKING_TAG', ?, 1)", [v]);
+  }
+  // The tag becomes an ordinary term: every tag picker offers it from now on. True if it was one-off.
+  function promoteOneOffTag(tag) {
+    const key = foldTag(tag);
+    const hit = oneOffRows().find((r) => foldTag(r.value) === key);
+    if (!hit) return false;
+    run('UPDATE vocab SET one_off=0 WHERE id=?', [hit.id]);
+    return true;
+  }
+  // A one-off tag no booking uses any more is removed.
+  function pruneOneOffTags() {
+    const usage = tagUsage();
+    for (const r of oneOffRows()) {
+      if (!usage.get(foldTag(r.value))) run('DELETE FROM vocab WHERE id=?', [r.id]);
+    }
+  }
+  // [{ tag, count }] — the one-off tags in use, with how many bookings carry each.
+  function oneOffTags() {
+    const usage = tagUsage();
+    return oneOffRows().map((r) => ({ tag: r.value, count: usage.get(foldTag(r.value)) || 0 })).filter((t) => t.count > 0)
+      .sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag));
   }
 
   /* ---------------- App-wide config (billing rates, etc.) ----------------
@@ -2775,12 +2886,14 @@
       DELETE FROM people;
       DELETE FROM instruments;
       DELETE FROM change_log;
+      DELETE FROM security_flags;
+      DELETE FROM vocab WHERE category='BOOKING_TAG' AND one_off=1;
     `);
     try {
       // Reset AUTOINCREMENT counters so re-seeding starts IDs from 1 again;
       // otherwise seedSampleData's hardcoded cross-references (e.g. milestone.project_id)
       // point at IDs that no longer match once counters have advanced past a prior seed/clear.
-      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training','change_log')");
+      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training','change_log','security_flags')");
     } catch (_) { /* sqlite_sequence doesn't exist yet on a brand-new, never-inserted-into database */ }
     // M9: every attachment blob this database ever held is now orphaned (its `files` row is
     // gone above) — without this they lingered in IndexedDB forever and kept shipping inside
@@ -3477,6 +3590,12 @@
     run("UPDATE people SET mobile='+1 617 555 0199' WHERE id=8");
     run("UPDATE people SET mobile='+1 617 555 0211' WHERE id=9");
     run("UPDATE people SET mobile='+1 617 555 0233' WHERE id=12");
+    // Demo identifiers beyond email: a Work ID for the three staff, an ORCID iD for two of the PIs.
+    run("UPDATE people SET work_id='CF-1006' WHERE id=6");
+    run("UPDATE people SET work_id='CF-1007' WHERE id=7");
+    run("UPDATE people SET work_id='CF-1008' WHERE id=8");
+    run("UPDATE people SET orcid='0000-0002-1825-0097' WHERE id=1");
+    run("UPDATE people SET orcid='0000-0001-5109-3700' WHERE id=2");
     // --- #47 end ---
     // --- #41 begin ---
     // Backfill the roadmap #41 fields (doi/url/authors/acknowledges_facility/file_id) onto the
@@ -3834,6 +3953,7 @@
     vocabList,
     addVocab,
     bookingTagCounts,
+    tagStatus, addOneOffTag, promoteOneOffTag, pruneOneOffTags, oneOffTags,
     getConfig,
     getConfigNum,
     setConfig,

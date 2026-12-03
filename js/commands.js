@@ -77,6 +77,17 @@
  *
  *   A thrown Error that is not one of the above is a bug or a database failure: the transaction
  *   rolls back and the error propagates to the caller unchanged.
+ *
+ * ── Hidden characters (owner's ruling H1) ─────────────────────────────────────────────────────
+ *
+ *   Every string anywhere in a command's input — at any depth, list items and nested lines
+ *   included — is cleaned by run()/runExternal() BEFORE the handler sees it, for every actor, so
+ *   no domain file has a rule of its own about them. A run of invisible look-alike or text-
+ *   reordering characters is stored as one "_" and the attempt is flagged (a row in
+ *   security_flags, with no copy of the text); two harmless paste leftovers are dropped silently.
+ *   The result of a real, dry or refused run says so in `hiddenCharacters: { count, fields }`, and
+ *   a successful one adds a plain sentence to `message`. Lookups are cleaned (so a search still
+ *   works) but never flagged and never annotated. See "Hidden characters" below.
  */
 (function (global) {
   'use strict';
@@ -308,6 +319,157 @@
     DB.run('DELETE FROM change_log WHERE id <= (SELECT MAX(id) FROM change_log) - ?', [MAX_LOG_ROWS]);
   }
 
+  /* ---------------- Hidden characters (owner's ruling H1) ----------------
+     "Replace with underscore, and raise a flag in a safe way, so abusive users lose their access."
+
+     Some characters are not drawn but are there: they can hide a message inside an ordinary-looking
+     name (tag characters), make text read in a different order from the way it is stored
+     (direction overrides), or stand in for a blank. Whatever is typed or sent, such a character is
+     never stored: a run of them becomes ONE "_" (visible, so the person can see something was
+     there) and the attempt is flagged. The three sets below are the whole rule. The facility
+     writes Hebrew and English, so the marks that ordinary bilingual text and emoji need are kept.
+
+     REPLACED_AND_FLAGGED — stored as "_" (one per consecutive run) and written to security_flags:
+       U+E0000–E007F   tag characters: invisible ASCII that survives copy and paste (a hidden message)
+       U+202A–202E     direction embeddings and overrides: text that reads backwards from how it is stored
+       U+2066–2069     direction isolates: the same trick, newer form
+       U+2060–2064     word joiner and invisible operators: zero-width, no use in a name or a note
+       U+FEFF          zero-width no-break space (a byte-order mark in the middle of a value)
+       U+034F          combining grapheme joiner: invisible, changes how text compares
+       U+115F U+1160 U+3164 U+FFA0   Hangul fillers: drawn as blank space, so a "blank" name is not blank
+       U+180E          Mongolian vowel separator: zero-width
+       U+E0100–E01EF   variation selectors supplement: invisible, used to carry data
+       C0 and C1 controls except tab, line feed and carriage return (U+0000–0008, 000B, 000C,
+                       000E–001F, 007F–009F): never typed, only pasted or sent
+     REMOVED_SILENTLY — dropped without a flag: they arrive with text pasted from Word and web pages,
+       so flagging them would flag honest people.
+       U+00AD          soft hyphen
+       U+200B          zero-width space
+     KEPT — ordinary bilingual text and emoji need them; they are stored as typed:
+       U+200E U+200F U+061C   the left-to-right and right-to-left marks, and the Arabic letter mark
+                       (Hebrew and Arabic text next to numbers and Latin words needs them)
+       U+200C U+200D   zero-width non-joiner and joiner (emoji sequences and some scripts need them)
+       U+FE00–FE0F    variation selectors (they pick the emoji form of a symbol)
+     A value already stored with one of these is not touched until a person changes that field. */
+  const REPLACED_AND_FLAGGED = '\\u{E0000}-\\u{E007F}\\u202A-\\u202E\\u2066-\\u2069\\u2060-\\u2064\\uFEFF\\u034F\\u115F\\u1160\\u3164\\uFFA0\\u180E\\u{E0100}-\\u{E01EF}\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\u007F-\\u009F';
+  const REMOVED_SILENTLY = '\\u00AD\\u200B';
+  const FLAGGED_RUN = new RegExp('[' + REPLACED_AND_FLAGGED + ']+', 'gu');
+  const SILENT_RUN = new RegExp('[' + REMOVED_SILENTLY + ']+', 'gu');
+  const ANY_HIDDEN = new RegExp('[' + REPLACED_AND_FLAGGED + REMOVED_SILENTLY + ']', 'u');
+  const MAX_FLAG_FIELDS = 25;       // fields named in one result and flagged in one run; the rest are counted together
+
+  // The text as it is stored, and how many flagged characters it held.
+  function cleanHidden(s) {
+    if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
+    let count = 0;
+    const text = s.replace(SILENT_RUN, '').replace(FLAGGED_RUN, (run) => { count += Array.from(run).length; return '_'; });
+    return { text, count };
+  }
+
+  // Cleans every string under `v` in place (v is the run's own private copy) and tallies what was
+  // replaced, by field. `changed` remembers the text as it arrived, for every string that was
+  // altered at all (replaced or silently dropped). Keys are not cleaned: a schema refuses a key it
+  // does not know.
+  function cleanDeep(v, path, tally, changed) {
+    if (typeof v === 'string') return cleanHidden(v);
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        const at = `${path || ''}[${i}]`;
+        const r = cleanDeep(v[i], at, tally, changed);
+        if (r && r.text !== v[i]) { changed.set(at, v[i]); v[i] = r.text; if (r.count) tally.set(at, r.count); }
+      }
+    } else if (v && typeof v === 'object') {
+      Object.keys(v).forEach((k) => {
+        const at = path ? `${path}.${k}` : k;
+        const r = cleanDeep(v[k], at, tally, changed);
+        if (r && r.text !== v[k]) { changed.set(at, v[k]); v[k] = r.text; if (r.count) tally.set(at, r.count); }
+      });
+    }
+    return null;
+  }
+
+  /* A stored value that already holds such a character is not touched until a person changes that
+     field — but an Edit dialog sends EVERY field back every time, the unchanged ones included, and
+     the box still holds the old text. Cleaning that echo would rewrite an old record on an edit of
+     something else (and make an untouched name look renamed). So when a command names a record
+     (`id`) and a top-level text field arrives exactly as one of that record's stored columns holds
+     it, it is that stored value coming back: it is left as it arrived, not cleaned and not flagged.
+     Nothing new can be stored this way — the text is already in that very record. */
+  function restoreEchoes(def, data, tally, changed) {
+    if (!Number.isInteger(data.id)) return;
+    const table = DOMAIN_ENTITY[def.name.split('.')[0]];
+    if (!table) return;
+    const stored = global.DB.row(`SELECT * FROM ${table} WHERE id=?`, [data.id]);
+    if (!stored) return;
+    const columns = Object.keys(stored).map((k) => stored[k]).filter((x) => typeof x === 'string');
+    changed.forEach((raw, path) => {
+      if (/[.[]/.test(path) || !columns.includes(raw)) return;
+      data[path] = raw;
+      tally.delete(path);
+    });
+  }
+
+  // Cleans `data` in place. Returns null when nothing was flagged, else { count, fields, byField }.
+  function cleanInput(def, data) {
+    const tally = new Map(); const changed = new Map();
+    cleanDeep(data, '', tally, changed);
+    if (changed.size && data && typeof data === 'object') restoreEchoes(def, data, tally, changed);
+    if (!tally.size) return null;
+    let count = 0;
+    tally.forEach((n) => { count += n; });
+    const byField = Array.from(tally.entries()).map(([field, n]) => ({ field, count: n }));
+    return { count, fields: byField.slice(0, MAX_FLAG_FIELDS).map((f) => f.field), byField };
+  }
+
+  const hiddenSentence = (n) => (n === 1 ? '1 hidden character was stored as _.' : `${n} hidden characters were stored as _.`);
+
+  // What a caller is told: the result's `hiddenCharacters`, and on a success the sentence too.
+  function annotate(res, found) {
+    if (!found) return res;
+    res.hiddenCharacters = { count: found.count, fields: found.fields.slice() };
+    if (res.ok) res.message = (res.message ? res.message + ' ' : '') + hiddenSentence(found.count);
+    return res;
+  }
+
+  /* The flag is written in its OWN small transaction, after the command's transaction has ended —
+     committed or rolled back. A command that is refused (or throws) rolls everything it wrote
+     back, and a flag written inside it would go with it: the attempt that most needs a record is
+     exactly the one that is refused. So run() cleans and tallies first, remembers the tally, runs
+     the command, and only then records the flag, whatever happened. It holds no copy of the text
+     — only which command, which record, which field and how many characters. A dry run and a
+     lookup write nothing, so they are never flagged. The newest MAX_FLAG_ROWS are kept. */
+  const MAX_FLAG_ROWS = 500;
+  // A command's word for the kind of record, for a refusal (a success reports the table itself).
+  const DOMAIN_ENTITY = {
+    people: 'people', instruments: 'instruments', training: 'person_instrument_training', projects: 'projects',
+    milestones: 'milestones', bookings: 'meetings', grants: 'grants', serviceEntries: 'service_entries',
+    customFields: 'kv', outputs: 'project_outputs'
+  };
+
+  function recordFlags(def, ctx, found, where, now) {
+    const DB = global.DB;
+    if (!found || def.readOnly || ctx.dryRun || DB.isReadOnly) return;
+    const domain = def.name.split('.')[0];
+    const entity = where.entity || DOMAIN_ENTITY[domain] || '';
+    const id = where.id != null ? where.id : null;
+    const rows = found.byField.slice(0, MAX_FLAG_FIELDS - 1);
+    const rest = found.byField.slice(MAX_FLAG_FIELDS - 1);
+    if (rest.length === 1) rows.push(rest[0]);
+    else if (rest.length) rows.push({ field: `(${rest.length} more fields)`, count: rest.reduce((n, f) => n + f.count, 0) });
+    try {
+      DB.transaction(() => {
+        rows.forEach((f) => {
+          DB.run('INSERT INTO security_flags (at, actor, command, entity, entity_id, field, kind, count) VALUES (?,?,?,?,?,?,?,?)',
+            [now.toISOString(), ctx.actor, def.name, entity, id, f.field, 'hidden-characters', f.count]);
+        });
+        DB.run('DELETE FROM security_flags WHERE id <= (SELECT MAX(id) FROM security_flags) - ?', [MAX_FLAG_ROWS]);
+      });
+    } catch (e) {
+      // The caller's result matters more than the flag: say so on the console, never throw from here.
+      console.error('Could not record a security flag', e);
+    }
+  }
+
   /* ---------------- run ---------------- */
 
   const MAX_TEXT_CHARS = 20000;
@@ -349,9 +511,23 @@
      direction marks removed (a name pasted from a right-to-left document can carry one), trimmed
      and lower-cased by JavaScript, which — unlike SQLite's LOWER() and LIKE — folds É, Ö, Ł and
      every other non-ASCII capital. Anything that asks "is this the same name?" or "does this
-     name contain that text?" must compare fold(a) with fold(b). */
+     name contain that text?" must compare fold(a) with fold(b). A record stored before ruling H1
+     may still hold a soft hyphen or a zero-width space, which new input no longer can (it is
+     dropped on the way in), so those are removed here too and old and new text still compare equal. */
   function fold(v) {
-    return String(v == null ? '' : v).normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase();
+    return String(v == null ? '' : v).normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u00ad\u200b]/g, '').trim().toLowerCase();
+  }
+
+  /* An ORCID iD as it is stored: 16 characters, 15 digits and a final digit or X, written with
+     dashes in fours (0000-0002-1825-0097). Accepted with or without dashes, and with the
+     https://orcid.org/ address in front, in either case. Returns null for anything else. The
+     check digit is not verified. Shared by the people commands (which store it) and the people
+     lookup (which searches by it), so it lives here. */
+  function normalizeOrcid(v) {
+    const t = String(v == null ? '' : v).trim().replace(/^(?:https?:\/\/)?(?:www\.)?orcid\.org\//i, '').replace(/-/g, '');
+    if (!/^[0-9]{15}[0-9Xx]$/.test(t)) return null;
+    const u = t.toUpperCase();
+    return `${u.slice(0, 4)}-${u.slice(4, 8)}-${u.slice(8, 12)}-${u.slice(12)}`;
   }
 
   /* The labs / groups the facility knows: every lab a person belongs to, plus every lab on the
@@ -594,6 +770,15 @@
      build it (runCommand in app.js). Nothing that originates outside the app — an AI's tool call
      in particular — may ever be passed here as ctx; that is what runExternal below is for. */
   function run(name, input, ctx) {
+    return runCore(name, input, ctx, null);
+  }
+
+  /* run() and runExternal() share this. `shared` is null for a plain run(): this call cleans the
+     input, runs, and records any flag itself. runExternal asks the person questions between runs
+     of the same request, so it cleans ONCE and records ONCE, and hands each run the same
+     { found, where } (`found` is the tally, `where` is filled in with the record the command
+     reached) so none of them cleans again or flags again. */
+  function runCore(name, input, ctx, shared) {
     const def = registry[name];
     if (!def) {
       return { ok: false, command: name, errors: [{ code: 'unknown-command', message: `There is no command named "${name}"` }] };
@@ -602,14 +787,35 @@
     // and anything that is not plain data (a circular structure, a BigInt) is refused here
     // instead of surfacing later as a raw TypeError.
     let data;
-    try {
-      data = input == null ? {} : JSON.parse(JSON.stringify(input));
-    } catch (_) {
-      return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
+    if (shared) {
+      data = input;      // already a private, cleaned copy: runExternal made it
+    } else {
+      try {
+        data = input == null ? {} : JSON.parse(JSON.stringify(input));
+      } catch (_) {
+        return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
+      }
     }
     const c = normalizeCtx(ctx);
     const now = c.now || new Date();
 
+    // Hidden characters are replaced before anything reads the input — the schema's own length and
+    // required checks included — so what is checked is what would be stored.
+    const found = shared ? shared.found : cleanInput(def, data);
+    const where = shared ? shared.where : { entity: '', id: null };
+    const flagged = def.readOnly ? null : found;      // a lookup is cleaned, never flagged or annotated
+    if (data && typeof data === 'object' && Number.isInteger(data.id)) where.id = data.id;
+    // A save that is only the second half of one the person already confirmed (the first half was
+    // flagged) is not flagged again; runExternal records its request once itself.
+    const record = !shared && !(c.confirmed.length > 0);
+    try {
+      return annotate(execute(def, name, data, c, now, where), flagged);
+    } finally {
+      if (record) recordFlags(def, c, flagged, where, now);
+    }
+  }
+
+  function execute(def, name, data, c, now, where) {
     const schemaErrors = checkInput(data, def.input);
     if (schemaErrors.length) return { ok: false, command: name, errors: schemaErrors };
 
@@ -652,6 +858,8 @@
       global.DB.transaction(() => {
         const out = def.run(data, h) || {};
         result = finish(out);
+        where.entity = out.entity || where.entity;
+        if (out.id != null) where.id = out.id;
         c.innerLogs.forEach((step) => logChange(step.def, step.input, c, step.out, now));
         logChange(def, out.logInput !== undefined ? out.logInput : data, c, out, now);
       });
@@ -684,7 +892,9 @@
      through every confirmation without asking anyone and reports them in `wouldAsk`, which is how
      a caller can show a person exactly what a change would do before asking for it for real.
      A `choice` goes back to the caller: it is an ordinary input field, and the command itself
-     refuses a choice the caller is not allowed to make. */
+     refuses a choice the caller is not allowed to make.
+     The request is cleaned of hidden characters once, here, and a flag is recorded once for the
+     whole request (a real run only), however many questions it took. */
   async function runExternal(name, input, request, trusted) {
     const dryRun = !!request && request.dryRun === true;
     const t = trusted || {};
@@ -696,30 +906,39 @@
     } catch (_) {
       return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
     }
+    const def = registry[name];
+    const found = def ? cleanInput(def, frozen) : null;
+    const shared = { found, where: { entity: '', id: null } };
+    const now = new Date();
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown });
     const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
-    for (let i = 0; i < 20; i++) {
-      const res = run(name, frozen, { actor: 'ai', admin: t.admin === true, dryRun, shown });
-      if (!res.confirm) {
-        if (wouldAsk.length) res.wouldAsk = wouldAsk;
-        return res;
-      }
-      if (dryRun) {
-        wouldAsk.push(res.confirm);
-      } else {
-        if (typeof t.approve !== 'function') {
-          return { ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] };
+    try {
+      for (let i = 0; i < 20; i++) {
+        const res = runCore(name, frozen, ctxFor(), shared);
+        if (!res.confirm) {
+          if (wouldAsk.length) res.wouldAsk = wouldAsk;
+          return res;
         }
-        // The approver gets its own copies: it can read what is being asked, not alter it.
-        const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
-        if (yes !== true) {
-          return { ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] };
+        if (dryRun) {
+          wouldAsk.push(res.confirm);
+        } else {
+          if (typeof t.approve !== 'function') {
+            return annotate({ ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] }, def && !def.readOnly ? found : null);
+          }
+          // The approver gets its own copies: it can read what is being asked, not alter it.
+          const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
+          if (yes !== true) {
+            return annotate({ ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] }, def && !def.readOnly ? found : null);
+          }
         }
+        shown.push(shownKey(res.confirm));
       }
-      shown.push(shownKey(res.confirm));
+      throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
+    } finally {
+      if (def) recordFlags(def, { actor: 'ai', dryRun }, def.readOnly ? null : found, shared.where, now);
     }
-    throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
   }
 
-  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay, fold, knownLabs };
+  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay, fold, normalizeOrcid, knownLabs };
 })(window);

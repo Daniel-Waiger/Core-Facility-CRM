@@ -741,8 +741,11 @@
       if (peopleFilter.staffOnly && !r.is_staff) return false;
       if (peopleFilter.type && r.type !== peopleFilter.type) return false;
       if (qLower) {
-        const textToSearch = `${r.name} ${r.type} ${r.organization || ''} ${r.department || ''} ${r.email || ''} ${r.note || ''}`.toLowerCase();
-        if (!textToSearch.includes(qLower)) return false;
+        const textToSearch = `${r.name} ${r.type} ${r.organization || ''} ${r.department || ''} ${r.email || ''} ${r.mobile || ''} ${r.work_id || ''} ${r.orcid || ''} ${r.other_id || ''} ${r.note || ''}`.toLowerCase();
+        // An ORCID iD is stored with dashes but is found with or without them.
+        const dashless = qLower.replace(/-/g, '');
+        const orcidFound = !!r.orcid && dashless !== '' && r.orcid.replace(/-/g, '').toLowerCase().includes(dashless);
+        if (!textToSearch.includes(qLower) && !orcidFound) return false;
       }
       return true;
     });
@@ -752,7 +755,7 @@
       <div class="filter-bar">
         <div class="search-input-wrap grow">
           <span class="search-icon">${ic('search')}</span>
-          <input type="text" class="input search-input" id="people-search" placeholder="Search by name, role, lab, or email..." value="${esc(peopleFilter.query)}" />
+          <input type="text" class="input search-input" id="people-search" placeholder="Search by name, role, lab, email, phone, or ID..." value="${esc(peopleFilter.query)}" />
         </div>
         <select class="input select-filter" id="people-type-filter" style="width:150px">
           <option value="">All Roles</option>
@@ -875,6 +878,9 @@
           <div class="meta-item"><span class="meta-label">Full Name:</span> <span class="meta-val">${dv(p.name)}</span></div>
           <div class="meta-item"><span class="meta-label">Email:</span> <span class="meta-val">${dv(p.email)}</span></div>
           <div class="meta-item"><span class="meta-label">Mobile:</span> <span class="meta-val">${dv(p.mobile)}</span></div>
+          <div class="meta-item"><span class="meta-label">Work ID:</span> <span class="meta-val">${dv(p.work_id)}</span></div>
+          <div class="meta-item"><span class="meta-label">ORCID iD:</span> <span class="meta-val">${dv(p.orcid)}</span></div>
+          <div class="meta-item"><span class="meta-label">Other ID:</span> <span class="meta-val">${dv(p.other_id)}</span></div>
           <div class="meta-item"><span class="meta-label">Lab / Group / Company:</span> <span class="meta-val">${dv(p.organization)}</span></div>
           <div class="meta-item"><span class="meta-label">Department:</span> <span class="meta-val">${dv(p.department)}</span></div>
           <div class="meta-item"><span class="meta-label">Campus:</span> <span class="meta-val">${dv(p.campus)}</span></div>
@@ -1916,6 +1922,66 @@
     </div>`;
   }
 
+  /* The Security Flags card (Settings). Visible to everyone; clearing it needs Admin Mode. Reads the
+     security_flags table directly (the same way Recent Assistant Changes reads change_log): it holds
+     no copy of any text, only when, who, which record and field, and how many characters. */
+  const FLAG_RECORDS = {
+    people: 'Person', meetings: 'Booking', projects: 'Project', milestones: 'Milestone', instruments: 'Instrument',
+    person_instrument_training: 'Training Record', grants: 'Grant', service_entries: 'Service Entry',
+    kv: 'Custom Field', project_outputs: 'Research Output'
+  };
+  const FLAGS_SHOWN = 50;
+  function securityFlagsCard() {
+    const total = global.DB.row('SELECT COUNT(*) AS c FROM security_flags').c;
+    const flags = global.DB.rows('SELECT * FROM security_flags ORDER BY id DESC LIMIT ' + FLAGS_SHOWN);
+    const titles = new Map();
+    if (flags.length && global.Commands) global.Commands.list().forEach((c) => titles.set(c.name, c.title));
+    const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
+    const who = (a) => (a === 'ai' ? 'Assistant' : 'Person at This Computer');
+    const record = (f) => (f.entity ? (FLAG_RECORDS[f.entity] || f.entity) + (f.entity_id != null ? ' #' + f.entity_id : '') : '—');
+    return `
+    <div class="card mb-16" id="security-flags-card">
+      <div class="card-title">${ic('alert')} Security Flags</div>
+      <div class="card-body">
+        <div class="faint small mb-8">Some characters are not drawn on screen but are there, and can hide text or change the order it reads in. Whatever is typed or sent, they are never stored: each run of them is stored as an underscore (_) and the attempt is listed here. A flag never keeps a copy of the hidden text. The newest 500 flags are kept.</div>
+        ${flags.length ? `
+        <div class="tbl-wrap"><table class="tbl" id="security-flags-table">
+          <thead><tr><th>When</th><th>Who</th><th>What</th><th>Record</th><th>Field</th><th>Hidden Characters</th></tr></thead>
+          <tbody>${flags.map((f) => `
+            <tr><td class="small">${esc(when(f.at))}</td><td class="small">${esc(who(f.actor))}</td><td class="small">${esc(titles.get(f.command) || f.command)}</td><td class="small">${esc(record(f))}</td><td class="small mono">${esc(f.field || '—')}</td><td class="small">${esc(String(f.count))}</td></tr>`).join('')}
+          </tbody>
+        </table></div>
+        ${total > flags.length ? `<div class="faint small mt-8">Showing the newest ${flags.length} of ${total}.</div>` : ''}
+        <button class="btn btn-secondary btn-sm mt-8" data-act="clear-security-flags"${gate('clear the security flags')}>${ic('trash')} Clear Flags</button>
+        ` : '<div class="faint small" id="security-flags-empty">Nothing has been flagged.</div>'}
+      </div>
+    </div>`;
+  }
+
+  /* The Booking Tags card (Settings). One-off tags (owner's ruling B18) are tags typed without Admin
+     Mode: each is kept on its booking only and is offered nowhere else. This card lists them in their
+     own group with the number of bookings using each; "Keep in List" promotes one to an ordinary
+     term and needs Admin Mode. */
+  function bookingTagsCard() {
+    const listed = global.DB.bookingTagCounts();
+    const oneOff = global.DB.oneOffTags();
+    const bookings = (n) => `${n} booking${n === 1 ? '' : 's'}`;
+    return `
+    <div class="card mb-16" id="booking-tags-card">
+      <div class="card-title">${ic('tag')} Booking Tags</div>
+      <div class="card-body">
+        <div class="faint small mb-8">A new tag typed while saving a booking joins the list below, which every tag picker offers, only when Admin Mode is on. Without Admin Mode (and always for the assistant) it is a one-off tag: it stays on that booking, is offered nowhere else, and disappears when no booking uses it.</div>
+        <div style="font-weight:600" class="mb-8">Tag List</div>
+        ${listed.length ? `<div class="chips mb-8" id="booking-tags-listed">${listed.map((t) => `<span class="chip">${esc(t.tag)} <span class="faint">×${t.count}</span></span>`).join('')}</div>` : '<div class="faint small mb-8" id="booking-tags-listed">No tags yet.</div>'}
+        <div style="font-weight:600" class="mb-8">One-Off Tags</div>
+        ${oneOff.length ? `
+        <div class="ar-list" id="booking-tags-oneoff">
+          ${oneOff.map((t) => `<div class="ar-row"><div class="ar-k">${esc(t.tag)}</div><div class="ar-v row"><span class="grow small">${esc(bookings(t.count))}</span><button class="btn btn-secondary btn-sm" data-act="keep-tag" data-tag="${esc(t.tag)}"${gate('keep a one-off tag in the list')}>${ic('check')} Keep in List</button></div></div>`).join('')}
+        </div>` : '<div class="faint small" id="booking-tags-oneoff">No one-off tags.</div>'}
+      </div>
+    </div>`;
+  }
+
   function settings() {
     const hideStartup = UI.storage.getItem('crm-hide-startup-modal') === '1';
     const autoBackupEnabled = UI.storage.getItem('auto-backup-enabled') !== '0';
@@ -1931,6 +1997,8 @@
       FROM grants g ORDER BY g.is_retired ASC, g.name ASC`);
     const grantDisplay = global.DB.getConfig('grant_display', 'name');
     const assistant = assistantCard();
+    const securityFlags = securityFlagsCard();
+    const bookingTags = bookingTagsCard();
     const tiers = global.DB.rows(`
       SELECT t.*, (SELECT COUNT(*) FROM group_tiers gt WHERE gt.tier_id = t.id) as group_count,
              (SELECT COUNT(*) FROM meetings m WHERE m.tier_id = t.id) as booking_count
@@ -2233,6 +2301,10 @@
     </div>
 
     ${assistant}
+
+    ${bookingTags}
+
+    ${securityFlags}
 
     <div class="card">
       <div class="card-title">${ic('cpu')} Core Facility Tracker</div>

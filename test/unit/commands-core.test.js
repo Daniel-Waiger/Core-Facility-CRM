@@ -415,7 +415,8 @@ describe('shared rule helpers', () => {
     probe((input, h) => { h.distinctName('people', 'name', input.value, { label: 'person' }); return 'ok'; });
     assert.equal(Commands.run('test.probe', { value: 'émilie durand' }).confirm.code, 'duplicate-name');
     assert.equal(Commands.run('test.probe', { value: 'ÉMILIE DURAND' }).confirm.code, 'duplicate-name');
-    assert.equal(Commands.run('test.probe', { value: '\u202bדנה לוי' }).confirm.code, 'duplicate-name');
+    assert.equal(Commands.run('test.probe', { value: '\u200fדנה לוי' }).confirm.code, 'duplicate-name');
+    assert.equal(Commands.fold('Da\u00adna\u200b'), 'dana', 'a soft hyphen or zero-width space an older record may hold is not part of the name');
     assert.equal(Commands.run('test.probe', { value: 'Emilie Durand' }).data, 'ok', 'a different spelling is a different name');
   });
 

@@ -101,7 +101,9 @@
         <input type="text" class="input tag-search" placeholder="Search or create a tag…" autocomplete="off" aria-label="Search or create a tag" />
         <div class="tag-dropdown" hidden></div>
         <input type="hidden" id="${id}" value="${esc(value)}" />
-      </div></div>`;
+      </div>
+      ${isAdminMode() ? '' : '<div class="faint small mt-8" data-tag-hint>A new tag you type here is kept on this booking only. Only Admin Mode can add a tag to the list.</div>'}
+    </div>`;
   }
 
   /* ---------------- Helper: Editable Vocabulary Dropdowns ----------------
@@ -1419,7 +1421,8 @@
     'add-tier': 'add a pricing tier', 'edit-tier': 'edit a pricing tier',
     'retire-tier': 'retire or delete a pricing tier', 'restore-tier': 'restore a pricing tier',
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
-    'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox'
+    'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
+    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list'
   };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
@@ -1552,6 +1555,8 @@
       case 'save-billing-rates': return saveBillingRates();
       case 'save-cancellation-rules': return saveCancellationRules();
       case 'assistant-toggle': return toggleAssistant(el);
+      case 'clear-security-flags': return clearSecurityFlags();
+      case 'keep-tag': return keepOneOffTag(el.dataset.tag);
       case 'assistant-save': return saveAssistantSettings();
       case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
       case 'assistant-code-generate': return generateAssistantCode();
@@ -1764,7 +1769,7 @@
             ${vocabField({ category: 'PERSON_TYPES', id: 'np-p-type', label: 'Position / Role', selected: 'PI' })}
             ${listPickerField({ id: 'np-p-org', label: 'Lab / Group / Company', values: orgNames(), modalTitle: 'Lab / Group / Company', category: 'ORG' })}
           </div>
-          <div class="field mt-8"><label>Email Address</label><input type="email" class="input" id="np-p-email" placeholder="elena.rostova@institute.org" /></div>
+          <div class="mt-8">${personIdentifierFields('np-p', null)}</div>
         </div>
 
 
@@ -1846,9 +1851,14 @@
     const inputs = {
       title: 'title', code: 'code', status: 'status', priority: 'priority', piId: 'pi', grantId: 'grant',
       modality: 'modality', funding: 'funding', sample: 'sample', startDate: 'start', endDate: 'end',
-      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', organization: 'p-org'
+      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', mobile: 'p-mobile', workId: 'p-workid',
+      orcid: 'p-orcid', otherId: 'p-otherid', organization: 'p-org'
     };
-    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+    return (error) => {
+      // A new PI with no identifier is refused as a whole: mark all five boxes.
+      const ids = error.code === 'identifier-required' ? ['p-email', 'p-mobile', 'p-workid', 'p-orcid', 'p-otherid'] : [inputs[error.field]];
+      ids.forEach((id) => { const el = id && m.querySelector(`#${prefix}-${id}`); if (el) el.classList.add('is-invalid'); });
+    };
   }
 
   async function npSave() {
@@ -1859,7 +1869,10 @@
     const val = (id) => m.querySelector(`#np-${id}`).value;
     if (val('p-first').trim() || val('p-last').trim()) {
       delete input.piId;
-      input.newPi = { firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'), email: val('p-email') };
+      input.newPi = {
+        firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'),
+        email: val('p-email'), mobile: val('p-mobile'), workId: val('p-workid'), orcid: val('p-orcid'), otherId: val('p-otherid')
+      };
     }
     const res = await runCommand('projects.create', input, { onError: markProjectField(m, 'np') });
     if (!res) return;
@@ -2194,6 +2207,25 @@
   }
 
   /* ---------------- People CRUD with Labs / Organizations ---------------- */
+  // The five identifiers (owner's ruling P10): a person needs at least one, any one will do. The
+  // rule is people.create / people.update's; this only draws the boxes. `prefix` is the dialog's id
+  // prefix ('p', 'pe', or 'np-p' for the inline form in New Project); `p` the stored person, if any.
+  function personIdentifierFields(prefix, p) {
+    const v = (k) => esc((p && p[k]) || '');
+    return `
+      <div class="field">
+        <label>Identifiers</label>
+        <div class="faint small mb-8">Fill in at least one of these five. They are how two people with the same name are told apart.</div>
+        <div class="grid cols-2">
+          <div class="field"><label for="${prefix}-email">Email Address</label><input type="email" class="input" id="${prefix}-email" value="${v('email')}" placeholder="jane.doe@university.edu" /></div>
+          <div class="field"><label for="${prefix}-mobile">Mobile</label><input type="tel" class="input" id="${prefix}-mobile" value="${v('mobile')}" placeholder="Optional" /></div>
+          <div class="field"><label for="${prefix}-workid">Work ID</label><input class="input" id="${prefix}-workid" value="${v('work_id')}" placeholder="Optional" /></div>
+          <div class="field"><label for="${prefix}-orcid">ORCID iD</label><input class="input" id="${prefix}-orcid" value="${v('orcid')}" placeholder="0000-0002-1825-0097" /></div>
+          <div class="field"><label for="${prefix}-otherid">Other ID</label><input class="input" id="${prefix}-otherid" value="${v('other_id')}" placeholder="Optional" /></div>
+        </div>
+      </div>`;
+  }
+
   function addPerson(callback = null) {
     _personSavedCallback = callback;
 
@@ -2207,12 +2239,9 @@
         </div>
         <div class="grid cols-2">
           ${listPickerField({ id: 'p-dept', label: 'Department', values: deptNames(), modalTitle: 'Department', category: 'DEPT' })}
-          <div class="field"><label>Email Address</label><input type="email" class="input" id="p-email" placeholder="jane.doe@university.edu" /></div>
-        </div>
-        <div class="grid cols-2">
-          <div class="field"><label>Mobile</label><input type="tel" class="input" id="p-mobile" placeholder="Optional" /></div>
           <div class="field"><label>Campus</label><input class="input" id="p-campus" placeholder="e.g. Main campus" /></div>
         </div>
+        ${personIdentifierFields('p', null)}
         <div class="field"><label>Research Focus Notes</label><input class="input" id="p-note" placeholder="e.g. Single-molecule localization microscopy" /></div>
         <div class="field">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="p-is-staff" /> Facility Staff (billable by the hour on bookings)</label>
@@ -2233,13 +2262,19 @@
     return {
       name: val('name'), type: val('type'), organization: val('org'), department: val('dept'),
       email: val('email'), mobile: val('mobile'), campus: val('campus'), note: val('note'),
+      workId: val('workid'), orcid: val('orcid'), otherId: val('otherid'),
       isStaff: m.querySelector(`#${prefix}-is-staff`).checked,
       rate: Number(val('rate')) || 0
     };
   }
-  // The command names the field ('name'); the dialog knows which input that is.
+  // The command names the field ('name'); the dialog knows which input that is. A person with no
+  // identifier at all is refused as a whole, so all five boxes are marked.
   function markPersonField(m, prefix) {
-    return (error) => { if (error.field === 'name') m.querySelector(`#${prefix}-name`).classList.add('is-invalid'); };
+    const boxes = { name: ['name'], email: ['email'], mobile: ['mobile'], workId: ['workid'], orcid: ['orcid'], otherId: ['otherid'] };
+    return (error) => {
+      const ids = error.code === 'identifier-required' ? ['email', 'mobile', 'workid', 'orcid', 'otherid'] : (boxes[error.field] || []);
+      ids.forEach((id) => { const el = m.querySelector(`#${prefix}-${id}`); if (el) el.classList.add('is-invalid'); });
+    };
   }
 
   async function pSave() {
@@ -2275,12 +2310,9 @@
         </div>
         <div class="grid cols-2">
           ${listPickerField({ id: 'pe-dept', label: 'Department', values: deptNames(), selected: p.department || '', modalTitle: 'Department', category: 'DEPT' })}
-          <div class="field"><label>Email Address</label><input type="email" class="input" id="pe-email" value="${esc(p.email || '')}" /></div>
-        </div>
-        <div class="grid cols-2">
-          <div class="field"><label>Mobile</label><input type="tel" class="input" id="pe-mobile" value="${esc(p.mobile || '')}" placeholder="Optional" /></div>
           <div class="field"><label>Campus</label><input class="input" id="pe-campus" value="${esc(p.campus || '')}" placeholder="e.g. Main campus" /></div>
         </div>
+        ${personIdentifierFields('pe', p)}
         <div class="field"><label>Research Focus Notes</label><input class="input" id="pe-note" value="${esc(p.note || '')}" /></div>
         <div class="field">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="pe-is-staff" ${p.is_staff ? 'checked' : ''} /> Facility Staff (billable by the hour on bookings)</label>
@@ -4649,8 +4681,12 @@
 
   function toggleAssistant(el) {
     if (el.checked) {
+      // A connection turned off for sending hidden characters (three times) comes back only through
+      // a person with Admin Mode, and only then are the mark and the count cleared.
+      if (Bridge.suspended() && !requireAdmin('turn the assistant connection back on')) { el.checked = false; return; }
       const fields = readAssistantFields();
       if (!fields) { el.checked = false; return; }
+      if (Bridge.suspended()) Bridge.clearSuspension();
       Bridge.saveSettings(fields);
       Bridge.setEnabled(true);
       UI.toast('Assistant connection turned on');
@@ -4658,6 +4694,24 @@
       Bridge.setEnabled(false);
       UI.toast('Assistant connection turned off');
     }
+    refresh();
+  }
+
+  // "Keep in List" on a one-off booking tag (owner's ruling B18): it becomes an ordinary term, which
+  // every tag picker offers. Not a command (a Settings action), so Admin Mode is checked here too.
+  function keepOneOffTag(tag) {
+    if (!requireAdmin('keep a one-off tag in the list')) return;
+    if (!DB.promoteOneOffTag(String(tag || ''))) { UI.toast('That tag is no longer a one-off tag', 'error'); refresh(); return; }
+    UI.toast(`"${tag}" is now in the tag list`);
+    refresh();
+  }
+
+  // Empties the Security Flags list. Not a command (it is a Settings action, like the other cards),
+  // so Admin Mode is checked here as well as by the dispatcher.
+  function clearSecurityFlags() {
+    if (!requireAdmin('clear the security flags')) return;
+    DB.run('DELETE FROM security_flags');
+    UI.toast('Security flags cleared');
     refresh();
   }
 

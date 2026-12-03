@@ -59,6 +59,63 @@ describe('people.update: an old record is editable', () => {
   });
 });
 
+describe('identifiers (ruling P10): a person saved before the rule is editable', () => {
+  test('a person with no email, mobile, work ID, ORCID iD or other ID has everything else edited, with the blank identifiers sent back as the dialog sends them', () => {
+    const id = insert("INSERT INTO people (name, type, organization, department, campus, note, is_staff, rate) VALUES ('Old Timer','PhD','Bio Lab','D','C','n',0,0)");
+    const before = row('people', id);
+    ok('people.update', { id, name: 'Old Timer', type: 'PhD', organization: 'Bio Lab', department: 'D', email: '', mobile: '', workId: '', orcid: '', otherId: '', campus: 'C2', note: 'edited', isStaff: false, rate: 0 });
+    assert.deepEqual(row('people', id), Object.assign({}, before, { campus: 'C2', note: 'edited' }));
+    // The rule still bites where it should: the last identifier cannot be taken away...
+    ok('people.update', { id, email: 'now@x.org' });
+    assert.equal(run('people.update', { id, email: '' }).errors[0].code, 'identifier-required');
+  });
+  test('a stored ORCID iD in a shape the rule would refuse comes back untouched; changing it is checked', () => {
+    const id = insert("INSERT INTO people (name, type, orcid) VALUES ('Odd Orcid','PhD','orcid-pending')");
+    ok('people.update', { id, orcid: 'orcid-pending', note: 'edited' });
+    assert.equal(row('people', id).orcid, 'orcid-pending');
+    assert.equal(run('people.update', { id, orcid: 'orcid-pending-2' }).errors[0].code, 'invalid-orcid');
+  });
+});
+
+describe('one-off tags (ruling B18): a booking that already holds tags is editable', () => {
+  test('the tags an older booking holds (listed nowhere) are sent back unchanged: nothing is flagged, listed or said; a genuinely new tag is one-off', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Old booking', '2026-01-01', 'old-tag, Another')");
+    const res = ok('bookings.update', { id, title: 'Renamed', tags: ['old-tag', 'Another'] });
+    assert.equal(res.message, 'Booking updated');
+    assert.equal(DB.row("SELECT COUNT(*) AS c FROM vocab WHERE category='BOOKING_TAG'").c, 0, 'no list row is written for a tag the booking already had');
+    const more = ok('bookings.update', { id, tags: ['old-tag', 'Another', 'fresh'] });
+    assert.match(more.message, /The new tag "fresh" is a one-off tag/);
+    assert.deepEqual(DB.rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG'").map((r) => [r.value, r.one_off]), [['fresh', 1]]);
+  });
+});
+
+describe('hidden characters (ruling H1): a record that already holds one is editable', () => {
+  test('a person\'s name and a project\'s title with a direction override are sent back unchanged; nothing is rewritten, asked or flagged', () => {
+    const id = insert("INSERT INTO people (name, type, email, note) VALUES (?, 'PhD', 'old@x.org', 'n')", ['Old‮Name']);
+    const before = row('people', id);
+    const res = ok('people.update', { id, name: 'Old‮Name', type: 'PhD', organization: '', department: '', email: 'old@x.org', mobile: '', campus: '', note: 'edited', isStaff: false, rate: 0 });
+    assert.deepEqual(row('people', id), Object.assign({}, before, { note: 'edited' }), 'only the note moved; the name keeps its old character');
+    assert.equal(res.hiddenCharacters, undefined);
+    const pid = insert("INSERT INTO projects (title, code, status, priority) VALUES (?, 'OLD-H1', 'Active', 'Medium')", ['Old‮Plan']);
+    const pres = ok('projects.update', { id: pid, title: 'Old‮Plan', notes: 'edited' });
+    assert.equal(row('projects', pid).title, 'Old‮Plan');
+    assert.equal(pres.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0);
+  });
+  test('a stored name with a soft hyphen sent back is not "renamed": a namesake is not asked about', () => {
+    const a = insert("INSERT INTO people (name, type, email) VALUES (?, 'PhD', 'a@x.org')", ['Da­na']);
+    insert("INSERT INTO people (name, type, email) VALUES ('Dana', 'PhD', 'b@x.org')");
+    assert.equal(run('people.update', { id: a, name: 'Da­na', note: 'edited' }).ok, true);
+    assert.equal(row('people', a).name, 'Da­na');
+  });
+  test('changing the field cleans it, and only then', () => {
+    const id = insert("INSERT INTO people (name, type, email) VALUES (?, 'PhD', 'old@x.org')", ['Old‮Name']);
+    const res = ok('people.update', { id, name: 'New‮Name' });
+    assert.equal(row('people', id).name, 'New_Name');
+    assert.equal(res.hiddenCharacters.count, 1);
+  });
+});
+
 describe('projects.update: an old record is editable', () => {
   test('an end before the start, an unlisted status, flag and modality, a blank priority, and a grant and PI that no longer exist are sent back; nothing else moves', () => {
     const id = insert(`INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)
@@ -196,14 +253,14 @@ describe('every refusal comes before any question', () => {
     refusedFirst('projects.update', { id: 1, title: 'other', piId: ids.retired }, 'retired');
     assert.equal(run('projects.update', { id: 1, title: 'other' }).confirm.code, 'duplicate-name');
     refusedFirst('projects.create', { title: 'Other', piId: ids.retired }, 'retired');
-    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: 'Zed', lastName: 'Q', type: 'Not A Role' } }, 'invalid-value');
-    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: ' ', lastName: ' ' } }, 'required');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: 'Zed', lastName: 'Q', type: 'Not A Role', email: 'pi@x.org' } }, 'invalid-value');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: ' ', lastName: ' ', email: 'pi@x.org' } }, 'required');
     assert.equal(run('projects.create', { title: 'Other' }).confirm.code, 'duplicate-name');
     assert.equal(row('projects', other).title, 'Other');
   });
   test('projects.create: a namesake new PI is asked first, and the project\'s own namesake question only after it (both are questions)', () => {
     insert("INSERT INTO projects (title, code) VALUES ('Other','X-9')");
-    const r = run('projects.create', { title: 'Other', newPi: { firstName: 'Alice', lastName: '' } });
+    const r = run('projects.create', { title: 'Other', newPi: { firstName: 'Alice', lastName: '', email: 'pi@x.org' } });
     assert.equal(r.confirm.code, 'duplicate-name');
     assert.match(r.confirm.message, /a person named/);
   });

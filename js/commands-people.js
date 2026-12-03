@@ -18,8 +18,11 @@
     type: { type: 'string', description: 'Position / Role — a term from the facility\'s Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank.' },
     organization: { type: 'string', description: 'Lab / Group / Company. Free text; a new name creates a new lab.' },
     department: { type: 'string', description: 'Department. Free text.' },
-    email: { type: 'string', description: 'Email address.' },
-    mobile: { type: 'string', description: 'Mobile phone number.' },
+    email: { type: 'string', description: 'Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one.' },
+    mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
+    workId: { type: 'string', description: 'Work ID: the person\'s employee, student or staff number at their institution. One of the five identifiers.' },
+    orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers.' },
+    otherId: { type: 'string', description: 'Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers.' },
     campus: { type: 'string', description: 'Campus.' },
     note: { type: 'string', description: 'Research focus notes.' },
     isStaff: { type: 'boolean', description: 'True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members.' },
@@ -36,9 +39,20 @@
     return {
       name: p.name || '', type: p.type || '', organization: p.organization || '', department: p.department || '',
       email: p.email || '', mobile: p.mobile || '', campus: p.campus || '', note: p.note || '',
+      workId: p.work_id || '', orcid: p.orcid || '', otherId: p.other_id || '',
       isStaff: !!p.is_staff, rate: Number(p.rate) || 0
     };
   }
+
+  /* A person must have at least one way to be told apart from another (owner's ruling P10): an
+     email address, a mobile number, a Work ID, an ORCID iD or an Other ID. Any one will do. */
+  const IDENTIFIER_COLUMNS = ['email', 'mobile', 'work_id', 'orcid', 'other_id'];
+  const hasIdentifier = (row) => IDENTIFIER_COLUMNS.some((c) => String(row[c] == null ? '' : row[c]).trim() !== '');
+  const NEEDS_IDENTIFIER = 'Give at least one of: email, mobile, work ID, ORCID iD or other ID.';
+
+  // An ORCID is compared and stored in its dashed form; a stored value that is not one (it cannot
+  // be, unless it came from outside) is compared as the text it is.
+  const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
 
   // The checks both add and edit make. Returns the values ready to store.
   function validate(v, h, current) {
@@ -47,13 +61,28 @@
     const rate = Number(v.rate) || 0;
     // Judged on what changed: an older record that already holds a negative rate stays editable.
     if (rate < 0 && !(current && rate === (Number(current.rate) || 0))) h.fail('negative', 'Rate cannot be negative', 'rate');
-    return {
+
+    // The ORCID iD is stored in its dashed form. It is checked only when it CHANGES: a value the
+    // record already holds comes back untouched, whatever shape it has.
+    let orcid = clean(v.orcid);
+    if (orcid && !(current && orcidKey(orcid) === orcidKey(current.orcid))) {
+      orcid = Commands.normalizeOrcid(orcid);
+      if (!orcid) h.fail('invalid-orcid', 'ORCID iD must be 16 characters: 15 digits and a final digit or X, for example 0000-0002-1825-0097.', 'orcid');
+    } else if (orcid) orcid = current.orcid;
+
+    const out = {
       name,
       type: h.vocab('PERSON_TYPES', clean(v.type), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
       organization: clean(v.organization), department: clean(v.department), email: clean(v.email),
       mobile: clean(v.mobile), campus: clean(v.campus), note: clean(v.note),
+      workId: clean(v.workId), orcid, otherId: clean(v.otherId),
       isStaff: v.isStaff ? 1 : 0, rate
     };
+    // A new person needs one identifier. An edit is refused only when it takes away the LAST one a
+    // person had: someone saved before this rule (with none) stays editable in every other field.
+    const nowHas = hasIdentifier({ email: out.email, mobile: out.mobile, work_id: out.workId, orcid: out.orcid, other_id: out.otherId });
+    if (!nowHas && (!current || hasIdentifier(current))) h.fail('identifier-required', NEEDS_IDENTIFIER, 'email');
+    return out;
   }
 
   /* Telling people apart (owner's decision). Two people can share a name, so a name alone does
@@ -75,7 +104,8 @@
 
   function describe(p) {
     // One bracket, not two: "Dana Levi" (retired; Levi Lab, dana@x.org).
-    const details = [p.organization, p.email, p.mobile].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+    const ids = [['work ID', p.work_id], ['ORCID iD', p.orcid], ['other ID', p.other_id]].filter(([, x]) => String(x || '').trim()).map(([label, x]) => `${label} ${String(x).trim()}`);
+    const details = [p.organization, p.email, p.mobile].concat(ids).map((x) => String(x || '').trim()).filter(Boolean).join(', ');
     const inside = [p.is_retired ? 'retired' : '', details].filter(Boolean).join('; ');
     return `"${p.name}"${inside ? ` (${inside})` : ''}`;
   }
@@ -84,14 +114,22 @@
     const name = Commands.fold(v.name);
     const email = Commands.fold(v.email);
     const mobile = digits(v.mobile);
-    const others = DB.rows('SELECT id, name, organization, email, mobile, is_retired FROM people ORDER BY id')
+    const workId = Commands.fold(v.workId);
+    const orcid = v.orcid ? orcidKey(v.orcid) : '';
+    const otherId = Commands.fold(v.otherId);
+    const others = DB.rows('SELECT id, name, organization, email, mobile, work_id, orcid, other_id, is_retired FROM people ORDER BY id')
       .filter((p) => p.id !== exceptId);
     const sameContact = (p) => {
       const why = [];
       if (email && Commands.fold(p.email) === email) why.push('email address');
       if (mobile.length >= 7 && digits(p.mobile) === mobile) why.push('mobile number');
+      if (workId && Commands.fold(p.work_id) === workId) why.push('work ID');
+      if (orcid && p.orcid && orcidKey(p.orcid) === orcid) why.push('ORCID iD');
+      if (otherId && Commands.fold(p.other_id) === otherId) why.push('other ID');
       return why;
     };
+    // "email address and mobile number", "email address, work ID and ORCID iD".
+    const sayList = (list) => (list.length > 2 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list.join(' and '));
 
     if (compare.name) {
       const namesakes = others.filter((p) => Commands.fold(p.name) === name)
@@ -102,7 +140,7 @@
         h.confirm('duplicate-name', {
           title: 'Duplicate Name',
           message: (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
-            + (shared.length ? ` The ${sameContact(shared[0]).join(' and ')} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
+            + (shared.length ? ` The ${sayList(sameContact(shared[0]))} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
             // A retired namesake is usually the same person coming back: say what to do instead.
             + (namesakes.some((p) => p.is_retired) ? ' If this is the retired person returning, restore them instead of adding a new record.' : '')
             + ' Continue anyway?',
@@ -116,7 +154,7 @@
         const why = sameContact(match);
         h.confirm('duplicate-contact', {
           title: 'Possible Duplicate',
-          message: `${describe(match)} already has this ${why.join(' and ')}. Two records for one person split their history. Continue anyway?`,
+          message: `${describe(match)} already has this ${sayList(why)}. Two records for one person split their history. Continue anyway?`,
           confirmText: 'Continue'
         });
       }
@@ -126,14 +164,14 @@
   Commands.define({
     name: 'people.create',
     title: 'Add Person',
-    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person\'s lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known. Needs Admin Mode.',
+    description: 'Register a new person: a researcher, lab member or facility staff member. Returns the new person\'s id. Every person needs at least one of five identifiers: email, mobile, workId, orcid or otherId (any one will do; send every one that is known), or it is refused. People are told apart by these identifiers, not by name: if someone with the same name already exists it asks first and shows that person\'s lab and identifiers, and if someone under a different name already has the same email, mobile, work ID, ORCID iD or other ID it asks too. Needs Admin Mode.',
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
       h.admin('Only Admin Mode can add a person');
-      const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', isStaff: false, rate: 0 }, input), h, null);
+      const v = validate(Object.assign({ type: '', organization: '', department: '', email: '', mobile: '', campus: '', note: '', workId: '', orcid: '', otherId: '', isStaff: false, rate: 0 }, input), h, null);
       askAboutLookAlikes(v, h, null, { name: true, contact: true });
-      DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus) VALUES (?,?,?,?,?,?,?,?,?,?)',
-        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus]);
+      DB.run('INSERT INTO people (name, type, organization, department, email, note, is_staff, rate, mobile, campus, work_id, orcid, other_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
+        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, v.workId, v.orcid, v.otherId]);
       return { id: h.lastId(), entity: 'people', message: `Registered ${v.name}` };
     }
   });
@@ -141,7 +179,7 @@
   Commands.define({
     name: 'people.update',
     title: 'Edit Person',
-    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person\'s lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.',
+    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name or any identifier (email, mobile, workId, orcid, otherId) asks for confirmation first when another person already has the same name (it shows that person\'s lab and identifiers) or the same identifier under a different name; editing anything else never asks, even if an older record already shares a name or identifiers. A person needs at least one identifier: an edit that would remove the last one is refused, but a person saved with none (an older record) can still be edited in every other field. An ORCID iD that is not 16 characters (15 digits and a final digit or X) is refused when it is changed. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The person\'s id.' } }, FIELDS), required: ['id'] },
     run(input, h) {
       h.admin('Only Admin Mode can edit a person');
@@ -157,13 +195,15 @@
       // namesake must not make every later edit ask. Either change also runs the comparison with
       // people under OTHER names, so renaming away from a namesake who shares the email still asks.
       const nameChanged = Commands.fold(v.name) !== Commands.fold(before.name);
-      const contactChanged = Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile);
+      const contactChanged = Commands.fold(v.email) !== Commands.fold(before.email) || digits(v.mobile) !== digits(before.mobile)
+        || Commands.fold(v.workId) !== Commands.fold(before.work_id) || Commands.fold(v.otherId) !== Commands.fold(before.other_id)
+        || (v.orcid ? orcidKey(v.orcid) : '') !== (before.orcid ? orcidKey(before.orcid) : '');
       askAboutLookAlikes(v, h, input.id, {
         name: nameChanged ? true : (contactChanged ? 'shared' : false),
         contact: nameChanged || contactChanged
       });
-      DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=? WHERE id=?',
-        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, input.id]);
+      DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=?, work_id=?, orcid=?, other_id=? WHERE id=?',
+        [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, v.workId, v.orcid, v.otherId, input.id]);
       // meetings.attendees is a stored copy of attendee names for display. Only a rename can leave
       // it stale, and refreshing it costs one query per booking this person ever attended — so it
       // runs on a rename and not on an email- or rate-only edit.

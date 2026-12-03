@@ -171,9 +171,11 @@ level the app will use when users are managed later. It is held in three places,
    **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
    forces the choice: it fails for any command in neither `ADMIN_COMMANDS`
    (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
-   gated ones refuse `admin-required` first with nothing written, open ones still work.
+   gated ones refuse `admin-required` first with nothing written, open ones still work. The one
+   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test (the
+   assistant never has Admin Mode, so it can never read the flags).
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
-   list terms, renames, backup restore, clearing data). One helper, one toast
+   list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
    gated is listed in `ADMIN_ACTS`, which `handleAct` consults first, so a control switched back on
    from the page still does nothing; the guided tour opens these dialogs by calling their
@@ -190,6 +192,43 @@ because a picker hides a record, a select offers certain values, or an input has
 a rule: a caller that never sees the form can send what the form never would. A command enforces
 everything the form prevents (ruling G1). The dialog may *also* hint (the Edit Booking dialog's
 "needs Admin Mode" line), but the command is what refuses.
+
+**Hidden characters (ruling H1) are cleaned in ONE place, the core.** `Commands.run` and `runExternal`
+clean every string anywhere in a command's input (any depth) before the handler sees it, for every
+actor, so a domain file has no rule of its own about them and a new text field needs nothing. A run of
+the characters in `REPLACED_AND_FLAGGED` (tag characters, direction overrides and isolates, invisible
+operators, controls; each set has its reason in the comment in `commands.js`) becomes ONE `_` and is
+flagged; `REMOVED_SILENTLY` (soft hyphen, zero-width space) is dropped; the direction marks, the joiners
+and the emoji selectors are kept, because Hebrew and emoji need them. The result carries
+`hiddenCharacters: { count, fields }` (also on a dry run and a refusal) and a success adds one sentence
+to `message`, which the dialogs' toast shows. The flag is a `security_flags` row (no copy of the text,
+no `REFERENCES`, newest 500) written by `recordFlags` in its OWN transaction AFTER the command's has
+ended, because a refusal rolls its writes back and a flag written inside would go with them; a dry run
+and a lookup never write one, and a confirmed save run again is flagged once. A stored value that
+already holds such a character is untouched until changed: an Edit dialog echoes every field back, so a
+top-level text field that arrives exactly as one of the named record's stored columns holds it is left
+as it arrived (`restoreEchoes`); that keeps "changed, not sent" true for H1, and
+`commands-legacy-rows.test.js` plants such rows. A person at the app is only flagged (there are no
+accounts to lock out); for the assistant see "Assistant connector".
+
+**A person needs one of five identifiers (ruling P10).** Email, mobile, Work ID (`work_id`), ORCID iD
+(`orcid`) and Other ID (`other_id`). `people.create` refuses none (`identifier-required`); `people.update`
+refuses only an edit that REMOVES the last one of a person who had one, so a person saved with none stays
+editable. An ORCID iD is stored as `0000-0000-0000-000X` (`Commands.normalizeOrcid`, in the core because
+the people lookup searches by it too) and is checked only when it changes. The same Work ID, ORCID iD or
+Other ID on another person asks `duplicate-contact` exactly as an email does (P9). A new place that shows
+or reads a person's email or mobile must decide about the other three (the exports decided: the full
+People sheet and the Activity Certificate carry them, a project report's team list does not).
+
+**A new booking tag is a one-off tag without Admin Mode (ruling B18).** `planTags` / `applyTagPlan` in
+`js/commands-bookings.js`. With Admin Mode a tag the list lacks joins it (`DB.addVocab`); without it, and
+ALWAYS for the assistant, the tag stays on that booking and is a `vocab` row with `one_off = 1`
+(`DB.addOneOffTag`): `DB.vocabList` and `DB.bookingTagCounts` leave it out, so no picker and not
+`lists.get` offers it, and on another booking it becomes that booking's one-off tag again. Only a tag NEW
+TO THAT BOOKING is decided about, so an edit that sends the stored tags back changes nothing. A one-off tag
+no booking uses is removed (`DB.pruneOneOffTags`, after every save and delete); Settings' Booking Tags card
+lists them under "One-Off Tags" and `keep-tag` (Admin Mode) promotes one. No other command adds a term to a
+managed list, and `commands-one-off-tags.test.js` fails if one starts to.
 
 **The contract** (the header of `js/commands.js` is the full text). `Commands.run(name, input,
 ctx)` returns exactly one of:
@@ -475,7 +514,13 @@ and challenges are recognised by a mark only the helper can make, so flooding `/
 tab's (see "Challenges" in `connector/README.md`).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
-selector or a `data-act`. **Timeouts:** the helper waits 5 minutes for the person and the tab lets go
+selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`
+(real runs and dry runs, once per request, in `UI.storage` `assistant-bridge-flagged`), shows a red line in
+the approval dialog, and at the third declines it and everything queued, turns the connection off and sets
+`assistant-bridge-suspended`; the Settings card then shows the `suspended` status line and switching it on
+again needs Admin Mode (`toggleAssistant`), which clears the mark and the count. A request that is only
+ever dry-run is counted by the bridge but, being a dry run, leaves no `security_flags` row.
+**Timeouts:** the helper waits 5 minutes for the person and the tab lets go
 at 290 s; to cope with a client that gives up sooner, it sends `notifications/progress` every 15 s
 when the call carries `_meta.progressToken`, honours `notifications/cancelled` (the tab is told, so a
 late Allow does nothing), and its "not approved in time" answer tells the assistant not to retry

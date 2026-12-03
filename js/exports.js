@@ -1115,12 +1115,15 @@
     XLSX.utils.book_append_sheet(wb, wsM, 'Milestones');
 
     // Sheet 3: People
-    const peopleRows = [['Name', 'Status', 'Type', 'Lab / Group / Company', 'Department', 'Email', 'Notes', 'Facility Staff', `Rate/hr (${DB.getConfig('currency', '$')})`]];
-    DB.rows('SELECT name, type, organization, department, email, note, is_staff, rate, is_retired FROM people ORDER BY is_retired, name').forEach((pe) => {
-      peopleRows.push([pe.name, pe.is_retired ? 'Retired' : 'Active', pe.type || '—', pe.organization || '—', pe.department || '—', pe.email || '—', pe.note || '', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
+    // The five identifiers (email, mobile, work ID, ORCID iD, other ID) are what tell two people with
+    // the same name apart, so the full registry carries all of them. (A project report's team list
+    // keeps its one contact column, the email: it is made to be shared, and a work ID is internal.)
+    const peopleRows = [['Name', 'Status', 'Type', 'Lab / Group / Company', 'Department', 'Email', 'Mobile', 'Work ID', 'ORCID iD', 'Other ID', 'Notes', 'Facility Staff', `Rate/hr (${DB.getConfig('currency', '$')})`]];
+    DB.rows('SELECT name, type, organization, department, email, mobile, work_id, orcid, other_id, note, is_staff, rate, is_retired FROM people ORDER BY is_retired, name').forEach((pe) => {
+      peopleRows.push([pe.name, pe.is_retired ? 'Retired' : 'Active', pe.type || '—', pe.organization || '—', pe.department || '—', pe.email || '—', pe.mobile || '—', pe.work_id || '—', pe.orcid || '—', pe.other_id || '—', pe.note || '', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
     });
     const wsPe = XLSX.utils.aoa_to_sheet(peopleRows);
-    wsPe['!cols'] = [{ wch: 25 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 40 }, { wch: 10 }, { wch: 10 }];
+    wsPe['!cols'] = [{ wch: 25 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 16 }, { wch: 40 }, { wch: 10 }, { wch: 10 }];
     XLSX.utils.book_append_sheet(wb, wsPe, 'People');
 
     // Sheet 4: Instruments
@@ -1552,6 +1555,9 @@
       ['Campus', p.campus || '—'],
       ['Email', p.email || '—'],
       ['Mobile', p.mobile || '—'],
+      ['Work ID', p.work_id || '—'],
+      ['ORCID iD', p.orcid || '—'],
+      ['Other ID', p.other_id || '—'],
       ['Facility Staff', p.is_staff ? 'Yes' : 'No'],
       ['Record Status', p.is_retired ? 'Retired' : 'Active'],
       ['Range From', from || 'Earliest'],

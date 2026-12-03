@@ -187,6 +187,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     const people = await countRows('people'); const projects = await countRows('projects');
     await clickNewProject();
     await page.fill('.modal #np-p-last', 'Solo');
+    await page.fill('.modal #np-p-email', 'solo@example.org');
     await page.fill('.modal #np-end', '2020-01-01');
     await page.fill('.modal #np-start', '2026-01-01');
     await page.fill('.modal #np-title', 'Refused With New PI');
@@ -209,6 +210,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.fill('.modal #np-title', 'Namesake PI Only');
     await page.fill('.modal #np-p-first', "Nell");
     await page.fill('.modal #np-p-last', "O'Namesake <b>");
+    await page.fill('.modal #np-p-email', 'nell@example.org');
     await page.click('.modal [data-act="np-save"]');
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
     assert.match(await page.textContent(`${top} .body`), /^There is already a person named "Nell O'Namesake <b>"\. Continue anyway\?/);
@@ -227,6 +229,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.fill('.modal #np-title', "namesake o'project <I>");
     await page.fill('.modal #np-p-first', 'Nell');
     await page.fill('.modal #np-p-last', "O'Namesake <b>");
+    await page.fill('.modal #np-p-email', 'nell@example.org');
     await page.click('.modal [data-act="np-save"]');
 
     // First question: the person. Yes.
@@ -673,6 +676,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.waitForSelector('.modal #p-name');
     assert.equal(await modalCount(), 2, 'the registration dialog is stacked on Add Team Member');
     await page.fill('.modal #p-name', 'Stacked Newcomer');
+    await page.fill('.modal #p-email', 'stacked@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForTimeout(300);
 
@@ -706,6 +710,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
       assert.equal(await page.isDisabled('.modal [data-act="app-person-save"]'), true);
       await page.click('.modal [data-act="app-add-person"]');
       await page.fill('.modal #p-name', 'Only Choice');
+      await page.fill('.modal #p-email', 'only@example.org');
       await page.click('.modal [data-act="p-save"]');
       await page.waitForTimeout(300);
       const newId = await personId('Only Choice');
@@ -731,6 +736,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.waitForSelector('.modal #p-name');
     assert.equal(await modalCount(), 2);
     await page.fill('.modal #p-name', 'Edit Form Newcomer');
+    await page.fill('.modal #p-email', 'editform@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForTimeout(300);
 

@@ -32,6 +32,10 @@ const OPEN_COMMANDS = [
   'outputs.create', 'outputs.update', 'outputs.delete'
 ];
 
+// Read-only lookups are open by definition, except these: what they report is the facility's own
+// to see (the security flags list who tried what). Refused first, like a gated command.
+const ADMIN_LOOKUPS = ['security.flags'];
+
 let shared; let app; let Commands; let DB; let ids;
 const NO_ADMIN = { admin: false, now: NOW };
 const ADMIN = { admin: true, now: NOW };
@@ -53,7 +57,7 @@ function snapshot() {
 // For each gated command: `invalid` would be refused for some OTHER reason (an unknown record, a
 // blank name) if Admin Mode were not checked first; `valid` is something that works with it.
 const GATED = {
-  'people.create':          { invalid: () => ({ name: '' }), valid: () => ({ name: 'Zed Zimmer' }) },
+  'people.create':          { invalid: () => ({ name: '' }), valid: () => ({ name: 'Zed Zimmer', email: 'zed@x.org' }) },
   'people.update':          { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.alice, note: 'x' }) },
   'people.retire':          { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.alice }) },
   'people.restore':         { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.alice }) },
@@ -105,6 +109,23 @@ describe('the two lists cover every command', () => {
   test('the table below has a case for every gated command', () => {
     assert.deepEqual(Object.keys(GATED).sort(), ADMIN_COMMANDS.slice().sort());
   });
+});
+
+describe('a lookup that needs Admin Mode (owner\'s ruling H1)', () => {
+  for (const name of ADMIN_LOOKUPS) {
+    test(`${name}: a real read-only lookup, refused first without Admin Mode, answers with it, says so in its description`, () => {
+      const d = Commands.list().find((c) => c.name === name);
+      assert.ok(d && d.readOnly, `${name} is a read-only lookup`);
+      assert.match(d.description, / Needs Admin Mode\.$/);
+      const refused = run(name, {}, NO_ADMIN);
+      assert.deepEqual(refused.errors.map((e) => e.code), ['admin-required']);
+      assert.match(refused.errors[0].message, /^Only Admin Mode can /);
+      assert.equal(run(name, {}, ADMIN).ok, true);
+      const src = readSource('commands-queries');
+      const handler = src.slice(src.indexOf(`name: '${name}'`)).match(/\n    run\(input, h\) \{\n(.*)\n/);
+      assert.ok(handler && /^      h\.admin\('Only Admin Mode can /.test(handler[1]), `${name}: h.admin must be the first statement of the handler`);
+    });
+  }
 });
 
 describe('the screen half of the gate (js/app.js)', () => {
@@ -194,6 +215,7 @@ describe('every open command still works without Admin Mode', () => {
   test('every read-only lookup answers without Admin Mode', () => {
     const lookups = Commands.list().filter((c) => c.readOnly);
     assert.ok(lookups.length >= 10, 'the lookups are there');
+    assert.ok(lookups.some((c) => c.name === 'security.flags'), 'security.flags is the one lookup that needs Admin Mode (see ADMIN_LOOKUPS)');
     for (const c of ['people.find', 'instruments.find', 'projects.find', 'grants.find', 'lists.get', 'facility.now']) {
       const res = run(c, {}, NO_ADMIN);
       assert.equal(res.ok, true, `${c}: ${JSON.stringify(res)}`);
@@ -201,10 +223,10 @@ describe('every open command still works without Admin Mode', () => {
   });
 
   test('a project with an inline new PI: creating it is refused as a project, not as a person', () => {
-    const res = run('projects.create', { title: 'With a new PI', newPi: { firstName: 'Dr', lastName: 'New' } }, NO_ADMIN);
+    const res = run('projects.create', { title: 'With a new PI', newPi: { firstName: 'Dr', lastName: 'New', email: 'pi@x.org' } }, NO_ADMIN);
     assert.deepEqual(res.errors, [{ code: 'admin-required', message: 'Only Admin Mode can create a project' }]);
     assert.equal(DB.row("SELECT COUNT(*) AS c FROM people WHERE name='Dr New'").c, 0);
-    const done = run('projects.create', { title: 'With a new PI', newPi: { firstName: 'Dr', lastName: 'New' } }, ADMIN);
+    const done = run('projects.create', { title: 'With a new PI', newPi: { firstName: 'Dr', lastName: 'New', email: 'pi@x.org' } }, ADMIN);
     assert.equal(done.ok, true, JSON.stringify(done));
     assert.equal(DB.row("SELECT COUNT(*) AS c FROM people WHERE name='Dr New'").c, 1);
   });
@@ -213,7 +235,7 @@ describe('every open command still works without Admin Mode', () => {
 describe('an outside caller gets exactly a normal user\'s reach', () => {
   test('through runExternal with Admin Mode off, a gated command is refused and nobody is asked', async () => {
     let asked = 0;
-    const res = await Commands.runExternal('people.create', { name: 'Eve' }, {}, { admin: false, approve: async () => { asked++; return true; } });
+    const res = await Commands.runExternal('people.create', { name: 'Eve', email: 'eve@x.org' }, {}, { admin: false, approve: async () => { asked++; return true; } });
     assert.deepEqual(res.errors.map((e) => e.code), ['admin-required']);
     assert.equal(asked, 0);
     assert.equal(DB.row("SELECT COUNT(*) AS c FROM people WHERE name='Eve'").c, 0);
@@ -221,7 +243,7 @@ describe('an outside caller gets exactly a normal user\'s reach', () => {
 
   test('if Admin Mode were on, an outside caller\'s use of it would still be put to a person, in words that fit any change', async () => {
     const asked = [];
-    const res = await Commands.runExternal('people.create', { name: 'Eve' }, {}, { admin: true, approve: async (c) => { asked.push(c); return true; } });
+    const res = await Commands.runExternal('people.create', { name: 'Eve', email: 'eve@x.org' }, {}, { admin: true, approve: async (c) => { asked.push(c); return true; } });
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(asked.length, 1);
     assert.equal(asked[0].title, 'Admin Mode Decision');

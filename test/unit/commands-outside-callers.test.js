@@ -138,7 +138,7 @@ describe('every cancel, delete, reinstate and restore says what happened in data
   });
 
   test('every restore says restored', () => {
-    const person = ok('people.create', { name: 'Zed' }).id;
+    const person = ok('people.create', { name: 'Zed', email: 'zed@x.org' }).id;
     DB.run('UPDATE people SET is_retired=1 WHERE id=?', [person]);
     assert.equal(ok('people.restore', { id: person }).data.outcome, 'restored');
     DB.run('UPDATE instruments SET is_retired=1 WHERE id=?', [ids.scopeA]);
@@ -197,7 +197,8 @@ describe('descriptions: "Required." only where the command requires it; the plai
   test('people.update says it asks about a namesake and about shared contact details; people.retire says what happens to a trainer', () => {
     const upd = Commands.list().find((c) => c.name === 'people.update').description;
     assert.match(upd, /same name/);
-    assert.match(upd, /same email or mobile/);
+    assert.match(upd, /same identifier under a different name/);
+    assert.match(upd, /email, mobile, workId, orcid, otherId/);
     const ret = Commands.list().find((c) => c.name === 'people.retire').description;
     assert.match(ret, /only ever trained others/);
     assert.match(ret, /removed as the trainer/);
@@ -212,7 +213,7 @@ describe('descriptions: "Required." only where the command requires it; the plai
     Commands.list().forEach((c) => assert.doesNotMatch(c.description, /\brows?\b|row\(s\)/i, c.name));
   });
   test('the people lookup says "2 people", never "2 persons"; a service-entry lookup says "entries"', () => {
-    ok('people.create', { name: 'P1' });
+    ok('people.create', { name: 'P1', email: 'p1@x.org' });
     assert.equal(run('people.find', {}).message.split(' ')[1], 'people', 'three people on file');
     assert.equal(run('people.find', { query: 'P1' }).message, '1 person');
     ok('serviceEntries.create', { description: 'A' }); ok('serviceEntries.create', { description: 'B' });

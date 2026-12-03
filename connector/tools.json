@@ -173,7 +173,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Free-form tags. Blank and repeated tags are dropped; new tags are added to the facility's tag list."
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
         },
         "attendeeIds": {
           "type": "array",
@@ -418,7 +418,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Free-form tags. Blank and repeated tags are dropped; new tags are added to the facility's tag list."
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
         },
         "attendeeIds": {
           "type": "array",
@@ -603,7 +603,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Free-form tags. Blank and repeated tags are dropped; new tags are added to the facility's tag list."
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
         },
         "attendeeIds": {
           "type": "array",
@@ -1662,7 +1662,7 @@
   {
     "name": "people.create",
     "title": "Add Person",
-    "description": "Register a new person: a researcher, lab member or facility staff member. Returns the new person's id. People are told apart by email address and mobile number, not by name: if someone with the same name already exists it asks first and shows that person's lab, email and mobile, and if someone under a different name already has the same email or mobile it asks too. Always send the email and mobile when they are known. Needs Admin Mode.",
+    "description": "Register a new person: a researcher, lab member or facility staff member. Returns the new person's id. Every person needs at least one of five identifiers: email, mobile, workId, orcid or otherId (any one will do; send every one that is known), or it is refused. People are told apart by these identifiers, not by name: if someone with the same name already exists it asks first and shows that person's lab and identifiers, and if someone under a different name already has the same email, mobile, work ID, ORCID iD or other ID it asks too. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1686,11 +1686,23 @@
         },
         "email": {
           "type": "string",
-          "description": "Email address."
+          "description": "Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one."
         },
         "mobile": {
           "type": "string",
-          "description": "Mobile phone number."
+          "description": "Mobile phone number. One of the five identifiers."
+        },
+        "workId": {
+          "type": "string",
+          "description": "Work ID: the person's employee, student or staff number at their institution. One of the five identifiers."
+        },
+        "orcid": {
+          "type": "string",
+          "description": "ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers."
+        },
+        "otherId": {
+          "type": "string",
+          "description": "Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers."
         },
         "campus": {
           "type": "string",
@@ -1718,7 +1730,7 @@
   {
     "name": "people.find",
     "title": "Find People",
-    "description": "Look up people by name, lab, email or mobile number, to turn a name someone said (\"Dana\", \"the postdoc from the Levi lab\") into an id. A name does not identify a person — two people can share one — so each result carries the lab, email and mobile that tell them apart; search by email or mobile when you have it. Matching ignores upper/lower case and accents (so \"emilie\" finds \"Émilie\") and finds the text anywhere in the name, lab or email. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "description": "Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said (\"Dana\", \"the postdoc from the Levi lab\") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so \"emilie\" finds \"Émilie\") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant. The result says total (how many match), truncated (true when more remain after this page) and offset.",
     "readOnly": true,
     "destructive": false,
     "inputSchema": {
@@ -1727,7 +1739,7 @@
         "query": {
           "type": "string",
           "maxLength": 200,
-          "description": "Text to look for in the name, lab or email, or digits of a mobile number. Leave out to list everyone."
+          "description": "Text to look for in the name, lab, email, work ID or other ID, an ORCID iD, or digits of a mobile number. Leave out to list everyone."
         },
         "organization": {
           "type": "string",
@@ -1820,7 +1832,7 @@
   {
     "name": "people.update",
     "title": "Edit Person",
-    "description": "Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name, the email or the mobile number asks for confirmation first when another person already has the same name (it shows that person's lab, email and mobile) or the same email or mobile under a different name; editing anything else never asks, even if an older record already shares a name or contact details. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.",
+    "description": "Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name or any identifier (email, mobile, workId, orcid, otherId) asks for confirmation first when another person already has the same name (it shows that person's lab and identifiers) or the same identifier under a different name; editing anything else never asks, even if an older record already shares a name or identifiers. A person needs at least one identifier: an edit that would remove the last one is refused, but a person saved with none (an older record) can still be edited in every other field. An ORCID iD that is not 16 characters (15 digits and a final digit or X) is refused when it is changed. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -1848,11 +1860,23 @@
         },
         "email": {
           "type": "string",
-          "description": "Email address."
+          "description": "Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one."
         },
         "mobile": {
           "type": "string",
-          "description": "Mobile phone number."
+          "description": "Mobile phone number. One of the five identifiers."
+        },
+        "workId": {
+          "type": "string",
+          "description": "Work ID: the person's employee, student or staff number at their institution. One of the five identifiers."
+        },
+        "orcid": {
+          "type": "string",
+          "description": "ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers."
+        },
+        "otherId": {
+          "type": "string",
+          "description": "Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers."
         },
         "campus": {
           "type": "string",
@@ -1953,7 +1977,7 @@
   {
     "name": "projects.create",
     "title": "Create Project",
-    "description": "Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project's team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.",
+    "description": "Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step, who needs at least one of email, mobile, workId, orcid or otherId), not both; the PI is also added to the project's team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -2051,7 +2075,23 @@
             },
             "email": {
               "type": "string",
-              "description": "Email address."
+              "description": "Email address. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId."
+            },
+            "mobile": {
+              "type": "string",
+              "description": "Mobile phone number. One of the five identifiers."
+            },
+            "workId": {
+              "type": "string",
+              "description": "Work ID: employee, student or staff number at their institution. One of the five identifiers."
+            },
+            "orcid": {
+              "type": "string",
+              "description": "ORCID iD: 16 characters (15 digits and a final digit or X), with or without dashes or the https://orcid.org/ address. One of the five identifiers."
+            },
+            "otherId": {
+              "type": "string",
+              "description": "Any other identifier. One of the five identifiers."
             }
           },
           "additionalProperties": false
@@ -2340,6 +2380,38 @@
       "required": [
         "id"
       ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "security.flags",
+    "title": "Security Flags",
+    "description": "The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor \"ui\" = a person in the app, \"ai\" = the assistant), which command, which kind of record (entity) and its id, which field, and how many characters. A flag never holds a copy of the text. Filter by actor. The result says total (how many match), truncated (true when more remain after this page) and offset. Needs Admin Mode.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "ui",
+            "ai"
+          ],
+          "description": "\"ui\" for flags raised by a person in the app, \"ai\" for flags raised by the assistant."
+        }
+      },
       "additionalProperties": false
     }
   },
