@@ -43,8 +43,10 @@ function freePort() {
 /* A stand-in helper written in the test: it speaks the handshake (or pretends to), records every
    request it receives, and sends the tab whatever the test wants. `hostile` answers /hello with a
    made-up proof and accepts any token; `relayTo` forwards /hello to a real helper on another port
-   (a man in the middle); `plain` answers like some other web server that sends no permission headers. */
-async function fakeHelper({ code = CODE, hostile = false, relayTo = null, plain = false, eventsStatus = 200 } = {}) {
+   (a man in the middle); `plain` answers like some other web server that sends no permission headers;
+   `nearMiss` answers with the real proof except for its last character, and accepts any token;
+   `resultStatuses` / `resultStatusAlways` make it answer POST /result with those statuses instead of 200. */
+async function fakeHelper({ code = CODE, hostile = false, nearMiss = false, relayTo = null, plain = false, eventsStatus = 200, resultStatuses = [], resultStatusAlways = null } = {}) {
   const log = [];
   const results = [];
   const challenges = new Set();
@@ -70,13 +72,15 @@ async function fakeHelper({ code = CODE, hostile = false, relayTo = null, plain 
         const challenge = crypto.randomBytes(32).toString('hex');
         challenges.add(challenge);
         res.writeHead(200, cors);
-        res.end(JSON.stringify({ app: APP_ID, version: '1', proof: hmac(code, 'cft-helper-v1|' + port + '|' + u.searchParams.get('nonce')), challenge }));
+        let proof = hmac(code, 'cft-helper-v1|' + port + '|' + u.searchParams.get('nonce'));
+        if (nearMiss) proof = proof.slice(0, -1) + (proof.endsWith('0') ? '1' : '0');
+        res.end(JSON.stringify({ app: APP_ID, version: '1', proof, challenge }));
         return;
       }
       if (u.pathname === '/events') {
         const given = (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || '';
         const m = /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(given);
-        const good = hostile || (m && challenges.has(m[1]) && m[2] === hmac(code, 'cft-tab-v1|' + port + '|' + m[1]));
+        const good = hostile || nearMiss || (m && challenges.has(m[1]) && m[2] === hmac(code, 'cft-tab-v1|' + port + '|' + m[1]));
         if (!good) { res.writeHead(401, cors); res.end(); return; }
         if (m) challenges.delete(m[1]);
         if (eventsStatus !== 200) {
@@ -94,7 +98,9 @@ async function fakeHelper({ code = CODE, hostile = false, relayTo = null, plain 
       }
       if (u.pathname === '/result') {
         const given = (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1];
-        if (!hostile && given !== sessionBearer) { res.writeHead(401, cors); res.end(); return; }
+        if (!hostile && !nearMiss && given !== sessionBearer) { res.writeHead(401, cors); res.end(); return; }
+        const forced = resultStatusAlways || resultStatuses.shift() || null;
+        if (forced) { res.writeHead(forced, Object.assign({ 'Content-Type': 'application/json' }, cors)); res.end('{"error":"forced"}'); return; }
         try { results.push(JSON.parse(body)); } catch (_) { /* ignore */ }
         res.writeHead(200, cors); res.end('{}');
         return;
@@ -152,6 +158,22 @@ async function startHelper(env = {}) {
     stop() { try { proc.kill(); } catch (_) { /* gone */ } fs.rmSync(home, { recursive: true, force: true }); }
   };
 }
+
+/* The bridge asks the command layer three times for a change: a dry run when the request arrives, one when
+   the dialog opens, and one after Allow (to see whether what was shown still holds). The only place left
+   for the real run to ask something the dialog did not show is the instant after that last one. Called
+   once the dialog is open, this runs `mutate(arg)` in the page right after the NEXT dry run of `command`
+   (the one after Allow) returns, and `window.__unhook()` puts the real function back. */
+const mutateAfterAllowDryRun = (pg, command, mutate, arg) => pg.evaluate(({ command, mutate, arg }) => {
+  const real = Commands.runExternal;
+  let dry = 0;
+  window.__unhook = () => { Commands.runExternal = real; };
+  Commands.runExternal = async function (name, input, request, trusted) {
+    const r = await real.call(this, name, input, request, trusted);
+    if (name === command && request && request.dryRun && ++dry === 1) new Function('arg', mutate)(arg);
+    return r;
+  };
+}, { command, mutate, arg });
 
 // The pauses a person meets (a 1 s Allow delay, a 3 s cool-down after a Deny) would make this file
 // slow, so most tests shorten them; the tests about those pauses put the real values back.
@@ -468,26 +490,50 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(log.command, 'bookings.cancel');
   });
 
-  test('a question the dialog did not show (the record changed meanwhile) is asked in its own dialog', async () => {
+  test('a record that changes while the person decides: nothing is run, the dialog opens again with the new question and says so', async () => {
     // Cancelling an empty note asks to delete it...
     const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Shifty Sam', '2027-03-07')"); return DB.row("SELECT id FROM meetings WHERE title='Shifty Sam'").id; });
     const pending = helper.call('bookings_cancel', { id });
     const d = await approval();
     assert.equal(d.questions[0].title, 'Delete Booking');
-    // ...then, while the person reads it, the booking gains an attendee: the real run asks something else.
+    // ...then, while the person reads it, the booking gains an attendee: the question would now be another.
     await page.evaluate((mid) => {
       DB.run("INSERT INTO people (name, type) VALUES ('Shift Guest', 'PhD')");
       DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?, last_insert_rowid())', [mid]);
     }, id);
     await page.click('.modal [data-act="yes"]');
-    const second = await page.waitForSelector('.modal-dim .modal .head .t', { timeout: 10000 });
-    const title = await second.textContent();
-    assert.notEqual(title, 'Delete Booking', 'the question is the new one, not the one that was shown');
-    await page.click('.modal [data-act="no"]');   // Keep Booking on the plain confirmation
+    await page.waitForSelector('.modal .ar-changed');
+    const again = await approval();
+    assert.match(again.text, /This request changed while you were deciding\./);
+    assert.notEqual(again.questions[0].title, 'Delete Booking', 'the question shown now is the new one, not the one that was shown');
+    assert.equal((await bookingRow('Shifty Sam')).is_cancelled, 0, 'the first Allow did nothing');
+    await page.click('.modal [data-act="no"]');
     const r = await pending;
     assert.equal(r.body.errors[0].code, 'declined');
-    assert.equal((await bookingRow('Shifty Sam')).is_cancelled, 0, 'declining the new question leaves the booking alone');
+    assert.equal((await bookingRow('Shifty Sam')).is_cancelled, 0);
     await page.evaluate(() => { DB.run("DELETE FROM meeting_people WHERE meeting_id IN (SELECT id FROM meetings WHERE title='Shifty Sam')"); DB.run("DELETE FROM meetings WHERE title='Shifty Sam'"); DB.run("DELETE FROM people WHERE name='Shift Guest'"); });
+  });
+
+  test('a question the dialog did not show (it appears in the instant between the check made at Allow and the run) is asked in its own dialog', async () => {
+    const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Sly Sid', '2027-03-07')"); return DB.row("SELECT id FROM meetings WHERE title='Sly Sid'").id; });
+    const pending = helper.call('bookings_cancel', { id });
+    const d = await approval();
+    assert.equal(d.questions[0].title, 'Delete Booking');
+    await mutateAfterAllowDryRun(page, 'bookings.cancel', `
+      DB.run("INSERT INTO people (name, type) VALUES ('Sly Guest', 'PhD')");
+      DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?, last_insert_rowid())', [arg]);`, id);
+    try {
+      await page.click('.modal [data-act="yes"]');
+      const second = await page.waitForSelector('.modal-dim .modal .head .t', { timeout: 10000 });
+      assert.notEqual(await second.textContent(), 'Delete Booking', 'the question is the new one, not the one that was shown');
+      await page.click('.modal [data-act="no"]');   // Keep Booking on the plain confirmation
+      const r = await pending;
+      assert.equal(r.body.errors[0].code, 'declined');
+      assert.equal((await bookingRow('Sly Sid')).is_cancelled, 0, 'declining the new question leaves the booking alone');
+    } finally {
+      await page.evaluate(() => window.__unhook());
+    }
+    await page.evaluate(() => { DB.run("DELETE FROM meeting_people WHERE meeting_id IN (SELECT id FROM meetings WHERE title='Sly Sid')"); DB.run("DELETE FROM meetings WHERE title='Sly Sid'"); DB.run("DELETE FROM people WHERE name='Sly Guest'"); });
   });
 
   test('a dryRun call shows no dialog and writes nothing, and says what it would do', async () => {
@@ -753,23 +799,184 @@ describe('the assistant connector', { skip }, () => {
   });
 
   test('a question the dialog did not show is escaped once too', async () => {
-    const evil = '<i>x</i>"&';
-    const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Quiet Quirk', '2027-03-11')"); return DB.row("SELECT id FROM meetings WHERE title='Quiet Quirk'").id; });
+    const id = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('<u>Quiet</u> Quirk', '2027-03-11')"); return DB.row("SELECT id FROM meetings WHERE title LIKE '%Quiet%Quirk'").id; });
     const pending = helper.call('bookings_cancel', { id });
     await approval();
-    await page.evaluate((name) => {
-      DB.run('INSERT INTO people (name, type) VALUES (?, \'PhD\')', [name]);
-      DB.run('INSERT INTO meeting_people (meeting_id, person_id) SELECT m.id, last_insert_rowid() FROM meetings m WHERE m.title=\'Quiet Quirk\'');
-      DB.run("UPDATE meetings SET title = '<u>Quiet</u> Quirk' WHERE title='Quiet Quirk'");
-    }, evil);
-    await page.click('.modal [data-act="yes"]');
-    await page.waitForSelector('.modal-dim .modal .head .t');
-    const html = await page.evaluate(() => document.querySelector('.modal-dim:last-of-type .modal').innerHTML);
-    assert.equal(await page.evaluate(() => document.querySelectorAll('.modal u, .modal i').length), 0);
-    assert.ok(!html.includes('&amp;lt;') && !html.includes('&amp;amp;'), 'not escaped twice');
-    await page.click('.modal [data-act="no"]');
-    assert.equal((await pending).body.errors[0].code, 'declined');
+    await mutateAfterAllowDryRun(page, 'bookings.cancel', `
+      DB.run('INSERT INTO people (name, type) VALUES (?, \\'PhD\\')', ['<i>x</i>"&']);
+      DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?, last_insert_rowid())', [arg]);`, id);
+    try {
+      await page.click('.modal [data-act="yes"]');
+      await page.waitForSelector('.modal-dim .modal .head .t');
+      const html = await page.evaluate(() => document.querySelector('.modal-dim:last-of-type .modal').innerHTML);
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.modal u, .modal i').length), 0);
+      assert.ok(html.includes('&lt;u&gt;Quiet&lt;/u&gt; Quirk'), 'the stored markup is in the question, as text');
+      assert.ok(!html.includes('&amp;lt;') && !html.includes('&amp;amp;'), 'not escaped twice');
+      await page.click('.modal [data-act="no"]');
+      assert.equal((await pending).body.errors[0].code, 'declined');
+    } finally {
+      await page.evaluate(() => window.__unhook());
+    }
     await page.evaluate(() => { DB.run("DELETE FROM meeting_people WHERE meeting_id IN (SELECT id FROM meetings WHERE title LIKE '%Quiet%Quirk')"); DB.run("DELETE FROM meetings WHERE title LIKE '%Quiet%Quirk'"); DB.run("DELETE FROM people WHERE name='<i>x</i>\"&'"); });
+  });
+
+  /* A future booking on instruments that cost something, so its total moves when its instruments do. */
+  const futureBooking = (title, day) => page.evaluate(({ title, day }) => {
+    const inst = DB.rows('SELECT id FROM instruments WHERE is_retired=0 AND cost > 0 ORDER BY id LIMIT 3').map((r) => r.id);
+    const r = Commands.run('bookings.create', { title, date: day, start: '10:00', end: '12:00', instruments: [{ id: inst[0] }] }, { actor: 'ui', admin: true, confirmed: [] });
+    return { id: r.id, inst, res: r.ok ? 'ok' : JSON.stringify(r) };
+  }, { title, day });
+  const addSecondInstrument = (b) => page.evaluate(({ id, inst }) => {
+    const r = Commands.run('bookings.update', { id, instruments: [{ id: inst[0] }, { id: inst[1] }] }, { actor: 'ui', admin: true, confirmed: [] });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+  }, b);
+  const storedBooking = (id) => page.evaluate((i) => DB.row('SELECT end_time, total_cost FROM meetings WHERE id=?', [i]), id);
+  const money = (v) => page.evaluate((x) => UI.fmtMoney(x), v);
+
+  test('the dialog shows what is true when it opens, not when the request arrived, and an edit sets the stored total beside the new one', async () => {
+    const b = await futureBooking('Stale Stan', '2027-07-01');
+    assert.ok(b.id, b.res);
+    assert.ok(b.inst.length >= 2, 'the sandbox has two priced instruments');
+    const total0 = (await storedBooking(b.id)).total_cost;
+    // The person is busy in a dialog of their own while the request waits...
+    await page.evaluate(() => UI.openModal('<div class="head"><span class="modal-title">My Own Dialog</span></div><div class="body">x</div><div class="foot"><button class="btn" data-act="close">Close</button></div>'));
+    const pending = helper.call('bookings_update', { id: b.id, end: '13:00' });
+    await page.waitForSelector('#ar-banner');
+    // ...and the booking changes meanwhile, so its price moves.
+    await addSecondInstrument(b);
+    const total1 = (await storedBooking(b.id)).total_cost;
+    assert.notEqual(total1, total0, 'the change moved the total');
+    await page.evaluate(() => UI.closeAllModals());
+    const d = await approval();
+    const fresh = await page.evaluate(async (id) => (await Commands.runExternal('bookings.update', { id, end: '13:00' }, { dryRun: true }, { admin: false })).data.total, b.id);
+    assert.deepEqual(d.pairs.Total, [['Will Be', await money(fresh)], ['Now', await money(total1)]], 'the new total is today’s, with the stored one beside it');
+    assert.notEqual(d.pairs.Total[0][1], await money(total0), 'not the figure from when the request arrived');
+    assert.deepEqual(d.pairs.Subtotal.map((q) => q[0]), ['Will Be', 'Now']);
+    await page.click('.modal [data-act="yes"]');
+    assert.equal((await pending).body.ok, true);
+    const after = await storedBooking(b.id);
+    assert.equal(after.end_time, '13:00');
+    assert.equal(await money(after.total_cost), await money(fresh), 'what was stored is what the dialog showed');
+    await page.evaluate((id) => { DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]); DB.run('DELETE FROM meetings WHERE id=?', [id]); }, b.id);
+  });
+
+  test('if the dialog would read differently when Allow is pressed, nothing is run: it opens again with the new content and says so', async () => {
+    const b = await futureBooking('Shifty Shay', '2027-07-02');
+    assert.ok(b.id, b.res);
+    const pending = helper.call('bookings_update', { id: b.id, end: '13:00' });
+    const d1 = await approval();
+    assert.doesNotMatch(d1.text, /changed while you were deciding/);
+    const shown = d1.pairs.Total[0][1];
+    await addSecondInstrument(b);                                   // while the person reads
+    await page.click('.modal [data-act="yes"]');
+    await page.waitForSelector('.modal .ar-changed');
+    const d2 = await approval();
+    assert.match(d2.text, /This request changed while you were deciding\./);
+    assert.notEqual(d2.pairs.Total[0][1], shown, 'the new total is the one shown now');
+    assert.equal((await storedBooking(b.id)).end_time, '12:00', 'the first Allow made no change');
+    assert.equal(await page.evaluate(() => document.querySelector('.modal [data-act="yes"]').disabled), false, '(the Allow delay is shortened in this file)');
+    await page.click('.modal [data-act="yes"]');
+    assert.equal((await pending).body.ok, true);
+    assert.equal((await storedBooking(b.id)).end_time, '13:00');
+    await page.evaluate((id) => { DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]); DB.run('DELETE FROM meetings WHERE id=?', [id]); }, b.id);
+  });
+
+  test('the reopened dialog has the one-second Allow delay again', async () => {
+    const b = await futureBooking('Slow Sal', '2027-07-03');
+    assert.ok(b.id, b.res);
+    const pending = helper.call('bookings_update', { id: b.id, end: '13:00' });
+    await approval();
+    await addSecondInstrument(b);
+    await page.evaluate(() => { Bridge.timing.allowDelayMs = 1000; });
+    try {
+      await page.click('.modal [data-act="yes"]');
+      await page.waitForSelector('.modal .ar-changed');
+      assert.equal(await page.evaluate(() => document.querySelector('.modal [data-act="yes"]').disabled), true, 'Allow waits again');
+      await page.waitForTimeout(1200);
+      await page.click('.modal [data-act="yes"]');
+      assert.equal((await pending).body.ok, true);
+    } finally {
+      await fastTiming(page);
+    }
+    await page.evaluate((id) => { DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]); DB.run('DELETE FROM meetings WHERE id=?', [id]); }, b.id);
+  });
+
+  test('every invisible character is marked as [U+XXXX], and a value that holds one always shows its length', async () => {
+    const hidden = ['​', '­', '\u{E0041}', '️', '͏', 'ㅤ', '᠎', '⁣', '﻿', 'ᅟ', 'ᅠ', '⁡', '‍', '\u0007'];
+    const title = 'Pay' + hidden.join('x') + 'ment';
+    const pending = helper.call('bookings_create', { title, date: DAY, tags: ['a​b', 'c'] });
+    const d = await approval();
+    const asked = Object.fromEntries(d.rows);
+    const marks = ['[U+200B]', '[U+00AD]', '[U+E0041]', '[U+FE0F]', '[U+034F]', '[U+3164]', '[U+180E]', '[U+2063]', '[U+FEFF]', '[U+115F]', '[U+1160]', '[U+2061]', '[U+200D]', '[U+0007]'];
+    assert.equal(asked.title, 'Pay' + marks.join('x') + 'ment');
+    assert.ok(!/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(d.text.replace(/\s/g, '')), 'no invisible character reaches the page');
+    assert.deepEqual(d.metas.title, [`${title.length} characters`], 'its real length is stated even though it is short');
+    assert.deepEqual(d.metas.tags, ['2 tags, 4 characters in all']);
+    assert.deepEqual(d.metas.date, [], 'a plain short value has no length line');
+    await page.click('.modal [data-act="no"]');
+    await pending;
+  });
+
+  test('a removal names the record and what it belongs to: a custom field its value and project, a milestone, an output and a booking their project', async () => {
+    const x = await page.evaluate(() => {
+      const p = DB.row('SELECT id, title, code FROM projects ORDER BY id LIMIT 1');
+      const ins = (sql, params) => { DB.run(sql, params); return DB.row('SELECT last_insert_rowid() AS id').id; };
+      return {
+        label: `${p.title} (${p.code})`,
+        k: ins("INSERT INTO kv (project_id, key, value) VALUES (?, 'Ethics No', 'ET-77')", [p.id]),
+        ms: ins("INSERT INTO milestones (project_id, name, status) VALUES (?, 'Doomed Milestone', 'done')", [p.id]),
+        o: ins("INSERT INTO project_outputs (project_id, type, title) VALUES (?, 'publication', 'Doomed Paper')", [p.id]),
+        bk: ins("INSERT INTO meetings (project_id, title, date) VALUES (?, 'Doomed Booking', '2027-03-12')", [p.id])
+      };
+    });
+    const heading = (html) => /ar-heading">About This Record</.test(html);
+    for (const [tool, id, extra] of [['customFields_delete', x.k, [['Field Value', 'ET-77']]], ['milestones_delete', x.ms, []], ['outputs_delete', x.o, []], ['bookings_cancel', x.bk, []]]) {
+      const pending = helper.call(tool, { id });
+      const d = await approval();
+      assert.ok(heading(d.html), tool + ' has the About This Record part');
+      const rows = Object.fromEntries(d.rows);
+      assert.equal(rows['Belongs to Project'], x.label, tool);
+      for (const [k, v] of extra) assert.equal(rows[k], v, tool + ' ' + k);
+      await page.click('.modal [data-act="no"]');
+      await pending;
+    }
+    // A booking with no project says so, and a plain edit has no such part.
+    const none = await page.evaluate(() => { DB.run("INSERT INTO meetings (title, date) VALUES ('Orphan Booking', '2027-03-13')"); return DB.row('SELECT last_insert_rowid() AS id').id; });
+    let pending = helper.call('bookings_cancel', { id: none });
+    let d = await approval();
+    assert.equal(Object.fromEntries(d.rows)['Belongs to Project'], '(no project)');
+    await page.click('.modal [data-act="no"]');
+    await pending;
+    pending = helper.call('bookings_update', { id: none, title: 'Orphan Booking Two' });
+    d = await approval();
+    assert.ok(!/About This Record/.test(d.html));
+    await page.click('.modal [data-act="no"]');
+    await pending;
+    await page.evaluate((x2) => { DB.run('DELETE FROM kv WHERE id=?', [x2.k]); DB.run('DELETE FROM milestones WHERE id=?', [x2.ms]); DB.run('DELETE FROM project_outputs WHERE id=?', [x2.o]); DB.run('DELETE FROM meetings WHERE id IN (?, ?)', [x2.bk, x2.none]); }, Object.assign({ none }, x));
+  });
+
+  test('a value sits in a bordered, tinted box in both themes, so text inside it cannot pass for a part of the dialog', async () => {
+    const pending = helper.call('bookings_create', { title: 'Boxed Bo', date: DAY, note: 'Will Be\nNow\nAdded' });
+    await approval();
+    const look = () => page.evaluate(() => {
+      const val = getComputedStyle(document.querySelector('.modal .ar-val'));
+      const modal = getComputedStyle(document.querySelector('.modal'));
+      return { border: val.borderTopWidth, style: val.borderTopStyle, bg: val.backgroundColor, modalBg: modal.backgroundColor };
+    });
+    try {
+      for (const theme of ['light', 'dark']) {
+        await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+        const v = await look();
+        assert.equal(v.border, '1px', theme);
+        assert.equal(v.style, 'solid', theme);
+        assert.notEqual(v.bg, 'rgba(0, 0, 0, 0)', theme + ': tinted');
+        assert.notEqual(v.bg, v.modalBg, theme + ': it stands out from the dialog');
+      }
+    } finally {
+      await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
+    }
+    await page.click('.modal [data-act="no"]');
+    await pending;
   });
 
   test('Allow does nothing for the first second: it is disabled, and a forced click is ignored', async () => {
@@ -1036,7 +1243,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
   });
 
   beforeEach(async () => {
-    await page.evaluate((d) => { Object.assign(Bridge.timing, d, { allowDelayMs: 0, denyCooldownMs: 0 }); }, defaults);
+    await page.evaluate((d) => { Object.assign(Bridge.timing, d, { allowDelayMs: 0, denyCooldownMs: 0 }); document.getElementById('toasts').innerHTML = ''; }, defaults);
   });
 
   afterEach(async () => {
@@ -1148,14 +1355,6 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     } finally {
       await ctx2.close();
     }
-  });
-
-  test('a helper that says it is locked out (429) reads "locked"; its refused body is let go', async () => {
-    const f = await make({ eventsStatus: 429 });
-    await connect(f);
-    await waitStatus('locked');
-    assert.match(await page.evaluate(() => Bridge.describe()), /refusing connections for a minute/);
-    assert.ok(await until(() => f.counters.eventsClosed >= 1, 4000), 'the tab let go of the refused response');
   });
 
   test('a refused (non-2xx) response with a body that never ends is aborted, not read forever', async () => {
@@ -1298,5 +1497,113 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     f.send(create('o1', 'Normal Nora'));
     assert.match(await dialogText(), /Normal Nora/);
     await page.click('.modal [data-act="no"]');
+  });
+
+  /* ---- a listener that is not our helper must not be believed, and must be seen not to be ----
+     (explicit assertions: a bridge that skipped the check, or compared only the length of the proof,
+     is caught here by what it did, not by a test that waits for something that never comes) */
+  const settled = async (f) => {
+    // Either the bridge decides it does not believe the listener, or it opens a stream to it.
+    await page.waitForFunction(() => ['wrong-code', 'connected'].includes(Bridge.status()), null, { timeout: 8000 });
+    await until(() => f.counters.streams > 0, 700);
+  };
+
+  test('a listener whose proof is the right length but wrong is not believed: no stream is opened to it, and it is never connected', async () => {
+    for (const [what, opts] of [['a made-up proof of the right length', { hostile: true }], ['the real proof with its last character changed', { nearMiss: true }]]) {
+      const f = await make(opts);
+      await connect(f);
+      await settled(f);
+      assert.equal(await status(), 'wrong-code', what);
+      assert.equal(f.counters.streams, 0, what + ': no event stream was opened to it');
+      assert.ok(f.log.every((r) => r.auth === null && r.method === 'GET' && r.url.startsWith('/hello?nonce=')), what + ': it received nothing but the nonce');
+      assert.equal(f.connected, false, what);
+      await page.evaluate(() => Bridge.setEnabled(false));
+    }
+  });
+
+  /* ---- answering the helper: a refused answer is tried again, and a lost one is told ---- */
+
+  const lastToast = () => page.evaluate(() => {
+    const all = document.querySelectorAll('#toasts .toast span:last-child');
+    return all.length ? all[all.length - 1].textContent : '';
+  });
+  const posts = (f) => f.log.filter((r) => r.method === 'POST');
+  const TOLD_NOT = 'The change was made, but the assistant could not be told. Check Recent Assistant Changes in Settings.';
+
+  test('a refused answer to the helper is tried again a few times, and then the helper has it', async () => {
+    const f = await make({ resultStatuses: [500, 503] });
+    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await connect(f);
+    await waitStatus('connected');
+    const before = await bookingCount();
+    f.send(create('r1', 'Retry Rex'));
+    await dialogText();
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(() => f.resultFor('r1')), 'the answer arrived in the end');
+    assert.equal(f.resultFor('r1').result.ok, true);
+    assert.equal(posts(f).length, 3, 'two refusals, then the answer');
+    assert.equal(await bookingCount(), before + 1, 'and the change was made once');
+    assert.notEqual(await lastToast(), TOLD_NOT, 'nothing is said to the person when it worked');
+  });
+
+  test('an answer the helper never takes: after the tries, the person is told the change was made but the assistant could not be told', async () => {
+    const f = await make({ resultStatusAlways: 500 });
+    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await connect(f);
+    await waitStatus('connected');
+    const before = await bookingCount();
+    f.send(create('r2', 'Lost Lou'));
+    await dialogText();
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(async () => (await lastToast()) === TOLD_NOT, 6000), 'the toast says so: ' + await lastToast());
+    assert.equal(posts(f).length, 4, 'one try and three more');
+    assert.equal(f.resultFor('r2'), undefined);
+    assert.equal(await bookingCount(), before + 1, 'the change really was made');
+  });
+
+  test('a 409 (the helper no longer waits for this call) is final: no retries, and the person is told if a change was made', async () => {
+    const f = await make({ resultStatusAlways: 409 });
+    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await connect(f);
+    await waitStatus('connected');
+    f.send(create('r3', 'Late Lee'));
+    await dialogText();
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(async () => (await lastToast()) === TOLD_NOT, 6000));
+    assert.equal(posts(f).length, 1, 'no point trying again');
+  });
+
+  test('a refusal that was not a change (Deny) lost on the way says nothing to the person', async () => {
+    const f = await make({ resultStatusAlways: 500 });
+    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await connect(f);
+    await waitStatus('connected');
+    f.send(create('r4', 'Denied Dan'));
+    await dialogText();
+    await page.click('.modal [data-act="no"]');
+    assert.ok(await until(() => posts(f).length === 4, 4000));
+    await page.waitForTimeout(200);
+    assert.notEqual(await lastToast(), TOLD_NOT, 'no change was made, so there is nothing to confess');
+  });
+
+  /* ---- the guided tour is a dialog too ---- */
+
+  test('while the guided tour is running a request waits behind a notice, and its dialog opens when the tour ends', async () => {
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    await page.evaluate(() => UI.startTour([{ title: 'A Tour Step', body: 'Looking around.' }]));
+    await page.waitForSelector('.tour-blocker');
+    f.send(create('t9', 'Touring Tia'));
+    await page.waitForSelector('#ar-banner');
+    assert.equal(await page.textContent('#ar-banner'), 'The assistant is waiting for your answer — finish or skip the tour to see its request.');
+    await page.waitForTimeout(500);
+    assert.equal(await modalCount(), 0, 'no dialog opened under the tour');
+    assert.equal(f.results.length, 0);
+    await page.evaluate(() => UI.stopTour());
+    assert.match(await dialogText(), /Touring Tia/);
+    assert.equal(await page.locator('#ar-banner').count(), 0, 'the notice is gone');
+    await page.click('.modal [data-act="no"]');
+    assert.ok(await until(() => f.resultFor('t9')));
   });
 });

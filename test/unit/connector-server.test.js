@@ -45,7 +45,7 @@ const tabToken = (code, port, challenge) => hmac(code, 'cft-tab-v1|' + port + '|
 const newNonce = () => crypto.randomBytes(32).toString('hex');
 
 /* Starts the helper and gives back a handle for both faces. */
-async function startHelper({ env = {}, code = CODE } = {}) {
+async function startHelper({ env = {}, code = CODE, waitForHttp = true } = {}) {
   const port = await freePort();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cft-home-'));
   tempDirs.push(home);
@@ -77,8 +77,8 @@ async function startHelper({ env = {}, code = CODE } = {}) {
     stop() { try { proc.kill(); } catch (_) { /* already gone */ } }
   };
   helpers.push(h);
-  // Wait until the HTTP face answers.
-  for (let i = 0; i < 100; i++) {
+  // Wait until the HTTP face answers (a helper with no usable pairing code never opens it).
+  for (let i = 0; waitForHttp && i < 100; i++) {
     try { await request(h, 'GET', '/hello'); break; } catch (_) { await sleep(50); }
   }
   return h;
@@ -204,7 +204,7 @@ describe('MCP over stdio', () => {
     assert.deepEqual((await h2.send('ping')).result, {}, 'and the helper still answers requests');
   });
 
-  test('two calls waiting under one request id do not overwrite each other: the second is refused', async () => {
+  test('two calls waiting under one request id: the second is dropped with a line in the log and nothing is written for it, so the first call’s answer is never confused with another', async () => {
     const h2 = await startHelper();
     const tab = await openTab(h2);
     const write = (id, query) => h2.proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'people_find', arguments: { query } } }) + '\n');
@@ -212,16 +212,17 @@ describe('MCP over stdio', () => {
     const call = await tab.next();
     assert.equal(call.input.query, 'first');
     write('same', 'second');
-    await sleep(200);
+    await sleep(250);
     const lines = () => h2.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.id === 'same');
-    assert.equal(lines().length, 1, 'the second is answered at once, the first is still waiting');
-    assert.equal(lines()[0].error.code, -32600);
-    assert.match(lines()[0].error.message, /already in use/);
+    assert.equal(lines().length, 0, 'nothing at all was written under that id, not even an error the client could take for the first call’s answer');
+    assert.match(h2.stderr, /dropped a tools\/call: its request id is already in use/);
     await tab.none();                                 // the second never reached the tab
     await tab.post({ ok: true, command: 'people.find', message: 'first one' }, call.id);
     await sleep(150);
-    assert.equal(lines().length, 2);
-    assert.equal(JSON.parse(lines()[1].result.content[0].text).message, 'first one', 'the first call is answered normally');
+    assert.equal(lines().length, 1, 'exactly one answer under the id');
+    assert.equal(lines()[0].error, undefined);
+    assert.equal(JSON.parse(lines()[0].result.content[0].text).message, 'first one', 'and it is the first call’s');
+    assert.deepEqual((await h2.send('ping')).result, {}, 'the helper still answers');
   });
 
   test('an unknown method is "method not found"', async () => {
@@ -328,7 +329,7 @@ describe('HTTP face', () => {
   });
 
   test('without a session token, or with a wrong one, every other request is 401 and says nothing', async () => {
-    const hh = await startHelper({ env: { CFT_AUTH_FAILURES: '1000' } });     // a high limit, so this list cannot trip the lockout
+    const hh = await startHelper();
     const hello = await handshake(hh);
     const other = await handshake(hh);
     const goodToken = hello.bearer.split('.')[1];
@@ -391,29 +392,63 @@ describe('HTTP face', () => {
     assert.equal((await two.post({ ok: true }, 'x')).status, 409, 'the new one is live');
   });
 
-  test('only a few unspent challenges are kept: the oldest is forgotten first', async () => {
+  test('a challenge is recognised without being kept: any number of /hello calls cannot push the tab’s challenge out', async () => {
     const hh = await startHelper();
     const first = await handshake(hh);
-    for (let i = 0; i < 60; i++) await request(hh, 'GET', '/hello?nonce=' + newNonce());
-    assert.equal((await openTab(hh, { bearer: first.bearer })).status, 401);
-    assert.equal((await openTab(hh)).status, 200, 'a recent one still works');
+    for (let i = 0; i < 300; i++) await request(hh, 'GET', '/hello?nonce=' + newNonce());
+    assert.equal((await openTab(hh, { bearer: first.bearer })).status, 200, 'the oldest challenge still works after 300 more were handed out');
   });
 
-  test('five failed authentications in a minute lock everything but detection for a while (429), and then it opens again', async () => {
-    const hh = await startHelper({ env: { CFT_LOCKOUT_MS: '700' } });
-    for (let i = 0; i < 4; i++) assert.equal((await request(hh, 'GET', '/events', { headers: { Authorization: 'Bearer nope' } })).status, 401, 'failure ' + (i + 1));
-    assert.equal((await request(hh, 'POST', '/result', { headers: { Authorization: 'Bearer nope' }, body: '{}' })).status, 401, 'the fifth failure is still a 401');
-    const locked = await request(hh, 'GET', '/events', { headers: { Authorization: 'Bearer nope' } });
-    assert.equal(locked.status, 429);
-    assert.equal(locked.text, '');
-    assert.ok(locked.headers['retry-after']);
-    // Even a correct handshake is turned away while locked, but detection and preflights are not.
+  test('a challenge the helper did not issue, or one that was altered, is refused: its expiry and its random part are covered by a key only the helper has', async () => {
+    const hh = await startHelper();
     const good = await handshake(hh);
-    assert.equal((await openTab(hh, { bearer: good.bearer })).status, 429);
+    const flip = (hex, at) => hex.slice(0, at) + (hex[at] === '0' ? '1' : '0') + hex.slice(at + 1);
+    const tokenFor = (challenge) => challenge + '.' + tabToken(CODE, hh.port, challenge);
+    // Every position of the challenge counts: random part, expiry, and the helper's own mark.
+    for (const at of [0, 19, 20, 31, 32, 63]) {
+      assert.equal((await openTab(hh, { bearer: tokenFor(flip(good.challenge, at)) })).status, 401, 'position ' + at + ' altered');
+    }
+    // An expiry pushed far into the future, with the original mark.
+    const longer = good.challenge.slice(0, 20) + 'ffffffffffff' + good.challenge.slice(32);
+    assert.equal((await openTab(hh, { bearer: tokenFor(longer) })).status, 401, 'a longer life cannot be given to a challenge');
+    // 64 hex characters of the tab’s own making, and one issued by another helper.
+    assert.equal((await openTab(hh, { bearer: tokenFor(newNonce()) })).status, 401, 'a made-up challenge');
+    const other = await startHelper();
+    const theirs = (await handshake(other)).challenge;
+    assert.equal((await openTab(hh, { bearer: tokenFor(theirs) })).status, 401, 'another helper’s challenge');
+    assert.equal((await openTab(hh, { bearer: good.bearer })).status, 200, 'and the real one still works after all that');
+  });
+
+  test('a spent challenge stays spent until it would have expired anyway, and spending one does not touch the others', async () => {
+    const hh = await startHelper();
+    const a = await handshake(hh);
+    const b = await handshake(hh);
+    const first = await openTab(hh, { bearer: a.bearer });
+    assert.equal(first.status, 200);
+    first.close();
+    await sleep(100);
+    assert.equal((await openTab(hh, { bearer: a.bearer })).status, 401, 'used once');
+    assert.equal((await openTab(hh, { bearer: b.bearer })).status, 200, 'the other is untouched');
+  });
+
+  test('there is no lockout: failed authentications, from anywhere, never turn the real tab away, and its answer to a call still gets through', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    const pending = hh.callTool('people_create', { name: 'Zed' });
+    const call = await tab.next();
+    // What a web page can do with no-cors fetches: any number of requests with no token or a wrong one.
+    for (let i = 0; i < 60; i++) {
+      const bad = await request(hh, i % 2 ? 'GET' : 'POST', i % 2 ? '/events' : '/result', { headers: { Origin: 'https://evil.example', Authorization: i % 3 ? 'Bearer nope' : '' }, body: i % 2 ? undefined : '{}' });
+      assert.equal(bad.status, 401, 'attempt ' + i + ' is a plain 401, never a 429');
+    }
+    const answer = { ok: true, command: 'people.create', message: 'made' };
+    const r = await tab.post(answer, call.id);
+    assert.equal(r.status, 200, 'the real tab’s answer is taken');
+    assert.deepEqual(JSON.parse(toolText(await pending)), answer, 'and reaches the assistant');
+    // A new handshake and stream work too, straight after.
+    assert.equal((await openTab(hh)).status, 200);
     assert.equal((await request(hh, 'GET', '/hello')).status, 200);
     assert.equal((await request(hh, 'OPTIONS', '/events')).status, 204);
-    await sleep(900);
-    assert.equal((await openTab(hh)).status, 200, 'after the lock the real tab connects');
   });
 
   test('a Host header other than 127.0.0.1:<port> or localhost:<port> is refused (DNS rebinding)', async () => {
@@ -713,22 +748,39 @@ describe('the pairing code', () => {
     tab2.close();
   });
 
-  test('a CFT_PAIRING_CODE shorter than 20 characters stops the helper with a message; 20 is accepted', async () => {
-    for (const short of ['short', 'nineteen-chars-long', '']) {
-      if (short === '') continue;
-      const port = await freePort();
-      const proc = spawn(process.execPath, [SERVER], { env: Object.assign({}, process.env, { CFT_PORT: String(port), CFT_PAIRING_CODE: short }), stdio: ['pipe', 'pipe', 'pipe'] });
-      let err = '';
-      proc.stderr.on('data', (d) => { err += d; });
-      const code = await new Promise((r) => proc.on('exit', r));
-      assert.equal(code, 1, short);
-      assert.match(err, /at least 20 characters/);
-      assert.ok(!err.includes(short), 'the rejected code is not echoed');
+  const PROBLEM = 'The Pairing Code in the extension\'s settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension\'s settings, and restart the extension.';
+
+  test('a CFT_PAIRING_CODE that is shorter than 20 characters, or an unfilled extension placeholder, does not stop the helper: no port is opened, and every tool says in plain words what to do', async () => {
+    for (const bad of ['short', 'nineteen-chars-long', '${user_config.pairing_code}', '${user_config.pairing_code} and more than twenty']) {
+      const hh = await startHelper({ code: bad, waitForHttp: false });
+      await sleep(400);
+      assert.equal(hh.proc.exitCode, null, 'it keeps running: ' + bad);
+      // The MCP side answers.
+      const init = await hh.send('initialize', { protocolVersion: '2025-06-18' });
+      assert.equal(init.result.serverInfo.name, 'core-facility-tracker');
+      assert.ok((await hh.send('tools/list')).result.tools.length > 10, 'the tools are still listed');
+      // Every tool, the helper's own included, answers with the same sentence, as an error.
+      for (const [tool, args] of [['connector_status', {}], ['people_find', { query: 'x' }], ['bookings_create', { title: 'T', date: '2027-01-01' }]]) {
+        const r = await hh.callTool(tool, args);
+        assert.equal(r.result.isError, true, tool);
+        assert.equal(toolText(r), PROBLEM, tool);
+      }
+      // The HTTP port is not open at all.
+      await assert.rejects(request(hh, 'GET', '/hello'), /ECONNREFUSED|ECONNRESET/, 'nothing listens on the port');
+      // The developer's message goes to stderr, without the rejected value.
+      assert.match(hh.stderr, /CFT_PAIRING_CODE/);
+      assert.match(hh.stderr, /not listening for the app/);
+      if (bad.length > 10) {            // (a word like "short" is inside the sentences themselves)
+        assert.ok(!hh.stderr.includes(bad), 'the rejected value is not echoed in the log');
+        assert.ok(!toolText(await hh.callTool('connector_status', {})).includes(bad), 'nor to the assistant');
+      }
     }
     assert.equal('nineteen-chars-long'.length, 19);
     assert.equal('twenty-chars-exactly'.length, 20);
     const ok = await startHelper({ code: 'twenty-chars-exactly' });
     assert.equal(ok.proc.exitCode, null, 'a 20-character code starts the helper');
+    assert.equal((await request(ok, 'GET', '/hello')).status, 200, 'and it listens');
+    assert.equal(JSON.parse(toolText(await ok.callTool('connector_status', {}))).helperListening, true);
   });
 
   test('a stored pairing file shorter than 20 characters is replaced by a generated one', async () => {

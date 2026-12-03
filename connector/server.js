@@ -23,8 +23,8 @@
  * Handshake (HMAC-SHA-256, both directions labelled differently so neither proof can be replayed as
  * the other, and both bound to this helper's port so a stand-in on another port cannot relay them):
  *   tab    -> GET /hello?nonce=N                 N: 32 random bytes, hex
- *   helper -> { proof, challenge: C }            proof = HMAC(code, 'cft-helper-v1|<port>|N'); C: 32 random bytes,
- *                                                single-use, good for 60 s
+ *   helper -> { proof, challenge: C }            proof = HMAC(code, 'cft-helper-v1|<port>|N'); C: 64 hex characters,
+ *                                                single-use, good for 60 s, and kept in no table (see "Challenges")
  *   tab verifies the proof; only then does it send anything derived from the code:
  *   tab    -> GET /events, Authorization: Bearer C.T      T = HMAC(code, 'cft-tab-v1|<port>|C')
  *   helper checks T in constant time, spends C, and T becomes the session token until that stream closes.
@@ -47,6 +47,8 @@ const NOT_APPROVED = 'The request was not approved in time, so it was withdrawn 
 const LOST = 'The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made.';
 const DRY_RUN_SENTENCE = 'Set dryRun to true to see what this would do without changing anything.';
 const STATUS_TOOL = 'connector_status';
+// What the assistant is told, in every tool answer, when the helper has no usable pairing code.
+const PAIRING_PROBLEM = 'The Pairing Code in the extension\'s settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension\'s settings, and restart the extension.';
 
 const MIN_CODE_LENGTH = 20;
 const KNOWN_PROTOCOLS = ['2024-11-05', '2025-03-26', '2025-06-18'];
@@ -56,9 +58,6 @@ const CALL_TIMEOUT_MS = positive('CFT_CALL_TIMEOUT_MS', 5 * 60 * 1000);
 const HEARTBEAT_MS = positive('CFT_HEARTBEAT_MS', 20 * 1000);
 const PROGRESS_MS = positive('CFT_PROGRESS_MS', 15 * 1000);
 const CHALLENGE_TTL_MS = positive('CFT_CHALLENGE_TTL_MS', 60 * 1000);
-const LOCKOUT_MS = positive('CFT_LOCKOUT_MS', 60 * 1000);
-const AUTH_FAILURE_LIMIT = positive('CFT_AUTH_FAILURES', 5);
-const MAX_OUTSTANDING_CHALLENGES = 50;
 
 function log(...args) { process.stderr.write('[connector] ' + args.join(' ') + '\n'); }
 
@@ -71,12 +70,18 @@ function generateCode() {
   return s;
 }
 
-// Returns { code, source } where source is a sentence fragment telling the person where to find it.
+// Returns { code, source } where source is a sentence fragment telling the person where to find it,
+// or { problem } when the setting is not a usable code (too short, or the extension's own placeholder
+// text that was never filled in). A problem does not stop the helper: it keeps speaking MCP, without
+// opening its port, and says in plain words what to do (see main).
 function loadPairingCode() {
   const fromEnv = process.env.CFT_PAIRING_CODE;
   if (fromEnv !== undefined && fromEnv !== '') {
+    if (/^\$\{/.test(fromEnv)) {
+      return { problem: 'CFT_PAIRING_CODE is still the extension\'s placeholder text, so no code was entered. Enter a long random code (at least ' + MIN_CODE_LENGTH + ' characters) in the extension\'s Pairing Code setting and in Settings, Assistant Connection.' };
+    }
     if (fromEnv.length < MIN_CODE_LENGTH) {
-      throw new Error('CFT_PAIRING_CODE must be at least ' + MIN_CODE_LENGTH + ' characters. Choose a long random one (for example the output of: node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'base64url\'))") and enter the same code in Settings, Assistant Connection.');
+      return { problem: 'CFT_PAIRING_CODE must be at least ' + MIN_CODE_LENGTH + ' characters. Choose a long random one (for example the output of: node -e "console.log(require(\'crypto\').randomBytes(24).toString(\'base64url\'))") and enter the same code in Settings, Assistant Connection.' };
     }
     return { code: fromEnv, source: 'the CFT_PAIRING_CODE setting' };
   }
@@ -107,37 +112,36 @@ const helperProof = (code, port, nonce) => hmacHex(code, 'cft-helper-v1|' + port
 const tabToken = (code, port, challenge) => hmacHex(code, 'cft-tab-v1|' + port + '|' + challenge);
 const HEX64 = /^[0-9a-f]{64}$/;
 
-// One-use challenges that expire. The table is capped, because anything on this computer can ask
-// for one: the oldest is forgotten first.
+/* Challenges. A challenge is 64 hex characters: 10 random bytes, the moment it stops being good (6 bytes,
+   milliseconds since 1970), and the first 16 bytes of HMAC-SHA-256(a key made when the helper started,
+   random || expiry). The helper can therefore recognise a challenge it issued without having kept it:
+   asking for challenges, however many times, takes nothing from anyone else's. All that is kept is the
+   list of challenges already spent, and only until their own expiry; a challenge goes onto it only
+   when a valid token for it arrives, which needs the pairing code, so it cannot be filled by a stranger. */
 function createChallenges() {
-  const open = new Map();   // challenge -> expiry time
-  const purge = () => { const now = Date.now(); for (const [c, until] of open) if (until <= now) open.delete(c); };
+  const key = crypto.randomBytes(32);
+  const spent = new Map();   // challenge -> expiry time, for challenges that have been used
+  const mac = (head) => crypto.createHmac('sha256', key).update(head).digest('hex').slice(0, 32);
+  const purge = () => { const now = Date.now(); for (const [c, until] of spent) if (until <= now) spent.delete(c); };
+  const parse = (c) => {
+    if (typeof c !== 'string' || !HEX64.test(c)) return null;
+    const head = c.slice(0, 32);
+    if (!sameToken(mac(head), c.slice(32))) return null;
+    return { expires: parseInt(c.slice(20, 32), 16) };
+  };
   return {
     issue() {
-      purge();
-      while (open.size >= MAX_OUTSTANDING_CHALLENGES) open.delete(open.keys().next().value);
-      const c = crypto.randomBytes(32).toString('hex');
-      open.set(c, Date.now() + CHALLENGE_TTL_MS);
-      return c;
+      const head = crypto.randomBytes(10).toString('hex') + (Date.now() + CHALLENGE_TTL_MS).toString(16).padStart(12, '0');
+      return head + mac(head);
     },
-    has(c) { purge(); return open.has(c); },
-    spend(c) { return open.delete(c); }
-  };
-}
-
-// After too many failed authentications in a minute, everything but a preflight and detection is
-// answered 429 for a minute. One counter for the whole helper: it serves one person.
-function createLockout() {
-  let failures = [];
-  let until = 0;
-  return {
-    locked() { return Date.now() < until; },
-    fail() {
-      const now = Date.now();
-      failures = failures.filter((t) => now - t < 60 * 1000);
-      failures.push(now);
-      if (failures.length >= AUTH_FAILURE_LIMIT) { until = now + LOCKOUT_MS; failures = []; }
-    }
+    // Issued by this helper, not expired, and not used before.
+    has(c) {
+      const p = parse(c);
+      if (!p || p.expires <= Date.now()) return false;
+      purge();
+      return !spent.has(c);
+    },
+    spend(c) { const p = parse(c); if (p) spent.set(c, p.expires); }
   };
 }
 
@@ -272,7 +276,6 @@ function createRelay() {
 
 function createHttp({ relay, getCode, getPort }) {
   const challenges = createChallenges();
-  const lockout = createLockout();
   const hostOk = (host) => {
     if (typeof host !== 'string') return false;
     const h = host.toLowerCase();
@@ -339,8 +342,9 @@ function createHttp({ relay, getCode, getPort }) {
       return;
     }
 
-    // Everything else needs the session token, and without it gets a bare 401 and nothing more.
-    if (lockout.locked()) { send(res, 429, { 'Retry-After': String(Math.ceil(LOCKOUT_MS / 1000)) }, ''); return; }
+    // Everything else needs the session token, and without it gets a bare 401 and nothing more. There
+    // is no lockout: the token is a 256-bit HMAC, so guessing it is hopeless, and a lockout could be
+    // set off by any web page and would then turn the real tab away.
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
     const given = bearer ? bearer[1] : '';
     let authorised = false;
@@ -354,7 +358,7 @@ function createHttp({ relay, getCode, getPort }) {
     } else {
       authorised = relay.sessionValid(given);
     }
-    if (!authorised) { lockout.fail(); send(res, 401, {}, ''); return; }
+    if (!authorised) { send(res, 401, {}, ''); return; }
     const cors = corsHeaders(req, true, false);
 
     if (req.method === 'GET' && url.pathname === '/events') {
@@ -387,6 +391,9 @@ function createHttp({ relay, getCode, getPort }) {
 function main() {
   let pairing;
   try { pairing = loadPairingCode(); } catch (e) { log(e.message); process.exit(1); }
+  // No usable code: say why on stderr (for whoever reads the helper's log) and keep answering the
+  // assistant, so it can tell the person what to do instead of just seeing the helper vanish.
+  if (pairing.problem) log(pairing.problem + ' The helper is not listening for the app until that is fixed.');
 
   // An optional extension setting the person left empty may reach us as its own placeholder text
   // (UNVERIFIED how Claude Desktop substitutes an unset optional value), so that counts as unset.
@@ -400,14 +407,16 @@ function main() {
   let listening = false;
   let listenError = '';
 
-  const server = createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
-  server.on('error', (e) => {
-    listenError = e.code === 'EADDRINUSE'
-      ? `Port ${port} is already in use, probably by another copy of this helper.`
-      : `The helper could not listen on port ${port}: ${e.message}`;
-    log(listenError);
-  });
-  server.listen(port, '127.0.0.1', () => { listening = true; log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`); });
+  const server = pairing.problem ? null : createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
+  if (server) {
+    server.on('error', (e) => {
+      listenError = e.code === 'EADDRINUSE'
+        ? `Port ${port} is already in use, probably by another copy of this helper.`
+        : `The helper could not listen on port ${port}: ${e.message}`;
+      log(listenError);
+    });
+    server.listen(port, '127.0.0.1', () => { listening = true; log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`); });
+  }
 
   const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
   const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
@@ -432,8 +441,9 @@ function main() {
   async function callTool(msg) {
     const p = msg.params || {};
     if (typeof p.name !== 'string') return fail(msg.id, -32602, 'tools/call needs a tool name');
-    if (p.name === STATUS_TOOL) return reply(msg.id, toolText(statusText(), false));
     const def = byMcpName.get(p.name);
+    if (pairing.problem && (p.name === STATUS_TOOL || def)) return reply(msg.id, toolText(PAIRING_PROBLEM, true));
+    if (p.name === STATUS_TOOL) return reply(msg.id, toolText(statusText(), false));
     if (!def) return fail(msg.id, -32602, 'Unknown tool: ' + p.name);
     const args = p.arguments == null ? {} : p.arguments;
     if (typeof args !== 'object' || Array.isArray(args)) return reply(msg.id, toolText('The arguments must be an object.', true));
@@ -498,8 +508,10 @@ function main() {
       case 'ping': return reply(msg.id, {});
       case 'tools/list': return reply(msg.id, { tools });
       case 'tools/call': {
-        // Two calls in flight under one request id would overwrite each other's withdrawal handle.
-        if (pendingByRequest.has(msg.id)) return fail(msg.id, -32600, 'That request id is already in use by a call still waiting. Use a different id.');
+        // Two calls in flight under one request id would overwrite each other's withdrawal handle, and
+        // a second answer under that id would be taken by the client for the first call's. The second
+        // is dropped, with a line in the log: nothing is written to the client for it.
+        if (pendingByRequest.has(msg.id)) { log('dropped a tools/call: its request id is already in use by a call still waiting'); return; }
         callTool(msg).catch((e) => { log('tools/call failed: ' + (e && e.stack || e)); fail(msg.id, -32603, 'Internal error'); });
         return;
       }
@@ -515,7 +527,7 @@ function main() {
     try { msg = JSON.parse(line); } catch (_) { return fail(null, -32700, 'Parse error'); }
     try { handle(msg); } catch (e) { log('handler failed: ' + (e && e.stack || e)); if (msg && msg.id !== undefined) fail(msg.id, -32603, 'Internal error'); }
   });
-  rl.on('close', () => { server.close(); process.exit(0); });
+  rl.on('close', () => { if (server) server.close(); process.exit(0); });
 }
 
 module.exports = { loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE };

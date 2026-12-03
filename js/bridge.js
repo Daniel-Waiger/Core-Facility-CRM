@@ -45,6 +45,7 @@
     backoffFirstMs: 2000,
     backoffMaxMs: 30 * 1000,
     probeTimeoutMs: 4000,
+    resultRetryMs: [300, 900, 2000],   // after a failed answer to the helper, wait this long before each new try
     // A tab that has only just opened believes it may write until the multi-tab guard has heard
     // from an older tab (a few milliseconds, normally). At boot the bridge waits this long first, so
     // a second tab on the same database never connects for an instant and pushes the first one off.
@@ -67,8 +68,7 @@
     'no-helper': 'The helper is not running on this port. Start it from Claude Desktop, and this page connects on its own.',
     'read-only': 'This tab is read-only because the database is open in another tab, so it is not connected. The assistant can connect from the other tab.',
     replaced: 'Another browser tab took over the connection. This tab tries to take it back every 30 seconds; turn the connection off here to stop that.',
-    'needs-web-address': 'The connection needs this app to be opened from a web address (https://, or http://localhost), not as a file on your computer. Open it from a web address, then turn the connection on again.',
-    locked: 'The helper is refusing connections for a minute because something on this computer failed its check too many times. This page tries again on its own.'
+    'needs-web-address': 'The connection needs this app to be opened from a web address (https://, or http://localhost), not as a file on your computer. Open it from a web address, then turn the connection on again.'
   };
 
   let status = 'off';
@@ -197,7 +197,7 @@
   }
 
   // One attempt: resolves to why it ended — 'closed' (it had connected), 'retry', 'no-helper',
-  // 'blocked', 'wrong-code', 'locked', 'replaced', 'read-only' or 'stopped'.
+  // 'blocked', 'wrong-code', 'replaced', 'read-only' or 'stopped'.
   async function connectOnce(gen) {
     const portNow = port();
     const secret = code();
@@ -234,7 +234,6 @@
     if (!res.ok || !res.body || gen !== generation) {
       ctl.abort();                                    // do not leave a refused response's body open
       if (gen !== generation) return 'stopped';
-      if (res.status === 429) return 'locked';
       if (res.status === 401) return 'retry';         // a challenge that expired or was spent: try again
       return 'no-helper';
     }
@@ -365,7 +364,7 @@
   }
 
   function newActive(id, session) {
-    return { id, session, cancelled: false, withdrawn: false, closers: new Set(), timer: null };
+    return { id, session, cancelled: false, withdrawn: false, changed: false, closers: new Set(), timer: null };
   }
 
   function cancelActive() {
@@ -381,18 +380,29 @@
     cancelActive();
   }
 
-  // Sends an answer on the stream's own session; once that stream has closed there is nobody to tell.
+  // Sends an answer on the stream's own session. Resolves true when the helper took it. A refusal or a
+  // lost connection is tried again a few times, a moment apart (the helper may be busy, or the network
+  // may blip); 401 (the stream is gone) and 409 (the helper no longer waits for this call) are final,
+  // because trying again cannot change them. Once that stream has closed there is nobody to tell.
   async function postResult(session, id, result) {
-    if (!session || !session.alive) return;
-    try {
-      const res = await fetch(session.root + '/result', {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + session.bearer, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, result })
-      });
-      if (!res.ok) { try { await res.body.cancel(); } catch (_) { /* nothing to cancel */ } }
-    } catch (e) {
-      console.error('Could not send the answer to the helper', e);
+    const waits = TIMING.resultRetryMs;
+    for (let attempt = 0; ; attempt++) {
+      if (!session || !session.alive) return false;
+      let final = false;
+      try {
+        const res = await fetch(session.root + '/result', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer ' + session.bearer, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, result })
+        });
+        if (res.ok) return true;
+        final = res.status === 401 || res.status === 409;
+        try { await res.body.cancel(); } catch (_) { /* nothing to cancel */ }
+      } catch (e) {
+        console.error('Could not send the answer to the helper', e);
+      }
+      if (final || attempt >= waits.length) return false;
+      await new Promise((resolve) => setTimeout(resolve, waits[attempt]));
     }
   }
 
@@ -413,8 +423,12 @@
       active = null;
     }
     // A request the helper withdrew (its own timeout) has nobody waiting for the answer.
-    if (state.withdrawn) return;
-    await postResult(session, call.id, result);
+    if (state.withdrawn && !state.changed) return;
+    const told = await postResult(session, call.id, result);
+    // The one answer that must not be lost quietly: a change was made and the assistant was not told.
+    if (!told && state.changed) {
+      UI().toast('The change was made, but the assistant could not be told. Check Recent Assistant Changes in Settings.', 'error', 9000);
+    }
   }
 
   // "Deny and Turn Off": everything already queued is answered declined, then the connection goes off.
@@ -440,31 +454,54 @@
     if (dryRun) return Commands.runExternal(name, input, { dryRun: true }, trusted);
 
     // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes.
-    const dry = await Commands.runExternal(name, input, { dryRun: true }, trusted);
-    if (!dry.ok) return dry;
+    const first = await Commands.runExternal(name, input, { dryRun: true }, trusted);
+    if (!first.ok) return first;
 
     state.timer = setTimeout(cancelActive, TIMING.askTimeoutMs);
-    const wouldAsk = Array.isArray(dry.wouldAsk) ? dry.wouldAsk : [];
-    const danger = !!def.destructive || wouldAsk.some((q) => q && q.danger);
-    const yes = await askPerson(state, def, input, dry, wouldAsk, danger);
-    if (state.withdrawn) return declined(name);
-    if (!yes || state.cancelled) return declined(name);
+    const dryRunNow = () => Commands.runExternal(name, input, { dryRun: true }, trusted);
 
-    // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
-    // asks (the records changed while the person was deciding) is put to them in its own dialog.
-    const remaining = wouldAsk.map(questionKey);
-    const approve = async (confirm) => {
-      const at = remaining.indexOf(questionKey(confirm));
-      if (at >= 0) { remaining.splice(at, 1); return true; }
-      return askConfirmation(state, confirm);
-    };
-    const result = await Commands.runExternal(name, input, {}, { admin: false, approve });
-    if (result.ok) {
-      UI().toast('Assistant: ' + (result.message || def.title));
-      if (global.App && typeof global.App.refresh === 'function') global.App.refresh();
+    // What the person is shown must be what is true when they read it, and what is true when they
+    // press Allow. So the dry run that fills the dialog is made at the moment the dialog opens (the
+    // person may have been busy in a dialog of their own while the records moved), and after Allow it
+    // is made once more: if anything the dialog showed would now read differently, nothing is run;
+    // the dialog opens again with the new content and a line saying so.
+    let notice = '';
+    for (;;) {
+      if (!(await untilDialogMayOpen(state))) return declined(name);
+      const dry = await dryRunNow();
+      if (!dry.ok) return dry;                                  // the request cannot be carried out any more
+      const wouldAsk = Array.isArray(dry.wouldAsk) ? dry.wouldAsk : [];
+      const danger = !!def.destructive || wouldAsk.some((q) => q && q.danger);
+      const shown = approvalHtml(def, input, dry, wouldAsk, danger, '');
+      const yes = await askPerson(state, notice ? approvalHtml(def, input, dry, wouldAsk, danger, notice) : shown);
+      if (state.withdrawn) return declined(name);
+      if (!yes || state.cancelled) return declined(name);
+
+      const fresh = await dryRunNow();
+      if (!fresh.ok) return fresh;
+      const freshAsk = Array.isArray(fresh.wouldAsk) ? fresh.wouldAsk : [];
+      const freshDanger = !!def.destructive || freshAsk.some((q) => q && q.danger);
+      if (approvalHtml(def, input, fresh, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
+
+      // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
+      // asks (the records changed while the person was deciding) is put to them in its own dialog.
+      const remaining = wouldAsk.map(questionKey);
+      const approve = async (confirm) => {
+        const at = remaining.indexOf(questionKey(confirm));
+        if (at >= 0) { remaining.splice(at, 1); return true; }
+        return askConfirmation(state, confirm);
+      };
+      const result = await Commands.runExternal(name, input, {}, { admin: false, approve });
+      if (result.ok) {
+        state.changed = true;
+        UI().toast('Assistant: ' + (result.message || def.title));
+        if (global.App && typeof global.App.refresh === 'function') global.App.refresh();
+      }
+      return result;
     }
-    return result;
   }
+
+  const CHANGED_NOTICE = 'This request changed while you were deciding.';
 
   // The same identity the command layer binds a yes to: code, title and message together.
   const questionKey = (c) => [c.code, c.title, c.message].join('\u0000');
@@ -480,12 +517,22 @@
     '⁦': 'LRI', '⁧': 'RLI', '⁨': 'FSI', '⁩': 'PDI',
     '‎': 'LRM', '‏': 'RLM', '؜': 'ALM'
   };
-  const BIDI_RE = /[‪-‮⁦-⁩‎‏؜]/g;
+  // Every character that is not drawn but is there: format controls (\p{Cf}: zero-width spaces and
+  // joiners, the soft hyphen, tag characters, invisible operators, ...), whatever Unicode marks as
+  // ignorable in display (variation selectors, the combining grapheme joiner, the Hangul fillers,
+  // U+3164, the Mongolian vowel separator, ...), and the control characters other than tab and line
+  // breaks (and the two Unicode line separators). Each is replaced by [U+XXXX], or by its short name
+  // for the direction controls.
+  const HIDDEN_RE = /(?![\t\n\r])[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\u2028\u2029]/gu;
   const LONG_TEXT = 100;
+
+  const marker = (ch) => (BIDI_NAMES[ch]
+    ? '[' + BIDI_NAMES[ch] + ']'
+    : '[U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ']');
 
   function visible(value) {
     return String(value)
-      .replace(BIDI_RE, (c) => '[' + BIDI_NAMES[c] + ']')
+      .replace(HIDDEN_RE, marker)
       .replace(/[^\S\r\n]{8,}/g, (run) => '[' + run.length + ' spaces]')
       .replace(/(?:\r?\n[^\S\r\n]*){4,}/g, (run) => '\n[' + (run.split('\n').length - 1) + ' line breaks]\n');
   }
@@ -564,11 +611,17 @@
   function view(value, key, kind, listKind) {
     if (Array.isArray(value)) {
       const entries = value.map((v) => show(v, kind, listKind));
-      return { text: entries.length ? entries.join('\n') : '(none)', meta: noun(key, kind, value.length) };
+      let meta = noun(key, kind, value.length);
+      // A list whose entries hide something says how much text is in them.
+      const strings = value.filter((v) => typeof v === 'string');
+      if (strings.some((v) => visible(v) !== v)) meta += ', ' + strings.reduce((n, v) => n + v.length, 0) + ' characters in all';
+      return { text: entries.length ? entries.join('\n') : '(none)', meta };
     }
     const text = show(value, kind, listKind);
-    const long = typeof value === 'string' && value.length > LONG_TEXT;
-    return { text, meta: long ? value.length + ' characters' : '' };
+    // The length is stated for a long value, and for any value whose shown text is not its own: it
+    // holds a marked character or a collapsed run, so the person can tell that something is hidden.
+    const length = typeof value === 'string' && value !== '' && (value.length > LONG_TEXT || text !== value);
+    return { text, meta: length ? value.length + ' characters' : '' };
   }
 
   /* ---------------- What is stored now, for an edit ---------------- */
@@ -744,15 +797,59 @@
     return { rows, unchanged, isEdit };
   }
 
-  function totalRows(data) {
+  // The totals a dry run reports. For an edit of a booking the stored total is set beside the new one
+  // (Will Be / Now), so a change of price is read as a change.
+  function totalRows(def, input, data) {
     if (!data || typeof data !== 'object') return [];
     const rows = [];
     const money = (v) => (typeof v === 'number' && isFinite(v) ? UI().fmtMoney(v) : null);
-    [['subtotal', 'Subtotal'], ['totalBeforeTax', 'Total Before Tax'], ['total', 'Total']].forEach(([k, label]) => {
+    let stored = null;
+    if (def.name === 'bookings.update' && Number.isInteger(input.id)) {
+      try { stored = global.DB.row('SELECT subtotal, total_before_tax, total_cost FROM meetings WHERE id = ?', [input.id]); } catch (_) { stored = null; }
+    }
+    [['subtotal', 'Subtotal', 'subtotal'], ['totalBeforeTax', 'Total Before Tax', 'total_before_tax'], ['total', 'Total', 'total_cost']].forEach(([k, label, column]) => {
       const m = money(data[k]);
-      if (m !== null) rows.push({ key: label, will: { text: m, meta: '' } });
+      if (m === null) return;
+      const row = { key: label, will: { text: m, meta: '' } };
+      if (stored) {
+        const was = money(Number(stored[column]));
+        row.now = { text: was === null ? '(none)' : was, meta: '' };
+      }
+      rows.push(row);
     });
     if (Array.isArray(data.dates) && data.dates.length > 1) rows.push({ key: 'Bookings Created', will: { text: String(data.dates.length), meta: '' } });
+    return rows;
+  }
+
+  // What a removal belongs to. A request that removes or cancels something names the record (the id
+  // row does that) and what it sits inside, so the person is not asked to approve a number. The SQL
+  // is this fixed list, never anything from a request; only the id is bound.
+  const ABOUT = {
+    'bookings.cancel': [['Belongs to Project', "SELECT COALESCE(p.title || ' (' || p.code || ')', '(no project)') AS v FROM meetings m LEFT JOIN projects p ON p.id = m.project_id WHERE m.id = ?"]],
+    'customFields.delete': [
+      ['Field Value', "SELECT COALESCE(NULLIF(value, ''), '(blank)') AS v FROM kv WHERE id = ?"],
+      ['Belongs to Project', "SELECT COALESCE(p.title || ' (' || p.code || ')', '(no project)') AS v FROM kv k LEFT JOIN projects p ON p.id = k.project_id WHERE k.id = ?"]
+    ],
+    'milestones.delete': [['Belongs to Project', "SELECT COALESCE(p.title || ' (' || p.code || ')', '(no project)') AS v FROM milestones ms LEFT JOIN projects p ON p.id = ms.project_id WHERE ms.id = ?"]],
+    'outputs.delete': [['Belongs to Project', "SELECT COALESCE(p.title || ' (' || p.code || ')', '(no project)') AS v FROM project_outputs o LEFT JOIN projects p ON p.id = o.project_id WHERE o.id = ?"]],
+    'serviceEntries.cancel': [
+      ['Belongs to Project', "SELECT COALESCE(p.title || ' (' || p.code || ')', '(no project)') AS v FROM service_entries e LEFT JOIN projects p ON p.id = e.project_id WHERE e.id = ?"],
+      ['Staff Member', "SELECT COALESCE(pe.name, '(none)') AS v FROM service_entries e LEFT JOIN people pe ON pe.id = e.person_id WHERE e.id = ?"]
+    ],
+    'training.delete': [['Belongs to Person', "SELECT COALESCE(pe.name, '(none)') AS v FROM person_instrument_training t LEFT JOIN people pe ON pe.id = t.person_id WHERE t.id = ?"]]
+  };
+
+  function aboutRows(def, input) {
+    const list = ABOUT[def.name];
+    if (!list || !Number.isInteger(input.id)) return [];
+    const rows = [];
+    list.forEach(([key, sql]) => {
+      let row = null;
+      try { row = global.DB.row(sql, [input.id]); } catch (_) { row = null; }
+      if (!row || row.v === null || row.v === undefined) return;
+      const text = String(row.v);
+      rows.push({ key, will: { text: visible(text), meta: text.length > LONG_TEXT || visible(text) !== text ? text.length + ' characters' : '' } });
+    });
     return rows;
   }
 
@@ -773,14 +870,16 @@
     return `<div class="ar-row">${key}<div class="ar-v">${parts.join('')}</div></div>`;
   }
 
-  function approvalHtml(def, input, dry, wouldAsk, danger) {
+  function approvalHtml(def, input, dry, wouldAsk, danger, notice) {
     const ic = global.UI.icon;
     const asked = describeInput(def, input);
-    const totals = totalRows(dry.data);
+    const totals = totalRows(def, input, dry.data);
+    const about = aboutRows(def, input);
     const demo = global.IS_DEMO ? '<span class="badge warning ar-demo">Demo Sandbox</span>' : '';
     return `
       <div class="head"><span class="modal-title">${ic(danger ? 'alert' : 'sparkles')} Assistant Request</span>${demo}</div>
       <div class="body"><div class="stack">
+        ${notice ? `<div class="ar-changed" role="alert">${esc(notice)}</div>` : ''}
         <div class="ar-command">${esc(visible(def.title))}${def.destructive ? ' <span class="badge danger">Removes or cancels something</span>' : ''}</div>
         <div>
           <div class="ar-heading">What Was Asked</div>
@@ -792,6 +891,11 @@
           <div class="ar-happen">${esc(visible(dry.message || def.title))}</div>
           ${totals.length ? `<div class="ar-list">${totals.map(rowHtml).join('')}</div>` : ''}
         </div>
+        ${about.length ? `
+        <div>
+          <div class="ar-heading">About This Record</div>
+          <div class="ar-list">${about.map(rowHtml).join('')}</div>
+        </div>` : ''}
         ${wouldAsk.length ? `
         <div>
           <div class="ar-heading">Allowing This Also Answers Yes To</div>
@@ -848,23 +952,27 @@
   }
 
   const coolDownOver = () => Date.now() >= denyUntil;
-  const noOtherDialog = () => !document.querySelector('.modal-dim');
+  // The guided tour counts as a dialog: it covers the screen and ignores clicks, so a request that
+  // opened under it could be neither read nor answered.
+  const tourRunning = () => !!document.querySelector('.tour-blocker, .tour-bubble');
+  const noOtherDialog = () => !document.querySelector('.modal-dim') && !tourRunning();
   const WAITING_NOTICE = 'The assistant is waiting for your answer — close this dialog to see its request.';
+  const TOUR_NOTICE = 'The assistant is waiting for your answer — finish or skip the tour to see its request.';
 
   // Waits until a dialog may open: the cool-down after a Deny is over and the person has no other
   // dialog open (the request would land on top of what they are doing). False when withdrawn.
   async function untilDialogMayOpen(state) {
     for (;;) {
       if (!(await waitFor(state, coolDownOver))) return false;
-      if (!(await waitFor(state, noOtherDialog, WAITING_NOTICE))) return false;
+      if (!(await waitFor(state, noOtherDialog, tourRunning() ? TOUR_NOTICE : WAITING_NOTICE))) return false;
       if (coolDownOver() && noOtherDialog()) return !state.cancelled;
     }
   }
 
   // Resolves true only on Allow. Deny, Esc, a click outside, navigating away (every open dialog is
   // closed) and silence all resolve false, and each leaves nothing behind.
-  async function askPerson(state, def, input, dry, wouldAsk, danger) {
-    if (!(await untilDialogMayOpen(state))) return false;
+  // `html` is the dialog, already built from the dry run made when it was about to open.
+  function askPerson(state, html) {
     return new Promise((resolve) => {
       let settled = false;
       let dim = null;
@@ -879,7 +987,7 @@
       const refuse = () => { denyUntil = Date.now() + TIMING.denyCooldownMs; settle(false); };
       state.closers.add(close);
       if (state.cancelled) { settle(false); return; }
-      UI().openModal(approvalHtml(def, input, dry, wouldAsk, danger), (m, d) => {
+      UI().openModal(html, (m, d) => {
         dim = d;
         const no = m.querySelector('[data-act="no"]');
         const yes = m.querySelector('[data-act="yes"]');

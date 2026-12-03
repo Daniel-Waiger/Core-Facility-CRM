@@ -32,6 +32,13 @@ const ADMIN_ACTS = (() => {
   return [...block.matchAll(/'([a-z-]+)':/g)].map((m) => m[1]);
 })();
 
+// The same list with what each act says it does, for the exact words of the refusal.
+const ADMIN_ACT_TEXT = (() => {
+  const src = fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8');
+  const block = src.slice(src.indexOf('const ADMIN_ACTS = {'), src.indexOf('};', src.indexOf('const ADMIN_ACTS = {')));
+  return Object.fromEntries([...block.matchAll(/'([a-z-]+)': '([^']+)'/g)].map((m) => [m[1], m[2]]));
+})();
+
 const HINT = /^Turn on Admin Mode \(the switch in the top bar\) to /;
 
 describe('Admin Mode gates the facility\'s side', { skip }, () => {
@@ -403,6 +410,44 @@ describe('Admin Mode gates the facility\'s side', { skip }, () => {
       assert.equal(await count('projects'), projects);
       assert.equal(await page.evaluate(() => DB.row('SELECT is_archived FROM projects WHERE id=1').is_archived), 0);
     });
+
+    test('the dispatcher itself refuses every gated act: a button with that data-act, clicked from the page with Admin Mode off, opens nothing and says what to do', async () => {
+      await route('people');
+      const acts = Object.keys(ADMIN_ACT_TEXT);
+      assert.deepEqual(acts.sort(), [...ADMIN_ACTS].sort(), 'the test reads every act the app lists');
+      assert.ok(acts.includes('edit-person'));
+      const people = await count('people');
+      for (const act of acts) {
+        await page.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+        await page.evaluate((a) => {
+          document.body.insertAdjacentHTML('beforeend', `<button id="gate-probe" data-act="${a}" data-id="1" data-cat="STATUS" data-target="" data-label="Status"></button>`);
+          document.getElementById('gate-probe').click();
+          document.getElementById('gate-probe').remove();
+        }, act);
+        await page.waitForTimeout(40);
+        assert.equal(await lastToast(), `Turn on Admin Mode (the switch in the top bar) to ${ADMIN_ACT_TEXT[act]}.`, act);
+        assert.equal(await modalCount(), 0, `${act}: nothing opened`);
+      }
+      assert.equal(await count('people'), people);
+      assert.deepEqual(errors, []);
+    });
+
+    test('Restore Backup: Admin Mode switched off while the file is chosen and confirmed refuses the restore, and nothing is replaced', async () => {
+      await route('settings');
+      await admin(true);
+      const backup = await page.evaluate(async () => JSON.stringify(await DB.buildBackup()));
+      await page.evaluate(() => DB.run("INSERT INTO people (name, type) VALUES ('Marker After Backup', 'PhD')"));
+      page.once('filechooser', (fc) => fc.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(backup) }));
+      await page.click('[data-act="restore"]');
+      await page.waitForSelector('.modal-dim .modal');
+      assert.match(await page.textContent('.modal-dim:last-of-type .head'), /Restore Facility Backup/);
+      await admin(false);                                      // switched off while the question is open
+      await page.evaluate(() => document.querySelector('.modal-dim:last-of-type [data-act="yes"]').click());
+      await page.waitForTimeout(400);
+      assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to restore a backup.');
+      assert.equal(await count("people WHERE name='Marker After Backup'"), 1, 'the restore did not run');
+      await page.evaluate(() => DB.run("DELETE FROM people WHERE name='Marker After Backup'"));
+    });
   });
 
   describe('with Admin Mode on, each works', () => {
@@ -544,5 +589,32 @@ describe('a brand-new, empty app explains how to start', { skip }, () => {
     assert.equal(await page.isDisabled('[data-act="startup-fresh"]'), true);
     assert.match(await page.getAttribute('[data-act="startup-fresh"]', 'title'), /^Turn on Admin Mode \(the switch in the top bar\) to clear the data already in this browser\.$/);
     await page.evaluate(() => UI.closeAllModals());
+  });
+
+  test('a database the usual emptiness check calls empty, but that holds change history or tier rates, is not cleared without Admin Mode', async () => {
+    await page.evaluate(() => {
+      UI.storage.setItem('admin-mode', '0');
+      UI.closeAllModals();
+      ['meeting_people', 'meetings', 'people', 'instruments', 'change_log'].forEach((t) => DB.run('DELETE FROM ' + t));
+    });
+    // Everything the usual check counts is gone; what clearing would still remove is not.
+    for (const [what, plant, probe] of [
+      ['change history', () => DB.run("INSERT INTO change_log (at, actor, command, summary) VALUES ('2027-01-01T00:00:00.000Z', 'ui', 'bookings.update', 'Kept history')"), () => DB.row('SELECT COUNT(*) AS c FROM change_log').c],
+      ['tier rates', () => { DB.run('PRAGMA foreign_keys = OFF'); DB.run('INSERT INTO instrument_tier_rates (instrument_id, tier_id, cost) VALUES (9999, 1, 5)'); DB.run('PRAGMA foreign_keys = ON'); }, () => DB.row('SELECT COUNT(*) AS c FROM instrument_tier_rates').c]
+    ]) {
+      await page.evaluate(() => { DB.run('DELETE FROM change_log'); DB.run('DELETE FROM instrument_tier_rates'); UI.closeAllModals(); });
+      await page.evaluate(plant);
+      await page.evaluate(() => App.route('settings'));
+      await page.click('[data-act="open-startup-modal"]');
+      await page.waitForSelector('.startup-modal-inner');
+      assert.equal(await page.isDisabled('[data-act="startup-fresh"]'), true, `${what}: the button is disabled`);
+      await page.evaluate(() => document.querySelector('[data-act="startup-fresh"]').removeAttribute('disabled'));
+      await page.click('[data-act="startup-fresh"]');
+      await page.waitForTimeout(300);
+      assert.equal((await page.evaluate(() => [...document.querySelectorAll('#toasts .toast span:last-child')].pop().textContent)), 'Turn on Admin Mode (the switch in the top bar) to clear the data already in this browser.', `${what}: refused`);
+      assert.equal(await page.evaluate(probe), 1, `${what}: still there`);
+      await page.evaluate(() => UI.closeAllModals());
+    }
+    await page.evaluate(() => { DB.run('DELETE FROM change_log'); DB.run('DELETE FROM instrument_tier_rates'); });
   });
 });

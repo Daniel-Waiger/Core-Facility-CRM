@@ -109,8 +109,11 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   `test/browser/assistant-connector.spec.js`): the helper must prove it knows the pairing code
   (HMAC challenge–response, `connector/README.md`) before the tab sends anything derived from it, and
   the code itself is never sent; the session token travels in a header and dies with its stream;
-  the dialog shows every value whole (scrollable, with its length, direction controls and blank
-  runs shown as markers) and, for an edit, what is stored now beside what will be; requests are
+  the dialog shows every value whole (in a bordered, tinted, scrollable box, with its length;
+  every `\p{Cf}` / default-ignorable / control character is replaced by `[U+XXXX]` — direction
+  controls by their short names — and blank runs by a marker, and a value that holds a marker always
+  shows its length) and, for an edit, what is stored now beside what will be (a booking's stored total
+  beside the new one); a removal also names what the record belongs to; requests are
   handled one at a time with only a few allowed to wait. Anything from a request that reaches the
   page is escaped; none of it is HTML, a selector or a `data-act`.
 - `js/exports.js` — XLSX (SheetJS)/DOCX (`docx`)/PDF (`jsPDF`) report generation. Each format
@@ -448,9 +451,14 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
    the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
    { admin: false, approve })`. **`admin` is always `false`**, whatever Admin Mode is in the tab, so
    the assistant has a normal user's reach (see "Admin Mode is the permission level"). A lookup and a
-   dry run run at once; any other request does a dry run, opens the Assistant Request dialog, and
-   runs for real only on Allow. Deny, Esc, navigating away, the helper withdrawing the request and 290
-   seconds of silence are all Deny. One request at a time, a few allowed to wait.
+   dry run run at once; any other request waits until the person has no dialog open (the guided tour
+   counts as one), does a dry run **at that moment** and builds the Assistant Request dialog from it,
+   and after Allow does one more dry run: if anything the dialog showed (message, totals, Now values,
+   questions) would now read differently, nothing is run and the dialog opens again with "This request
+   changed while you were deciding." and the one-second Allow delay. Only then does it run for real.
+   Deny, Esc, navigating away, the helper withdrawing the request and 290 seconds of silence are all
+   Deny. One request at a time, a few allowed to wait. An answer the helper refuses is retried three
+   times; if a change was made and the assistant still could not be told, the person gets a toast.
 3. **The Settings card** (`assistantCard` in `views.js`, the `assistant-*` cases in `app.js`): switch,
    Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, Recent Assistant Changes.
 
@@ -458,7 +466,13 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
 random nonce and the helper must answer with a proof of the pairing code bound to its port, plus a
 one-use challenge; only then does the tab open the event stream with a token made from the code and
 that challenge; the token dies with the stream. The code itself is never sent, and never appears in
-a tool result. Codes are at least 20 characters (the helper refuses to start otherwise).
+a tool result. Codes are at least 20 characters: with a shorter one, or the extension's unfilled
+`${user_config.…}` placeholder, the helper keeps speaking MCP **without opening its port** and every
+tool (`connector_status` too) answers, as an error, with a plain sentence about the extension's
+Pairing Code. **There is no lockout** (it was removed: any web page could set it off and then the real
+tab's answer was refused); a valid session token is never refused because of anyone else's requests,
+and challenges are recognised by a mark only the helper can make, so flooding `/hello` cannot evict the
+tab's (see "Challenges" in `connector/README.md`).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
 selector or a `data-act`. **Timeouts:** the helper waits 5 minutes for the person and the tab lets go

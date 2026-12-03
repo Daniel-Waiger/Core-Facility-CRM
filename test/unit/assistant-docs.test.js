@@ -27,7 +27,8 @@ describe('the chapter quotes the app', () => {
 
   test('every status line is quoted exactly, and every status has one', () => {
     const names = Object.keys(statusText);
-    assert.ok(names.length >= 10);
+    assert.ok(names.length >= 9);
+    assert.ok(!names.includes('locked'), 'there is no lockout, so no status for one');
     for (const name of names) {
       assert.ok(chapterText.includes(statusText[name].replace(/\s+/g, ' ')), 'the chapter does not quote the "' + name + '" status line: ' + statusText[name]);
     }
@@ -44,7 +45,7 @@ describe('the chapter quotes the app', () => {
   test('the approval dialog’s headings and buttons the chapter names are the dialog’s', () => {
     const dialog = bridge.slice(bridge.indexOf('function approvalHtml'), bridge.indexOf('// "N more requests waiting"'));
     const rows = bridge.slice(bridge.indexOf('function rowHtml'), bridge.indexOf('function approvalHtml'));
-    for (const label of ['Assistant Request', 'What Was Asked', 'What Will Happen', 'Allowing This Also Answers Yes To', 'Deny and Turn Off', 'Removes or cancels something']) {
+    for (const label of ['Assistant Request', 'What Was Asked', 'What Will Happen', 'About This Record', 'Allowing This Also Answers Yes To', 'Deny and Turn Off', 'Removes or cancels something']) {
       assert.ok(dialog.includes(label), 'the dialog has no "' + label + '"');
       assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');
     }
@@ -67,6 +68,20 @@ describe('the chapter quotes the app', () => {
     assert.match(chapterText, /at least 20 characters/);
     assert.match(read('connector/server.js'), /MIN_CODE_LENGTH = 20/);
     assert.match(bridge, /replacedRetryMs: 30 \* 1000/);
+  });
+
+  test('the sentences the chapter quotes from the helper and the dialog are the ones in the code', () => {
+    const server = read('connector/server.js');
+    const sentence = "The Pairing Code in the extension\\'s settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension\\'s settings, and restart the extension.";
+    assert.ok(server.includes(sentence), 'the helper says it');
+    assert.ok(chapterText.includes(sentence.replace(/\\'/g, "'")), 'and the chapter quotes it');
+    assert.ok(bridge.includes("'This request changed while you were deciding.'"));
+    assert.ok(chapterText.includes('This request changed while you were deciding.'));
+    assert.ok(bridge.includes('The change was made, but the assistant could not be told.'));
+    assert.ok(chapterText.includes('the change was made, but the assistant could not be told'));
+    // Nothing in the chapter, the code or the docs mentions a lockout that no longer exists.
+    assert.ok(!/refusing connections for a minute|(^|[\s{,])locked: '/m.test(bridge + chapter), 'no status line for a lockout');
+    assert.ok(!/LOCKOUT|AUTH_FAILURE|429/.test(server), 'the helper has no lockout');
   });
 
   test('what the chapter says needs Admin Mode does, and what it says does not, does not', () => {
@@ -94,7 +109,7 @@ describe('the chapter reads as prose for facility managers', () => {
   });
 
   test('it says plainly what has not been tested', () => {
-    for (const phrase of ['Microsoft Edge', 'Firefox and Safari', 'tablets and phones', 'not been installed in a real copy of Claude Desktop', 'goes to the company that runs the assistant']) {
+    for (const phrase of ['Microsoft Edge', 'Firefox and Safari', 'tablets and phones', 'not been installed in a real copy of Claude Desktop', 'goes to the company that runs the assistant', 'was simulated', 'tried once, while the feature was being planned, in Chromium only']) {
       assert.ok(chapterText.includes(phrase), 'the chapter should say: ' + phrase);
     }
   });

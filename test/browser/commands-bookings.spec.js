@@ -802,6 +802,30 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.equal((await meetingByTitle('Spec Revoked Future')).group_discount_pct, 0);
   });
 
+  test('"Apply to Future Too" with Admin Mode switched off meanwhile is refused: the lab keeps its standing discount and the dialog is left as it was', async () => {
+    await page.evaluate(() => { DB.setGroupDiscount('Refused Spec Lab', 30); DB.addVocab('ORG', 'Refused Spec Lab'); });
+    await admin(true);
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Refused Future');
+    await page.fill(`${T} #bk-date`, await day(67));
+    await page.fill(`${T} #bk-start`, '13:00');
+    await page.fill(`${T} #bk-end`, '14:00');
+    await page.selectOption(`${T} #bk-group`, 'Refused Spec Lab');
+    await pick('inst', F.scope);
+    const before = await text(`${T} #bk-bom-summary`);
+    assert.match(before, /Group discount \(Refused Spec Lab, 30%\)\s*Revoke/);
+    await page.click(`${T} [data-act="bom-group-revoke"]`);
+    await admin(false);                                          // the person (or anything else) switches it off while the question is open
+    await answer('future');
+    assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to change a lab\u2019s standing discount.');
+    assert.equal(await page.evaluate(() => DB.getGroupDiscount('Refused Spec Lab')), 30, 'the lab keeps its standing discount');
+    assert.equal(await page.evaluate(() => document.querySelector('.modal')._bom.groupDiscount === 'revoke'), false, 'the dialog was not marked as having its discount revoked');
+    assert.equal(await text(`${T} #bk-bom-summary`), before, 'and the totals were not redrawn without the discount');
+    await admin(true);
+    await page.evaluate(() => UI.closeAllModals());
+    await admin(false);
+  });
+
   /* ------------------------------ Cancel, delete, reinstate ------------------------------ */
 
   test('cancel before the start time: the question names the booking once, Keep Booking leaves it, Cancel Booking drops the charge; the list then offers only Reinstate', async () => {

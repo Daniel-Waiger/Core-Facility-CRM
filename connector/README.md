@@ -19,7 +19,7 @@ same pairing code, and turn it on. The app must be opened from a web address (`h
 | Setting | Meaning |
 |---|---|
 | `CFT_PORT` | Port to listen on (default 47821). |
-| `CFT_PAIRING_CODE` | The pairing code: **at least 20 characters**, chosen by you (a long random one, as above, or the one the app's Generate Code makes). The helper refuses to start with a shorter one. Without it, 24 random characters are made on first start and kept in `~/.core-facility-connector/pairing-code` (mode 600); the path is printed once on stderr when the helper starts, and is not given to the assistant. Installed as an extension, Claude Desktop sets this from the Pairing Code setting. |
+| `CFT_PAIRING_CODE` | The pairing code: **at least 20 characters**, chosen by you (a long random one, as above, or the one the app's Generate Code makes). A shorter one, or the extension's own placeholder text (`${user_config.…}`, what arrives when the setting was never filled in), does not stop the helper: it keeps speaking MCP but opens no port, and `connector_status` and every other tool answer (as an error) with a plain sentence telling the person to set the Pairing Code in the extension and restart it; the developer's message goes to stderr. Without it, 24 random characters are made on first start and kept in `~/.core-facility-connector/pairing-code` (mode 600); the path is printed once on stderr when the helper starts, and is not given to the assistant. Installed as an extension, Claude Desktop sets this from the Pairing Code setting. |
 
 The code is never sent over HTTP by either side and never appears in a tool result. A request whose
 `Host` is not `127.0.0.1:<port>` or `localhost:<port>` is refused.
@@ -35,8 +35,8 @@ a different port cannot relay a real helper's answers.
 1. The tab sends `GET /hello?nonce=N` — N is 32 random bytes in hex, and nothing derived from the code.
 2. The helper answers `{ app, version, proof, challenge }`:
    `proof = HMAC(code, "cft-helper-v1|<port>|N")`, and `challenge` is 32 random bytes that work once
-   and for 60 seconds. (Only the last 50 unspent challenges are kept.) A `/hello` without a nonce
-   is detection only and proves nothing.
+   and for 60 seconds (see "Challenges" below). A `/hello` without a nonce is detection only and proves
+   nothing.
 3. The tab checks the proof, comparing without stopping at the first difference. If it does not
    match, the listener is the wrong program or the code is wrong: the tab shows "wrong-code", sends
    nothing further, and serves no lookup from it.
@@ -47,13 +47,26 @@ a different port cannot relay a real helper's answers.
    working the moment the stream closes. A second tab connecting replaces the first and the first
    is told (`replaced`); it tries again every 30 seconds.
 
-After 5 failed authentications in a minute, the helper answers `429` to everything but a preflight
-and detection for 60 seconds (one counter for the whole helper: it serves one person). Request
-bodies are capped at 2 MB. The tab, for its part, lets at most 3 requests wait behind the one on
-screen (the rest get a `busy` answer), caps one event at 2 MB, and drops a refused response's body.
+There is no lockout. A request without a valid token gets a bare `401` and nothing more, however many
+come; a valid session token is never refused because of anyone else's bad requests. (A lockout was
+tried and removed: the token is a 256-bit HMAC, so guessing it online is hopeless, and a lockout could
+be set off by any web page with a few unauthenticated requests, which then turned the real tab away
+while a change it had allowed was already made.) Request bodies are capped at 2 MB. The tab, for its part, lets at most 3 requests wait behind the one on
+screen (the rest get a `busy` answer), caps one event at 2 MB, and drops a refused response's body. A refused or lost `POST /result` is tried again three times (after 0.3, 0.9 and 2 s; not after a `401` or `409`, which no retry can change); if the answer still cannot be delivered after a change was made, the tab tells the person so in a toast.
 
 Where the app is open in a page without Web Crypto (a `file://` page in some browsers), the tab says
 the connection needs a web address and sends nothing. It never falls back to sending the code.
+
+### Challenges
+
+A challenge is 64 hex characters: 10 random bytes, the moment it stops being good (6 bytes, milliseconds
+since 1970) and the first 16 bytes of `HMAC-SHA-256(key, random || expiry)`, where `key` is made when the
+helper starts and never leaves it. The helper recognises a challenge it issued by recomputing that mark,
+so it keeps no table of them: however many times anything calls `/hello`, nobody's challenge is pushed
+out. The only state is the list of challenges already spent, kept until their own expiry; a challenge
+goes onto it only when a valid token for it arrives (which needs the pairing code), so it cannot be
+filled by a stranger. A challenge is refused when its mark does not match (made up, altered, or issued
+by another run of the helper), when it has expired, or when it was used before.
 
 The short version for a developer: the code proves *who*, the challenge makes each proof good once,
 and the port stops a relay. The code can still be guessed offline from a `/hello` answer, which is
@@ -70,11 +83,11 @@ node connector/build-tools.js
 `test/unit/connector-tools.test.js` fails until the snapshot matches. Each write tool also takes
 an optional `dryRun`, which the helper takes out of the arguments and passes beside them.
 `connector_status` is the helper's own tool; it says whether a tab is connected and where the
-pairing code is shown, but never the code or the file's path.
+pairing code is shown, but never the code or the file's path. (With no usable pairing code it, like every tool, answers with the sentence about the extension's Pairing Code instead.)
 
 The helper answers an `initialize` with the client's `protocolVersion` only when it is one of
 `2024-11-05`, `2025-03-26`, `2025-06-18`, otherwise the newest of those. It never replies to a
-message that has no id, and a second call under a request id that is still waiting is refused.
+message that has no id. A second `tools/call` under a request id that is still waiting is dropped: a line goes to stderr and nothing is written to the client, because any answer under that id would be taken for the first call's.
 
 ## The Claude Desktop extension
 
@@ -91,7 +104,7 @@ the same way. Rebuild after any change to `server.js`, `tools.json`, `manifest.j
 `manifest.json` follows manifest version 0.3 (`github.com/anthropics/mcpb`, MANIFEST.md): a `node`
 server whose `mcp_config` runs `node ${__dirname}/server/server.js`, and two `user_config` settings
 the person fills in when installing: **Pairing Code** (a required, sensitive string, passed as
-`CFT_PAIRING_CODE`; the helper insists on 20 characters) and **Port** (an optional number defaulting
+`CFT_PAIRING_CODE`; the helper says so in every answer if it has fewer than 20 characters) and **Port** (an optional number defaulting
 to 47821, passed as `CFT_PORT`). The app's Settings card has Generate Code and Copy so the person
 can make the code there and paste it into the extension. A Port left empty may reach the helper as
 the literal text `${user_config.port}` (UNVERIFIED how Claude Desktop substitutes an unset optional

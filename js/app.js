@@ -613,7 +613,7 @@
     const isChecked = UI.storage.getItem('crm-hide-startup-modal') === '1';
     // Starting fresh deletes what is already stored, which is Admin Mode's to do; on an empty
     // database there is nothing to delete, so it stays open.
-    const startFreshLocked = hasAnyData() && !isAdminMode();
+    const startFreshLocked = hasAnythingToClear() && !isAdminMode();
 
     UI.openModal(`
       <div class="startup-modal-inner">
@@ -684,6 +684,8 @@
 
       const handleFresh = () => {
         const proceed = async () => {
+          // Admin Mode is read again here, after any confirmation: it may have been switched off meanwhile.
+          if (hasAnythingToClear() && !requireAdmin('clear the data already in this browser')) return;
           savePref();
           // Item 4 (second review): clearAllData() now propagates an upload-deletion failure
           // instead of swallowing it — a facility that hit that failure used to see "All facility
@@ -700,7 +702,7 @@
           UI.toast('All facility data cleared.');
           await runAfterChoice();
         };
-        if (hasAnyData()) {
+        if (hasAnythingToClear()) {
           if (!requireAdmin('clear the data already in this browser')) return;
           UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, and bookings currently stored in this browser. This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
             if (ok) proceed();
@@ -743,6 +745,20 @@
       (SELECT COUNT(*) FROM meetings) + (SELECT COUNT(*) FROM milestones) + (SELECT COUNT(*) FROM grants) +
       (SELECT COUNT(*) FROM service_entries) + (SELECT COUNT(*) FROM project_outputs) + (SELECT COUNT(*) FROM files)
       as c`);
+    return !!(r && r.c);
+  }
+
+  // Everything DB.clearAllData removes, not only the tables hasAnyData() weighs: a database that
+  // hasAnyData() calls empty can still hold change history, tier rates, custom fields, training
+  // records or links, and clearing it is Admin Mode's to do (owner's ruling A1). The tables are this
+  // fixed list, the same as clearAllData's own.
+  const CLEARABLE_TABLES = ['projects', 'people', 'instruments', 'meetings', 'milestones', 'grants', 'service_entries',
+    'project_outputs', 'files', 'kv', 'person_instrument_training', 'instrument_tier_rates', 'change_log',
+    'project_people', 'project_instruments', 'instrument_staff', 'milestone_owners', 'milestone_instruments',
+    'meeting_people', 'meeting_instruments', 'meeting_staff', 'grant_users'];
+  function hasAnythingToClear() {
+    if (hasAnyData()) return true;
+    const r = DB.row('SELECT ' + CLEARABLE_TABLES.map((t) => '(SELECT COUNT(*) FROM ' + t + ')').join(' + ') + ' AS c');
     return !!(r && r.c);
   }
 
@@ -3303,9 +3319,11 @@
     const org = m._bom.groupOrg;
     const scope = await chooseDiscountScope(org);
     if (!scope) return;
+    // Refused without Admin Mode: nothing about the dialog changes (the booking is not marked as
+    // having its discount revoked), so the person is not left looking at a total that no longer holds.
+    if (scope === 'future' && !requireAdmin('change a lab\u2019s standing discount')) return;
     m._bom.groupDiscount = 'revoke';
     if (scope === 'future') {
-      if (!requireAdmin('change a lab\u2019s standing discount')) return;
       DB.setGroupDiscount(org, 0);
       UI.toast(`${org}’s standing discount removed going forward`);
     } else {
@@ -4460,6 +4478,9 @@
     input.onchange = async () => {
       const f = input.files[0];
       if (!f) return;
+      // The picker and the confirmation take as long as the person takes, and Admin Mode may have
+      // been switched off meanwhile: it is read again here and once more just before the restore.
+      if (!requireAdmin('restore a backup')) return;
       const text = await f.text();
       let data;
       try {
@@ -4508,6 +4529,7 @@
       const body = `Restoring will replace your current database with the uploaded file (current → backup):<br><br>${previewRows}${meta ? `<br><br>${esc(meta)}` : ''}<br><br>${willSafetyBackup ? 'A safety copy of your current data will be downloaded first. ' : ''}Continue?`;
       const ok = await UI.confirmModal('Restore Facility Backup', body, { danger: true, confirmText: 'Restore' });
       if (!ok) return;
+      if (!requireAdmin('restore a backup')) return;
       try {
         if (willSafetyBackup) await performBackupDownload('pre-restore');
         await DB.restoreBackup(data);
