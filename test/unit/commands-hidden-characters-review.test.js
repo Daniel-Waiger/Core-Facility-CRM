@@ -212,10 +212,13 @@ describe('a lookup and a duplicate check see through the marks a person pastes',
     assert.deepEqual(res.hiddenCharacters, { count: 2, fields: ['name'] });
   });
 
-  test('so does an identifier, and a project title', () => {
+  test('an identifier is compared exactly, and a project title still asks', () => {
     Commands.run('people.create', { name: 'Ident Ified', workId: 'AB-12' }, ADMIN);
-    const w = Commands.run('people.create', { name: 'Someone Else', workId: '‮AB-12‬' }, ADMIN);
-    assert.equal(w.confirm.code, 'duplicate-contact');
+    // An identifier is compared exactly (the second review, N4): "_AB-12_" is what is stored for the
+    // pasted one, and it is not the identifier on record, so it is not asked about as a duplicate.
+    const w = Commands.run('people.create', { name: 'Someone Else', workId: '\u202EAB-12\u202C' }, ADMIN);
+    assert.equal(w.ok, true, JSON.stringify(w));
+    assert.equal(person(w.id).work_id, '_AB-12_');
     Commands.run('projects.create', { title: 'Mito Study', piId: 1 }, ADMIN);
     const p = Commands.run('projects.create', { title: '‮Mito Study‬', piId: 1 }, ADMIN);
     assert.equal(p.confirm.code, 'duplicate-name');
@@ -296,7 +299,7 @@ describe('ordinary paste leftovers are not abuse', () => {
   });
 
   test('what bilingual text needs is untouched: no-break and thin spaces, direction marks, joiners, selectors, niqqud', () => {
-    const t = 'a b c d ‎א‏ב؜ג ‌x‍y ✌︎ ❤️ שָׁלוֹם';
+    const t = 'a\u00A0b\u202Fc\u2009d \u200E(Leica) \u05D7\u05D3\u05E8 118\u200F \u270C\uFE0E \u2764\uFE0F \u05E9\u05B8\u05C1\u05DC\u05D5\u05B9\u05DD \u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645 \u{1F468}\u200D\u{1F469}\u200D\u{1F467}';
     assert.deepEqual(stored(t), [t, undefined, 0]);
   });
 });
@@ -362,13 +365,14 @@ describe('the same marks in places that compare, and in the change log', () => {
     assert.equal(DB.row('SELECT group_org FROM meetings WHERE id=?', [res.id]).group_org, 'Bio Lab');
   });
 
-  test('a project code pasted with a hidden character in it still clashes with the code on record', () => {
+  test('a project code is compared exactly: one with a hidden character in it is stored with the "_" and is a different code', () => {
     const pi = DB.row('SELECT id FROM people LIMIT 1').id;
     DB.run("INSERT INTO projects (code, title, pi_id) VALUES ('PRJ-X1', 'First', ?), ('PRJ-X2', 'Second', ?)", [pi, pi]);
     const second = DB.row("SELECT id FROM projects WHERE code='PRJ-X2'").id;
     const res = Commands.run('projects.update', { id: second, code: '\u202EPRJ-X1' }, {});
-    assert.equal(res.ok, false, JSON.stringify(res));
-    assert.equal(res.errors[0].code, 'duplicate-code');
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(DB.row('SELECT code FROM projects WHERE id=?', [second]).code, '_PRJ-X1');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['code'] });
   });
 
   test('a long input is cut for the change log without leaving half of a character at the end', () => {

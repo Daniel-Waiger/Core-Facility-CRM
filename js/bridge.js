@@ -521,7 +521,7 @@
         return askConfirmation(state, confirm);
       };
       // `flagRecorded`: a request that carried hidden characters already has its flag (countHidden).
-      const result = await Commands.runExternal(name, input, {}, { admin: false, approve, flagRecorded: state.counted === true });
+      const result = await Commands.runExternal(name, input, {}, { admin: false, approve, flagRecorded: state.counted === true ? state.flag : false });
       if (result.ok) {
         state.changed = true;
         UI().toast('Assistant: ' + (result.message || def.title));
@@ -543,7 +543,8 @@
   function countHidden(state, res, name, input) {
     if (state.counted || !res || !res.hiddenCharacters) return false;
     state.counted = true;
-    global.Commands.recordExternalFlag(name, res.hiddenCharacters, input);
+    state.flag = {};      // filled in with the row's id, so the real run can complete the row
+    global.Commands.recordExternalFlag(name, res.hiddenCharacters, input, state.flag);
     const n = flaggedCount() + 1;
     UI().storage.setItem(KEY_FLAGGED, String(n));
     return n >= FLAG_LIMIT;
@@ -576,13 +577,13 @@
     '⁦': 'LRI', '⁧': 'RLI', '⁨': 'FSI', '⁩': 'PDI',
     '‎': 'LRM', '‏': 'RLM', '؜': 'ALM'
   };
-  // Every character that is not drawn but is there: format controls (\p{Cf}: zero-width spaces and
+  // Every character that is not drawn but is there: private-use characters (\p{Co}), format controls (\p{Cf}: zero-width spaces and
   // joiners, the soft hyphen, tag characters, invisible operators, ...), whatever Unicode marks as
   // ignorable in display (variation selectors, the combining grapheme joiner, the Hangul fillers,
   // U+3164, the Mongolian vowel separator, ...), and the control characters other than tab and line
   // breaks (and the two Unicode line separators). Each is replaced by [U+XXXX], or by its short name
   // for the direction controls.
-  const HIDDEN_RE = /(?![\t\n\r])[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\u2028\u2029]/gu;
+  const HIDDEN_RE = /(?![\t\n\r])[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}\u2028\u2029]/gu;
   const LONG_TEXT = 100;
 
   const marker = (ch) => (BIDI_NAMES[ch]

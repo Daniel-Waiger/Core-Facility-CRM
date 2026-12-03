@@ -1409,4 +1409,22 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.match(await page.textContent('body'), /Dashboard Overdue Marker/);
     assert.deepEqual(errors, []);
   });
+
+  /* Second review of ruling H1 (N2): an Edit dialog echoes the whole flag list back, and a stored flag that
+     holds a hidden character is not "changed" by being sent back. */
+  test('edit project: an untouched save keeps a stored flag that holds a hidden character; no refusal, nobody flagged', async () => {
+    const id = await makeProject({ code: 'H1-FLAG', title: 'Stored Odd Flag', pi: await personId('Pia Pi') });
+    await page.evaluate((i) => { DB.run("UPDATE projects SET flags=? WHERE id=?", ['At-risk,Old\u202EFlag', i]); DB.run('DELETE FROM security_flags'); }, id);
+    await clickEditProject(id);
+    await page.fill('.modal #ep-notes', 'saved with the odd flag');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    assert.equal(await modalCount(), 0, 'the dialog closed: nothing was refused');
+    const row = await projectRow(id);
+    assert.equal(row.flags, 'At-risk,Old\u202EFlag', 'the stored flag is exactly as it was');
+    assert.equal(row.notes, 'saved with the odd flag');
+    assert.equal(await countRows('security_flags'), 0, 'a stored value sent back is not an attempt');
+    assert.deepEqual(errors, []);
+  });
+
 });

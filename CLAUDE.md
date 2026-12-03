@@ -196,14 +196,30 @@ everything the form prevents (ruling G1). The dialog may *also* hint (the Edit B
 
 **Hidden characters (ruling H1) are cleaned in ONE place, the core.** `Commands.run` and `runExternal`
 clean every string anywhere in a command's input (any depth) before the handler sees it, for every
-actor, so a domain file has no rule of its own about them and a new text field needs nothing. A run of
-the characters in `REPLACED_AND_FLAGGED` (lone surrogate halves, tag characters, direction overrides and
-isolates, invisible operators, a byte-order mark in the middle of a value, controls; each set has its
-reason in the comment in `commands.js`) becomes ONE `_` and is flagged; `REMOVED_SILENTLY` (soft hyphen,
-zero-width space, U+034F, a byte-order mark at the very start or end) is dropped; a vertical tab or form
-feed is a space (`h.line`) or a line break (`h.clean`) and U+2028/2029 go from a single-line field, all
-without a flag; the direction marks, the joiners, the emoji selectors, the England/Scotland/Wales flag
-emoji and the no-break spaces are kept, because Hebrew and emoji need them.
+actor, so a domain file has no rule of its own about them and a new text field needs nothing. The rule is
+"every `\p{Cf}`, `\p{Default_Ignorable_Code_Point}`, `\p{Cc}` and `\p{Co}` character, lone surrogate halves and
+noncharacters (unassigned code points are NOT flagged), unless it is on a short allowlist, and the allowlist
+is by POSITION": a run of the flagged ones becomes ONE `_` and is flagged. Kept only where they do a job
+(`keptHere` in `commands.js`): ONE U+FE0E/FE0F straight after an emoji (a keycap digit, `#` or `*` needs U+20E3
+after it), ONE ZWJ between two `Extended_Pictographic` code points (an emoji's own FE0F and a skin tone may
+stand before it), ONE ZWNJ between two letters of a script that uses it (Arabic, Syriac, the Indic scripts,
+Khmer, Myanmar, Sinhala; a combining mark such as a virama may stand before it), ONE direction mark
+(U+200E/200F/061C) that is not beside another hidden character and not between two letters or digits of the
+same direction (a single one at the very start or end of a value is kept); and the England, Scotland and
+Wales flag emoji whole. Everything else of these classes, every other variation selector included, is
+flagged, so a kept character can never carry a message (a run of selectors that spelled "HELLO", a
+bit-string of joiners). `REMOVED_SILENTLY` (soft hyphen, zero-width space, U+034F, a byte-order mark at the
+very start or end) is dropped; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
+and U+2028/2029 go from a single-line field, all without a flag; the no-break spaces and Hebrew points are
+untouched. The scan is a loop over the matches of one simple pattern (`SCAN`), so a ten-million-character
+value is cleaned in time proportional to its length and cannot overflow the stack; input nested deeper than 32
+levels is refused (`invalid-input`) before anything walks it, in `run` and `runExternal`, lookups included.
+`Commands.fold` and `foldLoose` drop every `\p{Default_Ignorable_Code_Point}` and `\p{Cf}` character, so a hidden
+one cannot make two names differ. Which comparison: a NAME (people, instruments, grants, project titles, a
+custom field's key) uses `foldLoose` (`fold` without the `_`, whose question wording is neutral); an
+IDENTIFIER (email, Work ID, Other ID, ORCID fallback, a project code, a lab name) uses `fold`, a lab with
+`foldLoose` only when no lab matches exactly, and refuses when several do. The full sets and their reasons
+are the comment in `commands.js` and ruling H1 in `rulings.md`; the DEFAULT choices there can be reversed by the owner.
 **Order, and why it is sound:** the input is cleaned FIRST; whatever a handler then does either only
 removes whitespace and line breaks (`h.line`, `h.clean`, trim) or builds new text (the booking note is
 sanitised as HTML, which turns `&#x202E;` into a real override). The core covers both: `h.line` and
@@ -212,18 +228,21 @@ sanitised as HTML, which turns `&#x202E;` into a real override). The core covers
 the same count, `hiddenCharacters` and flag. **A new transform that can add characters (decoding,
 sanitising, normalising) must go through `h.cleanText`.** A lookup (a read-only command) is cleaned more
 gently: direction controls and a byte-order mark are dropped, not replaced, so pasted right-to-left text
-still finds the person; duplicate checks compare with `Commands.foldLoose` (`fold` without the `_`).
+still finds the person.
 The result carries `hiddenCharacters: { count, fields }` (also on a dry run and a refusal; a key the
 command does not have is reported as `(unknown field)`, never as the caller's text) and a success adds one
 sentence to `message`, which the dialogs' toast shows. The flag is ONE `security_flags` row per save
 (its `field` lists the fields; no copy of the text, no `REFERENCES`, newest 500) written by `recordFlags` in
 its OWN transaction AFTER the command's has ended, because a refusal rolls its writes back and a flag
 written inside would go with them; a dry run and a lookup never write one through `run`/`runExternal`
-(the bridge asks for the rows of the requests it counts, see "Assistant connector"), and a confirmed save
+(the bridge asks for the rows of the requests it counts, see "Assistant connector"), field names in a result and
+a flag are cut at 60 code points, the change history's cut never leaves stray tag letters, and a confirmed save
 run again is flagged once. A stored value that already holds such a character is untouched until changed:
 an Edit dialog echoes every field back, so, for actor `ui` only, a top-level text field that arrives
-exactly as ITS OWN column of the named record holds it is left as it arrived (`restoreEchoes`; a field is
-compared with its own column, never any column, and the assistant never gets it); that keeps "changed, not
+exactly as ITS OWN column of the named record holds it, and an element of a top-level list (`tags[1]`,
+`flags[0]`: the stored column split on commas holds that element exactly), is left as it arrived
+(`restoreEchoes`; a field is compared with its own column, never any column, and the assistant never gets
+it); that keeps "changed, not
 sent" true for H1, and `commands-legacy-rows.test.js` plants such rows. A person at the app is only flagged
 (there are no accounts to lock out); for the assistant see "Assistant connector".
 
@@ -540,7 +559,10 @@ again needs Admin Mode (`toggleAssistant`), which clears the mark and the count.
 bridge counts has its `security_flags` row, whatever becomes of it (denied, refused, the third strike):
 before Allow the bridge only dry-runs, so `countHidden` asks the core for it (`Commands.recordExternalFlag`:
 actor `ai`, the fields and the count, no text) and the same request, if it then runs for real, is told not
-to flag again (`trusted.flagRecorded`). The bridge writes no record itself.
+to flag again (`trusted.flagRecorded` is the token `recordExternalFlag` filled in with the row's id: the real run
+COMPLETES that row, filling in the record it made and raising the count if it found more than the dry run; a
+`flagRecorded` that is not such a token is the older "already recorded" and writes nothing, one that is false
+lets the real run record its own). The bridge writes no record itself.
 **Timeouts:** the helper waits 5 minutes for the person and the tab lets go
 at 290 s; to cope with a client that gives up sooner, it sends `notifications/progress` every 15 s
 when the call carries `_meta.progressToken`, honours `notifications/cancelled` (the tab is told, so a

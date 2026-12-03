@@ -66,9 +66,11 @@
   // differs from the one the project already holds, so two old projects that already share a code
   // spelling stay editable.
   function checkCodeFree(code, h, exceptId) {
-    // foldLoose: a code pasted with a hidden character in it arrives with a "_" there (H1).
-    const wanted = Commands.foldLoose(code);
-    const clash = DB.rows('SELECT id, code FROM projects WHERE id <> ?', [exceptId == null ? -1 : exceptId]).some((r) => Commands.foldLoose(r.code) === wanted);
+    // Compared exactly (fold), not loosely: a code is an identifier, and "IMG2024" and "IMG_2024" are two
+    // codes. (A hidden character in a pasted code is dropped by fold; one the cleaner already replaced
+    // is the "_" it left, and is a real character of the code now.)
+    const wanted = Commands.fold(code);
+    const clash = DB.rows('SELECT id, code FROM projects WHERE id <> ?', [exceptId == null ? -1 : exceptId]).some((r) => Commands.fold(r.code) === wanted);
     if (clash) h.fail('duplicate-code', `The code "${code}" is already used by another project`, 'code');
   }
 

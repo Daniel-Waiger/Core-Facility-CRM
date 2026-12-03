@@ -1739,4 +1739,71 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-flagged')), '1');
     assert.deepEqual(await page.evaluate(() => DB.rows('SELECT actor, command, field, count FROM security_flags')), [{ actor: 'ai', command: 'bookings.create', field: 'title', count: 1 }]);
   });
+
+  /* Second review of ruling H1 (N6, M7): the row the dry run wrote is completed by the real run. */
+  const rows = () => page.evaluate(() => DB.rows('SELECT actor, command, entity, entity_id, field, count FROM security_flags ORDER BY id'));
+  const defineLate = () => page.evaluate(() => {
+    window.__late = '';
+    if (!Commands.has('test.late')) {
+      Commands.define({
+        name: 'test.late', title: 'Late Spec', description: 'A spec command that builds text from something that can change between two runs.',
+        input: { type: 'object', properties: { text: { type: 'string' } } },
+        run(input, h) { return { entity: 'meetings', id: 4242, message: 'done', data: h.cleanText(window.__late, 'built') }; }
+      });
+    }
+  });
+
+  test('an allowed create: the flag row, written at the dry run, names the record the real run made', async () => {
+    await resetHidden();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send(hiddenCall('rc1', 'Row\u202ERita'));
+    await dialogText();
+    await page.click('.modal [data-act="yes"]');
+    await until(() => f.resultFor('rc1'));
+    assert.equal(f.resultFor('rc1').result.ok, true);
+    const made = await page.evaluate(() => DB.row("SELECT id FROM meetings WHERE title='Row_Rita'").id);
+    assert.deepEqual(await rows(), [{ actor: 'ai', command: 'bookings.create', entity: 'meetings', entity_id: made, field: 'title', count: 1 }]);
+  });
+
+  test('a real run that finds MORE hidden characters than its dry runs raises the flag the bridge wrote', async () => {
+    await resetHidden();
+    await defineLate();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send({ id: 'lt1', name: 'test.late', input: { text: 'x\u202E' }, dryRun: false });
+    await dialogText();
+    await mutateAfterAllowDryRun(page, 'test.late', "window.__late = arg", 'a\u202Eb\u202Ec');
+    try {
+      await page.click('.modal [data-act="yes"]');
+      await until(() => f.resultFor('lt1'));
+    } finally {
+      await page.evaluate(() => window.__unhook());
+    }
+    assert.deepEqual(f.resultFor('lt1').result.hiddenCharacters, { count: 3, fields: ['text', 'built'] });
+    assert.deepEqual(await rows(), [{ actor: 'ai', command: 'test.late', entity: 'meetings', entity_id: 4242, field: 'text, built', count: 3 }]);
+  });
+
+  test('a request whose dry runs found nothing is flagged by its real run: the bridge must not claim a row it never wrote', async () => {
+    await resetHidden();
+    await defineLate();
+    const f = await make({});
+    await connect(f);
+    await waitStatus('connected');
+    f.send({ id: 'lt2', name: 'test.late', input: { text: 'plain' }, dryRun: false });
+    const text = await dialogText();
+    assert.doesNotMatch(text, /hidden characters/);
+    await mutateAfterAllowDryRun(page, 'test.late', "window.__late = arg", 'q\u202E');
+    try {
+      await page.click('.modal [data-act="yes"]');
+      await until(() => f.resultFor('lt2'));
+    } finally {
+      await page.evaluate(() => window.__unhook());
+    }
+    assert.equal(f.resultFor('lt2').result.hiddenCharacters.count, 1);
+    assert.deepEqual(await rows(), [{ actor: 'ai', command: 'test.late', entity: 'meetings', entity_id: 4242, field: 'built', count: 1 }]);
+  });
+
 });

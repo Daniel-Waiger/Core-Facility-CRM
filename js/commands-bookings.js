@@ -141,13 +141,21 @@
 
   function checkLab(value, h, s) {
     if (!value) return '';
-    // foldLoose: a lab name pasted with a direction mark around it arrives as "_Bio Lab_" (H1) and is still that lab.
-    const wanted = Commands.foldLoose(value);
-    if (s && s.group_org && Commands.foldLoose(s.group_org) === wanted) return s.group_org;
+    // The exact name first (case, accents and hidden characters aside). Only when no lab matches that way
+    // is the "_" the cleaner puts where a hidden character was (H1) ignored, so a name pasted with a
+    // direction mark around it ("_Bio Lab_") is still that lab. Two labs that differ only by an
+    // underscore ("Bio_Lab" and "BioLab") must never be mixed up: the lab decides the discount.
+    const exact = Commands.fold(value);
+    if (s && s.group_org && Commands.fold(s.group_org) === exact) return s.group_org;
     const labs = h.labs();
-    const hit = labs.find((l) => Commands.foldLoose(l) === wanted);
-    if (hit == null) h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
-    return hit;
+    const hit = labs.find((l) => Commands.fold(l) === exact);
+    if (hit != null) return hit;
+    const loose = Commands.foldLoose(value);
+    const near = labs.filter((l) => Commands.foldLoose(l) === loose);
+    if (near.length === 1) return near[0];
+    if (!near.length && s && s.group_org && Commands.foldLoose(s.group_org) === loose) return s.group_org;
+    if (near.length > 1) h.fail('invalid-value', `"${value}" could be any of ${near.map((l) => `"${l}"`).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
+    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
   }
 
   function noRepeatedIds(h, list, field, what) {

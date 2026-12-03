@@ -1393,4 +1393,21 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.match(await text('#booking-tags-listed'), /keepable ×2/);
     assert.equal((await page.evaluate(() => DB.oneOffTags())).some((t) => t.tag === 'keepable'), false);
   });
+
+  /* Second review of ruling H1 (N2): the Edit Booking dialog sends the whole tag list back. */
+  test('edit booking: an untouched save keeps a stored tag that holds a hidden character, listing nothing and flagging nobody', async () => {
+    await admin(true);
+    const id = await make({ title: 'Spec Odd Tag', date: await day(70) });
+    await page.evaluate((i) => { DB.run('UPDATE meetings SET tags=? WHERE id=?', ['plain, Old\u202ETag', i]); DB.run('DELETE FROM security_flags'); DB.run("DELETE FROM vocab WHERE category='BOOKING_TAG'"); }, id);
+    await page.evaluate((i) => { document.body.insertAdjacentHTML('beforeend', `<button id="spec-open" data-act="edit-booking" data-id="${i}"></button>`); document.getElementById('spec-open').click(); document.getElementById('spec-open').remove(); }, id);
+    await page.waitForSelector(`${T} #bke-title`);
+    await page.fill(`${T} #bke-title`, 'Spec Odd Tag (renamed)');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal((await meeting(id)).tags, 'plain, Old\u202ETag', 'not stored as Old_Tag');
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 0);
+    assert.equal(await page.evaluate(() => DB.row("SELECT COUNT(*) AS c FROM vocab WHERE category='BOOKING_TAG'").c), 0, 'with Admin Mode too, the stored tag joined no list');
+    await admin(false);
+  });
+
 });

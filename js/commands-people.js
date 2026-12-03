@@ -48,7 +48,7 @@
 
   // An ORCID is compared and stored in its dashed form; a stored value that is not one (it cannot
   // be, unless it came from outside) is compared as the text it is.
-  const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.foldLoose(v);
+  const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
 
   // The checks both add and edit make. Returns the values ready to store.
   function validate(v, h, current) {
@@ -111,23 +111,25 @@
   }
 
   function askAboutLookAlikes(v, h, exceptId, compare) {
-    // Looked at without the "_" the cleaner puts where a hidden character was (foldLoose), so a name
-    // pasted from a right-to-left document is still the namesake of the one on record.
+    // A name is looked at without the "_" the cleaner puts where a hidden character was (foldLoose), so a
+    // name pasted from a right-to-left document is still the namesake of the one on record.
+    // The name is compared loosely; an email address and the identifiers are compared exactly (fold):
+    // "ab@x.org" and "a_b@x.org" are two addresses, and the question must not say they are one.
     const name = Commands.foldLoose(v.name);
-    const email = Commands.foldLoose(v.email);
+    const email = Commands.fold(v.email);
     const mobile = digits(v.mobile);
-    const workId = Commands.foldLoose(v.workId);
+    const workId = Commands.fold(v.workId);
     const orcid = v.orcid ? orcidKey(v.orcid) : '';
-    const otherId = Commands.foldLoose(v.otherId);
+    const otherId = Commands.fold(v.otherId);
     const others = DB.rows('SELECT id, name, organization, email, mobile, work_id, orcid, other_id, is_retired FROM people ORDER BY id')
       .filter((p) => p.id !== exceptId);
     const sameContact = (p) => {
       const why = [];
-      if (email && Commands.foldLoose(p.email) === email) why.push('email address');
+      if (email && Commands.fold(p.email) === email) why.push('email address');
       if (mobile.length >= 7 && digits(p.mobile) === mobile) why.push('mobile number');
-      if (workId && Commands.foldLoose(p.work_id) === workId) why.push('work ID');
+      if (workId && Commands.fold(p.work_id) === workId) why.push('work ID');
       if (orcid && p.orcid && orcidKey(p.orcid) === orcid) why.push('ORCID iD');
-      if (otherId && Commands.foldLoose(p.other_id) === otherId) why.push('other ID');
+      if (otherId && Commands.fold(p.other_id) === otherId) why.push('other ID');
       return why;
     };
     // "email address and mobile number", "email address, work ID and ORCID iD".

@@ -116,6 +116,65 @@ describe('hidden characters (ruling H1): a record that already holds one is edit
   });
 });
 
+describe('hidden characters (ruling H1): a stored list element comes back unchanged (second review, N2)', () => {
+  const FLAG = 'Old\u202EFlag';
+  const TAG = 'Old\u202ETag';
+
+  test('an untouched Edit Project: a stored flag with a direction override is not refused, not rewritten, not flagged', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-1', 'Active', 'Medium', ?)", ['At-risk,' + FLAG]);
+    // The dialog sends every field and the whole flag list, exactly as the record holds it.
+    const res = run('projects.update', { id, title: 'Flagged', flags: ['At-risk', FLAG], notes: 'edited' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('projects', id).flags, 'At-risk,' + FLAG, 'the stored flag keeps its old character');
+    assert.equal(row('projects', id).notes, 'edited');
+    assert.equal(res.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0, 'nobody is flagged for it');
+  });
+
+  test('a NEW flag with the character is still cleaned and flagged, beside the stored one that is left alone', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-2', 'Active', 'Medium', ?)", [FLAG]);
+    const res = run('projects.update', { id, flags: [FLAG, 'Blocked\u202E'] });
+    assert.equal(res.ok, false, 'a flag that is not on the list and not stored is refused, after cleaning');
+    assert.equal(res.errors[0].code, 'invalid-value');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['flags[1]'] });
+    assert.equal(row('projects', id).flags, FLAG);
+  });
+
+  test('an outside caller gets no such allowance: the same list is cleaned and refused', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-3', 'Active', 'Medium', ?)", [FLAG]);
+    const res = Commands.run('projects.update', { id, flags: [FLAG] }, { actor: 'ai', now: NOW });
+    assert.equal(res.ok, false);
+    assert.equal(res.errors[0].code, 'invalid-value');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['flags[0]'] });
+  });
+
+  test('an untouched Edit Booking: a stored tag with a direction override stays as it is, and joins no list', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', ?)", ['plain, ' + TAG]);
+    insert("INSERT INTO vocab (category, value, one_off) VALUES ('BOOKING_TAG', ?, 1)", [TAG]);
+    const res = run('bookings.update', { id, title: 'Tagged', tags: ['plain', TAG] }, { admin: true });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('meetings', id).tags, 'plain, ' + TAG, 'not stored as Old_Tag');
+    assert.equal(res.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0);
+    assert.deepEqual(DB.rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG'").map((r) => [r.value, r.one_off]), [[TAG, 1]], 'with Admin Mode too: nothing was promoted, nothing new was listed');
+  });
+
+  test('a new tag beside the stored one is cleaned and flagged; the stored one is left alone', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', ?)", [TAG]);
+    const res = run('bookings.update', { id, tags: [TAG, 'New\u202ETag'] });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('meetings', id).tags, TAG + ', New_Tag');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['tags[1]'] });
+  });
+
+  test('a tag that is not what the booking holds is not an echo, even if it only looks like one', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', 'plain')");
+    const res = run('bookings.update', { id, tags: [TAG] });
+    assert.equal(row('meetings', id).tags, 'Old_Tag');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['tags[0]'] });
+  });
+});
+
 describe('projects.update: an old record is editable', () => {
   test('an end before the start, an unlisted status, flag and modality, a blank priority, and a grant and PI that no longer exist are sent back; nothing else moves', () => {
     const id = insert(`INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)

@@ -92,36 +92,84 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         sees it, for every actor ('ui' and 'ai'). No domain file has a rule of its own. A read-only
         lookup is cleaned too (so a search for text that was stored as "_" still works) but is
         never flagged and never annotated.
-      Which characters (DEFAULT; the facility writes Hebrew and English). Corrected after an
-        independent review: the first version flagged ordinary paste leftovers, missed a way round
-        the rule, and left holes in what was cleaned. The sets are now:
-        replaced by ONE "_" per consecutive run, and flagged: a LONE SURROGATE half U+D800-DFFF (the
-          review's blocker: two halves a line break separated rejoined into a tag character once the
-          break was removed, so each is replaced first); tag characters U+E0000-E007F, except the
-          England, Scotland and Wales flag emoji (U+1F3F4 followed by exactly gbeng, gbsct or gbwls
-          and U+E007F, kept whole: any other run of tag letters after the flag could carry a message,
-          so only these three are kept); direction embeddings, overrides and isolates U+202A-202E and
-          U+2066-2069; U+2060-2064; U+FEFF in the MIDDLE of a value; U+115F, U+1160, U+3164, U+FFA0;
+      Which characters (DEFAULT; the facility writes Hebrew and English). Rebuilt after the SECOND
+        independent review: the first rule was a hand-written list of bad characters, and a dozen
+        invisible format characters were missing from it (U+FFF9-FFFB, U+1D173-4, U+180B-180F,
+        U+17B4-5, U+2065, U+FFF0, U+13430, U+1BCA0-3 ...), while the characters it KEPT could repeat
+        without limit and spell a message (variation selectors spelling "HELLO", a string of
+        joiners and non-joiners as bits), and a kept one beside a name hid a duplicate
+        ("Dana<ZWNJ> Levi"). The rule is now "every invisible character, unless it is on a short
+        list, and the list is by position".
+        FLAGGED, replaced by ONE "_" per consecutive run (the count is the characters), and flagged:
+          \p{Cf} (format characters); \p{Default_Ignorable_Code_Point} (variation selectors FE00-FE0F
+          and E0100-E01EF, the Mongolian selectors 180B-180F, the Khmer inherent vowels 17B4-5, the
+          Hangul fillers, U+3164, U+FFA0, reserved invisible code points such as U+2065 and
+          U+FFF0-FFF8, tag characters ...); \p{Cc} (C0 and C1 controls, except tab, line feed, carriage
+          return, and the vertical tab and form feed, which are handled below); \p{Co} (private use:
+          DEFAULT; the Apple logo U+F8FF is one); a LONE SURROGATE half U+D800-DFFF (two halves a line
+          break separated rejoined into a tag character once the break was removed, so each is
+          replaced first); the noncharacters (U+FDD0-FDEF and U+xFFFE/xFFFF of every plane: DEFAULT);
           U+2800 (Braille blank) only when it is all a value holds (a "blank" name; Braille text may
-          contain it); U+180E; U+E0100-E01EF; the C0 and C1 controls except tab, line feed, carriage
-          return, vertical tab and form feed.
-        removed or converted silently, not flagged (they arrive with text pasted from Word,
+          contain it); tag characters including U+E0001, except in the three flag emoji.
+          Unassigned code points (\p{Cn}) are NOT flagged (DEFAULT): they are letters not yet written.
+        ALLOWED BY POSITION, a kept character is kept only where it has a job; anywhere else it is
+          flagged like the rest (all DEFAULT, each can be reversed by the owner):
+          U+FE0F / U+FE0E: ONE, directly after an emoji (\p{Emoji}, not ASCII). A digit, # or * is an
+            emoji only inside a keycap, so FE0F after one needs U+20E3 right after it. A second selector
+            in a row, a selector after a letter, and every other variation selector are flagged. (A
+            selector after an emoji that is already coloured changes nothing visible and so can carry
+            one bit per emoji; it is kept because phones write "star + FE0F" all the time, and each bit
+            costs a visible emoji.)
+          U+200D (joiner): ONE, between two \p{Extended_Pictographic} code points; the emoji's own
+            FE0F and a skin-tone modifier may stand before it. Family, flag, profession sequences.
+          U+200C (non-joiner): ONE, between two letters of a script that uses it (Arabic, Syriac, the
+            Indic scripts, Khmer, Myanmar, Sinhala); a combining mark, such as a virama, may stand before
+            it. (The finding allowed any letter; limiting it to the scripts that use one keeps it from
+            being a bit per letter in Latin and Hebrew words. Persian and Arabic words can still hold one
+            at each letter join, which is the residual of this rule.)
+          U+200E, U+200F, U+061C (direction marks): ONE, never two in a row and never beside another
+            hidden character; one at the very start or the very end of a value is KEPT (pasted Hebrew
+            often has one); between two letters or digits it is kept only where the direction changes
+            (a Hebrew letter beside a Latin letter or a digit), because between two of the same
+            direction it does nothing visible and could carry a bit.
+          The England, Scotland and Wales flag emoji (U+1F3F4, then exactly gbeng, gbsct or gbwls in
+            tag letters, then U+E007F), whole. A black flag followed by any other tag letters is not a
+            flag: the tags are replaced.
+        REMOVED OR CONVERTED SILENTLY, never flagged (they arrive with text pasted from Word,
           PowerPoint, PDFs and web pages): the soft hyphen U+00AD, the zero-width space U+200B, the
           combining grapheme joiner U+034F, a U+FEFF at the very start or end of a value; the vertical
           tab U+000B and form feed U+000C become a space in a single-line field and a line break in a
           multi-line one (h.line / h.clean decide, because only they know which a field is); the line
           and paragraph separators U+2028 and U+2029 are removed from a single-line field like a line
           break (kept in a multi-line one).
-        kept: U+200E, U+200F, U+061C (the direction marks Hebrew and Arabic text next to numbers and
-          Latin words needs), U+200C and U+200D (the joiners emoji and some scripts need), U+FE00-FE0F
-          (the emoji variation selectors), the no-break and thin spaces (U+00A0, U+202F, U+2009...)
-          and Hebrew points.
-        The sets are named constants in commands.js, each with the reason it is where it is.
-        Commands.fold still removes the marks, the soft hyphen, the zero-width space, U+034F and a
-        byte-order mark, so an older stored value and new input still compare equal; Commands.foldLoose
-        also removes the "_" the cleaner inserts, and is what the duplicate checks (a person's name
-        and identifiers, h.distinctName) use, so "_דנה לוי_" (pasted with direction controls around
-        it) is still the namesake of "דנה לוי".
+        UNTOUCHED: tab, line feed, carriage return, the no-break and thin spaces (U+00A0, U+202F,
+          U+2009 ...), Hebrew points and cantillation marks, every ordinary letter, digit and symbol.
+        REALISTIC TEXT THAT IS NOW FLAGGED (so the owner knows the price): the Indic ZWJ that asks for a
+          half form (Kannada, Malayalam, Devanagari ... after a virama), the ZWNJ in Hebrew, Greek or
+          Latin text, the Arabic number signs U+0600-0605 and end of ayah U+06DD (Quranic text), the
+          Japanese ideographic variation selectors U+E0100-E01EF and the standard variation selectors on
+          Han characters, the Khmer inherent vowels, private-use characters (a font's own symbols), and
+          a mark between two letters of the same direction.
+        The sets and the position rules are named constants and `keptHere` in commands.js, each with the
+        reason it is where it is. Commands.fold and foldLoose remove EVERY \p{Default_Ignorable_Code_Point}
+        and \p{Cf} character before comparing (not a list), so an older stored value and new input still
+        compare equal and no hidden character can make two names differ; foldLoose also removes the
+        "_" the cleaner inserts.
+      Which comparison (DESIGN, from the second review): a NAME (a person's, an instrument's, a grant's,
+        a project title, a custom field's key) is compared with foldLoose, so "_דנה לוי_" (pasted with
+        direction controls around it) is still the namesake of "דנה לוי"; the question's wording is
+        neutral, so one extra question is the worst case. An IDENTIFIER is compared with fold: an
+        email address, Work ID and Other ID (and the ORCID fallback), a project code, and a lab name
+        ("IMG2024" and "IMG_2024" are two codes, "ab@x.org" and "a_b@x.org" two addresses, and the
+        question never claims otherwise). A lab: exact (fold) first; foldLoose only when no lab matches
+        exactly, one loose match is that lab ("_Bio Lab_" is "Bio Lab"), several are refused with the
+        labs it could be, so the lab that decides the discount is never guessed.
+      Bounds (DESIGN, from the second review): input nested deeper than 32 levels is refused,
+        `invalid-input`, before anything is cleaned or checked, by run and runExternal, lookups included
+        (a structure thousands of levels deep overflowed the stack of the cleaner). The cleaner is a loop
+        over the matches of one simple pattern, so a ten-million-character value costs time in proportion
+        and cannot overflow. A field's name in a result and a flag is cut at 60 code points (then an
+        ellipsis); the change log's cut falls on a code point and never leaves tag letters at its end.
       Order of cleaning and transforms (DESIGN, from the review): every input string is cleaned
         FIRST, in the core. A handler then either only removes whitespace and line breaks (h.line,
         h.clean, trim), which cannot join characters into a flagged one now that no lone surrogate
@@ -139,7 +187,10 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
       Stored values that already hold such a character are not touched until a person changes that
         field. An Edit dialog sends every field back, so for actor 'ui' ONLY the core leaves a
         top-level text field exactly as it arrived when it is exactly what THAT FIELD's own column of
-        the named record holds (`id` plus the domain's table; workId against work_id, and so on).
+        the named record holds (`id` plus the domain's table; workId against work_id, and so on), and
+        an element of a top-level list (a booking's tags, a project's flags) when the stored column,
+        split on commas, holds that element exactly (second review: an untouched Edit Project with a
+        stored flag was refused, and an untouched Edit Booking rewrote a stored tag).
         Nothing new can be stored that way, it is not flagged, and an untouched name is not "renamed".
         It is never given to the assistant, which sends only what it changes, and a note's text never
         excuses the same text in a name. test/unit/commands-legacy-rows.test.js plants such rows.
@@ -175,8 +226,12 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         review: before Allow the bridge only dry-runs, so a request that was denied, refused or was
         the third strike left none): when it counts one it asks the command layer for the row
         (`Commands.recordExternalFlag`, actor 'ai', the fields and the count, no text), and the same
-        request, if it then runs for real, is told not to flag again (`flagRecorded`). The bridge still
-        writes nothing about records itself.
+        request, if it then runs for real, is told not to flag again (`flagRecorded`, the token the call
+        filled in with the row's id): the real run COMPLETES the row, filling in the record it created
+        (a create has no id at the dry run) and raising its count and fields if the real run found more
+        than the dry run did; nothing depends on the two agreeing. A request the bridge did not record
+        (its dry run found nothing) is flagged by its own real run. The bridge still writes nothing
+        about records itself.
         for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
         user-management feature will act on.
 

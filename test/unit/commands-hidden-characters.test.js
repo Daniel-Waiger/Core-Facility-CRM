@@ -110,16 +110,23 @@ describe('what is dropped silently, and what is kept', () => {
     assert.equal(flags().length, 0);
   });
 
+  // Each kept mark is shown WHERE IT HAS A JOB (the finding of the second review: a mark kept anywhere can
+  // carry a message, so a mark is kept only in its place). The same marks in the wrong place are in the
+  // "kept only by position" group of tests below.
   const KEPT = {
-    'the left-to-right mark': '‎', 'the right-to-left mark': '‏', 'the Arabic letter mark': '؜',
-    'the zero-width non-joiner': '‌', 'the zero-width joiner': '‍', 'an emoji variation selector': '️',
-    'the first variation selector': '︀'
+    'the left-to-right mark, beside a Latin word': '\u05DE\u05D3\u05D2\u05DD \u200ELeica SP8',
+    'the right-to-left mark, after a digit': '\u05D7\u05D3\u05E8 118\u200F',
+    'the Arabic letter mark, after a digit': '\u0631\u0642\u0645 118\u061C',
+    'the zero-width non-joiner, inside a Persian word': '\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645',
+    'the zero-width joiner, inside an emoji sequence': '\u{1F468}\u200D\u{1F469}',
+    'an emoji variation selector, after an emoji': '\u2764\uFE0F',
+    'the text-style variation selector, after an emoji': '\u2764\uFE0E'
   };
-  for (const [what, ch] of Object.entries(KEPT)) {
+  for (const [what, text] of Object.entries(KEPT)) {
     test(`${what} is stored as typed and never flagged`, () => {
       probe();
-      const res = echo({ text: `א${ch}ב` });
-      assert.equal(res.data.text, `א${ch}ב`);
+      const res = echo({ text });
+      assert.equal(res.data.text, text);
       assert.equal(res.hiddenCharacters, undefined);
       assert.equal(flags().length, 0);
     });
