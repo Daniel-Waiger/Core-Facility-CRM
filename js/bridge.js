@@ -45,7 +45,9 @@
   const APP_ID = 'core-facility-connector';
   // Every duration in one place. The helper gives up on a request after 5 minutes; this side lets go
   // a little sooner, so a late "Allow" can never make a change the assistant has already been told
-  // did not happen. Nothing here is a setting for a person: tests shorten them.
+  // did not happen. Nothing here is a setting for a person, and nothing on the page can change it:
+  // `Bridge.timing` hands out a frozen copy. The tests shorten them through `Bridge.setTiming`, which
+  // exists only in a page whose test harness set `window.__CFT_TEST_HOOKS__` BEFORE this file loaded.
   const TIMING = {
     askTimeoutMs: 290 * 1000,
     denyCooldownMs: 3000,        // after a Deny, the next request's dialog waits this long
@@ -1095,14 +1097,16 @@
 
   function describe(s) { return STATUS_TEXT[s || status] || ''; }
 
-  global.Bridge = {
+  const api = {
     start, stop, setEnabled, saveSettings,
     status: () => status,
     enabled, port, code,
     suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,
     describe,
     onChange(fn) { listeners.push(fn); },
-    timing: TIMING,
+    get timing() { return Object.freeze(Object.assign({}, TIMING, { resultRetryMs: Object.freeze(TIMING.resultRetryMs.slice()) })); },
     DEFAULT_PORT
   };
+  if (global.__CFT_TEST_HOOKS__ === true) api.setTiming = (patch) => { Object.assign(TIMING, patch); };
+  global.Bridge = Object.freeze(api);
 })(window);

@@ -133,7 +133,7 @@ describe('hidden characters (ruling H1): a stored list element comes back unchan
 
   test('a NEW flag with the character is still cleaned and flagged, beside the stored one that is left alone', () => {
     const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-2', 'Active', 'Medium', ?)", [FLAG]);
-    const res = run('projects.update', { id, flags: [FLAG, 'Blocked\u202E'] });
+    const res = run('projects.update', { id, flags: [FLAG, 'Blocked\u2060'] });
     assert.equal(res.ok, false, 'a flag that is not on the list and not stored is refused, after cleaning');
     assert.equal(res.errors[0].code, 'invalid-value');
     assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['flags[1]'] });

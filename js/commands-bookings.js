@@ -109,15 +109,15 @@
     const s = cur ? cur.row : null;
     const pick = (key, fromStored, dflt) => (has(input, key) ? input[key] : (s ? fromStored : dflt));
     const v = {
-      title: h.line(pick('title', s && s.title, '')), // G17: a single-line box
+      title: h.line(pick('title', s && s.title, ''), 'title'), // G17: a single-line box
       date: clean(pick('date', s && s.date, '')),
       start: pick('start', s && (s.start_time || ''), '') || '',
       end: pick('end', s && (s.end_time || ''), '') || '',
       projectId: pick('projectId', s && s.project_id, null),
       grantId: pick('grantId', s && s.grant_id, null),
-      groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), '')),
+      groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), ''), 'groupOrg'),
       category: pick('category', s && (s.category || ''), '') || '',
-      actions: h.line(pick('actions', s && (s.actions || ''), '')), // G17: a single-line box
+      actions: h.line(pick('actions', s && (s.actions || ''), ''), 'actions'), // G17: a single-line box
       attendeeIds: (has(input, 'attendeeIds') ? input.attendeeIds : (cur ? cur.attendeeIds : [])).slice(),
       instruments: (has(input, 'instruments') ? input.instruments : (cur ? cur.instruments : []))
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
@@ -135,27 +135,45 @@
     // BK-49: tags trimmed, blanks dropped, exact repeats dropped, case kept — UI.joinTags is the
     // dialog's own normaliser. G17: a tag is typed into a one-line box, so line breaks go first.
     // Title, actions and tags are plain text (B14).
-    v.tags = has(input, 'tags') ? UI.joinTags(input.tags.map((t) => h.line(t))) : (s ? (s.tags || '') : '');
+    v.tags = has(input, 'tags') ? UI.joinTags(input.tags.map((t, i) => h.line(t, `tags[${i}]`))) : (s ? (s.tags || '') : '');
     return v;
   }
 
+  /* The lab decides the discount, so the right lab is never a guess. In this order, the first that
+     answers wins:
+       1. the spelling the booking already holds, exactly, and then a lab on the list, exactly (every
+          character, hidden ones included: "BioLab" is not "Bio" + a hidden character + "Lab");
+       2. the same name with case, accents and hidden characters set aside. If labs that differ by more
+          than capital letters and accents read the same that way (one has a hidden character the other
+          has not), none is picked: the person is asked for the exact name;
+       3. only when no lab matches so far, the "_" the cleaner puts where a hidden character was (H1)
+          is ignored too, so a name pasted with a direction mark around it ("_Bio Lab_") is still that lab.
+     Two labs that differ only by an underscore ("Bio_Lab" and "BioLab") are never mixed up. */
   function checkLab(value, h, s) {
     if (!value) return '';
-    // The exact name first (case, accents and hidden characters aside). Only when no lab matches that way
-    // is the "_" the cleaner puts where a hidden character was (H1) ignored, so a name pasted with a
-    // direction mark around it ("_Bio Lab_") is still that lab. Two labs that differ only by an
-    // underscore ("Bio_Lab" and "BioLab") must never be mixed up: the lab decides the discount.
-    const exact = Commands.fold(value);
-    if (s && s.group_org && Commands.fold(s.group_org) === exact) return s.group_org;
+    const stored = s && s.group_org ? s.group_org : null;
+    if (stored !== null && stored === value) return stored;
     const labs = h.labs();
-    const hit = labs.find((l) => Commands.fold(l) === exact);
-    if (hit != null) return hit;
+    if (labs.includes(value)) return value;
+    // A name that holds a hidden character is shown so that two look-alike names can be told apart.
+    const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
+    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
+    const exact = Commands.fold(value);
+    const same = labs.filter((l) => Commands.fold(l) === exact);
+    if (stored !== null && !same.includes(stored) && Commands.fold(stored) === exact) same.push(stored);
+    if (same.length) {
+      // Labs that differ only in capital letters or accents are one lab (the booking's own spelling, if it is
+      // one of them, else the first); labs that differ in a hidden character are not, and none is picked.
+      const spelling = (l) => String(l).normalize('NFC').trim().toLowerCase();
+      if (new Set(same.map(spelling)).size > 1) return ambiguous(same);
+      return stored !== null && same.includes(stored) ? stored : same[0];
+    }
     const loose = Commands.foldLoose(value);
     const near = labs.filter((l) => Commands.foldLoose(l) === loose);
     if (near.length === 1) return near[0];
-    if (!near.length && s && s.group_org && Commands.foldLoose(s.group_org) === loose) return s.group_org;
-    if (near.length > 1) h.fail('invalid-value', `"${value}" could be any of ${near.map((l) => `"${l}"`).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
-    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
+    if (!near.length && stored !== null && Commands.foldLoose(stored) === loose) return stored;
+    if (near.length > 1) return ambiguous(near);
+    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg');
   }
 
   function noRepeatedIds(h, list, field, what) {

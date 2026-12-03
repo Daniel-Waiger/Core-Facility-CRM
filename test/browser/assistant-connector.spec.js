@@ -20,7 +20,7 @@ const net = require('node:net');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, TEST_HOOKS, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -177,7 +177,7 @@ const mutateAfterAllowDryRun = (pg, command, mutate, arg) => pg.evaluate(({ comm
 
 // The pauses a person meets (a 1 s Allow delay, a 3 s cool-down after a Deny) would make this file
 // slow, so most tests shorten them; the tests about those pauses put the real values back.
-const fastTiming = (pg) => pg.evaluate(() => { Bridge.timing.allowDelayMs = 0; Bridge.timing.denyCooldownMs = 0; });
+const fastTiming = (pg) => pg.evaluate(() => { Bridge.setTiming({ allowDelayMs: 0, denyCooldownMs: 0 }); });
 
 describe('the assistant connector', { skip }, () => {
   let browser, srv, ctx, page, helper;
@@ -189,6 +189,7 @@ describe('the assistant connector', { skip }, () => {
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    await ctx.addInitScript(TEST_HOOKS);
     page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(srv.base + '/index.html?demo=1');
@@ -888,7 +889,7 @@ describe('the assistant connector', { skip }, () => {
     const pending = helper.call('bookings_update', { id: b.id, end: '13:00' });
     await approval();
     await addSecondInstrument(b);
-    await page.evaluate(() => { Bridge.timing.allowDelayMs = 1000; });
+    await page.evaluate(() => { Bridge.setTiming({ allowDelayMs: 1000 }); });
     try {
       await page.click('.modal [data-act="yes"]');
       await page.waitForSelector('.modal .ar-changed');
@@ -981,7 +982,7 @@ describe('the assistant connector', { skip }, () => {
   });
 
   test('Allow does nothing for the first second: it is disabled, and a forced click is ignored', async () => {
-    await page.evaluate(() => { Bridge.timing.allowDelayMs = 1000; });
+    await page.evaluate(() => { Bridge.setTiming({ allowDelayMs: 1000 }); });
     try {
       const before = await bookingCount();
       const pending = helper.call('bookings_create', { title: 'Hasty Hal', date: DAY });
@@ -1003,7 +1004,7 @@ describe('the assistant connector', { skip }, () => {
   });
 
   test('after a Deny the next request’s dialog waits 3 seconds', async () => {
-    await page.evaluate(() => { Bridge.timing.denyCooldownMs = 3000; });
+    await page.evaluate(() => { Bridge.setTiming({ denyCooldownMs: 3000 }); });
     try {
       const a = helper.call('bookings_create', { title: 'Denied Dee Two', date: DAY });
       await approval();
@@ -1039,7 +1040,7 @@ describe('the assistant connector', { skip }, () => {
   });
 
   test('a request that waits behind the person’s dialog is still answered "declined" at the bridge’s own timeout, and leaves their dialog alone', async () => {
-    await page.evaluate(() => { Bridge.timing.askTimeoutMs = 700; UI.openModal('<div class="head"><span class="modal-title">Still Mine</span></div><div class="body">x</div><div class="foot"><button class="btn" data-act="close">Close</button></div>'); });
+    await page.evaluate(() => { Bridge.setTiming({ askTimeoutMs: 700 }); UI.openModal('<div class="head"><span class="modal-title">Still Mine</span></div><div class="body">x</div><div class="foot"><button class="btn" data-act="close">Close</button></div>'); });
     try {
       const before = await bookingCount();
       const r = await helper.call('bookings_create', { title: 'Timed Out Tom', date: DAY });
@@ -1048,7 +1049,7 @@ describe('the assistant connector', { skip }, () => {
       assert.equal(await modalCount(), 1, 'their dialog is still open');
       assert.equal(await bookingCount(), before);
     } finally {
-      await page.evaluate(() => { Bridge.timing.askTimeoutMs = 290000; UI.closeAllModals(); });
+      await page.evaluate(() => { Bridge.setTiming({ askTimeoutMs: 290000 }); UI.closeAllModals(); });
     }
   });
 
@@ -1201,6 +1202,18 @@ describe('the assistant connector, when the browser denies local network access'
     if (srv) await srv.close();
   });
 
+  test('a page opened without the test harness has frozen timing and no way to change it', async () => {
+    const r = await page.evaluate(() => {
+      const before = Bridge.timing.allowDelayMs;
+      let threw = false;
+      try { Bridge.timing.allowDelayMs = 0; } catch (e) { threw = true; }
+      try { Bridge.timing.resultRetryMs.push(1); } catch (e) { threw = true; }
+      try { Bridge.setTiming = () => {}; } catch (e) { threw = true; }
+      return { has: typeof Bridge.setTiming, frozen: Object.isFrozen(Bridge.timing) && Object.isFrozen(Bridge.timing.resultRetryMs) && Object.isFrozen(Bridge), same: Bridge.timing.allowDelayMs === before, retry: Bridge.timing.resultRetryMs.length };
+    });
+    assert.deepEqual(r, { has: 'undefined', frozen: true, same: true, retry: 3 });
+  });
+
   test('a connection that cannot be made while that permission is denied reads "blocked", with the plain instruction', async () => {
     const dead = await freePort();      // nothing is listening
     await page.evaluate(() => App.route('settings'));
@@ -1231,6 +1244,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    await ctx.addInitScript(TEST_HOOKS);
     page = await ctx.newPage();
     await page.goto(srv.base + '/index.html?demo=1');
     await waitForAppReady(page);
@@ -1245,7 +1259,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
   });
 
   beforeEach(async () => {
-    await page.evaluate((d) => { Object.assign(Bridge.timing, d, { allowDelayMs: 0, denyCooldownMs: 0 }); document.getElementById('toasts').innerHTML = ''; }, defaults);
+    await page.evaluate((d) => { Bridge.setTiming(Object.assign({}, d, { allowDelayMs: 0, denyCooldownMs: 0 })); document.getElementById('toasts').innerHTML = ''; }, defaults);
   });
 
   afterEach(async () => {
@@ -1413,7 +1427,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     const f = await make({});
     await connect(f);
     await waitStatus('connected');
-    await page.evaluate(() => { Bridge.timing.askTimeoutMs = 800; });
+    await page.evaluate(() => { Bridge.setTiming({ askTimeoutMs: 800 }); });
     const before = await bookingCount();
     f.send(create('t1', 'Too Slow Tess'));
     await dialogText();
@@ -1445,7 +1459,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('when the stream drops with a request on screen, the dialog closes by itself and nothing is posted on the dead session', async () => {
     const f = await make({});
-    await page.evaluate(() => { Bridge.timing.backoffFirstMs = 300; });
+    await page.evaluate(() => { Bridge.setTiming({ backoffFirstMs: 300 }); });
     await connect(f);
     await waitStatus('connected');
     const before = await bookingCount();
@@ -1473,7 +1487,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('"replaced" does not stop the tab for good: it says so, then tries again on the slow schedule and takes the connection back', async () => {
     const f = await make({});
-    await page.evaluate(() => { Bridge.timing.replacedRetryMs = 700; });
+    await page.evaluate(() => { Bridge.setTiming({ replacedRetryMs: 700 }); });
     await connect(f);
     await waitStatus('connected');
     assert.equal(f.counters.streams, 1);
@@ -1486,7 +1500,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('an event over 2 MB, or a partial one that grows past it, makes the tab drop the stream and reconnect', async () => {
     const f = await make({});
-    await page.evaluate(() => { Bridge.timing.backoffFirstMs = 300; });
+    await page.evaluate(() => { Bridge.setTiming({ backoffFirstMs: 300 }); });
     await connect(f);
     await waitStatus('connected');
     f.sendRaw('data: ' + 'x'.repeat(2.2 * 1024 * 1024));          // never terminated
@@ -1534,7 +1548,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('a refused answer to the helper is tried again a few times, and then the helper has it', async () => {
     const f = await make({ resultStatuses: [500, 503] });
-    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await page.evaluate(() => { Bridge.setTiming({ resultRetryMs: [20, 20, 20] }); });
     await connect(f);
     await waitStatus('connected');
     const before = await bookingCount();
@@ -1550,7 +1564,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('an answer the helper never takes: after the tries, the person is told the change was made but the assistant could not be told', async () => {
     const f = await make({ resultStatusAlways: 500 });
-    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await page.evaluate(() => { Bridge.setTiming({ resultRetryMs: [20, 20, 20] }); });
     await connect(f);
     await waitStatus('connected');
     const before = await bookingCount();
@@ -1565,7 +1579,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('a 409 (the helper no longer waits for this call) is final: no retries, and the person is told if a change was made', async () => {
     const f = await make({ resultStatusAlways: 409 });
-    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await page.evaluate(() => { Bridge.setTiming({ resultRetryMs: [20, 20, 20] }); });
     await connect(f);
     await waitStatus('connected');
     f.send(create('r3', 'Late Lee'));
@@ -1577,7 +1591,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
 
   test('a refusal that was not a change (Deny) lost on the way says nothing to the person', async () => {
     const f = await make({ resultStatusAlways: 500 });
-    await page.evaluate(() => { Bridge.timing.resultRetryMs = [20, 20, 20]; });
+    await page.evaluate(() => { Bridge.setTiming({ resultRetryMs: [20, 20, 20] }); });
     await connect(f);
     await waitStatus('connected');
     f.send(create('r4', 'Denied Dan'));
@@ -1773,7 +1787,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     const f = await make({});
     await connect(f);
     await waitStatus('connected');
-    f.send({ id: 'lt1', name: 'test.late', input: { text: 'x\u202E' }, dryRun: false });
+    f.send({ id: 'lt1', name: 'test.late', input: { text: 'x\u2060' }, dryRun: false });
     await dialogText();
     await mutateAfterAllowDryRun(page, 'test.late', "window.__late = arg", 'a\u202Eb\u202Ec');
     try {
@@ -1795,7 +1809,7 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     f.send({ id: 'lt2', name: 'test.late', input: { text: 'plain' }, dryRun: false });
     const text = await dialogText();
     assert.doesNotMatch(text, /hidden characters/);
-    await mutateAfterAllowDryRun(page, 'test.late', "window.__late = arg", 'q\u202E');
+    await mutateAfterAllowDryRun(page, 'test.late', "window.__late = arg", 'q\u2060');
     try {
       await page.click('.modal [data-act="yes"]');
       await until(() => f.resultFor('lt2'));

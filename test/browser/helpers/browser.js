@@ -115,6 +115,11 @@ const QUIET_FIRST_RUN = () => {
   } catch (_) { /* a browser that blocks storage will show the notice; harmless here */ }
 };
 
+/* The assistant bridge's timing can be shortened only in a page whose harness asked for it BEFORE the
+   scripts load (js/bridge.js reads this flag once). A page opened without this script has frozen
+   timing and no `Bridge.setTiming` at all, like the one a person gets. */
+const TEST_HOOKS = () => { window.__CFT_TEST_HOOKS__ = true; };
+
 /* Set an arbitrary app preference from a test, under both namespaces, for the same reason. */
 function setFlagScript(key, value) {
   return `(() => { try {
@@ -137,4 +142,4 @@ async function waitForAppReady(page) {
   await page.waitForFunction(() => !!(window.DB && window.App && document.getElementById('page-title')));
 }
 
-module.exports = { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, TEST_FLAGS, REPO, waitForAppReady };
+module.exports = { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, TEST_HOOKS, setFlagScript, TEST_FLAGS, REPO, waitForAppReady };

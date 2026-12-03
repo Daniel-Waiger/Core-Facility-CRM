@@ -203,13 +203,21 @@ is by POSITION": a run of the flagged ones becomes ONE `_` and is flagged. Kept 
 (`keptHere` in `commands.js`): ONE U+FE0E/FE0F straight after an emoji (a keycap digit, `#` or `*` needs U+20E3
 after it), ONE ZWJ between two `Extended_Pictographic` code points (an emoji's own FE0F and a skin tone may
 stand before it), ONE ZWNJ between two letters of a script that uses it (Arabic, Syriac, the Indic scripts,
-Khmer, Myanmar, Sinhala; a combining mark such as a virama may stand before it), ONE direction mark
-(U+200E/200F/061C) that is not beside another hidden character and not between two letters or digits of the
-same direction (a single one at the very start or end of a value is kept); and the England, Scotland and
-Wales flag emoji whole. Everything else of these classes, every other variation selector included, is
-flagged, so a kept character can never carry a message (a run of selectors that spelled "HELLO", a
-bit-string of joiners). `REMOVED_SILENTLY` (soft hyphen, zero-width space, U+034F, a byte-order mark at the
-very start or end) is dropped; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
+Khmer, Myanmar, Sinhala; a combining mark such as a virama may stand before it), a direction mark
+(U+200E/200F/061C) in exactly two kinds of place (`directionMarksKept`): one at the very start and one at the
+very end of a value, and ONE (the first) in the stretch of non-letters between two letters that read in
+DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko right to left; every other letter left to right), never
+beside another hidden character; and the England, Scotland and Wales flag emoji whole. Everything else of these
+classes, every other variation selector included, is flagged. That keeps what a kept character can carry small,
+not at nothing (the third review found a mark was kept beside every space, about four bits a space): direction
+marks give 2 bits at each end of a value and the mark's kind and place at each change of direction, so one-language
+text carries 4 bits a value; the ZWNJ in Arabic-script and Indic words (one bit per letter pair) and the emoji
+joiner and selector (one bit per emoji) are the larger residuals and were not tightened. Never write that a
+kept character "can never carry a message". `REMOVED_SILENTLY` (soft hyphen, zero-width space, U+034F, a byte-order mark at the
+very start or end, up to four direction embedding / override / isolate controls U+202A-202E and U+2066-2069 at each
+end of a value — a chat app wraps a copied phone number or address in one — and a Word list bullet, a private-use
+character U+F020-F0FF, at the start of a value, a line or a paragraph, `dropEdges` and `WORD_BULLET`) is dropped;
+a value of ONLY invisible characters and spaces (a name that is only U+200F) is replaced and flagged so a name cannot look empty; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
 and U+2028/2029 go from a single-line field, all without a flag; the no-break spaces and Hebrew points are
 untouched. The scan is a loop over the matches of one simple pattern (`SCAN`), so a ten-million-character
 value is cleaned in time proportional to its length and cannot overflow the stack; input nested deeper than 32
@@ -217,8 +225,16 @@ levels is refused (`invalid-input`) before anything walks it, in `run` and `runE
 `Commands.fold` and `foldLoose` drop every `\p{Default_Ignorable_Code_Point}` and `\p{Cf}` character, so a hidden
 one cannot make two names differ. Which comparison: a NAME (people, instruments, grants, project titles, a
 custom field's key) uses `foldLoose` (`fold` without the `_`, whose question wording is neutral); an
-IDENTIFIER (email, Work ID, Other ID, ORCID fallback, a project code, a lab name) uses `fold`, a lab with
-`foldLoose` only when no lab matches exactly, and refuses when several do. The full sets and their reasons
+IDENTIFIER (email, Work ID, Other ID, ORCID fallback, a project code) uses `fold`. A lab (`checkLab`) is looked up
+by its exact spelling FIRST (`===`, hidden characters included, the booking's own stored spelling before the list),
+then by `fold`, refusing as ambiguous when labs differing by more than capitals and accents match, then by
+`foldLoose` only when none matched; a value that arrives exactly as an existing lab (the `groupOrg` and
+`organization` fields only, `restoreKnownLabs`) is that lab picked again and is left as it arrived, so an old
+lab with a hidden character stays choosable and nothing is flagged. An outside caller's size limits are applied
+BEFORE the cleaner scans anything. `recordExternalFlag` and the echo read `input.id` only for a command whose schema
+has an `id` field. `Bridge.timing` is a frozen copy; tests shorten it through `Bridge.setTiming`, which exists only
+when the page's harness set `window.__CFT_TEST_HOOKS__` before the scripts loaded (`TEST_HOOKS` in
+`test/browser/helpers/browser.js`). The full sets and their reasons
 are the comment in `commands.js` and ruling H1 in `rulings.md`; the DEFAULT choices there can be reversed by the owner.
 **Order, and why it is sound:** the input is cleaned FIRST; whatever a handler then does either only
 removes whitespace and line breaks (`h.line`, `h.clean`, trim) or builds new text (the booking note is

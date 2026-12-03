@@ -127,14 +127,43 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
             it. (The finding allowed any letter; limiting it to the scripts that use one keeps it from
             being a bit per letter in Latin and Hebrew words. Persian and Arabic words can still hold one
             at each letter join, which is the residual of this rule.)
-          U+200E, U+200F, U+061C (direction marks): ONE, never two in a row and never beside another
-            hidden character; one at the very start or the very end of a value is KEPT (pasted Hebrew
-            often has one); between two letters or digits it is kept only where the direction changes
-            (a Hebrew letter beside a Latin letter or a digit), because between two of the same
-            direction it does nothing visible and could carry a bit.
+          U+200E, U+200F, U+061C (direction marks). Third review, which found a mark was kept beside
+            EVERY space and punctuation mark (about four bits a space: "KEY=42" was spelled into an
+            English sentence, stored unflagged, no strike). DEFAULT, reversible by the owner: a mark is
+            kept in exactly two kinds of place.
+              (a) At the very start of the value and at the very end (nothing but spaces before or after
+                  it): one at each. Pasted Hebrew often has one.
+              (b) In the stretch of non-letters (spaces, punctuation, digits) between two letters that
+                  read in DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko are right to left;
+                  every other letter left to right): ONE mark per stretch, the first.
+            Everywhere else it is replaced and flagged, as is a second mark in a stretch, a mark beside
+            another hidden character, and two in a row. Why: between two letters of one direction a mark
+            changes nothing visible, so the only reason to put one there is to carry a bit.
+            What this leaves (stated plainly; the earlier wording "a kept character can never carry a
+            message" was false): per value, 2 bits at each end (none, LRM, RLM or ALM) and, per change of
+            direction in the text itself, the mark's kind and where it stands in that stretch. One-language
+            text: 4 bits a value, however long. The non-joiner is the larger residual (see U+200C above:
+            one bit per letter pair in Arabic-script and Indic words) and the emoji joiner and selector
+            are one bit per emoji; neither was changed.
           The England, Scotland and Wales flag emoji (U+1F3F4, then exactly gbeng, gbsct or gbwls in
             tag letters, then U+E007F), whole. A black flag followed by any other tag letters is not a
             flag: the tags are replaced.
+        A VALUE THAT IS ONLY INVISIBLE (third review, DEFAULT): a value holding nothing but spaces and
+          direction marks, silently removed characters, direction controls or the Braille blank is
+          replaced (each run by "_") and flagged, so a name, a title or a tag cannot look empty. This
+          replaces the Braille-only rule. Whitespace alone is not hidden and is left as it is.
+        DROPPED SILENTLY AT THE ENDS (third review, DEFAULT): the direction embedding, override and
+          isolate controls U+202A-202E and U+2066-2069, up to FOUR at the very start and four at the very
+          end of a value, balanced or not. A chat app (WhatsApp, Android, iOS) wraps a copied phone number
+          or address in one, and a document wraps a Hebrew text in a pair; flagging them flagged honest
+          people, and, because identifiers are compared exactly (N4), let a duplicate contact through
+          (the pasted email of a person already on record was stored as "_elena…_" and was no
+          duplicate). Anything beyond four at an end, and any inside the value, is replaced and
+          flagged. A spaced mark among them stays and is judged by the rule above.
+        DROPPED SILENTLY, WORD LIST BULLETS (third review, DEFAULT): a private-use character of the
+          Symbol / Wingdings range U+F020-F0FF (U+F0B7 and U+F0A7 are the usual) at the start of a
+          value, of a line, or of an HTML paragraph or list item (right after a ">"), with only
+          spaces or tabs before it. Anywhere else private use stays flagged.
         REMOVED OR CONVERTED SILENTLY, never flagged (they arrive with text pasted from Word,
           PowerPoint, PDFs and web pages): the soft hyphen U+00AD, the zero-width space U+200B, the
           combining grapheme joiner U+034F, a U+FEFF at the very start or end of a value; the vertical
@@ -149,7 +178,11 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
           Latin text, the Arabic number signs U+0600-0605 and end of ayah U+06DD (Quranic text), the
           Japanese ideographic variation selectors U+E0100-E01EF and the standard variation selectors on
           Han characters, the Khmer inherent vowels, private-use characters (a font's own symbols), and
-          a mark between two letters of the same direction.
+          a mark between two letters of the same direction (Word and Google Docs put a right-to-left mark
+          after a number or a Latin word inside a Hebrew sentence, often between two Hebrew words: now
+          flagged), a mark beside a space in a single-direction sentence, a mark after the opening
+          bracket of a value, a private-use bullet in the middle of a line, and a mark after a list
+          number ("1.") before a Hebrew word.
         The sets and the position rules are named constants and `keptHere` in commands.js, each with the
         reason it is where it is. Commands.fold and foldLoose remove EVERY \p{Default_Ignorable_Code_Point}
         and \p{Cf} character before comparing (not a list), so an older stored value and new input still
@@ -161,14 +194,27 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         neutral, so one extra question is the worst case. An IDENTIFIER is compared with fold: an
         email address, Work ID and Other ID (and the ORCID fallback), a project code, and a lab name
         ("IMG2024" and "IMG_2024" are two codes, "ab@x.org" and "a_b@x.org" two addresses, and the
-        question never claims otherwise). A lab: exact (fold) first; foldLoose only when no lab matches
-        exactly, one loose match is that lab ("_Bio Lab_" is "Bio Lab"), several are refused with the
-        labs it could be, so the lab that decides the discount is never guessed.
+        question never claims otherwise). A lab (third review): the booking's own stored spelling and then
+        a lab on the list, EXACTLY (every character, hidden ones included: fold ignores them, so
+        "BioLab" had been stored as the different lab "Bio<hidden>Lab" and took its discount); then
+        fold, and if labs that differ by more than capitals and accents match, none is picked and the
+        person is asked for the exact name (the answer says which one holds a hidden character); then
+        foldLoose only when no lab matches yet ("_Bio Lab_" is "Bio Lab"); several are refused with
+        the labs it could be, so the lab that decides the discount is never guessed. A lab picked from
+        the list arrives exactly as an existing lab is spelled, so it is that lab chosen again and is
+        left as it arrived, not cleaned or flagged (the `groupOrg` and `organization` fields only):
+        nothing new is stored by it. The other lookups that name one record (a project code, a
+        person by email) ignore hidden characters on both sides and then either refuse or ask, so
+        none can pick the wrong record.
       Bounds (DESIGN, from the second review): input nested deeper than 32 levels is refused,
         `invalid-input`, before anything is cleaned or checked, by run and runExternal, lookups included
         (a structure thousands of levels deep overflowed the stack of the cleaner). The cleaner is a loop
         over the matches of one simple pattern, so a ten-million-character value costs time in proportion
-        and cannot overflow. A field's name in a result and a flag is cut at 60 code points (then an
+        and cannot overflow. An outside caller's size limits (20,000 characters a text, 500 a list) are
+        applied BEFORE any text is scanned (third review), so a text over them is refused without being
+        cleaned or flagged; a list of 500 texts of 20,000 characters is within the limits and is the
+        most the cleaner is ever handed (about 1.5 s of scanning in a browser-class engine, DEFAULT:
+        no new limit was invented). A field's name in a result and a flag is cut at 60 code points (then an
         ellipsis); the change log's cut falls on a code point and never leaves tag letters at its end.
       Order of cleaning and transforms (DESIGN, from the review): every input string is cleaned
         FIRST, in the core. A handler then either only removes whitespace and line breaks (h.line,

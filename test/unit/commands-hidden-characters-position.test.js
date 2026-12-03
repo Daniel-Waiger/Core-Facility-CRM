@@ -199,7 +199,7 @@ describe('N1: realistic text stays as typed and unflagged', () => {
     'the Welsh flag': 'Team \u{1F3F4}\u{E0067}\u{E0062}\u{E0077}\u{E006C}\u{E0073}\u{E007F} Cymru',
     'the Scottish flag': '\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}',
     'the English flag': '\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}',
-    'Hebrew with one right-to-left mark': '\u05D7\u05D3\u05E8 118\u200F \u05DC\u05D0\u05D9\u05D9\u05E7\u05D4 (SP8)',
+    'Hebrew with one right-to-left mark': '\u05D7\u05D3\u05E8 118 \u05DC\u05D0\u05D9\u05D9\u05E7\u05D4\u200F (SP8)',
     'Hebrew with a leading mark': '\u200F\u05D3\u05E0\u05D4 \u05DC\u05D5\u05D9',
     'a Word-pasted byte-order mark, soft hyphen and zero-width space': '\uFEFFDr Da\u00ADna\u200B Levi'
   };
@@ -388,10 +388,10 @@ describe('N6 and M7: the flag row of an assistant request is completed by its re
 
   test('an allowed create: the row the dry run wrote gets the record the real run made', async () => {
     const token = {};
-    const dry = await Commands.runExternal('bookings.create', { title: 'T\u202E', date: '2027-03-01' }, { dryRun: true }, trusted);
-    assert.equal(Commands.recordExternalFlag('bookings.create', dry.hiddenCharacters, { title: 'T\u202E' }, token), true);
+    const dry = await Commands.runExternal('bookings.create', { title: 'T\u2060', date: '2027-03-01' }, { dryRun: true }, trusted);
+    assert.equal(Commands.recordExternalFlag('bookings.create', dry.hiddenCharacters, { title: 'T\u2060' }, token), true);
     assert.equal(flags()[0].entity_id, null, 'there is no record yet at the dry run');
-    const real = await Commands.runExternal('bookings.create', { title: 'T\u202E', date: '2027-03-01' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
+    const real = await Commands.runExternal('bookings.create', { title: 'T\u2060', date: '2027-03-01' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
     assert.equal(real.ok, true);
     const rows = flags();
     assert.equal(rows.length, 1, 'still one row');
@@ -402,18 +402,18 @@ describe('N6 and M7: the flag row of an assistant request is completed by its re
     const box = { value: '' };
     lateCommand(box);
     const token = {};
-    const dry = await Commands.runExternal('test.late', { text: 'x\u202E' }, { dryRun: true }, trusted);
+    const dry = await Commands.runExternal('test.late', { text: 'x\u2060' }, { dryRun: true }, trusted);
     assert.deepEqual(dry.hiddenCharacters, { count: 1, fields: ['text'] });
     Commands.recordExternalFlag('test.late', dry.hiddenCharacters, {}, token);
     box.value = 'a\u202Eb\u202Ec';                      // the records changed while the person decided
-    const real = await Commands.runExternal('test.late', { text: 'x\u202E' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
+    const real = await Commands.runExternal('test.late', { text: 'x\u2060' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
     assert.deepEqual(real.hiddenCharacters, { count: 3, fields: ['text', 'built'] });
     const rows = flags();
     assert.equal(rows.length, 1);
     assert.deepEqual([rows[0].count, rows[0].field, rows[0].entity, rows[0].entity_id], [3, 'text, built', 'meetings', 7]);
     // Fewer the second time: the row keeps the larger figure.
     box.value = '';
-    await Commands.runExternal('test.late', { text: 'x\u202E' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
+    await Commands.runExternal('test.late', { text: 'x\u2060' }, {}, { admin: false, approve: async () => true, flagRecorded: token });
     assert.equal(flags()[0].count, 3);
   });
 
@@ -422,7 +422,7 @@ describe('N6 and M7: the flag row of an assistant request is completed by its re
     lateCommand(box);
     const dry = await Commands.runExternal('test.late', { text: 'clean' }, { dryRun: true }, trusted);
     assert.equal(dry.hiddenCharacters, undefined, 'nothing at the dry run, so the bridge counted nothing');
-    box.value = 'q\u202E';
+    box.value = 'q\u2060';
     // flagRecorded false: nothing was recorded, so the real run must record its own.
     const real = await Commands.runExternal('test.late', { text: 'clean' }, {}, { admin: false, approve: async () => true, flagRecorded: false });
     assert.equal(real.hiddenCharacters.count, 1);
@@ -430,7 +430,7 @@ describe('N6 and M7: the flag row of an assistant request is completed by its re
   });
 
   test('a request the bridge recorded is not flagged a second time, and the legacy "true" still means recorded', async () => {
-    const real = await Commands.runExternal('bookings.create', { title: 'T\u202E', date: '2027-03-01' }, {}, { admin: false, approve: async () => true, flagRecorded: true });
+    const real = await Commands.runExternal('bookings.create', { title: 'T\u2060', date: '2027-03-01' }, {}, { admin: false, approve: async () => true, flagRecorded: true });
     assert.equal(real.ok, true);
     assert.equal(flags().length, 0);
   });
@@ -446,7 +446,7 @@ describe('N7: field names are capped; the change log is cut at a safe place', ()
       input: { type: 'object', properties: { [long]: { type: 'string' } } },
       run() { return { message: 'ok' }; }
     });
-    const res = Commands.run('test.longname', { [long]: 'x\u202E' }, {});
+    const res = Commands.run('test.longname', { [long]: 'x\u2060' }, {});
     const name = res.hiddenCharacters.fields[0];
     assert.equal(Array.from(name).length, 61, '60 code points and the ellipsis');
     assert.ok(name.endsWith('…'));

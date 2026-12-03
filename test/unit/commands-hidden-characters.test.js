@@ -77,7 +77,7 @@ describe('what is replaced and flagged', () => {
 
   test('the whole input is cleaned, at any depth: list items, nested lines and the field paths say where', () => {
     probe();
-    const res = echo({ text: 'ok', tags: ['fine', 'bad‮'], lines: [{ label: 'x' }, { label: 'y⁠⁠' }] });
+    const res = echo({ text: 'ok', tags: ['fine', 'bad\u2060'], lines: [{ label: 'x' }, { label: 'y⁠⁠' }] });
     assert.deepEqual(res.data.tags, ['fine', 'bad_']);
     assert.deepEqual(res.data.lines, [{ label: 'x' }, { label: 'y_' }]);
     assert.deepEqual(res.hiddenCharacters, { count: 3, fields: ['tags[1]', 'lines[1].label'] });
@@ -168,7 +168,7 @@ describe('every actor is cleaned, and the actor is recorded', () => {
 
   test('a request that needed two questions is flagged ONCE, not once per run', async () => {
     DB.run("INSERT INTO people (name, type, organization) VALUES ('Pat', 'PhD', 'Bio Lab')");
-    const res = await Commands.runExternal('projects.create', { title: 'Live‮', newPi: { firstName: 'Pat', lastName: '', email: 'pat.new@x.org' } }, {}, { admin: true, approve: async () => true });
+    const res = await Commands.runExternal('projects.create', { title: 'Live\u2060', newPi: { firstName: 'Pat', lastName: '', email: 'pat.new@x.org' } }, {}, { admin: true, approve: async () => true });
     // (the new person is a namesake of Pat, so the command asks; Admin Mode asks too)
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(flags().length, 1);
@@ -177,11 +177,11 @@ describe('every actor is cleaned, and the actor is recorded', () => {
 
   test('a person\'s save that is confirmed and run again is flagged once', () => {
     DB.run("INSERT INTO people (name, type, email) VALUES ('Dana', 'PhD', 'a@x.org')");
-    const first = Commands.run('people.create', { name: 'Dana', note: 'x‮', email: 'b@x.org' }, ADMIN);
+    const first = Commands.run('people.create', { name: 'Dana', note: 'x\u2060', email: 'b@x.org' }, ADMIN);
     assert.equal(first.ok, false);
     assert.equal(first.confirm.code, 'duplicate-name');
     assert.equal(first.hiddenCharacters.count, 1, 'the question carries the report too');
-    const again = Commands.run('people.create', { name: 'Dana', note: 'x‮', email: 'b@x.org' }, { admin: true, confirmed: ['duplicate-name'] });
+    const again = Commands.run('people.create', { name: 'Dana', note: 'x\u2060', email: 'b@x.org' }, { admin: true, confirmed: ['duplicate-name'] });
     assert.equal(again.ok, true);
     assert.equal(flags().length, 1);
   });
@@ -190,7 +190,7 @@ describe('every actor is cleaned, and the actor is recorded', () => {
 describe('the flag survives a refusal', () => {
   test('a command that is refused still leaves its flag, and nothing else', () => {
     const before = DB.row('SELECT COUNT(*) AS c FROM people').c;
-    const res = Commands.run('people.create', { name: 'Dana‮', email: 'a@x.org', rate: -5 }, ADMIN);
+    const res = Commands.run('people.create', { name: 'Dana\u2060', email: 'a@x.org', rate: -5 }, ADMIN);
     assert.equal(res.ok, false);
     assert.equal(res.errors[0].code, 'negative');
     assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['name'] });
@@ -201,33 +201,33 @@ describe('the flag survives a refusal', () => {
   });
 
   test('a refusal for want of Admin Mode is flagged too, naming the record that was asked about', () => {
-    const res = Commands.run('people.update', { id: 1, note: 'x‮' }, { admin: false });
+    const res = Commands.run('people.update', { id: 1, note: 'x\u2060' }, { admin: false });
     assert.equal(res.errors[0].code, 'admin-required');
     assert.deepEqual(flags().map((f) => [f.command, f.entity, f.entity_id]), [['people.update', 'people', 1]]);
   });
 
   test('a refusal by the input checker is flagged as well', () => {
-    const res = Commands.run('people.create', { name: 'Dana', email: 'a@x.org', shoeSize: 'big‮' }, ADMIN);
+    const res = Commands.run('people.create', { name: 'Dana', email: 'a@x.org', shoeSize: 'big\u2060' }, ADMIN);
     assert.equal(res.errors[0].code, 'unknown-field');
     assert.deepEqual(flags().map((f) => [f.command, f.field]), [['people.create', '(unknown field)']], 'a key the command does not have is never repeated');
   });
 
   test('a handler that throws still leaves the flag, and the error reaches the caller', () => {
     probe(() => { throw new Error('boom'); });
-    assert.throws(() => echo({ text: 'x‮' }), /boom/);
+    assert.throws(() => echo({ text: 'x\u2060' }), /boom/);
     assert.equal(flags().length, 1);
   });
 
   test('the flag is written after the command\'s own transaction ends, so a rollback cannot take it', () => {
     probe((input, h) => { h.fail('nope', 'Refused'); });
-    assert.equal(echo({ text: 'x‮' }).errors[0].code, 'nope');
+    assert.equal(echo({ text: 'x\u2060' }).errors[0].code, 'nope');
     assert.equal(flags().length, 1);
   });
 });
 
 describe('what never writes a flag', () => {
   test('a dry run is cleaned and reports hiddenCharacters, but writes nothing', () => {
-    const res = Commands.run('people.create', { name: 'Dana‮', email: 'a@x.org' }, { admin: true, dryRun: true });
+    const res = Commands.run('people.create', { name: 'Dana\u2060', email: 'a@x.org' }, { admin: true, dryRun: true });
     assert.equal(res.ok, true);
     assert.equal(res.dryRun, true);
     assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['name'] });
@@ -237,7 +237,7 @@ describe('what never writes a flag', () => {
   });
 
   test('an outside caller\'s dry run writes nothing either', async () => {
-    const res = await Commands.runExternal('bookings.create', { title: 'T‮', date: '2027-03-02' }, { dryRun: true }, { admin: false });
+    const res = await Commands.runExternal('bookings.create', { title: 'T\u2060', date: '2027-03-02' }, { dryRun: true }, { admin: false });
     assert.equal(res.ok, true);
     assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['title'] });
     assert.equal(flags().length, 0);
@@ -264,14 +264,14 @@ describe('the flag holds no copy of the text, and is bounded', () => {
   test('no column of any flag row contains the hidden text or the text around it', () => {
     Commands.run('people.create', { name: 'Secret Name‮\u{E0041}', email: 'secret@x.org' }, ADMIN);
     const dump = JSON.stringify(flags());
-    for (const needle of ['Secret', '‮', '\u{E0041}', 'secret@x.org']) assert.ok(!dump.includes(needle), `the flag holds "${needle}"`);
+    for (const needle of ['Secret', '\u2060', '\u{E0041}', 'secret@x.org']) assert.ok(!dump.includes(needle), `the flag holds "${needle}"`);
     assert.deepEqual(DB.rows("SELECT name FROM pragma_table_info('security_flags') ORDER BY cid").map((c) => c.name),
       ['id', 'at', 'actor', 'command', 'entity', 'entity_id', 'field', 'kind', 'count']);
   });
 
   test('the table has no REFERENCES: it outlives the record it describes', () => {
     assert.equal(DB.rows("SELECT * FROM pragma_foreign_key_list('security_flags')").length, 0);
-    const res = Commands.run('people.create', { name: 'Gone‮', email: 'g@x.org' }, ADMIN);
+    const res = Commands.run('people.create', { name: 'Gone\u2060', email: 'g@x.org' }, ADMIN);
     DB.run('DELETE FROM people WHERE id=?', [res.id]);
     assert.equal(flags().length, 1);
   });
@@ -279,8 +279,8 @@ describe('the flag holds no copy of the text, and is bounded', () => {
   test('only the newest 500 rows are kept', () => {
     for (let i = 0; i < 499; i++) DB.run("INSERT INTO security_flags (at, actor, command, field, kind, count) VALUES ('2026-01-01T00:00:00.000Z','ui','x.y','f','hidden-characters',1)");
     probe();
-    echo({ text: 'a‮' });
-    echo({ text: 'a‮', tags: ['b‮', 'c‮'] });
+    echo({ text: 'a\u2060' });
+    echo({ text: 'a\u2060', tags: ['b\u2060', 'c\u2060'] });
     const rows = flags();
     assert.equal(rows.length, 500);
     assert.equal(rows[rows.length - 1].field, 'text, tags[0], tags[1]', 'the newest is kept');
@@ -289,7 +289,7 @@ describe('the flag holds no copy of the text, and is bounded', () => {
 
   test('a request with very many flagged fields writes ONE row that names 25 of them and says how many more', () => {
     probe();
-    const tags = Array.from({ length: 40 }, () => 'x‮');
+    const tags = Array.from({ length: 40 }, () => 'x\u2060');
     const res = echo({ tags });
     assert.equal(res.hiddenCharacters.count, 40);
     assert.equal(res.hiddenCharacters.fields.length, 25);
@@ -301,7 +301,7 @@ describe('the flag holds no copy of the text, and is bounded', () => {
   });
 
   test('Clear All Data empties the flags like any other table', async () => {
-    Commands.run('people.create', { name: 'X‮', email: 'x@x.org' }, ADMIN);
+    Commands.run('people.create', { name: 'X\u2060', email: 'x@x.org' }, ADMIN);
     assert.equal(flags().length, 1);
     await DB.clearAllData();
     assert.equal(flags().length, 0);
@@ -310,9 +310,9 @@ describe('the flag holds no copy of the text, and is bounded', () => {
 
 describe('security.flags (a lookup that needs Admin Mode)', () => {
   test('without Admin Mode it is refused first; with it, it lists the flags newest first', () => {
-    Commands.run('people.create', { name: 'X‮', email: 'x@x.org' }, ADMIN);
+    Commands.run('people.create', { name: 'X\u2060', email: 'x@x.org' }, ADMIN);
     probe();
-    echo({ text: 'y‮' }, { actor: 'ai' });
+    echo({ text: 'y\u2060' }, { actor: 'ai' });
     const refused = Commands.run('security.flags', {}, { admin: false });
     assert.deepEqual(refused.errors.map((e) => e.code), ['admin-required']);
     const res = Commands.run('security.flags', {}, ADMIN);

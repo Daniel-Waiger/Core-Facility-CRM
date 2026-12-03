@@ -345,7 +345,8 @@
      is typed or sent, such a character is never stored: a run of them becomes ONE "_" (visible, so
      the person can see something was there) and the attempt is flagged. The facility writes Hebrew and
      English, so the few marks that ordinary bilingual text and emoji need are kept — but only where
-     they have a job to do (below), so a kept mark can never carry data.
+     they have a job to do (below), so what a kept character could carry is small and bounded: see
+     "What a kept character can still carry" below.
 
      The rule is "every invisible format character, unless it is on the short list of ones that have a
      job here", not a hand-written list of bad ones: a list of bad characters is always one short.
@@ -366,8 +367,8 @@
        the noncharacters (U+FDD0-FDEF, U+xFFFE and U+xFFFF of every plane): never text
        U+2800                Braille blank, only when it is all a value holds (a "blank" name)
        Unassigned code points are NOT flagged: they are letters not yet written down.
-     ALLOWED BY POSITION — kept only where they do a job; anywhere else they are FLAGGED, so a character
-     that may be kept can still never carry a message:
+     ALLOWED BY POSITION — kept only where they do a job; anywhere else they are FLAGGED, so the places
+     where a kept character can stand are few (counted under "What a kept character can still carry"):
        U+FE0F, U+FE0E        ONE emoji variation selector, directly after an emoji (a keycap digit, #
                              or * needs the keycap U+20E3 after it). Any other variation selector, a
                              second one in a row, or one after a letter is flagged
@@ -376,17 +377,37 @@
        U+200C  (non-joiner)  ONE, between two letters of a script that uses it (Arabic and Persian, the
                              Indic scripts, Khmer, Myanmar, Sinhala); a combining mark such as a virama
                              may stand before it
-       U+200E U+200F U+061C  ONE direction mark (left-to-right, right-to-left, Arabic letter mark), never
-                             two in a row, never between two letters of the same direction (where it does
-                             nothing). A single one at the very start or end of a value is kept: Hebrew
-                             pasted from a document often has one (DEFAULT)
+       U+200E U+200F U+061C  A direction mark (left-to-right, right-to-left, Arabic letter mark) does its
+                             job in exactly two places, and is kept only there (DEFAULT, the owner may
+                             reverse it): (1) at the very start of a value and at the very end (one at
+                             each; only spaces may stand before or after it) — Hebrew pasted from a
+                             document often carries one; (2) in the stretch of spaces, punctuation and digits
+                             between two letters where the reading direction CHANGES (Hebrew beside an
+                             English brand name, an English word inside a Hebrew sentence) — ONE mark per
+                             such stretch, the first. A mark anywhere else (between two letters of the same
+                             direction, beside a space in a sentence that never changes direction, a second
+                             one in the same stretch, two in a row, beside another hidden character) does
+                             nothing, so it is flagged. Letters count by script: Hebrew, Arabic, Syriac,
+                             Thaana and N'Ko read right to left; every other letter reads left to right
        U+1F3F4 + gbeng / gbsct / gbwls + U+E007F    the England, Scotland and Wales flag emoji, whole.
                              Any other run of tag letters after the flag could carry a message, so only
                              these three are kept
-     REMOVED SILENTLY — dropped without a flag: they arrive with text pasted from Word, PDFs and web
-       pages, so flagging them would flag honest people.
+     REMOVED SILENTLY — dropped without a flag: they arrive with text pasted from Word, PDFs, web pages
+       and chat apps, so flagging them would flag honest people.
        U+00AD soft hyphen, U+200B zero-width space, U+034F combining grapheme joiner (Hebrew
        pointing and some editors insert it), and a U+FEFF at the very start or end of a value
+       The direction EMBEDDING, OVERRIDE and ISOLATE controls (U+202A-202E, U+2066-2069) when they wrap
+       the value: up to four at the very start and four at the very end (WhatsApp, Android and iOS wrap
+       a copied phone number or address in one; a Hebrew text copied from a document sits in a pair),
+       balanced or not (DEFAULT). Anything beyond four at an edge, and any inside the value, is
+       flagged as always.
+       A Word list bullet — a private-use character of the Symbol / Wingdings range U+F020-F0FF (U+F0B7
+       and U+F0A7 are the usual ones) — at the start of a value, of a line, or of a paragraph or list item
+       of a note (right after a ">"), with nothing but spaces before it (DEFAULT). Anywhere else a
+       private-use character is flagged.
+     A VALUE THAT HOLDS NOTHING BUT THESE — only direction marks, silently removed characters, the
+       direction controls, the Braille blank and spaces — is flagged and each run becomes "_", so that a
+       name or a title cannot look empty. (Whitespace alone is not hidden, and stays as it is.)
      HANDLED BY THE TEXT HELPERS, never flagged — h.line / h.clean decide, because only they know
        whether a field is one line or many:
        U+000B U+000C   vertical tab (PowerPoint's soft line break) and form feed (PDF page breaks):
@@ -396,6 +417,21 @@
        U+2009 ...); Hebrew points and cantillation marks; every ordinary letter, digit and symbol.
      A value already stored with one of these is not touched until a person changes that field (and
      for a list such as a booking's tags or a project's flags, until that element is changed).
+
+     WHAT A KEPT CHARACTER CAN STILL CARRY. A kept character is stored, so it can in principle carry a
+     bit; the rules above make the places few, they do not make the number zero.
+       direction marks: at the start and at the end of a value (one each: none, left-to-right, right-to-left
+         or Arabic letter mark, so 2 bits at each end) and once in each stretch where the reading
+         direction changes between two letters (the mark's kind, and where in the stretch it stands). In
+         one-language text that is 4 bits per value, whatever its length. A text that really alternates
+         Hebrew and English has one such place per change, and the changes show in the text itself.
+       emoji joiner and variation selector: one bit (there or not) at each place an emoji sequence can
+         hold one (between two emoji, after an emoji). A text without emoji has none.
+       zero-width non-joiner: one bit at EVERY pair of adjacent letters of an Arabic-script, Indic, Khmer,
+         Myanmar or Sinhala word. This one is not tightened: Persian and Hindi writers use it freely.
+     So a message cannot be hidden in an ordinary English or Hebrew sentence beyond those few bits per
+     value, but it can in Arabic-script or Indic text or in a run of emoji. Anything beyond the places
+     listed is replaced and flagged, which is what the assistant's three-strike rule counts.
 
      Comparing: Commands.fold and foldLoose drop every one of these characters (and the ones that are
      only kept by position) before comparing, so a hidden character can never make "Dana Levi" and
@@ -434,6 +470,14 @@
   const ANY_HIDDEN = new RegExp(HIDDEN_CLASS + '|[\\u00AD\\u200B\\u034F\\u2800]', 'u');
   const HIDDEN_ONE = new RegExp('^' + HIDDEN_CLASS + '$', 'u');
   const SILENT_CHARS = /[\u00AD\u200B\u034F]/g;
+  // A value with nothing in it but spaces and these is "blank" to a person: it is replaced, not kept.
+  const INVISIBLE_ONLY = /^[\s\u2800\u00AD\u200B\u034F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]*$/;
+  const INVISIBLE_RUN = /[\u2800\u00AD\u200B\u034F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]+/g;
+  // Word's list bullets (private use, Symbol / Wingdings), at the start of a value, of a line, or of an HTML
+  // paragraph or list item (a note is HTML, and a list pasted into it puts the bullet right after a tag).
+  const WORD_BULLET = /(^|[\n\r>])([ \t\u00A0]*)[\uF020-\uF0FF]+/g;
+  const EDGE_CONTROLS_MAX = 4;     // direction embedding / override / isolate controls dropped at each edge
+  const isEdgeControl = (c) => (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
   const LOOKUP_DROP = /[\u202A-\u202E\u2066-\u2069\uFEFF]/g;
   const MAX_FLAG_FIELDS = 25;       // fields named in one result and in one flag; the rest are counted together
   const MAX_FIELD_NAME = 60;        // code points of a field's name kept in a result and a flag
@@ -489,14 +533,61 @@
         && hasProp(LETTER, next.cp) && hasProp(NONJOINER_SCRIPT, next.cp);
     }
     // A left-to-right mark, a right-to-left mark or an Arabic letter mark.
-    const bad = (n) => !!n && (isDirectionMark(n.cp) || HIDDEN_ONE.test(String.fromCodePoint(n.cp)));
+    const bad = (n) => !!n && (isDirectionMark(n.cp) || (!(n.cp >= 0x20 && n.cp < 0x7F) && HIDDEN_ONE.test(String.fromCodePoint(n.cp))));
     if (bad(prev) || bad(next)) return false;                 // never two in a row, never beside another hidden character
-    if (prev && next && hasProp(LETTER_OR_MARK_OR_DIGIT, prev.cp) && hasProp(LETTER_OR_MARK_OR_DIGIT, next.cp)) {
-      // Between two characters of the same direction a mark does nothing; it is only useful where the
-      // direction changes (Hebrew beside a Latin word or a digit).
-      return hasProp(RIGHT_TO_LEFT, prev.cp) !== hasProp(RIGHT_TO_LEFT, next.cp);
+    return directionMarksKept(t).has(i);
+  }
+
+  /* Where a direction mark is kept (ruling H1, DEFAULT). A mark has a job in two places only:
+       - at the very start or the very end of the value (nothing but spaces before or after it): one each;
+       - in the stretch of non-letters (spaces, punctuation, digits, other marks) that sits between two
+         letters of DIFFERENT reading direction (Hebrew/Arabic/Syriac/Thaana/N'Ko read right to left, every
+         other letter left to right): ONE mark per stretch, the first.
+     Everywhere else it changes nothing about how the text reads, so it is not kept: a mark beside a
+     space in an all-English sentence is exactly how a hidden message would be spelled out.
+     Returns the set of indexes (in `t`) of the marks to keep. Worked out once per string, linear in
+     its length: the last answer is remembered, because the scanner asks once per mark. */
+  // What a character is for this: 1 not a letter (a space, punctuation, a digit, a mark, an emoji), 2 a letter
+  // that reads left to right, 3 a letter of Hebrew, Arabic, Syriac, Thaana or N'Ko. Looked up once per
+  // character of the Basic Multilingual Plane and remembered, so a long text costs one pass.
+  const DIRECTION_OF = new Uint8Array(0x10000);
+  const directionOfText = (ch) => (!LETTER.test(ch) ? 1 : (RIGHT_TO_LEFT.test(ch) ? 3 : 2));
+  function directionOf(code) {
+    let d = DIRECTION_OF[code];
+    if (d === 0) { d = directionOfText(String.fromCharCode(code)); DIRECTION_OF[code] = d; }
+    return d;
+  }
+  let marksFor = null;
+  let marksKept = null;
+  function directionMarksKept(t) {
+    if (marksFor === t) return marksKept;
+    const keep = new Set();
+    const n = t.length;
+    let first = 0;
+    while (first < n && isBlankChar(t.charCodeAt(first))) first++;
+    let last = n - 1;
+    while (last >= 0 && isBlankChar(t.charCodeAt(last))) last--;
+    if (first <= last) {
+      if (isDirectionMark(t.charCodeAt(first))) keep.add(first);
+      if (last !== first && isDirectionMark(t.charCodeAt(last))) keep.add(last);
     }
-    return true;
+    let prevDir = 0;             // the direction of the last letter before this point (0: none yet)
+    let pending = -1;            // the first mark since that letter
+    for (let i = 0; i < n; i++) {
+      const c = t.charCodeAt(i);
+      if (c === 0x200E || c === 0x200F || c === 0x061C) { if (pending < 0) pending = i; continue; }
+      let d;
+      if (c < 0x80) d = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ? 2 : 1;
+      else if (isHighSurrogate(c) && i + 1 < n && isLowSurrogate(t.charCodeAt(i + 1))) { d = directionOfText(t.slice(i, i + 2)); i++; }
+      else d = directionOf(c);
+      if (d === 1) continue;
+      if (pending >= 0 && prevDir !== 0 && prevDir !== d) keep.add(pending);
+      pending = -1;
+      prevDir = d;
+    }
+    marksFor = t;
+    marksKept = keep;
+    return keep;
   }
 
   const CONTEXTUAL = new Set([VS15, VS16, ZWNJ, ZWJ, 0x200E, 0x200F, 0x061C]);
@@ -509,12 +600,22 @@
   // `replaced`, when given, receives each character that was replaced (settle compares them).
   function cleanHidden(s, lookup, replaced) {
     if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
+    // A value that holds nothing but spaces and these characters would look empty on the screen: a
+    // name, a title or a tag must not be able to. Each run becomes "_" and is counted (a lookup is
+    // only a question, and is dropped to nothing below instead).
+    if (!lookup && INVISIBLE_ONLY.test(s)) {
+      let n = 0;
+      const text = s.replace(INVISIBLE_RUN, (run) => {
+        n += run.length;
+        if (replaced) for (let k = 0; k < run.length; k++) replaced.push(run[k]);
+        return '_';
+      });
+      return { text, count: n };
+    }
     let t = s.replace(SILENT_CHARS, '');
-    // A byte-order mark at the very start or end is a paste leftover; in the middle it is flagged below.
-    let from = 0; let to = t.length;
-    while (from < to && t.charCodeAt(from) === 0xFEFF) from++;
-    while (to > from && t.charCodeAt(to - 1) === 0xFEFF) to--;
-    if (from > 0 || to < t.length) t = t.slice(from, to);
+    // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
+    if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
+    t = dropEdges(t);
     if (lookup) t = t.replace(LOOKUP_DROP, '');
     let count = 0;
     const parts = [];
@@ -534,24 +635,45 @@
       kept = at + len;
       runEnd = kept;
     }
+    marksFor = null; marksKept = null;
     if (count) {
       if (kept < t.length) parts.push(t.slice(kept));
       t = parts.join('');
     }
-    // A Braille blank is drawn as a space, so it is a look-alike only when it is the whole value.
-    if (t.indexOf('\u2800') >= 0) {
-      let blank = true;
-      for (let i = 0; i < t.length; i++) { if (!isBlankChar(t.charCodeAt(i))) { blank = false; break; } }
-      if (blank) {
-        const out = [];
-        let inRun = false;
-        for (let i = 0; i < t.length; i++) {
-          if (t.charCodeAt(i) === 0x2800) { count++; if (replaced) replaced.push('\u2800'); if (!inRun) out.push('_'); inRun = true; } else { out.push(t[i]); inRun = false; }
-        }
-        t = out.join('');
-      }
-    }
     return { text: t, count };
+  }
+
+  /* What is dropped, without a flag, at the two ends of a value: a byte-order mark (any number), and up
+     to EDGE_CONTROLS_MAX direction embedding / override / isolate controls at each end — the wrapper a
+     chat app or a document puts around a copied phone number, address or Hebrew text. Spaces and
+     direction marks that stand among them stay where they are (a mark there is judged by the usual
+     rule afterwards). A control beyond the fourth at an end, or one inside the value, is left for the
+     scanner, which flags it. */
+  function dropEdges(t) {
+    const n = t.length;
+    let i = 0;
+    let controls = 0;
+    let head = '';
+    for (; i < n; i++) {
+      const c = t.charCodeAt(i);
+      if (c === 0xFEFF) continue;
+      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { head += t[i]; continue; }
+      break;
+    }
+    if (i >= n) return head;
+    let j = n - 1;
+    controls = 0;
+    let tail = '';
+    for (; j >= i; j--) {
+      const c = t.charCodeAt(j);
+      if (c === 0xFEFF) continue;
+      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { tail = t[j] + tail; continue; }
+      break;
+    }
+    if (head.length === i && tail.length === n - 1 - j) return t;       // nothing was dropped
+    return head + t.slice(i, j + 1) + tail;
   }
 
   // A tally is a Map from the field as it is NAMED to the number of characters replaced there.
@@ -601,6 +723,7 @@
   const storedElements = (v) => String(v == null ? '' : v).split(',').map((x) => x.trim()).filter(Boolean);
   function restoreEchoes(def, data, st, ctx) {
     if (ctx.actor !== 'ui' || !Number.isInteger(data.id)) return;
+    if (!(def.input.properties && Object.prototype.hasOwnProperty.call(def.input.properties, 'id'))) return;    // a stray id names no record
     const table = DOMAIN_ENTITY[def.name.split('.')[0]];
     if (!table) return;
     const stored = global.DB.row(`SELECT * FROM ${table} WHERE id=?`, [data.id]);
@@ -627,12 +750,35 @@
     });
   }
 
+  /* A lab picked from the Lab / Group list. An old lab name may hold a character the cleaner would
+     replace (it was stored before ruling H1), and the picker offers it as it is. A value that arrives
+     EXACTLY as one of the labs the facility already has is that lab, chosen again: nothing new is stored
+     by it, so it is left as it arrived and is not flagged. (A look-alike spelling of it is not exact, and
+     is cleaned and flagged as always.) Which fields name a lab is written here, by the field's name;
+     the same text typed into any other field gets no such allowance. */
+  const LAB_FIELDS = ['groupOrg', 'organization'];
+  function restoreKnownLabs(def, data, st) {
+    const props = def.input && def.input.properties;
+    if (!props) return;
+    let labs = null;
+    st.changed.forEach((raw, path) => {
+      if (!LAB_FIELDS.includes(path) || !Object.prototype.hasOwnProperty.call(props, path) || typeof raw !== 'string') return;
+      if (!labs) labs = knownLabs();
+      if (!labs.includes(raw)) return;
+      data[path] = raw;
+      st.tally.delete(path);
+    });
+  }
+
   // Cleans `data` in place. Returns { tally } (empty when nothing was flagged); the tally is
   // summarised, with whatever a handler adds while it runs, by summarize().
   function cleanInput(def, data, ctx) {
     const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly };
     cleanDeep(data, '', '', def.input, st);
-    if (st.changed.size && data && typeof data === 'object') restoreEchoes(def, data, st, ctx);
+    if (st.changed.size && data && typeof data === 'object') {
+      restoreEchoes(def, data, st, ctx);
+      restoreKnownLabs(def, data, st);
+    }
     return { tally: st.tally };
   }
 
@@ -728,7 +874,9 @@
     const DB = global.DB;
     if (!def || def.readOnly || DB.isReadOnly || !hidden || !(hidden.count > 0)) return false;
     const names = (Array.isArray(hidden.fields) ? hidden.fields : []).filter((f) => typeof f === 'string').map(capName);
-    const id = input && Number.isInteger(input.id) ? input.id : null;
+    // `id` names a record only for a command that has an `id` field: on any other a stray `id` is no record.
+    const hasId = !!(def.input.properties && Object.prototype.hasOwnProperty.call(def.input.properties, 'id'));
+    const id = hasId && input && Number.isInteger(input.id) ? input.id : null;
     const row = writeFlag(name, 'ai', DOMAIN_ENTITY[name.split('.')[0]] || '', id, fieldList(names), hidden.count, new Date());
     // `token`, when the caller gives an object, receives the row's id so that the real run of the same
     // request can complete the row (see completeFlag).
@@ -850,6 +998,9 @@
   function foldLoose(v) {
     return fold(v).replace(/_+/g, '');
   }
+
+  // Does the text hold a character that is not drawn (so two names can look the same and not be)?
+  const hasHidden = (v) => ANY_HIDDEN.test(String(v == null ? '' : v));
 
   /* An ORCID iD as it is stored: 16 characters, 15 digits and a final digit or X, written with
      dashes in fours (0000-0002-1825-0097). Accepted with or without dashes, with spaces between
@@ -1167,6 +1318,12 @@
     const c = normalizeCtx(ctx);
     const now = c.now || new Date();
 
+    // An outside caller's input is bounded, and the bound is applied BEFORE anything scans the text: a
+    // list of 500 texts of 20,000 characters is the most the cleaner is ever handed (see tooLarge).
+    if (!shared && c.actor === 'ai') {
+      const big = tooLarge(data, '');
+      if (big) return { ok: false, command: name, errors: [big] };
+    }
     // Hidden characters are replaced before anything reads the input — the schema's own length and
     // required checks included — so what is checked is what would be stored.
     const found = shared ? shared.found : cleanInput(def, data, c);
@@ -1175,7 +1332,10 @@
     // is tallied here, fresh for every run, and added to what the input held.
     c.derived = new Map();
     if (shared) shared.derived = c.derived;
-    if (data && typeof data === 'object' && Number.isInteger(data.id)) where.id = data.id;
+    // The record a flag names is the one the input's `id` points at — for a command that HAS an `id` field.
+    // A create that carries a stray `id` is refused for it, and must not pin the flag on someone's record 7.
+    if (data && typeof data === 'object' && Number.isInteger(data.id) && def.input.properties
+      && Object.prototype.hasOwnProperty.call(def.input.properties, 'id')) where.id = data.id;
     // A save that is only the second half of one the person already confirmed (the first half was
     // flagged) is not flagged again; runExternal records its request once itself.
     const record = !shared && !(c.confirmed.length > 0);
@@ -1277,6 +1437,9 @@
     if (copy.refused) return copy.refused;
     const frozen = copy.data;
     const def = registry[name];
+    // The size bound first, so that no text over it is ever scanned (see runCore).
+    const big = def ? tooLarge(frozen, '') : null;
+    if (big) return { ok: false, command: name, errors: [big] };
     const found = def ? cleanInput(def, frozen, { actor: 'ai' }) : null;
     const shared = { found, where: { entity: '', id: null }, derived: null };
     // What was flagged, with whatever the handler's last run added (see h.cleanText).
@@ -1317,5 +1480,5 @@
     }
   }
 
-  global.Commands = { define, has, list, run, runExternal, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, normalizeOrcid, knownLabs };
+  global.Commands = { define, has, list, run, runExternal, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs };
 })(window);

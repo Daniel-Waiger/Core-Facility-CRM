@@ -338,7 +338,7 @@ describe('People dialogs save through the command layer', { skip }, () => {
     await page.evaluate(() => { DB.run('DELETE FROM security_flags'); App.route('projects'); });
     await page.click('[data-act="new-project"]');
     await page.fill('.modal #np-title', 'Inline Identifier Project');
-    await page.fill('.modal #np-p-last', 'Inliner‮');
+    await page.fill('.modal #np-p-last', 'Inliner\u2060');
     await page.click('.modal [data-act="np-save"]');
     assert.equal(await lastToast(), 'Give at least one of: email, mobile, work ID, ORCID iD or other ID.');
     for (const id of IDS) assert.equal(await invalid(`.modal #np-p-${id}`), true, id);
