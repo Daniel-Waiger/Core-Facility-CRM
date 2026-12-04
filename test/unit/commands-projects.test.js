@@ -12,11 +12,13 @@
 
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { freshCommands } = require('./helpers/commands');
+const { freshCommands, withAdmin } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 
 let Commands; let DB; let CONST; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// Creating, archiving, restoring and duplicating a project need Admin Mode (owner's ruling A1); editing one does not.
+// withAdmin() turns it on for the first group only, so the open commands run exactly as a person without Admin Mode would.
+const run = (name, input, ctx) => Commands.run(name, input, withAdmin(name, ctx));
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
 const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;
 const proj = (id) => DB.row('SELECT * FROM projects WHERE id=?', [id]);
@@ -195,26 +197,26 @@ describe('the commands', () => {
     });
 
     test('newPi: one name is enough, and the position defaults to PI as it does in the dialog', () => {
-      const res = run('projects.create', { title: 'X', newPi: { lastName: 'Cohen' } });
+      const res = run('projects.create', { title: 'X', newPi: { lastName: 'Cohen', email: 'pi@x.org' } });
       assert.deepEqual(DB.row('SELECT name, type FROM people WHERE id=?', [res.data.personId]), { name: 'Cohen', type: 'PI' });
     });
 
     test('newPi: no name at all is refused, a position not on the list is refused', () => {
-      assert.deepEqual(run('projects.create', { title: 'X', newPi: { organization: 'Lab' } }).errors, [{ code: 'required', message: 'Name required', field: 'newPi.firstName' }]);
-      assert.equal(run('projects.create', { title: 'X', newPi: { firstName: 'A', type: 'Wizard' } }).errors[0].field, 'type');
+      assert.deepEqual(run('projects.create', { title: 'X', newPi: { organization: 'Lab', email: 'pi@x.org' } }).errors, [{ code: 'required', message: 'Name required', field: 'newPi.firstName' }]);
+      assert.equal(run('projects.create', { title: 'X', newPi: { firstName: 'A', type: 'Wizard', email: 'pi@x.org' } }).errors[0].field, 'type');
     assert.equal(count("people WHERE name='A'"), 0);
     });
 
     test('piId and newPi together are refused: the caller must say which one is the PI', () => {
-      const res = run('projects.create', { title: 'X', piId: ids.alice, newPi: { firstName: 'Zed' } });
+      const res = run('projects.create', { title: 'X', piId: ids.alice, newPi: { firstName: 'Zed', email: 'pi@x.org' } });
       assert.equal(res.errors[0].code, 'pi-conflict');
       assert.equal(count("people WHERE name='Zed'"), 0);
     });
 
     test('a refused create leaves no stray person behind', () => {
       const people = count('people');
-      assert.equal(run('projects.create', { title: 'X', grantId: 888, newPi: { firstName: 'Zed' } }).ok, false);
-      assert.equal(run('projects.create', { title: 'X', endDate: '2020-01-01', startDate: '2021-01-01', newPi: { firstName: 'Zed' } }).ok, false);
+      assert.equal(run('projects.create', { title: 'X', grantId: 888, newPi: { firstName: 'Zed', email: 'pi@x.org' } }).ok, false);
+      assert.equal(run('projects.create', { title: 'X', endDate: '2020-01-01', startDate: '2021-01-01', newPi: { firstName: 'Zed', email: 'pi@x.org' } }).ok, false);
       assert.equal(count('people'), people);
     });
 
@@ -228,18 +230,18 @@ describe('the commands', () => {
     });
 
     test('ruling G9: a new PI who shares a name with someone asks first (the People rule, applied here); confirmed, both are created', () => {
-      const res = run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } });
+      const res = run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice', email: 'pi@x.org' } });
       assert.equal(res.confirm.code, 'duplicate-name');
       assert.equal(res.confirm.message, 'There is already a person named "Alice" (Bio Lab). Continue anyway?');
       assert.equal(count("projects WHERE title='Fresh'"), 0);
       assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
-      assert.equal(run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice' } }, { confirmed: ['duplicate-name'] }).ok, true);
+      assert.equal(run('projects.create', { title: 'Fresh', newPi: { firstName: 'alice', email: 'pi@x.org' } }, { confirmed: ['duplicate-name'] }).ok, true);
       assert.equal(count("people WHERE LOWER(name)='alice'"), 2);
     });
 
     test('a dry run stores nothing — no project, no person, no team row, no log line', () => {
       const before = [count('projects'), count('people'), count('project_people'), count('change_log')];
-      const res = run('projects.create', { title: 'Ghost', newPi: { firstName: 'Zed' } }, { dryRun: true });
+      const res = run('projects.create', { title: 'Ghost', newPi: { firstName: 'Zed', email: 'pi@x.org' } }, { dryRun: true });
       assert.equal(res.dryRun, true);
       assert.equal(res.id, undefined, "a dry run withholds the id: nothing holds it");
       assert.deepEqual([count('projects'), count('people'), count('project_people'), count('change_log')], before);
@@ -1130,8 +1132,9 @@ describe('the commands', () => {
   /* =========================================================================================== */
   describe('every Projects change is logged; a refusal is not', () => {
     test('one line per change, naming the actor, the command and the record', () => {
-      const made = run('projects.create', { title: 'Logged' }, { actor: 'ai' });
-      run('projects.create', { title: '' }, { actor: 'ai' });
+      const asked = { actor: 'ai', confirmed: ['admin-decision'] };   // an outside caller's use of Admin Mode is put to a person
+      const made = run('projects.create', { title: 'Logged' }, asked);
+      run('projects.create', { title: '' }, asked);
       run('projects.archive', { id: ids.liveProject });                       // stops at the confirmation
       const m = run('milestones.create', { projectId: made.id, name: 'M' }, { actor: 'ai' });
       assert.deepEqual(
@@ -1209,14 +1212,14 @@ describe('the commands', () => {
 
   describe('every refusal comes before any question', () => {
     test('a bad position for a new PI is refused, not asked about after a namesake title question', () => {
-      const res = run('projects.create', { title: 'Live', newPi: { firstName: 'Zed', type: 'Wizard' } });
+      const res = run('projects.create', { title: 'Live', newPi: { firstName: 'Zed', type: 'Wizard', email: 'pi@x.org' } });
       assert.equal(res.confirm, undefined);
       assert.equal(res.errors[0].field, 'type');
       assert.equal(count("people WHERE name='Zed'"), 0);
     });
 
     test('a blank new PI name is refused before the namesake title question', () => {
-      const res = run('projects.create', { title: 'Live', newPi: { organization: 'Lab' } });
+      const res = run('projects.create', { title: 'Live', newPi: { organization: 'Lab', email: 'pi@x.org' } });
       assert.equal(res.confirm, undefined);
       assert.equal(res.errors[0].code, 'required');
     });
@@ -1243,7 +1246,7 @@ describe('the commands', () => {
 
   describe('one yes answers one question', () => {
     test('a namesake title AND a namesake new PI ask twice; one yes lets neither through', () => {
-      const input = { title: 'Live', newPi: { firstName: 'Alice' } };
+      const input = { title: 'Live', newPi: { firstName: 'Alice', email: 'pi@x.org' } };
       const first = run('projects.create', input);
       assert.equal(first.confirm.code, 'duplicate-name');
       assert.match(first.confirm.message, /person named "Alice"/);
@@ -1257,7 +1260,7 @@ describe('the commands', () => {
     });
 
     test('a single yes covers a namesake PI when the title is new', () => {
-      assert.equal(run('projects.create', { title: 'Brand New', newPi: { firstName: 'Alice' } }, { confirmed: ['duplicate-name'] }).ok, true);
+      assert.equal(run('projects.create', { title: 'Brand New', newPi: { firstName: 'Alice', email: 'pi@x.org' } }, { confirmed: ['duplicate-name'] }).ok, true);
     });
   });
 

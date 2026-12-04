@@ -114,7 +114,7 @@ beforeEach(() => {
 
 describe('every lookup is read-only', () => {
   const MINE = ['people.find', 'people.get', 'instruments.find', 'instruments.get', 'instruments.schedule', 'projects.find', 'projects.get',
-    'bookings.list', 'bookings.get', 'grants.find', 'serviceEntries.list', 'lists.get', 'changes.list'];
+    'bookings.list', 'bookings.get', 'grants.find', 'serviceEntries.list', 'lists.get', 'changes.list', 'security.flags', 'facility.now'];
 
   test('each command of this file is registered, and flagged readOnly in Commands.list()', () => {
     const listed = Commands.list();
@@ -149,7 +149,7 @@ describe('every lookup is read-only', () => {
       ['projects.find', { includeArchived: true }], ['projects.get', { id: 1 }], ['projects.get', { id: 2 }],
       ['bookings.list', { from: '2026-01-01', to: '2026-12-31', includeCancelled: true }], ['bookings.get', { id: 1 }], ['bookings.get', { id: 999 }],
       ['grants.find', { includeRetired: true }], ['serviceEntries.list', { includeCancelled: true }],
-      ['lists.get', {}], ['lists.get', { name: 'labs' }], ['changes.list', {}],
+      ['lists.get', {}], ['lists.get', { name: 'labs' }], ['changes.list', {}], ['security.flags', {}], ['facility.now', {}],
       ['people.find', { query: "'; DROP TABLE people; --" }], ['people.find', { sql: 'DELETE FROM people' }]
     ];
     calls.forEach(([n, i]) => run(n, i, { actor: 'ai' }));
@@ -229,9 +229,22 @@ describe('people.find', () => {
     assert.deepEqual(ids(data('people.find', { organization: 'levi' }).items), []);
   });
 
-  test('every result carries id, name, type, organization, department, email, mobile, isStaff, rate, isRetired', () => {
+  test('every result carries id, name, type, organization, department, the five identifiers, isStaff, rate, isRetired', () => {
     const p = data('people.find', { query: 'alice' }).items[0];
-    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', mobile: '', isStaff: false, rate: null });
+    assert.deepEqual(p, { id: 1, name: 'Alice Adler', displayName: 'Alice Adler', isRetired: false, type: 'PI', organization: 'Bio Lab', department: 'Biology', email: 'alice@bio.org', mobile: '', workId: '', orcid: '', otherId: '', isStaff: false, rate: null });
+  });
+
+  test('a person is found by Work ID, Other ID and ORCID iD (with or without dashes or the address), and the lookups return them', () => {
+    DB.run("UPDATE people SET work_id='E-1042', other_id='Badge-9', orcid='0000-0002-1825-0097' WHERE id=1");
+    assert.deepEqual(ids(data('people.find', { query: 'e-1042' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: 'BADGE-9' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: '0000-0002-1825-0097' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: '0000000218250097' }).items), [1]);
+    assert.deepEqual(ids(data('people.find', { query: 'https://orcid.org/0000-0002-1825-0097' }).items), [1]);
+    const hit = data('people.find', { query: 'e-1042' }).items[0];
+    assert.deepEqual([hit.workId, hit.orcid, hit.otherId], ['E-1042', '0000-0002-1825-0097', 'Badge-9']);
+    const got = data('people.get', { id: 1 }).person;
+    assert.deepEqual([got.workId, got.orcid, got.otherId], ['E-1042', '0000-0002-1825-0097', 'Badge-9']);
   });
 
   test('a mobile number is found by its digits however it is punctuated; a short run of digits is not a phone search', () => {
@@ -717,7 +730,7 @@ describe('changes.list', () => {
   });
 
   test('a real command that writes shows up here, attributed to its actor', () => {
-    run('people.create', { name: 'Zoe Zed' }, { actor: 'ai' });
+    run('people.create', { name: 'Zoe Zed', email: 'zoe@x.org' }, { actor: 'ai', admin: true, confirmed: ['admin-decision'] });
     const top = data('changes.list', {}).items[0];
     assert.deepEqual([top.actor, top.command, top.entity, top.summary], ['ai', 'people.create', 'people', 'Registered Zoe Zed']);
   });
@@ -1205,5 +1218,88 @@ describe('changes.list reports a record kind under the same word its filter take
     assert.deepEqual(items.map((r) => [r.entity, r.entityId]), [['bookings', 7]]);
     assert.deepEqual(data('changes.list', { entity: items[0].entity }).items.map((r) => r.entityId), [7], 'what was read back works as the filter');
     assert.deepEqual(data('changes.list', {}).items.map((r) => r.entity).sort(), ['bookings', 'training']);
+  });
+});
+
+describe('facility.now', () => {
+  test('gives today, the weekday, the local time, the zone and the next seven days from the command clock', () => {
+    const d = data('facility.now', {});
+    assert.equal(d.today, '2026-06-15');
+    assert.equal(d.weekday, 'Monday');
+    assert.equal(d.time, '12:00');
+    assert.equal(typeof d.timeZone, 'string');
+    assert.equal(d.next7Days.length, 7);
+    assert.deepEqual(d.next7Days[0], { date: '2026-06-16', weekday: 'Tuesday' });
+    assert.deepEqual(d.next7Days[6], { date: '2026-06-22', weekday: 'Monday' });
+  });
+
+  test('the next days cross a month end by calendar, not by 24-hour blocks', () => {
+    const r = Commands.run('facility.now', {}, { now: new Date(2026, 5, 28, 23, 30, 0) });
+    assert.deepEqual(r.data.next7Days.map((x) => x.date), ['2026-06-29', '2026-06-30', '2026-07-01', '2026-07-02', '2026-07-03', '2026-07-04', '2026-07-05']);
+    assert.equal(r.data.time, '23:30');
+  });
+});
+
+describe('changes.list since / until', () => {
+  beforeEach(() => {
+    // 22:30 UTC on 4 June is already 5 June in Jerusalem (UTC+3)
+    sql("INSERT INTO change_log (at,actor,command,entity,entity_id,summary,input) VALUES ('2026-06-04T22:30:00.000Z','ui','people.create','people',1,'Late',?)", ['{}']);
+    sql("INSERT INTO change_log (at,actor,command,entity,entity_id,summary,input) VALUES ('2026-06-05T10:00:00.000Z','ui','people.create','people',2,'Noon',?)", ['{}']);
+    sql("INSERT INTO change_log (at,actor,command,entity,entity_id,summary,input) VALUES ('2026-06-06T10:00:00.000Z','ui','people.create','people',3,'Next',?)", ['{}']);
+  });
+  const jerusalem = new Date(2026, 5, 4, 22, 30).getTimezoneOffset() === -180;
+
+  test('rows report their local day and time; the filter uses the local day, not the UTC text', { skip: !jerusalem && 'needs TZ=Asia/Jerusalem' }, () => {
+    const all = data('changes.list', {}).items;
+    const late = all.find((c) => c.summary === 'Late');
+    assert.deepEqual([late.localDay, late.localTime], ['2026-06-05', '01:30']);
+    assert.deepEqual(data('changes.list', { since: '2026-06-05', until: '2026-06-05' }).items.map((c) => c.summary), ['Noon', 'Late']);
+    assert.deepEqual(data('changes.list', { until: '2026-06-04' }).items.map((c) => c.summary), []);
+    const r = data('changes.list', { since: '2026-06-06' });
+    assert.deepEqual([r.items.map((c) => c.summary), r.total], [['Next'], 1]);
+  });
+
+  test('paging works over a day-filtered list', { skip: !jerusalem && 'needs TZ=Asia/Jerusalem' }, () => {
+    const r = data('changes.list', { since: '2026-06-05', limit: 1 });
+    assert.deepEqual([r.items.length, r.total, r.truncated], [1, 3, true]);
+  });
+
+  test('since after until is refused', () => {
+    const r = run('changes.list', { since: '2026-06-07', until: '2026-06-06' });
+    assert.equal(r.ok, false);
+    assert.equal(r.errors[0].code, 'invalid-range');
+  });
+});
+
+describe('projects.get cost range and serviceEntries.list summary', () => {
+  test('from / to limit the cost summary and name the range; without them it is unchanged and says so', () => {
+    const all = data('projects.get', { id: 1 }).cost;
+    assert.equal(all.range.from, null);
+    assert.match(all.covers, /^All bookings/);
+    const c = data('projects.get', { id: 1, from: '2026-06-01', to: '2026-06-30' }).cost;
+    assert.deepEqual(c.bookings, { counted: 3, total: 160, cancelledCharged: 1, cancelledWaived: 1 });
+    assert.deepEqual(c.serviceEntries, { counted: 2, total: 100, cancelledCharged: 1, cancelledWaived: 1 });
+    assert.deepEqual(c.range, { from: '2026-06-01', to: '2026-06-30' });
+    assert.match(c.covers, /from 2026-06-01 to 2026-06-30/);
+    // open-ended
+    assert.equal(data('projects.get', { id: 1, from: '2026-07-01' }).cost.bookings.total, 999);
+  });
+
+  test('the ranged cost equals what Reports computes for the same range', () => {
+    const c = data('projects.get', { id: 1, from: '2026-06-01', to: '2026-06-30' }).cost;
+    const row = Reports.computeProjectRows('2026-06-01', '2026-06-30').projects.find((p) => p.key === '1');
+    assert.equal(c.total, UI.round2(row.cost));
+  });
+
+  test('from after to is refused', () => {
+    assert.equal(run('projects.get', { id: 1, from: '2026-07-01', to: '2026-06-01' }).errors[0].code, 'invalid-range');
+  });
+
+  test('serviceEntries.list summary covers every matching entry, not just the page, and follows the Project Costs rule', () => {
+    const r = data('serviceEntries.list', { projectId: 1, limit: 1 });
+    assert.deepEqual(r.summary, { countedTotal: 105, countedEntries: 3 }); // 80 + 20 (cancelled, kept) + 5; the waived 10 is out
+    const june = data('serviceEntries.list', { from: '2026-06-01', to: '2026-06-30' });
+    const { totalRevenue } = Reports.computeServiceEntryRows('2026-06-01', '2026-06-30');
+    assert.equal(june.summary.countedTotal, UI.round2(totalRevenue));
   });
 });

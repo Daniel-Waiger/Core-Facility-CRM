@@ -91,6 +91,9 @@ const HANDLED_ELSEWHERE = new Map([
   ['keep', 'js/app.js — the cancellation-billing prompt(s): `[data-act="keep"]`.onclick'],
   ['abort', 'js/app.js — the cancellation-billing prompt: `[data-act="abort"]`.onclick'],
   ['rename', 'js/app.js — the duplicate-project-name prompt: `[data-act="rename"]`.onclick'],
+  // The assistant approval dialog (js/bridge.js) wires its three buttons by hand, like confirmModal:
+  // 'yes' and 'no' as above, and "Deny and Turn Off" as `off.onclick = ...` on [data-act="turn-off"].
+  ['turn-off', 'js/bridge.js askPerson() — `off.onclick = ...` right after the approval dialog is built'],
   // The startup/welcome modal's "Start Fresh" card is bound directly rather than through the
   // delegated handler: `modalDim.querySelectorAll('[data-act="startup-fresh"]').forEach(el => { el.onclick = ... })`.
   ['startup-fresh', 'js/app.js openStartupModal() — `.querySelectorAll(\'[data-act="startup-fresh"]\').forEach(el => el.onclick = ...)`'],

@@ -25,7 +25,8 @@ function resetDb(db) {
 }
 
 let Commands; let DB; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// Instruments and training are the facility's side: every command needs Admin Mode (owner's ruling A1), so the wrapper turns it on; a test that checks the refusal passes { admin: false }.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ admin: true }, ctx));
 const ADMIN = { admin: true };
 const inst = (id) => DB.row('SELECT * FROM instruments WHERE id=?', [id]);
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
@@ -406,9 +407,9 @@ describe('instruments.update: per-tier rate overrides', () => {
     DB.run('INSERT INTO instrument_tier_rates VALUES (?,?,?)', [ids.scopeA, ids.industry, 70]);
   });
 
-  test('ruling I3: setting a rate needs Admin Mode, and without it nothing at all is written', () => {
-    const res = run('instruments.update', { id: ids.scopeA, location: 'Room 9', tierRates: [{ tierId: ids.academic, rate: 10 }] });
-    assert.equal(res.errors[0].code, 'admin-required');
+  test('ruling I3 (now covered by A1): setting a rate needs Admin Mode, and without it nothing at all is written', () => {
+    const res = run('instruments.update', { id: ids.scopeA, location: 'Room 9', tierRates: [{ tierId: ids.academic, rate: 10 }] }, { admin: false });
+    assert.deepEqual(res.errors, [{ code: 'admin-required', message: 'Only Admin Mode can edit an instrument' }]);
     assert.deepEqual(tierRates(ids.scopeA), [{ tier_id: 1, cost: 50 }, { tier_id: 2, cost: 70 }]);
     assert.equal(inst(ids.scopeA).location, '');
   });
@@ -433,8 +434,8 @@ describe('instruments.update: per-tier rate overrides', () => {
     assert.deepEqual(tierRates(ids.scopeA)[0], { tier_id: 1, cost: 0 });
   });
 
-  test('ruling I3: removing an override (rate null) needs Admin Mode too', () => {
-    const res = run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: ids.academic, rate: null }] });
+  test('ruling I3 (now covered by A1): removing an override (rate null) needs Admin Mode too', () => {
+    const res = run('instruments.update', { id: ids.scopeA, tierRates: [{ tierId: ids.academic, rate: null }] }, { admin: false });
     assert.equal(res.errors[0].code, 'admin-required');
     assert.deepEqual(tierRates(ids.scopeA), [{ tier_id: 1, cost: 50 }, { tier_id: 2, cost: 70 }]);
   });
@@ -882,8 +883,8 @@ describe('training.delete', () => {
 
 describe('every instrument and training change is logged; a refusal is not', () => {
   test('one line per change, naming the actor and the command', () => {
-    const made = run('instruments.create', { name: 'Logged' }, { actor: 'ai' });
-    run('instruments.create', { name: '' }, { actor: 'ai' });
+    const made = run('instruments.create', { name: 'Logged' }, { actor: 'ai', confirmed: ['admin-decision'] });
+    run('instruments.create', { name: '' }, { actor: 'ai', confirmed: ['admin-decision'] });
     run('instruments.retire', { id: ids.scopeA });                       // stops at the confirmation
     run('instruments.retire', { id: ids.scopeA }, { confirmed: ['retire'] });
     const t = run('training.create', { personId: ids.alice, instrumentId: ids.prepB });
@@ -934,9 +935,9 @@ describe('every refusal comes before any question: instruments', () => {
     assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.tess] }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.deepEqual(supervisors(ids.scopeA), [ids.tess]);
   });
-  test('a retired supervisor and a tier rate refused without Admin Mode are also refused before the namesake question', () => {
+  test('a retired supervisor and a missing Admin Mode are also refused before the namesake question', () => {
     assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', supervisorIds: [ids.rita] }).errors[0].code, 'retired');
-    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', tierRates: [{ tierId: ids.academic, rate: 5 }] }).errors[0].code, 'admin-required');
+    assert.equal(run('instruments.update', { id: ids.scopeA, name: 'PREP b', tierRates: [{ tierId: ids.academic, rate: 5 }] }, { admin: false }).errors[0].code, 'admin-required');
   });
 });
 

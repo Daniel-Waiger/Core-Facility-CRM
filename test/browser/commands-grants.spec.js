@@ -11,7 +11,7 @@
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -25,6 +25,8 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    // The facility's side needs Admin Mode (owner's ruling A1); a test about it being off turns it off itself.
+    await ctx.addInitScript(setFlagScript('admin-mode', '1'));
     page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(srv.base + '/index.html?demo=1');
@@ -50,7 +52,7 @@ describe('Grant and service entry dialogs save through the command layer', { ski
 
   beforeEach(async () => {
     errors.length = 0;
-    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); UI.closeAllModals(); });
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); UI.closeAllModals(); });
     await page.evaluate(() => App.route('settings'));
     await page.waitForTimeout(150);
   });
@@ -405,30 +407,20 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.deepEqual(errors, []);
   });
 
-  test('edit entry: the Admin Mode hint shows for a live charged entry without Admin Mode, never with it; lowering is still refused by the command, raising is not blocked', async () => {
-    const id = await makeEntry({ project_id: 1, description: 'Hinted entry', qty: 2, rate: 50, total: 100 });
-    const free = await makeEntry({ project_id: 1, description: 'Free entry', qty: 0, rate: 0, total: 0 });
-    const gone = await makeEntry({ project_id: 1, description: 'Gone entry', qty: 1, rate: 5, total: 5, cancelled: true, retained: true });
-    const hint = '.modal #see-admin-hint';
+  test('edit entry: with Admin Mode on there is no "lowering needs Admin Mode" hint any more, and lowering a charge works; with it off the row button is disabled (ruling A1)', async () => {
+    const id = await makeEntry({ project_id: 1, description: 'Lowered entry', qty: 2, rate: 50, total: 100 });
     await openProject(1);
     await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
-    assert.equal(await page.textContent(hint), "Lowering this entry's charge needs Admin Mode.");
-    assert.equal(await page.locator('.modal #see-qty').isDisabled(), false, 'nothing is disabled');
+    assert.equal(await page.locator('.modal #see-admin-hint').count(), 0, 'the whole entry needs Admin Mode, so there is nothing to say about lowering');
     await page.fill('.modal #see-qty', '1');
     await page.click('.modal [data-act="se-edit-save"]');
-    assert.equal(await lastToast(), "Only Admin Mode can lower a service entry's charge");
-    assert.equal(await modalCount(), 1, 'the dialog stays open');
-    assert.equal((await entryByDesc('Hinted entry')).total_cost, 100, 'nothing stored');
-    await page.evaluate(() => UI.closeAllModals());
-    await page.click(`[data-act="edit-service-entry"][data-id="${free}"]`);
-    assert.equal(await page.locator(hint).count(), 0, 'no charge, nothing to lower');
-    await page.evaluate(() => UI.closeAllModals());
-    await page.click(`[data-act="edit-service-entry"][data-id="${gone}"]`);
-    assert.equal(await page.locator(hint).count(), 0, 'a cancelled entry is locked, not lowered');
-    await page.evaluate(() => { UI.closeAllModals(); UI.storage.setItem('admin-mode', '1'); });
+    assert.equal(await lastToast(), 'Service entry updated');
+    assert.equal((await entryByDesc('Lowered entry')).total_cost, 50);
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
     await openProject(1);
-    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
-    assert.equal(await page.locator(hint).count(), 0, 'with Admin Mode on there is nothing to say');
+    const btn = page.locator(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await btn.isDisabled(), true);
+    assert.match(await btn.getAttribute('title'), /^Turn on Admin Mode/);
     assert.deepEqual(errors, []);
   });
 
@@ -471,17 +463,22 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.equal(await modalCount(), 1);
     assert.equal((await entryByDesc('To edit')).rate, 50, 'nothing was stored');
 
-    // Lowering the charge (2 x 50 = 100 → 3 x 12.5 = 37.50) is a billing decision: without
-    // Admin Mode it is refused and nothing moves (owner's ruling S4).
+    // A dialog can outlive the switch: with Admin Mode turned off while it is open, Save is
+    // refused by the command (ruling A1) with the reason and where the switch is, and nothing moves.
     await page.fill('.modal #see-desc', 'Edited entry');
     await page.fill('.modal #see-qty', '3');
     await page.fill('.modal #see-rate', '12.5');
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
     await page.click('.modal [data-act="se-edit-save"]');
-    assert.equal(await lastToast(), "Only Admin Mode can lower a service entry's charge");
+    assert.equal(await lastToast(), 'Only Admin Mode can edit a service entry. Turn on Admin Mode with the switch in the top bar.');
     assert.equal(await modalCount(), 1);
     assert.equal((await entryByDesc('To edit')).total_cost, 100, 'nothing was stored');
-
-    // Raising it needs nothing.
+    // With Admin Mode on, lowering the charge (2 x 50 = 100 → 3 x 12.5 = 37.50) is allowed.
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), 'Service entry updated');
+    assert.equal((await entryByDesc('Edited entry')).total_cost, 37.5);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
     await page.fill('.modal #see-rate', '40');
     await page.click('.modal [data-act="se-edit-save"]');
     assert.equal(await lastToast(), 'Service entry updated');
@@ -534,30 +531,19 @@ describe('Grant and service entry dialogs save through the command layer', { ski
 
   /* ------------------------------ Cancel and reinstate ------------------------------ */
 
-  test('cancel without Admin Mode: a plain confirmation saying the charge is kept, no waive option; Cancel leaves, Cancel Entry keeps the charge', async () => {
+  test('cancel without Admin Mode: the row button is disabled and, switched back on from the page, is refused with the toast; nothing is cancelled (ruling A1)', async () => {
     const id = await makeEntry({ project_id: 1, description: "Charged O'Neil <b>", qty: 2, rate: 50, total: 100 });
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
     await openProject(1);
     const btn = `[data-act="se-cancel"][data-id="${id}"]`;
-    await page.click(btn);
-    assert.equal(await page.textContent(`${top} .head`), 'Cancel Service Entry');
-    assert.equal(await page.textContent(`${top} .body`), `Cancel "Charged O'Neil <b>"? It stays on the record, and its $100.00 charge still counts toward Project Costs. Only Admin Mode can waive it.`);
-    assert.equal(await page.locator(`${top} [data-act="waive"]`).count(), 0, 'there is no waive button');
-    assert.equal(await page.textContent(`${top} [data-act="yes"]`), 'Cancel Entry');
-    assert.equal(await page.textContent(`${top} [data-act="no"]`), 'Keep Entry');
-    assert.equal(await isDanger(`${top} [data-act="no"]`), false);
-    await page.click(`${top} [data-act="no"]`);
-    assert.equal((await entryByDesc("Charged O'Neil <b>")).is_cancelled, 0, 'Keep Entry leaves it');
-
+    assert.equal(await page.locator(btn).isDisabled(), true);
+    await page.evaluate((sel) => document.querySelector(sel).removeAttribute('disabled'), btn);
     const logs = await logCount();
     await page.click(btn);
-    await page.click(`${top} [data-act="yes"]`);
-    assert.equal(await lastToast(), 'Service entry cancelled — charge kept');
-    const e = await entryByDesc("Charged O'Neil <b>");
-    assert.deepEqual([e.is_cancelled, e.billing_retained], [1, 1]);
-    assert.equal(await logCount(), logs + 1);
-    assert.deepEqual(await lastLog(), { actor: 'ui', command: 'serviceEntries.cancel', entity_id: id });
-    assert.equal(await page.locator(btn).count(), 0, 'the row re-rendered: no Cancel Entry button for a cancelled entry');
-    assert.equal(await page.locator(`[data-act="se-reinstate"][data-id="${id}"]`).count(), 1);
+    assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to cancel a service entry.');
+    assert.equal(await modalCount(), 0, 'no confirmation was asked');
+    assert.equal((await entryByDesc("Charged O'Neil <b>")).is_cancelled, 0);
+    assert.equal(await logCount(), logs);
     assert.deepEqual(errors, []);
   });
 
@@ -594,7 +580,7 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.deepEqual(errors, []);
   });
 
-  test('cancel an entry with no charge: a plain confirmation in either mode, charge-free wording', async () => {
+  test('cancel an entry with no charge: a plain confirmation, charge-free wording', async () => {
     await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
     const id = await makeEntry({ project_id: 1, description: 'Free of charge', qty: 0, rate: 0, total: 0 });
     await openProject(1);
@@ -614,7 +600,7 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
     assert.equal(await page.locator('.modal [data-act="se-reinstate"]').count(), 0);
     await page.click('.modal [data-act="se-cancel"]');
-    await page.click(`${top} [data-act="yes"]`);
+    await page.click(`${top} [data-act="keep"]`);
     await page.waitForTimeout(100);
     assert.equal(await lastToast(), 'Service entry cancelled — charge kept');
     assert.equal(await modalCount(), 0, 'both the confirmation and the edit dialog are gone');

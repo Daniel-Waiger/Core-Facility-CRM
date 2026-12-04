@@ -455,7 +455,8 @@ describe('the Bookings commands on their own', () => {
     beforeEach(boot);
 
     test('stores every field, every line and the price, and returns the new id', () => {
-      const res = run('bookings.create', richInput({ title: '  Live imaging ', actions: ' Send data ', tags: [' live', 'Confocal', 'live', ''] }));
+      // (With Admin Mode on, so that the two new tags join the facility's tag list; without it they are one-off tags, see ruling B18 below.)
+      const res = run('bookings.create', richInput({ title: '  Live imaging ', actions: ' Send data ', tags: [' live', 'Confocal', 'live', ''] }), { admin: true });
       assert.equal(res.ok, true, JSON.stringify(res));
       assert.deepEqual([res.id, res.message], [1, 'Booking saved']);
       const m = strip(meeting(1));
@@ -519,7 +520,7 @@ describe('the Bookings commands on their own', () => {
     });
 
     test('a dry run checks everything and leaves nothing — not even a new tag on the tag list', () => {
-      const res = run('bookings.create', richInput({ tags: ['brand-new'] }), { dryRun: true });
+      const res = run('bookings.create', richInput({ tags: ['brand-new'] }), { dryRun: true, admin: true });
       assert.deepEqual([res.ok, res.dryRun, res.id, res.data.ids.length], [true, true, undefined, 1]);
       assert.deepEqual([count('meetings'), count('meeting_people'), count('meeting_instruments'), count('meeting_staff'), count('change_log')], [0, 0, 0, 0, 0]);
       assert.deepEqual(DB.vocabList('BOOKING_TAG'), [], 'the tag list is written in the same transaction as the booking (task item 7)');
@@ -1294,7 +1295,7 @@ describe('the Bookings commands on their own', () => {
       assert.equal(meeting(id).title, 'Renamed');
     });
     test('G17: a tag cannot carry a line break', () => {
-      const id = run('bookings.create', basic({ tags: ['con\nfocal', 'live'] })).id;
+      const id = run('bookings.create', basic({ tags: ['con\nfocal', 'live'] }), { admin: true }).id;
       assert.equal(meeting(id).tags, 'confocal, live');
       assert.deepEqual(DB.vocabList('BOOKING_TAG'), ['confocal', 'live']);
     });

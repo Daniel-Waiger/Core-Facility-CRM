@@ -18,13 +18,14 @@
 
 const { test, describe, before, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { sharedCommands } = require('./helpers/commands');
+const { sharedCommands, withAdmin } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 const { installNoteSanitizerStubs } = require('./helpers/app-harness');
 
 const NOW = new Date(2026, 5, 15, 10, 0, 0);
 let Commands; let DB; let ids; let shared;
-const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, ctx));
+// The facility's side needs Admin Mode (owner's ruling A1): withAdmin() turns it on for those commands only.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ now: NOW }, withAdmin(name, ctx)));
 const ok = (name, input, ctx) => { const r = run(name, input, ctx); assert.equal(r.ok, true, `${name} ${JSON.stringify(input)} → ${JSON.stringify(r)}`); return r; };
 const row = (table, id) => DB.row(`SELECT * FROM ${table} WHERE id=?`, [id]);
 const lastId = () => DB.row('SELECT last_insert_rowid() AS id').id;
@@ -55,6 +56,192 @@ describe('people.update: an old record is editable', () => {
   });
   test('a name cannot be blanked — and no older record can have a blank one, since every dialog since the first release required it', () => {
     assert.equal(run('people.update', { id: ids.sam, name: ' ' }).errors[0].message, 'Name required');
+  });
+});
+
+describe('identifiers (ruling P10): a person saved before the rule is editable', () => {
+  test('a person with no email, mobile, work ID, ORCID iD or other ID has everything else edited, with the blank identifiers sent back as the dialog sends them', () => {
+    const id = insert("INSERT INTO people (name, type, organization, department, campus, note, is_staff, rate) VALUES ('Old Timer','PhD','Bio Lab','D','C','n',0,0)");
+    const before = row('people', id);
+    ok('people.update', { id, name: 'Old Timer', type: 'PhD', organization: 'Bio Lab', department: 'D', email: '', mobile: '', workId: '', orcid: '', otherId: '', campus: 'C2', note: 'edited', isStaff: false, rate: 0 });
+    assert.deepEqual(row('people', id), Object.assign({}, before, { campus: 'C2', note: 'edited' }));
+    // The rule still bites where it should: the last identifier cannot be taken away...
+    ok('people.update', { id, email: 'now@x.org' });
+    assert.equal(run('people.update', { id, email: '' }).errors[0].code, 'identifier-required');
+  });
+  test('a stored ORCID iD in a shape the rule would refuse comes back untouched; changing it is checked', () => {
+    const id = insert("INSERT INTO people (name, type, orcid) VALUES ('Odd Orcid','PhD','orcid-pending')");
+    ok('people.update', { id, orcid: 'orcid-pending', note: 'edited' });
+    assert.equal(row('people', id).orcid, 'orcid-pending');
+    assert.equal(run('people.update', { id, orcid: 'orcid-pending-2' }).errors[0].code, 'invalid-orcid');
+  });
+});
+
+describe('one-off tags (ruling B18): a booking that already holds tags is editable', () => {
+  test('the tags an older booking holds (listed nowhere) are sent back unchanged: nothing is flagged, listed or said; a genuinely new tag is one-off', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Old booking', '2026-01-01', 'old-tag, Another')");
+    const res = ok('bookings.update', { id, title: 'Renamed', tags: ['old-tag', 'Another'] });
+    assert.equal(res.message, 'Booking updated');
+    assert.equal(DB.row("SELECT COUNT(*) AS c FROM vocab WHERE category='BOOKING_TAG'").c, 0, 'no list row is written for a tag the booking already had');
+    const more = ok('bookings.update', { id, tags: ['old-tag', 'Another', 'fresh'] });
+    assert.match(more.message, /The new tag "fresh" is a one-off tag/);
+    assert.deepEqual(DB.rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG'").map((r) => [r.value, r.one_off]), [['fresh', 1]]);
+  });
+});
+
+describe('hidden characters (ruling H1): a record that already holds one is editable', () => {
+  test('a person\'s name and a project\'s title with a direction override are sent back unchanged; nothing is rewritten, asked or flagged', () => {
+    const id = insert("INSERT INTO people (name, type, email, note) VALUES (?, 'PhD', 'old@x.org', 'n')", ['Old‮Name']);
+    const before = row('people', id);
+    const res = ok('people.update', { id, name: 'Old‮Name', type: 'PhD', organization: '', department: '', email: 'old@x.org', mobile: '', campus: '', note: 'edited', isStaff: false, rate: 0 });
+    assert.deepEqual(row('people', id), Object.assign({}, before, { note: 'edited' }), 'only the note moved; the name keeps its old character');
+    assert.equal(res.hiddenCharacters, undefined);
+    const pid = insert("INSERT INTO projects (title, code, status, priority) VALUES (?, 'OLD-H1', 'Active', 'Medium')", ['Old‮Plan']);
+    const pres = ok('projects.update', { id: pid, title: 'Old‮Plan', notes: 'edited' });
+    assert.equal(row('projects', pid).title, 'Old‮Plan');
+    assert.equal(pres.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0);
+  });
+  test('a stored name with a soft hyphen sent back is not "renamed": a namesake is not asked about', () => {
+    const a = insert("INSERT INTO people (name, type, email) VALUES (?, 'PhD', 'a@x.org')", ['Da­na']);
+    insert("INSERT INTO people (name, type, email) VALUES ('Dana', 'PhD', 'b@x.org')");
+    assert.equal(run('people.update', { id: a, name: 'Da­na', note: 'edited' }).ok, true);
+    assert.equal(row('people', a).name, 'Da­na');
+  });
+  test('changing the field cleans it, and only then', () => {
+    const id = insert("INSERT INTO people (name, type, email) VALUES (?, 'PhD', 'old@x.org')", ['Old‮Name']);
+    const res = ok('people.update', { id, name: 'New‮Name' });
+    assert.equal(row('people', id).name, 'New_Name');
+    assert.equal(res.hiddenCharacters.count, 1);
+  });
+});
+
+describe('hidden characters (ruling H1): a stored list element comes back unchanged (second review, N2)', () => {
+  const FLAG = 'Old\u202EFlag';
+  const TAG = 'Old\u202ETag';
+
+  test('an untouched Edit Project: a stored flag with a direction override is not refused, not rewritten, not flagged', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-1', 'Active', 'Medium', ?)", ['At-risk,' + FLAG]);
+    // The dialog sends every field and the whole flag list, exactly as the record holds it.
+    const res = run('projects.update', { id, title: 'Flagged', flags: ['At-risk', FLAG], notes: 'edited' });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('projects', id).flags, 'At-risk,' + FLAG, 'the stored flag keeps its old character');
+    assert.equal(row('projects', id).notes, 'edited');
+    assert.equal(res.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0, 'nobody is flagged for it');
+  });
+
+  test('a NEW flag with the character is still cleaned and flagged, beside the stored one that is left alone', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-2', 'Active', 'Medium', ?)", [FLAG]);
+    const res = run('projects.update', { id, flags: [FLAG, 'Blocked\u2060'] });
+    assert.equal(res.ok, false, 'a flag that is not on the list and not stored is refused, after cleaning');
+    assert.equal(res.errors[0].code, 'invalid-value');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['flags[1]'] });
+    assert.equal(row('projects', id).flags, FLAG);
+  });
+
+  test('an outside caller gets no such allowance: the same list is cleaned and refused', () => {
+    const id = insert("INSERT INTO projects (title, code, status, priority, flags) VALUES ('Flagged', 'FL-3', 'Active', 'Medium', ?)", [FLAG]);
+    const res = Commands.run('projects.update', { id, flags: [FLAG] }, { actor: 'ai', now: NOW });
+    assert.equal(res.ok, false);
+    assert.equal(res.errors[0].code, 'invalid-value');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['flags[0]'] });
+  });
+
+  test('an untouched Edit Booking: a stored tag with a direction override stays as it is, and joins no list', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', ?)", ['plain, ' + TAG]);
+    insert("INSERT INTO vocab (category, value, one_off) VALUES ('BOOKING_TAG', ?, 1)", [TAG]);
+    const res = run('bookings.update', { id, title: 'Tagged', tags: ['plain', TAG] }, { admin: true });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('meetings', id).tags, 'plain, ' + TAG, 'not stored as Old_Tag');
+    assert.equal(res.hiddenCharacters, undefined);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM security_flags').c, 0);
+    assert.deepEqual(DB.rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG'").map((r) => [r.value, r.one_off]), [[TAG, 1]], 'with Admin Mode too: nothing was promoted, nothing new was listed');
+  });
+
+  test('a new tag beside the stored one is cleaned and flagged; the stored one is left alone', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', ?)", [TAG]);
+    const res = run('bookings.update', { id, tags: [TAG, 'New\u202ETag'] });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(row('meetings', id).tags, TAG + ', New_Tag');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['tags[1]'] });
+  });
+
+  test('a tag that is not what the booking holds is not an echo, even if it only looks like one', () => {
+    const id = insert("INSERT INTO meetings (title, date, tags) VALUES ('Tagged', '2027-03-01', 'plain')");
+    const res = run('bookings.update', { id, tags: [TAG] });
+    assert.equal(row('meetings', id).tags, 'Old_Tag');
+    assert.deepEqual(res.hiddenCharacters, { count: 1, fields: ['tags[0]'] });
+  });
+});
+
+describe('bookings.update: a lab stored with a trailing space keeps its spelling, its discount and its total (fourth review)', () => {
+  // "BioLab " (a trailing space) was stored by an older version and billed at 5%; "BioLab" is another lab
+  // at 20%. Every value arrives trimmed, so the stored lab was read back as "BioLab" and the edit of the
+  // title moved the booking to the other lab and re-priced it (380 became 320).
+  let id;
+  beforeEach(() => {
+    insert("INSERT INTO people (name, organization, type) VALUES ('Bio One', 'BioLab', 'Internal')");
+    DB.setGroupDiscount('BioLab', 20);
+    DB.setGroupDiscount('BioLab ', 5);
+    id = ok('bookings.create', { title: 'Old', date: '2027-03-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }], groupOrg: 'BioLab' }).id;
+    DB.run("UPDATE meetings SET group_org='BioLab ', group_discount_pct=5, total_cost=380 WHERE id=?", [id]);
+  });
+  const lab = () => { const m = row('meetings', id); return [m.group_org, m.group_discount_pct, m.total_cost]; };
+  const legacy = ['BioLab ', 5, 380];
+
+  test('a person\'s edit of the title alone', () => {
+    const res = ok('bookings.update', { id, title: 'Renamed' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.deepEqual(lab(), legacy);
+    assert.equal(row('meetings', id).title, 'Renamed');
+  });
+
+  test('a person\'s Edit dialog, which sends the lab back as stored (and again trimmed)', () => {
+    for (const groupOrg of ['BioLab ', 'BioLab']) {
+      const res = ok('bookings.update', { id, title: 'Renamed ' + groupOrg.length, groupOrg }, { actor: 'ui', admin: false });
+      assert.equal(res.data.repriced, false);
+      assert.deepEqual(lab(), legacy);
+    }
+  });
+
+  test('the assistant\'s edit of the title alone, and its own request to resend the lab', async () => {
+    const trusted = { admin: false, approve: async () => true };
+    const a = await Commands.runExternal('bookings.update', { id, title: 'By assistant' }, {}, trusted);
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.deepEqual(lab(), legacy);
+    const b = await Commands.runExternal('bookings.update', { id, title: 'By assistant 2', groupOrg: 'BioLab' }, {}, trusted);
+    assert.equal(b.ok, true, JSON.stringify(b));
+    assert.deepEqual(lab(), legacy);
+  });
+
+  test('bookings.price for the same edit still says the saved price is kept', () => {
+    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab' });
+    assert.equal(q.data.frozen, true);
+    assert.equal(q.data.saved.total, 380);
+    assert.equal(q.data.groupPct, 5);
+  });
+
+  test('a genuine change of lab still re-prices: another lab, or the same name with a different spelling that is a different lab', () => {
+    insert("INSERT INTO people (name, organization, type) VALUES ('Chem One', 'ChemLab', 'Internal')");
+    DB.setGroupDiscount('ChemLab', 50);
+    const res = ok('bookings.update', { id, groupOrg: 'ChemLab' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, true);
+    assert.deepEqual(lab().slice(0, 2), ['ChemLab', 50]);
+  });
+
+  test('a lab that is only spaces is just as untouched by an edit of something else', () => {
+    DB.run("UPDATE meetings SET group_org='  ', group_discount_pct=5, total_cost=380 WHERE id=?", [id]);
+    ok('bookings.update', { id, title: 'Spaces', groupOrg: '' }, { actor: 'ui', admin: false });
+    assert.deepEqual(lab(), ['  ', 5, 380]);
+  });
+
+  test('the booking\'s other priced text fields do not behave this way: the category comes back as stored', () => {
+    DB.run("UPDATE meetings SET category='Assisted ' WHERE id=?", [id]);
+    DB.addVocab('BOOKING_CATEGORY', 'Assisted');
+    const res = ok('bookings.update', { id, title: 'Cat', category: 'Assisted' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.equal(row('meetings', id).category, 'Assisted ');
   });
 });
 
@@ -195,14 +382,14 @@ describe('every refusal comes before any question', () => {
     refusedFirst('projects.update', { id: 1, title: 'other', piId: ids.retired }, 'retired');
     assert.equal(run('projects.update', { id: 1, title: 'other' }).confirm.code, 'duplicate-name');
     refusedFirst('projects.create', { title: 'Other', piId: ids.retired }, 'retired');
-    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: 'Zed', lastName: 'Q', type: 'Not A Role' } }, 'invalid-value');
-    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: ' ', lastName: ' ' } }, 'required');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: 'Zed', lastName: 'Q', type: 'Not A Role', email: 'pi@x.org' } }, 'invalid-value');
+    refusedFirst('projects.create', { title: 'Other', newPi: { firstName: ' ', lastName: ' ', email: 'pi@x.org' } }, 'required');
     assert.equal(run('projects.create', { title: 'Other' }).confirm.code, 'duplicate-name');
     assert.equal(row('projects', other).title, 'Other');
   });
   test('projects.create: a namesake new PI is asked first, and the project\'s own namesake question only after it (both are questions)', () => {
     insert("INSERT INTO projects (title, code) VALUES ('Other','X-9')");
-    const r = run('projects.create', { title: 'Other', newPi: { firstName: 'Alice', lastName: '' } });
+    const r = run('projects.create', { title: 'Other', newPi: { firstName: 'Alice', lastName: '', email: 'pi@x.org' } });
     assert.equal(r.confirm.code, 'duplicate-name');
     assert.match(r.confirm.message, /a person named/);
   });

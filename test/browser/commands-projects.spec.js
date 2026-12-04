@@ -10,7 +10,7 @@
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -24,6 +24,8 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    // The facility's side needs Admin Mode (owner's ruling A1); a test about it being off turns it off itself.
+    await ctx.addInitScript(setFlagScript('admin-mode', '1'));
     page = await ctx.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', (e) => errors.push(e.message));
@@ -185,6 +187,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     const people = await countRows('people'); const projects = await countRows('projects');
     await clickNewProject();
     await page.fill('.modal #np-p-last', 'Solo');
+    await page.fill('.modal #np-p-email', 'solo@example.org');
     await page.fill('.modal #np-end', '2020-01-01');
     await page.fill('.modal #np-start', '2026-01-01');
     await page.fill('.modal #np-title', 'Refused With New PI');
@@ -207,6 +210,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.fill('.modal #np-title', 'Namesake PI Only');
     await page.fill('.modal #np-p-first', "Nell");
     await page.fill('.modal #np-p-last', "O'Namesake <b>");
+    await page.fill('.modal #np-p-email', 'nell@example.org');
     await page.click('.modal [data-act="np-save"]');
     assert.equal(await page.textContent(`${top} .head`), 'Duplicate Name');
     assert.match(await page.textContent(`${top} .body`), /^There is already a person named "Nell O'Namesake <b>"\. Continue anyway\?/);
@@ -225,6 +229,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.fill('.modal #np-title', "namesake o'project <I>");
     await page.fill('.modal #np-p-first', 'Nell');
     await page.fill('.modal #np-p-last', "O'Namesake <b>");
+    await page.fill('.modal #np-p-email', 'nell@example.org');
     await page.click('.modal [data-act="np-save"]');
 
     // First question: the person. Yes.
@@ -671,6 +676,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.waitForSelector('.modal #p-name');
     assert.equal(await modalCount(), 2, 'the registration dialog is stacked on Add Team Member');
     await page.fill('.modal #p-name', 'Stacked Newcomer');
+    await page.fill('.modal #p-email', 'stacked@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForTimeout(300);
 
@@ -704,6 +710,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
       assert.equal(await page.isDisabled('.modal [data-act="app-person-save"]'), true);
       await page.click('.modal [data-act="app-add-person"]');
       await page.fill('.modal #p-name', 'Only Choice');
+      await page.fill('.modal #p-email', 'only@example.org');
       await page.click('.modal [data-act="p-save"]');
       await page.waitForTimeout(300);
       const newId = await personId('Only Choice');
@@ -729,6 +736,7 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     await page.waitForSelector('.modal #p-name');
     assert.equal(await modalCount(), 2);
     await page.fill('.modal #p-name', 'Edit Form Newcomer');
+    await page.fill('.modal #p-email', 'editform@example.org');
     await page.click('.modal [data-act="p-save"]');
     await page.waitForTimeout(300);
 
@@ -1401,4 +1409,22 @@ describe('Project and milestone dialogs save through the command layer', { skip 
     assert.match(await page.textContent('body'), /Dashboard Overdue Marker/);
     assert.deepEqual(errors, []);
   });
+
+  /* Second review of ruling H1 (N2): an Edit dialog echoes the whole flag list back, and a stored flag that
+     holds a hidden character is not "changed" by being sent back. */
+  test('edit project: an untouched save keeps a stored flag that holds a hidden character; no refusal, nobody flagged', async () => {
+    const id = await makeProject({ code: 'H1-FLAG', title: 'Stored Odd Flag', pi: await personId('Pia Pi') });
+    await page.evaluate((i) => { DB.run("UPDATE projects SET flags=? WHERE id=?", ['At-risk,Old\u202EFlag', i]); DB.run('DELETE FROM security_flags'); }, id);
+    await clickEditProject(id);
+    await page.fill('.modal #ep-notes', 'saved with the odd flag');
+    await page.click('.modal [data-act="ep-save"]');
+    assert.equal(await lastToast(), 'Project updated');
+    assert.equal(await modalCount(), 0, 'the dialog closed: nothing was refused');
+    const row = await projectRow(id);
+    assert.equal(row.flags, 'At-risk,Old\u202EFlag', 'the stored flag is exactly as it was');
+    assert.equal(row.notes, 'saved with the odd flag');
+    assert.equal(await countRows('security_flags'), 0, 'a stored value sent back is not an attempt');
+    assert.deepEqual(errors, []);
+  });
+
 });

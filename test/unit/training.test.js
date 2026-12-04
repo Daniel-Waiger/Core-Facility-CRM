@@ -24,6 +24,9 @@ const { freshDb, seedFixture } = require('./helpers/sqlite');
 const { freshApp, installFileReaderStub } = require('./helpers/app-harness');
 const { loadApp, readSource, REPO } = require('./helpers/load-module');
 
+// People, instruments, grants and training need Admin Mode (owner's ruling A1): the app reads it from storage.
+const ADMIN_ON = { 'admin-mode': '1' };
+
 function lastId(DB) { return DB.row('SELECT last_insert_rowid() as id').id; }
 
 /* A local, exports-flavoured boot — same technique and same minimal stubs as exports.test.js
@@ -96,7 +99,7 @@ describe('#47 ref-counters: a training row counts for the trainee and the instru
 
 describe('#47 retirePerson: training rows gate retire vs. real delete, and trainer_id is nulled on delete', () => {
   test('a person with a training row (as trainee) is retired, and the row is kept', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { DB, internals } = app;
     const { alice, scopeA } = seedFixture(DB);
     DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on) VALUES (?,?,'Regular',?)", [alice, scopeA, '2026-01-01']);
@@ -110,7 +113,7 @@ describe('#47 retirePerson: training rows gate retire vs. real delete, and train
   });
 
   test('a zero-ref person is deleted outright, and a training row where they were only the TRAINER has trainer_id nulled', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { DB, internals } = app;
     DB.run("INSERT INTO people (name, type, is_staff) VALUES ('Trainer Only', 'Facility Staff', 1)");
     const trainerId = lastId(DB);
@@ -135,7 +138,7 @@ describe('#47 retirePerson: training rows gate retire vs. real delete, and train
 
 describe('#47 retireInstrument: a trained-on instrument retires, never deletes', () => {
   test('an instrument with a training row is retired, and the training row survives', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { DB, internals } = app;
     const { alice } = seedFixture(DB);
     DB.run("INSERT INTO instruments (name, status) VALUES ('Trained Rig', 'Available')");
@@ -395,7 +398,7 @@ describe('#47 Views', () => {
 
 describe('#47 removeTraining via app.internals', () => {
   test('confirm:true deletes exactly the targeted training row', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { DB, internals } = app;
     const { alice, scopeA, prepB } = seedFixture(DB);
     DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on) VALUES (?,?,'User','2026-01-01')", [alice, scopeA]);
@@ -410,7 +413,7 @@ describe('#47 removeTraining via app.internals', () => {
   });
 
   test('confirm:false leaves the training row in place', async () => {
-    const app = await freshApp({ confirm: false });
+    const app = await freshApp({ confirm: false, store: ADMIN_ON });
     const { DB, internals } = app;
     const { alice, scopeA } = seedFixture(DB);
     DB.run("INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on) VALUES (?,?,'User','2026-01-01')", [alice, scopeA]);

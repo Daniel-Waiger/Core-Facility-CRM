@@ -21,7 +21,7 @@
  *
  *   ctx = {
  *     actor:     'ui' | 'ai'      who is asking (recorded in change_log)
- *     admin:     boolean          Admin Mode — billing decisions are refused without it
+ *     admin:     boolean          Admin Mode — the facility's side and billing decisions are refused without it
  *     dryRun:    boolean          run every check and every write, then undo the writes
  *     confirmed: ['code', ...]    confirmations the caller has already obtained from a person
  *     now:       Date             "now", injectable so time-dependent rules are testable
@@ -57,9 +57,10 @@
  *     h.now()                            Date — use this, never `new Date()`, for time rules
  *     h.today()                          'YYYY-MM-DD' local calendar day of h.now()
  *     h.lastId()                         id of the row the last INSERT created
- *     h.clean(v)                         trimmed text ('' for null/undefined)
+ *     h.clean(v)                         trimmed text ('' for null/undefined) — for multi-line fields
  *     h.line(v)                          the same, with line breaks removed — for single-line fields
- *     h.admin(message)                   refuse unless Admin Mode is on
+ *     h.cleanText(v, field)              hidden characters out of text the handler BUILT (a sanitised note)
+ *     h.admin(message, {coveredByChoice})  refuse unless Admin Mode is on; an outside caller's use is asked of a person (skipped when that field's choice is asked in this run)
  *     h.need(table, id, label, field)    the stored row, or refuse with "not-found"
  *     h.vocab(category, value, {field, label, current})
  *                                        a value from a managed list, or refuse
@@ -77,6 +78,19 @@
  *
  *   A thrown Error that is not one of the above is a bug or a database failure: the transaction
  *   rolls back and the error propagates to the caller unchanged.
+ *
+ * ── Hidden characters (owner's ruling H1) ─────────────────────────────────────────────────────
+ *
+ *   Every string anywhere in a command's input — at any depth, list items and nested lines
+ *   included — is cleaned by run()/runExternal() BEFORE the handler sees it, for every actor, so
+ *   no domain file has a rule of its own about them. A run of invisible look-alike or text-
+ *   reordering characters is stored as one "_" and the attempt is flagged (ONE row in
+ *   security_flags for the save, with no copy of the text); a few harmless paste leftovers are
+ *   dropped silently. The result of a real, dry or refused run says so in
+ *   `hiddenCharacters: { count, fields }`, and a successful one adds a plain sentence to
+ *   `message`. Lookups are cleaned (so a search still works) but never flagged and never
+ *   annotated. Text a handler builds or transforms is cleaned again, by h.line / h.clean /
+ *   h.cleanText. See "Hidden characters" below.
  */
 (function (global) {
   'use strict';
@@ -219,6 +233,9 @@
       description: def.description,
       readOnly: !!def.readOnly,
       destructive: !!def.destructive,
+      // `internal`: a lookup only a person at the app can use (it needs Admin Mode, which an
+      // outside caller never has). It is a real command, but the assistant is not offered it.
+      internal: !!def.internal,
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
       input: deepFreeze(closeSchema(JSON.parse(JSON.stringify(def.input)), def.name, 'input')),
@@ -267,9 +284,11 @@
 
   function has(name) { return !!registry[name]; }
 
-  // What a tool-calling client is shown. `run` is deliberately not included.
-  function list() {
-    return Object.keys(registry).sort().map((name) => {
+  // What a tool-calling client is shown. `run` is deliberately not included. `{ assistant: true }`
+  // leaves out the commands marked `internal`: that is the list the assistant connector offers.
+  function list(opts) {
+    const forAssistant = !!(opts && opts.assistant);
+    return Object.keys(registry).sort().filter((name) => !(forAssistant && registry[name].internal)).map((name) => {
       const d = registry[name];
       return { name: d.name, title: d.title, description: d.description, readOnly: d.readOnly, destructive: d.destructive, inputSchema: JSON.parse(JSON.stringify(d.input)) };
     });
@@ -286,7 +305,16 @@
   function logChange(def, input, ctx, out, now) {
     const DB = global.DB;
     let text = JSON.stringify(input);
-    if (text.length > MAX_LOG_INPUT) text = text.slice(0, MAX_LOG_INPUT) + '…';
+    if (text.length > MAX_LOG_INPUT) {
+      // Never cut a character in half: a lone surrogate half left at the end is the thing H1 replaces.
+      // And never leave the first letters of a flag emoji's tag sequence at the end: tag characters
+      // that are cut loose from their flag are exactly what H1 keeps out, so they go with the cut.
+      let end = MAX_LOG_INPUT;
+      if (isHighSurrogate(text.charCodeAt(end - 1))) end -= 1;
+      let kept = text.slice(0, end);
+      kept = kept.replace(/[\u{E0000}-\u{E007F}]+$/u, '');
+      text = kept + '…';
+    }
     // Every successful write command is logged, including a save that changed nothing. Skipping
     // "repeats" was tried and withdrawn: the same input can change a record differently each
     // time it is sent (re-applying a lab's discount after the lab's rate moved; a blank project
@@ -308,7 +336,685 @@
     DB.run('DELETE FROM change_log WHERE id <= (SELECT MAX(id) FROM change_log) - ?', [MAX_LOG_ROWS]);
   }
 
+  /* ---------------- Hidden characters (owner's ruling H1) ----------------
+     "Replace with underscore, and raise a flag in a safe way, so abusive users lose their access."
+
+     Some characters are not drawn but are there: they can hide a message inside an ordinary-looking
+     name (tag characters, a run of variation selectors, a string of joiners), make text read in a
+     different order from the way it is stored (direction overrides), or stand in for a blank. Whatever
+     is typed or sent, such a character is never stored: a run of them becomes ONE "_" (visible, so
+     the person can see something was there) and the attempt is flagged. The facility writes Hebrew and
+     English, so the few marks that ordinary bilingual text and emoji need are kept — but only where
+     they have a job to do (below), so what a kept character could carry is small and bounded: see
+     "What a kept character can still carry" below.
+
+     The rule is "every invisible format character, unless it is on the short list of ones that have a
+     job here", not a hand-written list of bad ones: a list of bad characters is always one short.
+
+     FLAGGED — stored as "_" (one per consecutive run) and written to security_flags:
+       \p{Cf}                format characters: zero-width and direction controls, invisible operators,
+                             the interlinear annotation marks (U+FFF9-FFFB), musical and shorthand
+                             format characters, the Arabic number signs, tag characters, ...
+       \p{Default_Ignorable_Code_Point}   whatever Unicode says is not drawn: variation selectors
+                             (FE00-FE0F, E0100-E01EF), the Mongolian selectors (U+180B-180F), the Khmer
+                             inherent vowels (U+17B4-17B5), the Hangul fillers, U+3164, U+FFA0, the
+                             reserved invisible U+2065 and U+FFF0-FFF8, ...
+       \p{Cc}                C0 and C1 controls except tab, line feed and carriage return (and the vertical
+                             tab and form feed, which the text helpers turn into a space or a line break)
+       \p{Co}                private-use characters (they mean whatever the sender's font says)
+       a lone surrogate half (U+D800-DFFF): not a character at all, and two halves that a line break
+                             separated would join into a tag character once the break was removed
+       the noncharacters (U+FDD0-FDEF, U+xFFFE and U+xFFFF of every plane): never text
+       U+2800                Braille blank, only when it is all a value holds (a "blank" name)
+       Unassigned code points are NOT flagged: they are letters not yet written down.
+     ALLOWED BY POSITION — kept only where they do a job; anywhere else they are FLAGGED, so the places
+     where a kept character can stand are few (counted under "What a kept character can still carry"):
+       U+FE0F, U+FE0E        ONE emoji variation selector, directly after an emoji (a keycap digit, #
+                             or * needs the keycap U+20E3 after it). Any other variation selector, a
+                             second one in a row, or one after a letter is flagged
+       U+200D  (joiner)      ONE, between two emoji (a family, a profession, a flag), allowing the
+                             emoji's own variation selector or skin-tone modifier before it
+       U+200C  (non-joiner)  ONE, between two letters of a script that uses it (Arabic and Persian, the
+                             Indic scripts, Khmer, Myanmar, Sinhala); a combining mark such as a virama
+                             may stand before it
+       U+200E U+200F U+061C  A direction mark (left-to-right, right-to-left, Arabic letter mark) does its
+                             job in exactly two places, and is kept only there (DEFAULT, the owner may
+                             reverse it): (1) at the very start of a value and at the very end (one at
+                             each; only spaces may stand before or after it) — Hebrew pasted from a
+                             document often carries one; (2) in the stretch of spaces, punctuation and digits
+                             between two letters where the reading direction CHANGES (Hebrew beside an
+                             English brand name, an English word inside a Hebrew sentence) — ONE mark per
+                             such stretch, the first. A mark anywhere else (between two letters of the same
+                             direction, beside a space in a sentence that never changes direction, a second
+                             one in the same stretch, two in a row, beside another hidden character) does
+                             nothing, so it is flagged. Letters count by script: Hebrew, Arabic, Syriac,
+                             Thaana, N'Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to
+                             left; every other letter reads left to right. In a booking's note, which is
+                             HTML, a tag or an entity is not text: its letters (the "b" of <b>, the "nbsp"
+                             of &nbsp;) count as neither direction, a mark inside one is never kept, and a
+                             mark beside or among tags is judged by the text on each side of it
+       U+1F3F4 + gbeng / gbsct / gbwls + U+E007F    the England, Scotland and Wales flag emoji, whole.
+                             Any other run of tag letters after the flag could carry a message, so only
+                             these three are kept
+     REMOVED SILENTLY — dropped without a flag: they arrive with text pasted from Word, PDFs, web pages
+       and chat apps, so flagging them would flag honest people.
+       U+00AD soft hyphen, U+200B zero-width space, U+034F combining grapheme joiner (Hebrew
+       pointing and some editors insert it), and a U+FEFF at the very start or end of a value
+       The direction EMBEDDING, OVERRIDE and ISOLATE controls (U+202A-202E, U+2066-2069) when they wrap
+       the value: up to four at the very start and four at the very end (WhatsApp, Android and iOS wrap
+       a copied phone number or address in one; a Hebrew text copied from a document sits in a pair),
+       balanced or not (DEFAULT). Anything beyond four at an edge, and any inside the value, is
+       flagged as always.
+       A Word list bullet — a private-use character of the Symbol / Wingdings range U+F020-F0FF (U+F0B7
+       and U+F0A7 are the usual ones) — at the start of a value, of a line, or of a paragraph or list item
+       of a note (right after a ">"), with nothing but spaces before it (DEFAULT). Anywhere else a
+       private-use character is flagged. (The "right after a >" case is not limited to notes: in a one-line
+       field too a bullet right after a ">" is dropped. It is DROPPED, never stored, so it carries nothing.)
+     A VALUE THAT HOLDS NOTHING BUT THESE — only direction marks, silently removed characters, the
+       direction controls, the Braille blank and spaces — is flagged and each run becomes "_", so that a
+       name or a title cannot look empty. (Whitespace alone is not hidden, and stays as it is.) The
+       question is asked about the text that would be STORED, after the bullet and the edge wrappers have
+       been dropped: "<bullet><mark>" is a lone mark, exactly as if it had arrived alone.
+     HANDLED BY THE TEXT HELPERS, never flagged — h.line / h.clean decide, because only they know
+       whether a field is one line or many:
+       U+000B U+000C   vertical tab (PowerPoint's soft line break) and form feed (PDF page breaks):
+                       a space in a single-line field, a line break in a multi-line one
+       U+2028 U+2029   line and paragraph separators: removed from a single-line field like a line break
+     KEPT as typed: tab, line feed and carriage return; the no-break and thin spaces (U+00A0, U+202F,
+       U+2009 ...); Hebrew points and cantillation marks; every ordinary letter, digit and symbol.
+     A value already stored with one of these is not touched until a person changes that field (and
+     for a list such as a booking's tags or a project's flags, until that element is changed).
+
+     WHAT A KEPT CHARACTER CAN STILL CARRY. A kept character is stored, so it can in principle carry a
+     bit; the rules above make the places few, they do not make the number zero.
+       direction marks: at the start and at the end of a value (one each: none, left-to-right, right-to-left
+         or Arabic letter mark, so 2 bits at each end) and once in each stretch where the reading
+         direction changes between two letters (the mark's kind, and where in the stretch it stands). In
+         one-language text that is 4 bits per value, whatever its length. A text that really alternates
+         Hebrew and English has one such place per change, and the changes show in the text itself. The
+         worst case is a text that changes direction at nearly every letter (one Hebrew letter, one
+         Latin letter, and so on): about 2 bits per change, so roughly 850 marks and 300 bytes in 2,000
+         characters; it reads as gibberish, and the mark's own place in it is the only thing hidden. The
+         markup of a note adds nothing: a tag is not text, so it has no edges of its own, and what counts
+         is the change of direction between the letters on either side of it.
+       emoji joiner and variation selector: one bit (there or not) at each place an emoji sequence can
+         hold one (between two emoji, after an emoji). A text without emoji has none.
+       zero-width non-joiner: one bit at EVERY pair of adjacent letters of an Arabic-script, Indic, Khmer,
+         Myanmar or Sinhala word. This one is not tightened: Persian and Hindi writers use it freely.
+     So a message cannot be hidden in an ordinary English or Hebrew sentence beyond those few bits per
+     value, but it can in Arabic-script or Indic text or in a run of emoji. Anything beyond the places
+     listed is replaced and flagged, which is what the assistant's three-strike rule counts.
+
+     Comparing: Commands.fold and foldLoose drop every one of these characters (and the ones that are
+     only kept by position) before comparing, so a hidden character can never make "Dana Levi" and
+     "Dana<hidden> Levi" two different names.
+
+     ORDER, and why it is sound. run()/runExternal() clean every input string FIRST. Anything a
+     handler then does to a string either only removes whitespace and line breaks (h.line, h.clean,
+     trim), which cannot join two characters into a flagged one now that no lone surrogate half
+     survives, or builds new text from it (the booking note is sanitised as HTML, which turns
+     "&#x202E;" into a real direction override). For both, the handler asks the core: h.line and
+     h.clean run the cleaner again on a result that holds something the input did not, and
+     h.cleanText does it for text a handler builds. Whatever they find is added to the same count,
+     the same `hiddenCharacters` and the same flag.
+
+     A LOOKUP (a read-only command) is cleaned too, but more gently: direction controls and a
+     byte-order mark are DROPPED, not replaced, so text pasted from a right-to-left document still
+     finds the person it names. A lookup is never flagged. A query with nothing visible in it (only
+     direction marks, a Braille blank, spaces) is no query at all: it becomes "", which is what leaving
+     it out is, for every lookup alike.
+
+     SIZE comes before all of it. An outside caller's text may be at most 20,000 characters and a list at
+     most 500 entries, judged on what ARRIVED, before anything is scanned or cleaned: a run of 20,002
+     direction overrides is one "_" once cleaned, and is refused all the same.
+
+     The scanner is a loop over the matches of one simple pattern (no nested or unbounded repeats),
+     so a ten-million-character value costs time in proportion and cannot overflow the stack. */
+  const NON_CHARACTERS = (() => {
+    let s = '\\uFDD0-\\uFDEF\\uFFFE\\uFFFF';
+    for (let plane = 1; plane <= 16; plane++) {
+      const p = plane.toString(16).toUpperCase();
+      s += `\\u{${p}FFFE}\\u{${p}FFFF}`;
+    }
+    return s;
+  })();
+  // Everything that is not drawn or is not text, before the allowlist is applied. The vertical tab and
+  // the form feed are left to the text helpers; tab, line feed and carriage return are ordinary.
+  const HIDDEN_CLASS = '(?![\\t\\n\\r\\u000B\\u000C])[\\p{Cf}\\p{Default_Ignorable_Code_Point}\\p{Cc}\\p{Co}\\uD800-\\uDFFF' + NON_CHARACTERS + ']';
+  // U+1F3F4 and exactly the tag letters of England (gbeng), Scotland (gbsct) or Wales (gbwls), then
+  // U+E007F. Only these three are kept: any other run of tag letters after the flag could carry a message.
+  const FLAG_SEQUENCE = '\\u{1F3F4}\\u{E0067}\\u{E0062}(?:\\u{E0065}\\u{E006E}\\u{E0067}|\\u{E0073}\\u{E0063}\\u{E0074}|\\u{E0077}\\u{E006C}\\u{E0073})\\u{E007F}';
+  const SCAN = new RegExp('(' + FLAG_SEQUENCE + ')|' + HIDDEN_CLASS, 'gu');
+  const ANY_HIDDEN = new RegExp(HIDDEN_CLASS + '|[\\u00AD\\u200B\\u034F\\u2800]', 'u');
+  const HIDDEN_ONE = new RegExp('^' + HIDDEN_CLASS + '$', 'u');
+  const SILENT_CHARS = /[\u00AD\u200B\u034F]/g;
+  // A value with nothing in it but spaces and these is "blank" to a person: it is replaced, not kept.
+  const INVISIBLE_ONLY = /^[\s\u2800\u00AD\u200B\u034F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]*$/;
+  const INVISIBLE_RUN = /[\u2800\u00AD\u200B\u034F\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069\uFEFF]+/g;
+  // Word's list bullets (private use, Symbol / Wingdings), at the start of a value, of a line, or of an HTML
+  // paragraph or list item (a note is HTML, and a list pasted into it puts the bullet right after a tag).
+  const WORD_BULLET = /(^|[\n\r>])([ \t\u00A0]*)[\uF020-\uF0FF]+/g;
+  const EDGE_CONTROLS_MAX = 4;     // direction embedding / override / isolate controls dropped at each edge
+  const isEdgeControl = (c) => (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
+  const LOOKUP_DROP = /[\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+  const MAX_FLAG_FIELDS = 25;       // fields named in one result and in one flag; the rest are counted together
+  const MAX_FIELD_NAME = 60;        // code points of a field's name kept in a result and a flag
+  const UNKNOWN_FIELD = '(unknown field)';
+  const DERIVED_FIELD = '(edited text)';
+
+  // The properties the allowlist reads, each tested on one code point.
+  const EMOJI = /^\p{Emoji}$/u;
+  const EXT_PICT = /^\p{Extended_Pictographic}$/u;
+  const EMOJI_MODIFIER = /^\p{Emoji_Modifier}$/u;
+  const LETTER_OR_MARK_OR_DIGIT = /^[\p{L}\p{M}\p{N}]$/u;
+  const LETTER = /^\p{L}$/u;
+  const LETTER_OR_MARK = /^[\p{L}\p{M}]$/u;
+  // Scripts whose words use the zero-width non-joiner. A letter of any other script (Latin, Hebrew, Greek,
+  // Cyrillic, CJK ...) with a non-joiner beside it has no use for one, so it is flagged.
+  const NONJOINER_SCRIPT = /^[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
+  const RIGHT_TO_LEFT = /^[\p{scx=Hebrew}\p{scx=Arabic}\p{scx=Syriac}\p{scx=Thaana}\p{scx=Nko}\p{scx=Samaritan}\p{scx=Mandaic}\p{scx=Adlam}\p{scx=Hanifi_Rohingya}]$/u;
+  const hasProp = (re, cp) => cp != null && re.test(String.fromCodePoint(cp));
+
+  const isLowSurrogate = (c) => c >= 0xDC00 && c <= 0xDFFF;
+  const isHighSurrogate = (c) => c >= 0xD800 && c <= 0xDBFF;
+  // The code point that ends just before `i` and the one that starts at `i` (null at an edge).
+  function cpBefore(t, i) {
+    if (i <= 0) return null;
+    const lo = t.charCodeAt(i - 1);
+    if (isLowSurrogate(lo) && i >= 2 && isHighSurrogate(t.charCodeAt(i - 2))) return { cp: t.codePointAt(i - 2), at: i - 2 };
+    return { cp: lo, at: i - 1 };
+  }
+  const cpAt = (t, i) => (i >= t.length ? null : { cp: t.codePointAt(i) });
+  const VS15 = 0xFE0E; const VS16 = 0xFE0F; const ZWNJ = 0x200C; const ZWJ = 0x200D;
+  const isSelector = (n) => !!n && (n.cp === VS15 || n.cp === VS16);
+  const isDirectionMark = (cp) => cp === 0x200E || cp === 0x200F || cp === 0x061C;
+
+  // Is the character at t[i..i+len) one the allowlist keeps? (Only the five contextual characters ask.)
+  function keptHere(t, i, len, cp, html) {
+    const prev = cpBefore(t, i);
+    const next = cpAt(t, i + len);
+    if (cp === VS15 || cp === VS16) {
+      if (isSelector(next) || !prev) return false;           // one, never two in a row
+      if (prev.cp > 0x7F) return hasProp(EMOJI, prev.cp);
+      // A digit, # or * is an emoji only inside a keycap (base, U+FE0F, U+20E3).
+      return cp === VS16 && /^[0-9#*]$/.test(String.fromCharCode(prev.cp)) && !!next && next.cp === 0x20E3;
+    }
+    if (cp === ZWJ) {
+      if (!prev || !next || !hasProp(EXT_PICT, next.cp)) return false;
+      let p = prev;
+      if (p.cp === VS16) p = cpBefore(t, p.at);               // the emoji's own colour selector
+      if (p && hasProp(EMOJI_MODIFIER, p.cp)) p = cpBefore(t, p.at);   // a skin tone
+      return !!p && hasProp(EXT_PICT, p.cp);
+    }
+    if (cp === ZWNJ) {
+      return !!prev && !!next && hasProp(LETTER_OR_MARK, prev.cp) && hasProp(NONJOINER_SCRIPT, prev.cp)
+        && hasProp(LETTER, next.cp) && hasProp(NONJOINER_SCRIPT, next.cp);
+    }
+    // A left-to-right mark, a right-to-left mark or an Arabic letter mark.
+    const bad = (n) => !!n && (isDirectionMark(n.cp) || (!(n.cp >= 0x20 && n.cp < 0x7F) && HIDDEN_ONE.test(String.fromCodePoint(n.cp))));
+    if (bad(prev) || bad(next)) return false;                 // never two in a row, never beside another hidden character
+    return directionMarksKept(t, html).has(i);
+  }
+
+  /* Where a direction mark is kept (ruling H1, DEFAULT). A mark has a job in two places only:
+       - at the very start or the very end of the value (nothing but spaces before or after it): one each;
+       - in the stretch of non-letters (spaces, punctuation, digits, other marks) that sits between two
+         letters of DIFFERENT reading direction (Hebrew/Arabic/Syriac/Thaana/N'Ko read right to left, every
+         other letter left to right): ONE mark per stretch, the first.
+     Everywhere else it changes nothing about how the text reads, so it is not kept: a mark beside a
+     space in an all-English sentence is exactly how a hidden message would be spelled out.
+     `html` is true for a booking's note, which is HTML: there the markup itself (a tag, from "<" to its
+     ">", and an entity such as &nbsp;) is NOT text, so the letters in it are neither Hebrew nor English
+     and a mark inside it is never kept. Without that, the "b" of <b> and the "nbsp" of &nbsp; would
+     count as English letters and every gap between two Hebrew words that holds a tag or an entity
+     would be a place where "the direction changes" (the review's way to spell out a key in a note).
+     A mark beside or among the tags is judged by the text on each side of it, tags skipped. The check
+     is made on the text as it will be STORED too (h.cleanText runs on the sanitised note), and there
+     every "<" starts a real tag and every "&" a real entity, so the rule is exact where it matters.
+     Returns the set of indexes (in `t`) of the marks to keep. Worked out once per string, linear in
+     its length: the last answer is remembered, because the scanner asks once per mark. */
+  // What a character is for this: 1 not a letter (a space, punctuation, a digit, a mark, an emoji), 2 a letter
+  // that reads left to right, 3 a letter of Hebrew, Arabic, Syriac, Thaana or N'Ko. Looked up once per
+  // character of the Basic Multilingual Plane and remembered, so a long text costs one pass.
+  const DIRECTION_OF = new Uint8Array(0x10000);
+  const directionOfText = (ch) => (!LETTER.test(ch) ? 1 : (RIGHT_TO_LEFT.test(ch) ? 3 : 2));
+  function directionOf(code) {
+    let d = DIRECTION_OF[code];
+    if (d === 0) { d = directionOfText(String.fromCharCode(code)); DIRECTION_OF[code] = d; }
+    return d;
+  }
+  let marksFor = null;
+  let marksHtml = false;
+  let marksKept = null;
+  // An HTML entity ("&nbsp;", "&#x200F;", "&#1488;") written out at t[i]: its length, or 0.
+  const ENTITY_AT = /^&(?:#[0-9]{1,7}|#[xX][0-9A-Fa-f]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});/;
+  function entityLength(t, i) {
+    const m = ENTITY_AT.exec(t.slice(i, i + 40));
+    return m ? m[0].length : 0;
+  }
+  function directionMarksKept(t, html) {
+    html = !!html;
+    if (marksFor === t && marksHtml === html) return marksKept;
+    const keep = new Set();
+    const n = t.length;
+    let first = 0;
+    while (first < n && isBlankChar(t.charCodeAt(first))) first++;
+    let last = n - 1;
+    while (last >= 0 && isBlankChar(t.charCodeAt(last))) last--;
+    if (first <= last) {
+      if (isDirectionMark(t.charCodeAt(first))) keep.add(first);
+      if (last !== first && isDirectionMark(t.charCodeAt(last))) keep.add(last);
+    }
+    let prevDir = 0;             // the direction of the last letter before this point (0: none yet)
+    let pending = -1;            // the first mark since that letter
+    for (let i = 0; i < n; i++) {
+      const c = t.charCodeAt(i);
+      if (c === 0x200E || c === 0x200F || c === 0x061C) { if (pending < 0) pending = i; continue; }
+      if (html) {
+        // Markup is not text: skip a whole tag or entity, so nothing in it counts as a letter or a mark.
+        if (c === 0x3C && i + 1 < n) {
+          const k = t.charCodeAt(i + 1);
+          if ((k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k === 0x2F) {
+            const close = t.indexOf('>', i + 2);
+            if (close !== -1) { i = close; continue; }
+          }
+        } else if (c === 0x26) {
+          const len = entityLength(t, i);
+          if (len) { i += len - 1; continue; }
+        }
+      }
+      let d;
+      if (c < 0x80) d = (c >= 65 && c <= 90) || (c >= 97 && c <= 122) ? 2 : 1;
+      else if (isHighSurrogate(c) && i + 1 < n && isLowSurrogate(t.charCodeAt(i + 1))) { d = directionOfText(t.slice(i, i + 2)); i++; }
+      else d = directionOf(c);
+      if (d === 1) continue;
+      if (pending >= 0 && prevDir !== 0 && prevDir !== d) keep.add(pending);
+      pending = -1;
+      prevDir = d;
+    }
+    marksFor = t;
+    marksHtml = html;
+    marksKept = keep;
+    return keep;
+  }
+
+  const CONTEXTUAL = new Set([VS15, VS16, ZWNJ, ZWJ, 0x200E, 0x200F, 0x061C]);
+
+  const isBlankChar = (c) => c === 0x20 || (c >= 0x09 && c <= 0x0D) || c === 0xA0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A)
+    || c === 0x2028 || c === 0x2029 || c === 0x202F || c === 0x205F || c === 0x3000 || c === 0xFEFF || c === 0x2800;
+
+  /* A value that holds nothing but spaces and the invisible characters would look empty on the screen: a
+     name, a title or a tag must not be able to. Each run becomes "_" and is counted. (A lookup is only a
+     question: a query with nothing visible in it is no query at all, "", which is what leaving it out is.) */
+  function blankValue(t, lookup, replaced) {
+    if (lookup) return { text: '', count: 0 };
+    let n = 0;
+    const text = t.replace(INVISIBLE_RUN, (run) => {
+      n += run.length;
+      if (replaced) for (let k = 0; k < run.length; k++) replaced.push(run[k]);
+      return '_';
+    });
+    return { text, count: n };
+  }
+
+  // The text as it is stored, and how many flagged characters it held. `lookup`: drop the
+  // direction controls and the byte-order mark instead of replacing them (a read-only command).
+  // `replaced`, when given, receives each character that was replaced (settle compares them).
+  // `html`: the text is HTML (a booking's note), see directionMarksKept.
+  function cleanHidden(s, lookup, replaced, html) {
+    if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
+    if (INVISIBLE_ONLY.test(s)) return blankValue(s, lookup, replaced);
+    let t = s.replace(SILENT_CHARS, '');
+    // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
+    if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
+    t = dropEdges(t);
+    // The same question again, on what would now be stored: a bullet or a wrapper dropped from in front of
+    // a lone direction mark (or a Braille blank) leaves a value that looks empty, exactly as if the mark had
+    // arrived alone. (Asked after every silent drop, not before them: "<bullet><RLM>" was kept as "<RLM>".)
+    if (t !== s && INVISIBLE_ONLY.test(t)) return blankValue(t, lookup, replaced);
+    if (lookup) t = t.replace(LOOKUP_DROP, '');
+    let count = 0;
+    const parts = [];
+    let kept = 0;            // everything before this index is already copied or replaced
+    let runEnd = -1;         // where the last replaced run ended: the next hidden character right there joins it
+    SCAN.lastIndex = 0;
+    let m;
+    while ((m = SCAN.exec(t)) !== null) {
+      const at = m.index;
+      const len = m[0].length;
+      if (m[1]) continue;                                     // a flag emoji, kept whole
+      const cp = m[0].codePointAt(0);
+      if (CONTEXTUAL.has(cp) && keptHere(t, at, len, cp, html)) continue;
+      count++;
+      if (replaced) replaced.push(m[0]);
+      if (at !== runEnd) { if (at > kept) parts.push(t.slice(kept, at)); parts.push('_'); }
+      kept = at + len;
+      runEnd = kept;
+    }
+    marksFor = null; marksKept = null;
+    if (count) {
+      if (kept < t.length) parts.push(t.slice(kept));
+      t = parts.join('');
+    }
+    return { text: t, count };
+  }
+
+  /* What is dropped, without a flag, at the two ends of a value: a byte-order mark (any number), and up
+     to EDGE_CONTROLS_MAX direction embedding / override / isolate controls at each end — the wrapper a
+     chat app or a document puts around a copied phone number, address or Hebrew text. Spaces and
+     direction marks that stand among them stay where they are (a mark there is judged by the usual
+     rule afterwards). A control beyond the fourth at an end, or one inside the value, is left for the
+     scanner, which flags it. */
+  function dropEdges(t) {
+    const n = t.length;
+    let i = 0;
+    let controls = 0;
+    let head = '';
+    for (; i < n; i++) {
+      const c = t.charCodeAt(i);
+      if (c === 0xFEFF) continue;
+      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { head += t[i]; continue; }
+      break;
+    }
+    if (i >= n) return head;
+    let j = n - 1;
+    controls = 0;
+    let tail = '';
+    for (; j >= i; j--) {
+      const c = t.charCodeAt(j);
+      if (c === 0xFEFF) continue;
+      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { tail = t[j] + tail; continue; }
+      break;
+    }
+    if (head.length === i && tail.length === n - 1 - j) return t;       // nothing was dropped
+    return head + t.slice(i, j + 1) + tail;
+  }
+
+  // The one field that holds HTML rather than text: a booking's `note` (see directionMarksKept). Its
+  // top-level key of any bookings.* command; every other field is plain text, "<" and ">" included.
+  const HTML_NOTE_COMMANDS = /^bookings\./;
+
+  // A tally is a Map from the field as it is NAMED to the number of characters replaced there.
+  const tallyAdd = (tally, field, n) => { tally.set(field, (tally.get(field) || 0) + n); };
+
+  /* Cleans every string under `v` in place (v is the run's own private copy) and tallies what was
+     replaced, by field. `changed` remembers the text as it arrived, for every string that was
+     altered at all (replaced or silently dropped). Keys are not cleaned: a schema refuses a key it
+     does not know. A field is named from the SCHEMA: a key the command does not have is reported
+     as "(unknown field)", so a flag or a result never repeats text a caller made up. */
+  function cleanDeep(v, path, shown, schema, st) {
+    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note');
+    const apply = (container, key, at, name, sub) => {
+      const r = cleanDeep(container[key], at, name, sub, st);
+      if (r && r.text !== container[key]) {
+        st.changed.set(at, container[key]);
+        container[key] = r.text;
+        if (r.count) tallyAdd(st.tally, name, r.count);
+      }
+    };
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) apply(v, i, `${path || ''}[${i}]`, `${shown || ''}[${i}]`, schema && schema.items);
+    } else if (v && typeof v === 'object') {
+      const props = (schema && schema.properties) || null;
+      Object.keys(v).forEach((k) => {
+        const known = !!props && Object.prototype.hasOwnProperty.call(props, k);
+        const at = path ? `${path}.${k}` : k;
+        const name = known ? (shown ? `${shown}.${k}` : k) : (shown && shown.endsWith(UNKNOWN_FIELD) ? shown : (shown ? `${shown}.` : '') + UNKNOWN_FIELD);
+        apply(v, k, at, name, known ? props[k] : null);
+      });
+    }
+    return null;
+  }
+
+  /* A stored value that already holds such a character is not touched until a person changes that
+     field — but an Edit dialog sends EVERY field back every time, the unchanged ones included, and
+     the box still holds the old text. Cleaning that echo would rewrite an old record on an edit of
+     something else (and make an untouched name look renamed). So when a PERSON'S dialog (actor
+     'ui') names a record (`id`) and a top-level text field arrives exactly as the stored column
+     OF THAT FIELD holds it, it is that stored value coming back: it is left as it arrived, not
+     cleaned and not flagged. Nothing new can be stored this way — the text is already in that very
+     field of that very record. Two limits keep it from being a way round the rule: it compares a
+     field with its own column only (a note's text cannot excuse the same text in a name), and it
+     is never given to an outside caller, who sends only the fields it changes. */
+  const echoColumn = (field) => field.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+  // A stored comma-separated list (a booking's tags, a project's flags) as its elements.
+  const storedElements = (v) => String(v == null ? '' : v).split(',').map((x) => x.trim()).filter(Boolean);
+  function restoreEchoes(def, data, st, ctx) {
+    if (ctx.actor !== 'ui' || !Number.isInteger(data.id)) return;
+    if (!(def.input.properties && Object.prototype.hasOwnProperty.call(def.input.properties, 'id'))) return;    // a stray id names no record
+    const table = DOMAIN_ENTITY[def.name.split('.')[0]];
+    if (!table) return;
+    const stored = global.DB.row(`SELECT * FROM ${table} WHERE id=?`, [data.id]);
+    if (!stored) return;
+    st.changed.forEach((raw, path) => {
+      // A top-level text field: the stored column of that name holds exactly this text.
+      if (!/[.[]/.test(path)) {
+        const column = echoColumn(path);
+        if (!Object.prototype.hasOwnProperty.call(stored, column) || stored[column] !== raw) return;
+        data[path] = raw;
+        st.tally.delete(path);
+        return;
+      }
+      // An element of a top-level list of text (`tags[1]`, `flags[0]`): the stored list of that name
+      // holds exactly this element. The dialog echoes the whole list back, so each element that is
+      // still what the record holds is left alone; a new or edited element is cleaned as always.
+      const item = /^([A-Za-z]+)\[(\d+)\]$/.exec(path);
+      if (!item || !Array.isArray(data[item[1]])) return;
+      const column = echoColumn(item[1]);
+      if (!Object.prototype.hasOwnProperty.call(stored, column) || typeof stored[column] !== 'string') return;
+      if (typeof raw !== 'string' || !storedElements(stored[column]).includes(raw.trim())) return;
+      data[item[1]][Number(item[2])] = raw;
+      st.tally.delete(path);
+    });
+  }
+
+  /* A lab picked from the Lab / Group list. An old lab name may hold a character the cleaner would
+     replace (it was stored before ruling H1), and the picker offers it as it is. A value that arrives
+     EXACTLY as one of the labs the facility already has is that lab, chosen again: nothing new is stored
+     by it, so it is left as it arrived and is not flagged. (A look-alike spelling of it is not exact, and
+     is cleaned and flagged as always.) Which fields name a lab is written here, by the field's name;
+     the same text typed into any other field gets no such allowance. */
+  const LAB_FIELDS = ['groupOrg', 'organization'];
+  function restoreKnownLabs(def, data, st) {
+    const props = def.input && def.input.properties;
+    if (!props) return;
+    let labs = null;
+    st.changed.forEach((raw, path) => {
+      if (!LAB_FIELDS.includes(path) || !Object.prototype.hasOwnProperty.call(props, path) || typeof raw !== 'string') return;
+      if (!labs) labs = knownLabs();
+      if (!labs.includes(raw)) return;
+      data[path] = raw;
+      st.tally.delete(path);
+    });
+  }
+
+  // Cleans `data` in place. Returns { tally } (empty when nothing was flagged); the tally is
+  // summarised, with whatever a handler adds while it runs, by summarize().
+  function cleanInput(def, data, ctx) {
+    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name) };
+    cleanDeep(data, '', '', def.input, st);
+    if (st.changed.size && data && typeof data === 'object') {
+      restoreEchoes(def, data, st, ctx);
+      restoreKnownLabs(def, data, st);
+    }
+    return { tally: st.tally };
+  }
+
+  // The report a caller is given: null when nothing was flagged, else { count, fields, byField }.
+  // A field's name, at most MAX_FIELD_NAME code points (cut between code points, never through a pair).
+  function capName(name) {
+    const chars = Array.from(String(name));
+    return chars.length > MAX_FIELD_NAME ? chars.slice(0, MAX_FIELD_NAME).join('') + '\u2026' : chars.join('');
+  }
+
+  function summarize(found, derived) {
+    const all = new Map();
+    const add = (field, n) => tallyAdd(all, capName(field), n);
+    if (found) found.tally.forEach((n, field) => add(field, n));
+    if (derived) derived.forEach((n, field) => add(field, n));
+    if (!all.size) return null;
+    let count = 0;
+    all.forEach((n) => { count += n; });
+    const byField = Array.from(all.entries()).map(([field, n]) => ({ field, count: n }));
+    return { count, fields: byField.slice(0, MAX_FLAG_FIELDS).map((f) => f.field), byField };
+  }
+
+  const hiddenSentence = (n) => (n === 1 ? '1 hidden character was stored as _.' : `${n} hidden characters were stored as _.`);
+
+  // What a caller is told: the result's `hiddenCharacters`, and on a success the sentence too.
+  function annotate(res, found) {
+    if (!found) return res;
+    res.hiddenCharacters = { count: found.count, fields: found.fields.slice() };
+    if (res.ok) res.message = (res.message ? res.message + ' ' : '') + hiddenSentence(found.count);
+    return res;
+  }
+
+  /* The flag is written in its OWN small transaction, after the command's transaction has ended —
+     committed or rolled back. A command that is refused (or throws) rolls everything it wrote
+     back, and a flag written inside it would go with it: the attempt that most needs a record is
+     exactly the one that is refused. So run() cleans and tallies first, remembers the tally, runs
+     the command, and only then records the flag, whatever happened. It holds no copy of the text
+     — only which command, which record, which fields and how many characters. ONE row per save,
+     naming its fields (the newest MAX_FLAG_ROWS rows are kept, so a save with many flagged fields
+     cannot push older flags out). A dry run and a lookup write nothing, so they are never flagged
+     here; the assistant bridge records the requests it counts through recordExternalFlag. */
+  const MAX_FLAG_ROWS = 500;
+  // A command's word for the kind of record, for a refusal (a success reports the table itself).
+  const DOMAIN_ENTITY = {
+    people: 'people', instruments: 'instruments', training: 'person_instrument_training', projects: 'projects',
+    milestones: 'milestones', bookings: 'meetings', grants: 'grants', serviceEntries: 'service_entries',
+    customFields: 'kv', outputs: 'project_outputs'
+  };
+
+  // "name, email" — at most MAX_FLAG_FIELDS names, then how many more.
+  function fieldList(names) {
+    const shown = names.slice(0, MAX_FLAG_FIELDS);
+    const rest = names.length - shown.length;
+    return shown.join(', ') + (rest > 0 ? `${shown.length ? ', ' : ''}(${rest} more field${rest === 1 ? '' : 's'})` : '');
+  }
+
+  // Writes one row; returns its id (0 if it could not be written).
+  function writeFlag(command, actor, entity, id, field, count, now) {
+    const DB = global.DB;
+    let rowId = 0;
+    try {
+      DB.transaction(() => {
+        DB.run('INSERT INTO security_flags (at, actor, command, entity, entity_id, field, kind, count) VALUES (?,?,?,?,?,?,?,?)',
+          [now.toISOString(), actor, command, entity, id, field, 'hidden-characters', count]);
+        const r = DB.row('SELECT last_insert_rowid() AS id');
+        rowId = r ? r.id : 0;
+        DB.run('DELETE FROM security_flags WHERE id <= (SELECT MAX(id) FROM security_flags) - ?', [MAX_FLAG_ROWS]);
+      });
+    } catch (e) {
+      // The caller's result matters more than the flag: say so on the console, never throw from here.
+      console.error('Could not record a security flag', e);
+    }
+    return rowId;
+  }
+
+  function recordFlags(def, ctx, found, where, now) {
+    const DB = global.DB;
+    if (!found || def.readOnly || ctx.dryRun || DB.isReadOnly) return;
+    const domain = def.name.split('.')[0];
+    writeFlag(def.name, ctx.actor, where.entity || DOMAIN_ENTITY[domain] || '', where.id != null ? where.id : null,
+      fieldList(found.byField.map((f) => f.field)), found.count, now);
+  }
+
+  /* The assistant bridge counts a request that carried hidden characters the first time a result
+     says so — a dry run included, because before the person has said Allow the bridge only dry-runs
+     — and a request that is then denied, refused or declined never runs for real. So that every
+     counted request has its flag, the bridge asks for it here (it writes nothing itself). `hidden`
+     is the result's own `hiddenCharacters`, `input` the request's input (only its `id` is read, to
+     name the record). The same request run for real afterwards is told not to flag again
+     (`trusted.flagRecorded` in runExternal). Returns true when a row was written. */
+  function recordExternalFlag(name, hidden, input, token) {
+    const def = registry[name];
+    const DB = global.DB;
+    if (!def || def.readOnly || DB.isReadOnly || !hidden || !(hidden.count > 0)) return false;
+    const names = (Array.isArray(hidden.fields) ? hidden.fields : []).filter((f) => typeof f === 'string').map(capName);
+    // `id` names a record only for a command that has an `id` field: on any other a stray `id` is no record.
+    const hasId = !!(def.input.properties && Object.prototype.hasOwnProperty.call(def.input.properties, 'id'));
+    const id = hasId && input && Number.isInteger(input.id) ? input.id : null;
+    const row = writeFlag(name, 'ai', DOMAIN_ENTITY[name.split('.')[0]] || '', id, fieldList(names), hidden.count, new Date());
+    // `token`, when the caller gives an object, receives the row's id so that the real run of the same
+    // request can complete the row (see completeFlag).
+    if (token && typeof token === 'object') token.id = row;
+    return true;
+  }
+
+  /* The row recordExternalFlag wrote is made at the DRY run, before there is a record: a create has no
+     id then. When the request runs for real afterwards, the row is completed — the record it made —
+     and, if the real run found MORE than the dry run did (the records can change while the person
+     decides), the count and fields are raised to what the real run found. The count is never
+     lowered, and nothing here depends on the two runs agreeing. */
+  function completeFlag(rowId, found, where) {
+    const DB = global.DB;
+    if (!(rowId > 0) || DB.isReadOnly) return;
+    try {
+      DB.transaction(() => {
+        const row = DB.row('SELECT * FROM security_flags WHERE id=?', [rowId]);
+        if (!row) return;
+        const entity = row.entity || where.entity || '';
+        const entityId = row.entity_id != null ? row.entity_id : (where.id != null ? where.id : null);
+        let count = row.count; let field = row.field;
+        if (found && found.count > count) { count = found.count; field = fieldList(found.byField.map((f) => f.field)); }
+        DB.run('UPDATE security_flags SET entity=?, entity_id=?, count=?, field=? WHERE id=?', [entity, entityId, count, field, rowId]);
+      });
+    } catch (e) {
+      console.error('Could not complete a security flag', e);
+    }
+  }
+
   /* ---------------- run ---------------- */
+
+  const MAX_TEXT_CHARS = 20000;
+  const MAX_LIST_ITEMS = 500;
+  // The first string or list in an outside caller's input that is too big, at any depth, or null.
+  function tooLarge(v, path) {
+    const at = path || 'input';
+    if (typeof v === 'string' && v.length > MAX_TEXT_CHARS) {
+      return { code: 'too-large', message: `${at} is too long: ${v.length.toLocaleString('en-US')} characters, at most ${MAX_TEXT_CHARS.toLocaleString('en-US')} are accepted. Send less text.`, field: at };
+    }
+    if (Array.isArray(v)) {
+      if (v.length > MAX_LIST_ITEMS) return { code: 'too-large', message: `${at} has too many entries: ${v.length}, at most ${MAX_LIST_ITEMS} are accepted. Send fewer.`, field: at };
+      for (let i = 0; i < v.length; i++) { const r = tooLarge(v[i], `${path || ''}[${i}]`); if (r) return r; }
+    } else if (v && typeof v === 'object') {
+      for (const k of Object.keys(v)) { const r = tooLarge(v[k], path ? `${path}.${k}` : k); if (r) return r; }
+    }
+    return null;
+  }
+
+  /* An input nested deeper than this is refused before anything reads it: real input is two or three
+     levels deep (a booking's staff list is the deepest), and a structure thousands of levels down can
+     only be meant to exhaust the stack of whatever walks it. The walk here keeps its own list instead
+     of calling itself, so it cannot be the thing that overflows. */
+  const MAX_DEPTH = 32;
+  function nestedTooDeep(v) {
+    const stack = [[v, 1]];
+    while (stack.length) {
+      const [x, depth] = stack.pop();
+      if (depth > MAX_DEPTH) return true;
+      for (const child of Object.values(x)) if (child && typeof child === 'object') stack.push([child, depth + 1]);
+    }
+    return false;
+  }
+  const TOO_DEEP = { code: 'invalid-input', message: `The input is nested too deeply: at most ${MAX_DEPTH} levels are accepted.` };
+  const NOT_PLAIN = { code: 'invalid-input', message: 'The input must be plain data' };
+
+  // A private copy of a caller's input, or the refusal that says why there is none. A structure so deep
+  // that copying it overflows the stack is "too deep", not a bug.
+  function copyInput(name, input) {
+    let data;
+    try {
+      data = input == null ? {} : JSON.parse(JSON.stringify(input));
+    } catch (e) {
+      return { refused: { ok: false, command: name, errors: [e instanceof RangeError ? TOO_DEEP : NOT_PLAIN] } };
+    }
+    if (data && typeof data === 'object' && nestedTooDeep(data)) return { refused: { ok: false, command: name, errors: [TOO_DEEP] } };
+    return { data };
+  }
 
   const shownKey = (c) => [c.code, c.title, c.message].join('\u0000');
 
@@ -328,13 +1034,49 @@
     };
   }
 
-  /* Text as it should be COMPARED, never as it is stored: Unicode-normalised, invisible
-     direction marks removed (a name pasted from a right-to-left document can carry one), trimmed
-     and lower-cased by JavaScript, which — unlike SQLite's LOWER() and LIKE — folds É, Ö, Ł and
+  /* Text as it should be COMPARED, never as it is stored: every character that is not drawn removed
+     (direction marks, joiners, variation selectors ... exactly the classes the cleaner replaces, kept
+     ones included: a name pasted from a right-to-left document can carry one), Unicode-normalised,
+     trimmed and lower-cased by JavaScript, which — unlike SQLite's LOWER() and LIKE — folds É, Ö, Ł and
      every other non-ASCII capital. Anything that asks "is this the same name?" or "does this
-     name contain that text?" must compare fold(a) with fold(b). */
+     name contain that text?" must compare fold(a) with fold(b). A record stored before ruling H1
+     may still hold a soft hyphen or a zero-width space, which new input no longer can (it is
+     dropped on the way in), so those are removed here too and old and new text still compare equal. */
+  const IGNORABLE = /[\p{Default_Ignorable_Code_Point}\p{Cf}]/gu;
   function fold(v) {
-    return String(v == null ? '' : v).normalize('NFC').replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').trim().toLowerCase();
+    // Every character that is not drawn goes first (variation selectors, joiners, the Mongolian
+    // selectors, ...), so a hidden one can never make two names differ; then the text is normalised.
+    return String(v == null ? '' : v).replace(IGNORABLE, '').normalize('NFC').trim().toLowerCase();
+  }
+
+  /* fold(), and also without the "_" that the cleaner puts where a hidden character was. Used where
+     the question is "is this the same name or identifier?" (a duplicate check, a lookup): text
+     pasted from a right-to-left document arrives as "_דנה לוי_", and must still be the same name
+     as the "דנה לוי" already on record. A name that really has an underscore still matches
+     itself; the cost is only that two values differing by underscores alone count as the same,
+     which at worst asks one extra question. */
+  function foldLoose(v) {
+    return fold(v).replace(/_+/g, '');
+  }
+
+  // Does the text hold a character that is not drawn (so two names can look the same and not be)?
+  const hasHidden = (v) => ANY_HIDDEN.test(String(v == null ? '' : v));
+
+  /* An ORCID iD as it is stored: 16 characters, 15 digits and a final digit or X, written with
+     dashes in fours (0000-0002-1825-0097). Accepted with or without dashes, with spaces between
+     the groups ("0000 0002 1825 0097"), with an "ORCID:" label in front, and with the
+     https://orcid.org/ address in front (and a slash after it), in either case. Returns null for
+     anything else. The check digit is not verified. Shared by the people commands (which store it)
+     and the people lookup (which searches by it), so it lives here. */
+  function normalizeOrcid(v) {
+    const t = String(v == null ? '' : v).trim()
+      .replace(/^orcid(?:\s+id)?\s*:\s*/i, '')
+      .replace(/^(?:https?:\/\/)?(?:www\.)?orcid\.org\//i, '')
+      .replace(/\/+$/, '')
+      .replace(/[\s\-\u2010-\u2015\u2212]+/g, '');
+    if (!/^[0-9]{15}[0-9Xx]$/.test(t)) return null;
+    const u = t.toUpperCase();
+    return `${u.slice(0, 4)}-${u.slice(4, 8)}-${u.slice(8, 12)}-${u.slice(12)}`;
   }
 
   /* The labs / groups the facility knows: every lab a person belongs to, plus every lab on the
@@ -348,6 +1090,27 @@
     const out = fromPeople.slice();
     DB.vocabList('ORG').forEach((v) => { if (v !== 'Other' && !seen.has(v.toLowerCase())) { seen.add(v.toLowerCase()); out.push(v); } });
     return out.sort((x, y) => x.localeCompare(y));
+  }
+
+  /* After a text transform (h.line, h.clean): `before` is what went in, `after` what came out.
+     The input was already cleaned, so a transform that only removes whitespace and line breaks
+     cannot make a hidden character. This checks that instead of assuming it: a flagged character
+     in the result that the value it came from did not hold (two lone surrogate halves a line
+     break had separated, joined into a tag character by removing it) is cleaned and counted. A
+     stored value that already held such characters (an older record) is left alone — only what
+     the transform MADE counts. */
+  function settle(ctx, before, after, field) {
+    if (!ctx.derived || !ANY_HIDDEN.test(after)) return after;
+    const now = [];
+    const cleaned = cleanHidden(after, false, now);
+    const was = [];
+    cleanHidden(String(before == null ? '' : before), false, was);
+    const had = new Set(was);
+    // More of them than there were, or one of a kind the value did not hold.
+    const made = Math.max(cleaned.count - was.length, now.filter((c) => !had.has(c)).length);
+    if (made <= 0) return after;
+    tallyAdd(ctx.derived, field || DERIVED_FIELD, made);
+    return cleaned.text;
   }
 
   function makeHelpers(input, ctx, now) {
@@ -366,11 +1129,22 @@
         const r = DB.row('SELECT last_insert_rowid() AS id');
         return r ? r.id : null;
       },
-      // Trimmed text; null and undefined become ''. What every dialog does to a text field.
-      clean: (v) => String(v == null ? '' : v).trim(),
+      // Trimmed text; null and undefined become ''. What every dialog does to a text field. A
+      // vertical tab or form feed (PowerPoint's soft break, a PDF page break) is a line break here.
+      // `field` names it for a flag, only if the transform turns out to have built a hidden character.
+      clean: (v, field) => settle(ctx, v, String(v == null ? '' : v).replace(/[\u000B\u000C]/g, '\n').trim(), field),
       // The same for a field the dialog shows as a single-line box: a line break cannot be typed
-      // into one, so a caller's value has its line breaks removed before trimming.
-      line: (v) => String(v == null ? '' : v).replace(/[\r\n]+/g, '').trim(),
+      // into one, so a caller's value has its line breaks (and the Unicode line and paragraph
+      // separators) removed before trimming, and a vertical tab or form feed becomes a space.
+      line: (v, field) => settle(ctx, v, String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim(), field),
+      // Text a handler BUILDS from what it was given (the booking note is sanitised as HTML, which
+      // turns "&#x202E;" into a real direction override): cleaned and counted exactly as the input
+      // was, so the count, the result's `hiddenCharacters` and the flag include it.
+      cleanText: (v, field, opts) => {
+        const r = cleanHidden(String(v == null ? '' : v), false, null, !!(opts && opts.html));
+        if (r.count) tallyAdd(ctx.derived, field || DERIVED_FIELD, r.count);
+        return r.text;
+      },
 
       fail: stop,
 
@@ -418,19 +1192,23 @@
         throw new Stop('choice', { field, title: o.title || 'Please Choose', message: o.message || '', options });
       },
 
-      // Admin Mode gates billing decisions (a manual discount, revoking a lab's discount, waiving
-      // a charge, per-tier rates). The caller's ctx says whether it is on; a command never reads
-      // browser storage itself.
-      admin(message) {
+      // Admin Mode gates the facility's side — people, instruments, grants, service entries,
+      // creating and archiving projects — and every billing decision (a manual discount, revoking
+      // a lab's discount, waiving a charge). The caller's ctx says whether it is on; a command
+      // never reads browser storage itself.
+      admin(message, opts) {
         const text = message || 'Only Admin Mode can do this';
         if (!ctx.admin) stop('admin-required', text);
         // In the app, the person who switched Admin Mode on is the one pressing the button. An
         // outside caller is not that person: Admin Mode being on must not let an assistant give
         // a discount or lower a charge unseen, so each such decision is put to a person.
-        if (ctx.actor === 'ai') {
+        // `coveredByChoice: field` — this same run puts that field's choice to a person, and the
+        // question already says what the assistant chose, so asking twice would be noise.
+        const covered = opts && opts.coveredByChoice && input[opts.coveredByChoice] != null && input[opts.coveredByChoice] !== '';
+        if (ctx.actor === 'ai' && !covered) {
           h.confirm('admin-decision', {
             title: 'Admin Mode Decision',
-            message: `The assistant is asking for a billing change that needs Admin Mode. ${text}. Allow it?`,
+            message: `The assistant is asking for a change that needs Admin Mode. ${text}. Allow it?`,
             confirmText: 'Allow'
           });
         }
@@ -547,10 +1325,10 @@
         const params = [];
         if (o.exceptId != null) { sql += ' AND id <> ?'; params.push(o.exceptId); }
         if (o.where) { sql += ` AND ${o.where}`; (o.params || []).forEach((x) => params.push(x)); }
-        const wanted = fold(value);
+        const wanted = foldLoose(value);
         // The question quotes the EXISTING record's spelling (the first match), so the person sees
         // what they are about to duplicate, not what they typed.
-        const existing = DB.rows(sql, params).find((r) => fold(r.v) === wanted);
+        const existing = DB.rows(sql, params).find((r) => foldLoose(r.v) === wanted);
         if (existing) {
           h.confirm('duplicate-name', {
             title: 'Duplicate Name',
@@ -573,6 +1351,15 @@
      build it (runCommand in app.js). Nothing that originates outside the app — an AI's tool call
      in particular — may ever be passed here as ctx; that is what runExternal below is for. */
   function run(name, input, ctx) {
+    return runCore(name, input, ctx, null);
+  }
+
+  /* run() and runExternal() share this. `shared` is null for a plain run(): this call cleans the
+     input, runs, and records any flag itself. runExternal asks the person questions between runs
+     of the same request, so it cleans ONCE and records ONCE, and hands each run the same
+     { found, where } (`found` is the tally, `where` is filled in with the record the command
+     reached) so none of them cleans again or flags again. */
+  function runCore(name, input, ctx, shared) {
     const def = registry[name];
     if (!def) {
       return { ok: false, command: name, errors: [{ code: 'unknown-command', message: `There is no command named "${name}"` }] };
@@ -581,16 +1368,55 @@
     // and anything that is not plain data (a circular structure, a BigInt) is refused here
     // instead of surfacing later as a raw TypeError.
     let data;
-    try {
-      data = input == null ? {} : JSON.parse(JSON.stringify(input));
-    } catch (_) {
-      return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
+    if (shared) {
+      data = input;      // already a private, cleaned copy: runExternal made it
+    } else {
+      const copy = copyInput(name, input);
+      if (copy.refused) return copy.refused;
+      data = copy.data;
     }
     const c = normalizeCtx(ctx);
     const now = c.now || new Date();
 
+    // An outside caller's input is bounded, and the bound is applied BEFORE anything scans the text: a
+    // list of 500 texts of 20,000 characters is the most the cleaner is ever handed (see tooLarge).
+    if (!shared && c.actor === 'ai') {
+      const big = tooLarge(data, '');
+      if (big) return { ok: false, command: name, errors: [big] };
+    }
+    // Hidden characters are replaced before anything reads the input — the schema's own length and
+    // required checks included — so what is checked is what would be stored.
+    const found = shared ? shared.found : cleanInput(def, data, c);
+    const where = shared ? shared.where : { entity: '', id: null };
+    // What the handler itself finds in text it builds or transforms (h.cleanText, h.line, h.clean)
+    // is tallied here, fresh for every run, and added to what the input held.
+    c.derived = new Map();
+    if (shared) shared.derived = c.derived;
+    // The record a flag names is the one the input's `id` points at — for a command that HAS an `id` field.
+    // A create that carries a stray `id` is refused for it, and must not pin the flag on someone's record 7.
+    if (data && typeof data === 'object' && Number.isInteger(data.id) && def.input.properties
+      && Object.prototype.hasOwnProperty.call(def.input.properties, 'id')) where.id = data.id;
+    // A save that is only the second half of one the person already confirmed (the first half was
+    // flagged) is not flagged again; runExternal records its request once itself.
+    const record = !shared && !(c.confirmed.length > 0);
+    // A lookup is cleaned, never flagged or annotated.
+    const report = () => (def.readOnly ? null : summarize(found, c.derived));
+    try {
+      return annotate(execute(def, name, data, c, now, where), report());
+    } finally {
+      if (record) recordFlags(def, c, report(), where, now);
+    }
+  }
+
+  function execute(def, name, data, c, now, where) {
     const schemaErrors = checkInput(data, def.input);
     if (schemaErrors.length) return { ok: false, command: name, errors: schemaErrors };
+
+    // An outside caller's input is bounded; a dialog's is not (a note can be long).
+    if (c.actor === 'ai') {
+      const big = tooLarge(data, '');
+      if (big) return { ok: false, command: name, errors: [big] };
+    }
 
     // A second tab on the same database may look things up but not change them. Said as a plain
     // refusal here — a dry run included — rather than as an exception from deep inside a write.
@@ -625,6 +1451,8 @@
       global.DB.transaction(() => {
         const out = def.run(data, h) || {};
         result = finish(out);
+        where.entity = out.entity || where.entity;
+        if (out.id != null) where.id = out.id;
         c.innerLogs.forEach((step) => logChange(step.def, step.input, c, step.out, now));
         logChange(def, out.logInput !== undefined ? out.logInput : data, c, out, now);
       });
@@ -657,42 +1485,60 @@
      through every confirmation without asking anyone and reports them in `wouldAsk`, which is how
      a caller can show a person exactly what a change would do before asking for it for real.
      A `choice` goes back to the caller: it is an ordinary input field, and the command itself
-     refuses a choice the caller is not allowed to make. */
+     refuses a choice the caller is not allowed to make.
+     The request is cleaned of hidden characters once, here, and a flag is recorded once for the
+     whole request (a real run only), however many questions it took. */
   async function runExternal(name, input, request, trusted) {
     const dryRun = !!request && request.dryRun === true;
     const t = trusted || {};
     // One private copy, taken now. Whatever the caller does to its own object afterwards — while
     // a person is still reading the question — cannot change what is run once they answer.
-    let frozen;
-    try {
-      frozen = input == null ? {} : JSON.parse(JSON.stringify(input));
-    } catch (_) {
-      return { ok: false, command: name, errors: [{ code: 'invalid-input', message: 'The input must be plain data' }] };
-    }
+    const copy = copyInput(name, input);
+    if (copy.refused) return copy.refused;
+    const frozen = copy.data;
+    const def = registry[name];
+    // The size bound first, so that no text over it is ever scanned (see runCore).
+    const big = def ? tooLarge(frozen, '') : null;
+    if (big) return { ok: false, command: name, errors: [big] };
+    const found = def ? cleanInput(def, frozen, { actor: 'ai' }) : null;
+    const shared = { found, where: { entity: '', id: null }, derived: null };
+    // What was flagged, with whatever the handler's last run added (see h.cleanText).
+    const report = () => (def && !def.readOnly ? summarize(found, shared.derived) : null);
+    const now = new Date();
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown });
     const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
-    for (let i = 0; i < 20; i++) {
-      const res = run(name, frozen, { actor: 'ai', admin: t.admin === true, dryRun, shown });
-      if (!res.confirm) {
-        if (wouldAsk.length) res.wouldAsk = wouldAsk;
-        return res;
-      }
-      if (dryRun) {
-        wouldAsk.push(res.confirm);
-      } else {
-        if (typeof t.approve !== 'function') {
-          return { ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] };
+    try {
+      for (let i = 0; i < 20; i++) {
+        const res = runCore(name, frozen, ctxFor(), shared);
+        if (!res.confirm) {
+          if (wouldAsk.length) res.wouldAsk = wouldAsk;
+          return res;
         }
-        // The approver gets its own copies: it can read what is being asked, not alter it.
-        const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
-        if (yes !== true) {
-          return { ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] };
+        if (dryRun) {
+          wouldAsk.push(res.confirm);
+        } else {
+          if (typeof t.approve !== 'function') {
+            return annotate({ ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] }, report());
+          }
+          // The approver gets its own copies: it can read what is being asked, not alter it.
+          const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
+          if (yes !== true) {
+            return annotate({ ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] }, report());
+          }
         }
+        shown.push(shownKey(res.confirm));
       }
-      shown.push(shownKey(res.confirm));
+      throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
+    } finally {
+      // `flagRecorded`: the bridge already recorded this request when it counted it (see
+      // recordExternalFlag), and it hands over the token that call filled in. A real run completes
+      // that row; a request that was not recorded is flagged here.
+      const recorded = t.flagRecorded;
+      if (def && !recorded) recordFlags(def, { actor: 'ai', dryRun }, report(), shared.where, now);
+      else if (def && !dryRun && recorded && typeof recorded === 'object') completeFlag(recorded.id, report(), shared.where);
     }
-    throw new Error('Commands.runExternal: "' + name + '" kept asking for confirmation');
   }
 
-  global.Commands = { define, has, list, run, runExternal, checkInput, isCalendarDay, fold, knownLabs };
+  global.Commands = { define, has, list, run, runExternal, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs };
 })(window);

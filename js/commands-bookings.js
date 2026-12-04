@@ -74,7 +74,7 @@
     category: { type: 'string', description: 'Booking category from the facility\'s category list (for example "assisted session"), or blank. Some categories bill staff at a reduced percent or require a facility staff member.' },
     note: { type: 'string', description: 'Session notes. May contain simple formatting (bold, italic, lists); anything else is removed before storing.' },
     actions: { type: 'string', description: 'Next steps / action items, plain text.' },
-    tags: { type: 'array', items: { type: 'string' }, description: 'Free-form tags. Blank and repeated tags are dropped; new tags are added to the facility\'s tag list.' },
+    tags: { type: 'array', items: { type: 'string' }, description: 'Free-form tags. Blank and repeated tags are dropped. A tag the facility\'s tag list already has (lists.get "booking-tags") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking\'s tags.' },
     attendeeIds: { type: 'array', items: { type: 'integer' }, uniqueItems: true, description: 'People attending (researchers using the session), by person id. Never billed. A retired person cannot be newly added.' },
     instruments: { type: 'array', items: INSTRUMENT_ITEM, description: 'Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once.' },
     staff: { type: 'array', items: STAFF_ITEM, description: 'Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once.' },
@@ -109,15 +109,15 @@
     const s = cur ? cur.row : null;
     const pick = (key, fromStored, dflt) => (has(input, key) ? input[key] : (s ? fromStored : dflt));
     const v = {
-      title: h.line(pick('title', s && s.title, '')), // G17: a single-line box
+      title: h.line(pick('title', s && s.title, ''), 'title'), // G17: a single-line box
       date: clean(pick('date', s && s.date, '')),
       start: pick('start', s && (s.start_time || ''), '') || '',
       end: pick('end', s && (s.end_time || ''), '') || '',
       projectId: pick('projectId', s && s.project_id, null),
       grantId: pick('grantId', s && s.grant_id, null),
-      groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), '')),
+      groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), ''), 'groupOrg'),
       category: pick('category', s && (s.category || ''), '') || '',
-      actions: h.line(pick('actions', s && (s.actions || ''), '')), // G17: a single-line box
+      actions: h.line(pick('actions', s && (s.actions || ''), ''), 'actions'), // G17: a single-line box
       attendeeIds: (has(input, 'attendeeIds') ? input.attendeeIds : (cur ? cur.attendeeIds : [])).slice(),
       instruments: (has(input, 'instruments') ? input.instruments : (cur ? cur.instruments : []))
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
@@ -129,22 +129,68 @@
     if (v.grantId == null) v.grantId = null;
     // B14: the note is HTML from the rich-text editor and is always sanitised before it is stored.
     // UI.sanitizeHtml('') is '' too; skipping the call for an empty note only spares a DOMParser.
-    v.note = has(input, 'note') ? (input.note ? UI.sanitizeHtml(input.note) : '') : (s ? (s.note || '') : '');
+    // The sanitiser turns an HTML entity such as &#x202E; into the real character, so what comes out is
+    // cleaned and counted like the input was (H1): h.cleanText.
+    v.note = has(input, 'note') ? (input.note ? h.cleanText(UI.sanitizeHtml(input.note), 'note', { html: true }) : '') : (s ? (s.note || '') : '');
     // BK-49: tags trimmed, blanks dropped, exact repeats dropped, case kept — UI.joinTags is the
     // dialog's own normaliser. G17: a tag is typed into a one-line box, so line breaks go first.
     // Title, actions and tags are plain text (B14).
-    v.tags = has(input, 'tags') ? UI.joinTags(input.tags.map((t) => h.line(t))) : (s ? (s.tags || '') : '');
+    v.tags = has(input, 'tags') ? UI.joinTags(input.tags.map((t, i) => h.line(t, `tags[${i}]`))) : (s ? (s.tags || '') : '');
     return v;
   }
 
+  /* The lab decides the discount, so the right lab is never a guess. In this order, the first that
+     answers wins:
+       0. the lab the booking already holds, when the value is that lab as the single-line box shows it
+          (the stored text with its line breaks and outer spaces taken off, which is how every value
+          arrives): the STORED spelling comes back untouched, so an old "BioLab " (a trailing space) is
+          not turned into "BioLab", which may be another lab with another discount, by an edit of the title;
+       1. the spelling the booking already holds, exactly, and then a lab on the list, exactly (every
+          character, hidden ones included: "BioLab" is not "Bio" + a hidden character + "Lab");
+       2. the same name with case, accents and hidden characters set aside. Labs that differ by more than
+          capital letters and accents read the same that way (one has a hidden character the other has not):
+          none is picked, the person is asked for the exact name. Labs that differ ONLY in capital letters
+          ("BioLab" and "biolab") are picked between only when they bill identically, the same group
+          discount and the same pricing tier: then it does not matter which, and the booking's own spelling
+          is used if it is one of them, else the first. If they bill differently, none is picked either;
+       3. only when no lab matches so far, the "_" the cleaner puts where a hidden character was (H1)
+          is ignored too, so a name pasted with a direction mark around it ("_Bio Lab_") is still that lab.
+     Two labs that differ only by an underscore ("Bio_Lab" and "BioLab") are never mixed up. */
+  // What the single-line box makes of a stored text: h.line without the hidden-character check.
+  const asLine = (v) => String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim();
   function checkLab(value, h, s) {
+    const stored = s && s.group_org ? s.group_org : null;
+    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
+    if (stored !== null && asLine(stored) === value) return stored;
     if (!value) return '';
-    const wanted = Commands.fold(value);
-    if (s && s.group_org && Commands.fold(s.group_org) === wanted) return s.group_org;
+    if (stored !== null && stored === value) return stored;
     const labs = h.labs();
-    const hit = labs.find((l) => Commands.fold(l) === wanted);
-    if (hit == null) h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.join(', ')}`, 'groupOrg');
-    return hit;
+    if (labs.includes(value)) return value;
+    // A name that holds a hidden character is shown so that two look-alike names can be told apart.
+    const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
+    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
+    const exact = Commands.fold(value);
+    const same = labs.filter((l) => Commands.fold(l) === exact);
+    if (stored !== null && !same.includes(stored) && Commands.fold(stored) === exact) same.push(stored);
+    if (same.length) {
+      // Labs that differ in a hidden character or an accent are different labs: none is picked.
+      const spelling = (l) => String(l).normalize('NFC').trim().toLowerCase();
+      if (new Set(same.map(spelling)).size > 1) return ambiguous(same);
+      // What is left differs in capital letters only. The booking's own lab, sent in another case, is that
+      // lab: nothing is being chosen. A lab being chosen: one match is that lab; several, only when they bill
+      // the same (the same group discount and the same pricing tier), so that it does not matter which — the
+      // first of them; otherwise none is picked and the person is asked.
+      if (stored !== null && same.includes(stored)) return stored;
+      const billing = (l) => `${DB.getGroupDiscount(l)}|${DB.getGroupTierId(l)}`;
+      if (same.length > 1 && new Set(same.map(billing)).size > 1) return ambiguous(same);
+      return same[0];
+    }
+    const loose = Commands.foldLoose(value);
+    const near = labs.filter((l) => Commands.foldLoose(l) === loose);
+    if (near.length === 1) return near[0];
+    if (!near.length && stored !== null && Commands.foldLoose(stored) === loose) return stored;
+    if (near.length > 1) return ambiguous(near);
+    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg');
   }
 
   function noRepeatedIds(h, list, field, what) {
@@ -628,10 +674,64 @@
     bom.staffLines.forEach((line) => DB.run('INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [mid, line.id, line.start || '', line.end || '', line.line]));
   }
 
-  // Item 7 of the task: the tag list is updated inside the same transaction as the booking (today
-  // it ran after the commit, so a failure there left a saved booking without its tags listed).
-  function rememberTags(tags) {
-    UI.parseTags(tags).forEach((t) => DB.addVocab('BOOKING_TAG', t));
+  /* Tags and the facility's tag list (owner's ruling B18). A tag is free text, but a new one also
+     joins the list every tag picker offers — and that is the facility's list, so:
+
+       with Admin Mode      a tag the list does not have joins it, as it always did (and a one-off
+                            tag typed by someone with Admin Mode becomes an ordinary term);
+       without Admin Mode   (and ALWAYS for the assistant, whatever Admin Mode is in the tab) the
+                            tag is kept ON THAT BOOKING and recorded as one-off in the database
+                            (DB.addOneOffTag): it is not offered by any tag picker, not returned by
+                            lists.get, and a person without Admin Mode who types it on ANOTHER
+                            booking makes it that booking's own one-off tag as well. A tag the list
+                            already has is just used. A one-off tag no booking carries any more is
+                            removed (DB.pruneOneOffTags).
+
+     Only a tag that is NEW TO THIS BOOKING is decided about: an edit that sends back the tags the
+     booking already holds (as the dialog always does) changes nothing — least of all promotes a
+     one-off tag, which a person with Admin Mode must do on purpose in Settings. The plan is made
+     before anything is written, so "is this tag in use on another booking?" never counts the
+     booking being saved; it is carried out after, inside the same transaction as the booking. */
+  function planTags(tags, storedTags, h) {
+    const fold = Commands.fold;
+    const onBooking = new Set(UI.parseTags(storedTags || '').map(fold));
+    const withAdmin = h.ctx.admin === true && h.ctx.actor !== 'ai';
+    const plan = [];
+    UI.parseTags(tags).forEach((t) => {
+      if (onBooking.has(fold(t))) return;
+      const state = DB.tagStatus(t);
+      if (withAdmin) {
+        if (state === 'one-off') plan.push({ tag: t, action: 'promote' });
+        else if (state !== 'listed') plan.push({ tag: t, action: 'list' });
+      } else if (state === 'new' || state === 'one-off') {
+        plan.push({ tag: t, action: 'one-off' });
+      }
+    });
+    return plan;
+  }
+
+  function applyTagPlan(plan) {
+    plan.forEach((p) => {
+      if (p.action === 'list') DB.addVocab('BOOKING_TAG', p.tag);
+      else if (p.action === 'promote') DB.promoteOneOffTag(p.tag);
+      else DB.addOneOffTag(p.tag);
+    });
+    // The booking may just have dropped the last use of a one-off tag.
+    DB.pruneOneOffTags();
+  }
+
+  // data.oneOffTags: the tags this save kept as one-off, only when there are any.
+  const oneOffData = (plan) => {
+    const tags = plan.filter((p) => p.action === 'one-off').map((p) => p.tag);
+    return tags.length ? { oneOffTags: tags } : {};
+  };
+
+  // The one plain sentence a save adds when it made one-off tags.
+  function oneOffSentence(plan, bookings) {
+    const tags = plan.filter((p) => p.action === 'one-off').map((p) => `"${p.tag}"`);
+    if (!tags.length) return '';
+    const list = tags.length > 2 ? `${tags.slice(0, -1).join(', ')} and ${tags[tags.length - 1]}` : tags.join(' and ');
+    return ` The new tag${tags.length === 1 ? '' : 's'} ${list} ${tags.length === 1 ? 'is a one-off tag' : 'are one-off tags'}: kept on ${bookings > 1 ? 'these bookings' : 'this booking'} only and not added to the tag list, because only Admin Mode can add a tag to the list.`;
   }
 
   // The lines a booking was saved with: each instrument's stored amount and charge, each staff
@@ -828,6 +928,7 @@
       // BK-18: one price for every occurrence, at the rates in force now.
       const bom = priceBooking(v);
       const attendees = attendeeNames(v.attendeeIds);
+      const tagPlan = planTags(v.tags, '', h);
       const ids = dates.map((d) => {
         DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, tags)
                 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -838,12 +939,12 @@
         writeLines(mid, bom);
         return mid;
       });
-      rememberTags(v.tags);
+      applyTagPlan(tagPlan);
       return {
         id: ids[0],
         entity: 'meetings',
-        message: ids.length > 1 ? `${ids.length} bookings created` : 'Booking saved',
-        data: Object.assign({ ids, dates }, totalsOf(bom))
+        message: (ids.length > 1 ? `${ids.length} bookings created` : 'Booking saved') + oneOffSentence(tagPlan, ids.length),
+        data: Object.assign({ ids, dates }, totalsOf(bom), oneOffData(tagPlan))
       };
     }
   });
@@ -934,6 +1035,7 @@
       // every line row stays exactly as saved.
       const bom = priceBooking(v);
       const attendees = attendeeNames(v.attendeeIds);
+      const tagPlan = planTags(v.tags, s.tags, h);
       DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
                 discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
                 tier_id=?, tier_overhead_pct=?, category_staff_pct=?, tags=?, updated_at=datetime('now') WHERE id=?`,
@@ -957,9 +1059,9 @@
         DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
         writeLines(id, bom);
       }
-      rememberTags(v.tags);
+      applyTagPlan(tagPlan);
       const saved = changed ? totalsOf(bom) : { subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost };
-      return { id, entity: 'meetings', message: 'Booking updated', data: Object.assign({ repriced: changed }, saved) };
+      return { id, entity: 'meetings', message: 'Booking updated' + oneOffSentence(tagPlan, 1), data: Object.assign({ repriced: changed }, saved, oneOffData(tagPlan)) };
     }
   });
 
@@ -999,6 +1101,7 @@
         DB.run('DELETE FROM meeting_instruments WHERE meeting_id=?', [id]);
         DB.run('DELETE FROM meeting_staff WHERE meeting_id=?', [id]);
         DB.run('DELETE FROM meetings WHERE id=?', [id]);
+        DB.pruneOneOffTags();     // a one-off tag only this booking carried goes with it
         return { id, entity: 'meetings', message: 'Booking deleted', data: { outcome: 'deleted', billingRetained: false } };
       }
 

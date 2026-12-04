@@ -163,6 +163,19 @@ describe('#39 (3): Reports.computeBookingTagRows', () => {
   });
 });
 
+describe('B18: a one-off tag is not offered, but reports still count it', () => {
+  test('the tag picker\'s list leaves it out while Reports.computeBookingTagRows counts the bookings that carry it', async () => {
+    const { DB, Reports } = await freshReportsApp();
+    const { liveProject } = seedFixture(DB);
+    DB.run("INSERT INTO meetings (project_id, title, date, start_time, end_time, tags) VALUES (?, 'Pilot Session', '2026-06-01','09:00','11:00', 'pilot-only, STED')", [liveProject]);
+    DB.addOneOffTag('pilot-only');
+    assert.deepEqual(DB.bookingTagCounts().map((t) => t.tag), ['STED'], 'not offered by any picker');
+    assert.deepEqual(DB.oneOffTags(), [{ tag: 'pilot-only', count: 1 }]);
+    const { rows } = Reports.computeBookingTagRows('2026-06-01', '2026-06-30');
+    assert.deepEqual(rows.map((r) => r.tag).sort(), ['STED', 'pilot-only']);
+  });
+});
+
 describe('#39 (4): bookingtags is the last custom-report entity, and its Tag column is required', () => {
   test('CUSTOM_REPORT_ENTITY_ORDER ends with bookingtags, and getCustomReportColumns marks Tag required', async () => {
     const { Reports } = await freshReportsApp();
@@ -276,6 +289,9 @@ describe('#39 (6): the demo seed leaves tagged bookings, and booking #1\'s regre
 
     const ok = await DB.seedSampleData();
     assert.equal(ok, true, 'seedSampleData should run under ?demo=1');
+
+    // Ruling P10: every seeded person has at least one of the five identifiers.
+    assert.equal(DB.row("SELECT COUNT(*) c FROM people WHERE TRIM(COALESCE(email,'')||COALESCE(mobile,'')||COALESCE(work_id,'')||COALESCE(orcid,'')||COALESCE(other_id,'')) = ''").c, 0);
 
     const taggedCount = DB.row("SELECT COUNT(*) c FROM meetings WHERE TRIM(COALESCE(tags,'')) != ''").c;
     assert.ok(taggedCount >= 4, `expected at least 4 tagged bookings in the demo seed, got ${taggedCount}`);

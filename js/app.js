@@ -101,7 +101,9 @@
         <input type="text" class="input tag-search" placeholder="Search or create a tag…" autocomplete="off" aria-label="Search or create a tag" />
         <div class="tag-dropdown" hidden></div>
         <input type="hidden" id="${id}" value="${esc(value)}" />
-      </div></div>`;
+      </div>
+      ${isAdminMode() ? '' : '<div class="faint small mt-8" data-tag-hint>A new tag you type here is kept on this booking only. Only Admin Mode can add a tag to the list.</div>'}
+    </div>`;
   }
 
   /* ---------------- Helper: Editable Vocabulary Dropdowns ----------------
@@ -126,7 +128,7 @@
     <div class="field">
       <div class="field-vocab-head">
         <label title="${esc(label)}">${esc(label)}${required ? ' *' : ''}</label>
-        <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="vocab-add" data-cat="${category}" data-target="${id}" data-label="${esc(label)}" data-tooltip="Add a new ${esc(label)}">${ic('plus')} Add<span class="vab-more"> New</span></button>
+        <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="vocab-add" data-cat="${category}" data-target="${id}" data-label="${esc(label)}"${gateTip('add a new list term', 'Add a new ' + label)}>${ic('plus')} Add<span class="vab-more"> New</span></button>
       </div>
       <select class="input vocab-select" id="${id}" data-cat="${category}" data-label="${esc(label)}" data-prev="${esc(selected)}">
         <option value="">${placeholder}</option>
@@ -150,7 +152,7 @@
     <div class="field">
       <div class="field-vocab-head">
         <label>${esc(label)}</label>
-        <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="list-add" data-target="${id}" data-title="${esc(modalTitle || label)}" data-cat="${esc(category || '')}" data-tooltip="Register a new ${esc(label)}">${ic('plus')} Add<span class="vab-more"> New</span></button>
+        <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="list-add" data-target="${id}" data-title="${esc(modalTitle || label)}" data-cat="${esc(category || '')}"${gateTip('add a new list term', 'Register a new ' + label)}>${ic('plus')} Add<span class="vab-more"> New</span></button>
       </div>
       <select class="input" id="${id}">
         <option value="">— None —</option>
@@ -172,6 +174,7 @@
   }
 
   function listAddSave(targetId, category) {
+    if (!requireAdmin('add a new list term')) return;
     const dims = document.querySelectorAll('.modal-dim');
     const topDim = dims[dims.length - 1];
     if (!topDim) return;
@@ -216,6 +219,7 @@
   }
 
   function vocabSave(category, targetId) {
+    if (!requireAdmin('add a new list term')) return;
     const dims = document.querySelectorAll('.modal-dim');
     const topDim = dims[dims.length - 1];
     if (!topDim) return;
@@ -296,6 +300,10 @@
           <div class="topbar">
             <span class="title" id="page-title" tabindex="-1">Dashboard</span>
             <div class="grow"></div>
+            <button type="button" class="admin-switch" id="admin-switch" role="switch" aria-checked="false" data-act="toggle-admin-mode">
+              <span class="admin-switch-track" aria-hidden="true"><span class="admin-switch-thumb"></span></span>
+              <span class="admin-switch-label">Admin Mode</span><span class="admin-switch-state">Off</span>
+            </button>
             <span class="saved-dot" id="saved-state" data-tooltip="Your changes save automatically to this browser"><span class="dot"></span><span class="txt">Saved</span></span>
           </div>
           <div class="main-inner" id="view"></div>
@@ -304,6 +312,36 @@
 
     document.querySelectorAll('[data-nav]').forEach((n) => (n.onclick = () => route(n.dataset.nav)));
     UI.updateThemeToggleButtons(document.documentElement.getAttribute('data-theme') || 'light');
+    paintAdminMode();
+  }
+
+  // The always-visible Admin Mode switch and the one sidebar button that depends on it. Called when
+  // the shell is drawn and whenever the switch is flipped; the screen itself is redrawn by refresh().
+  function paintAdminMode() {
+    const on = isAdminMode();
+    const sw = document.getElementById('admin-switch');
+    if (sw) {
+      sw.setAttribute('aria-checked', on ? 'true' : 'false');
+      const state = sw.querySelector('.admin-switch-state');
+      if (state) state.textContent = on ? 'On' : 'Off';
+      sw.title = on
+        ? 'Admin Mode is on: the facility\u2019s people, instruments, grants and settings can be changed. Click to turn it off.'
+        : 'Admin Mode is off: only bookings and the work inside existing projects can be changed. Click to turn it on.';
+    }
+    // Buttons outside the screen that depend on it: [selector, what it does, its usual tooltip].
+    [['.sidebar-foot [data-act="new-project"]', 'create a project', 'Initiate Project'],
+      ['#demo-session-banner [data-act="reset-demo-sandbox"]', 'reset the demo sandbox', '']].forEach(([sel, what, tip]) => {
+      const btn = document.querySelector(sel);
+      if (!btn) return;
+      btn.disabled = !on;
+      if (on) {
+        btn.removeAttribute('data-admin-gate');
+        if (tip) btn.title = tip; else btn.removeAttribute('title');
+      } else {
+        btn.setAttribute('data-admin-gate', what);
+        btn.title = `Turn on Admin Mode (the switch in the top bar) to ${what}.`;
+      }
+    });
   }
 
   function toggleSidebar() {
@@ -441,6 +479,9 @@
       focusRestore = { id: active.id, selStart: active.selectionStart, selEnd: active.selectionEnd };
     }
 
+    // The top-bar switch and the buttons outside this view follow Admin Mode every time the screen is drawn.
+    paintAdminMode();
+
     v.innerHTML =
       name === 'project' ? Views.projectDetail(id) :
       name === 'person' ? Views.personDetail(ctx.person) :
@@ -572,6 +613,9 @@
       if (afterChoice) await afterChoice();
     };
     const isChecked = UI.storage.getItem('crm-hide-startup-modal') === '1';
+    // Starting fresh deletes what is already stored, which is Admin Mode's to do; on an empty
+    // database there is nothing to delete, so it stays open.
+    const startFreshLocked = hasAnythingToClear() && !isAdminMode();
 
     UI.openModal(`
       <div class="startup-modal-inner">
@@ -613,7 +657,10 @@
             <div class="startup-card-body">
               Begin immediately with a clean, empty workspace ready for your own facility's projects, microscope equipment, and researcher registry. Best if you already know the app.
             </div>
-            <button class="btn btn-secondary startup-card-btn" data-act="startup-fresh">
+            <div class="startup-card-body" id="startup-admin-note">
+              To add your first people and instruments, turn on Admin Mode with the switch in the top bar. Without it, only bookings and the work inside existing projects can be changed.
+            </div>
+            <button class="btn btn-secondary startup-card-btn" data-act="startup-fresh"${startFreshLocked ? ' disabled title="Turn on Admin Mode (the switch in the top bar) to clear the data already in this browser."' : ''}>
               ${ic('check')} Start with Clean Database
             </button>
           </div>
@@ -639,6 +686,8 @@
 
       const handleFresh = () => {
         const proceed = async () => {
+          // Admin Mode is read again here, after any confirmation: it may have been switched off meanwhile.
+          if (hasAnythingToClear() && !requireAdmin('clear the data already in this browser')) return;
           savePref();
           // Item 4 (second review): clearAllData() now propagates an upload-deletion failure
           // instead of swallowing it — a facility that hit that failure used to see "All facility
@@ -655,7 +704,8 @@
           UI.toast('All facility data cleared.');
           await runAfterChoice();
         };
-        if (hasAnyData()) {
+        if (hasAnythingToClear()) {
+          if (!requireAdmin('clear the data already in this browser')) return;
           UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, and bookings currently stored in this browser. This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
             if (ok) proceed();
           });
@@ -697,6 +747,20 @@
       (SELECT COUNT(*) FROM meetings) + (SELECT COUNT(*) FROM milestones) + (SELECT COUNT(*) FROM grants) +
       (SELECT COUNT(*) FROM service_entries) + (SELECT COUNT(*) FROM project_outputs) + (SELECT COUNT(*) FROM files)
       as c`);
+    return !!(r && r.c);
+  }
+
+  // Everything DB.clearAllData removes, not only the tables hasAnyData() weighs: a database that
+  // hasAnyData() calls empty can still hold change history, tier rates, custom fields, training
+  // records or links, and clearing it is Admin Mode's to do (owner's ruling A1). The tables are this
+  // fixed list, the same as clearAllData's own.
+  const CLEARABLE_TABLES = ['projects', 'people', 'instruments', 'meetings', 'milestones', 'grants', 'service_entries',
+    'project_outputs', 'files', 'kv', 'person_instrument_training', 'instrument_tier_rates', 'change_log',
+    'project_people', 'project_instruments', 'instrument_staff', 'milestone_owners', 'milestone_instruments',
+    'meeting_people', 'meeting_instruments', 'meeting_staff', 'grant_users'];
+  function hasAnythingToClear() {
+    if (hasAnyData()) return true;
+    const r = DB.row('SELECT ' + CLEARABLE_TABLES.map((t) => '(SELECT COUNT(*) FROM ' + t + ')').join(' + ') + ' AS c');
     return !!(r && r.c);
   }
 
@@ -1015,10 +1079,11 @@
     bar.className = 'temp-session-banner demo-session-banner';
     bar.innerHTML = `
       <span class="temp-session-banner-ic">${ic('sparkles')}</span>
-      <span>Demo sandbox — practice data in its own separate storage. Nothing you do here touches your real facility records.</span>
+      <span>Demo sandbox — practice data in its own separate storage. Nothing you do here touches your real facility records. Admin Mode starts off here too: turn it on with the switch in the top bar to try adding people, instruments and projects.</span>
       <button class="btn btn-secondary btn-sm" type="button" id="demo-banner-why">Why a separate tab?</button>
       <button class="btn btn-secondary btn-sm" type="button" data-act="reset-demo-sandbox">Reset Sandbox</button>`;
     document.body.prepend(bar);
+    paintAdminMode();
 
     // "Reset Sandbox" is wired through the normal data-act dispatcher (see handleAct's
     // 'reset-demo-sandbox' case) rather than a one-off handler here, so the confirm-and-reseed
@@ -1147,6 +1212,7 @@
     renderShell();
     wireGlobal();
     initRouting();
+    startAssistantBridge();
 
     if (!status.persistent) showTemporarySessionBanner();
 
@@ -1264,6 +1330,9 @@
         if (sel.value === 'Other') {
           const prev = sel.dataset.prev || '';
           sel.value = prev;
+          // "Other" is the way to add a new list term, which needs Admin Mode: say so and leave the
+          // field as it was.
+          if (!requireAdmin('add a new list term')) return;
           openAddVocab(sel.dataset.cat, sel.id, sel.dataset.label);
         } else {
           sel.dataset.prev = sel.value;
@@ -1303,6 +1372,58 @@
       importOutputFile(Number(card.dataset.dropOutputs), e.dataTransfer.files[0]);
     });
   }
+
+  /* ---------------- Admin Mode is the permission level (owner's ruling A1) ----------------
+     Without it a person can make and change bookings and work inside an existing project;
+     everything on the facility's side is refused. The commands refuse first (people, instruments,
+     training, grants, service entries, creating / archiving / restoring / duplicating a project);
+     this is the half for what is NOT a command — the Settings saves, "Add New" list terms,
+     renames, backup restore, clearing data — plus the controls that open a refused dialog.
+     There is no login, so this is a safeguard and not real access control (see toggleAdminMode). */
+  function isAdminMode() { return UI.storage.getItem('admin-mode') === '1'; }
+
+  // True when Admin Mode is on. Otherwise says what to do and where the switch is, and returns false.
+  // `what` is a verb phrase in sentence case ("add a person"); the same words go in the controls'
+  // hints (views.js adminGate), so a person is told the same thing before and after pressing.
+  // Attributes for a dialog button that needs Admin Mode: its usual tooltip when on, disabled with
+  // the reason when off (see Views.adminGate).
+  function gateTip(what, tip) {
+    return isAdminMode() ? ` data-tooltip="${esc(tip)}"` : Views.adminGate(what);
+  }
+
+  function requireAdmin(what) {
+    if (isAdminMode()) return true;
+    UI.toast(`Turn on Admin Mode (the switch in the top bar) to ${what}.`, 'error');
+    return false;
+  }
+
+  // Every data-act that starts something only Admin Mode allows, with what to say. The dispatcher
+  // refuses these before the handler runs, so a control that was switched back on from the page
+  // still does nothing. The guided tour opens these dialogs by calling their functions directly,
+  // which is not a change and is not refused. Saves that are not commands also check inside
+  // their own function, because a dialog can outlive the switch.
+  const ADMIN_ACTS = {
+    'new-project': 'create a project', 'duplicate-project': 'duplicate a project',
+    'archive-project': 'archive a project', 'restore-project': 'restore a project',
+    'add-person': 'add a person', 'edit-person': 'edit a person',
+    'retire-person': 'retire or delete a person', 'restore-person': 'restore a person',
+    'ep-add-person': 'register a new person', 'app-add-person': 'register a new person', 'bk-add-person': 'register a new person',
+    'training-add': 'add a training record', 'training-edit': 'edit a training record', 'training-del': 'remove a training record',
+    'add-instrument': 'add an instrument', 'edit-instrument': 'edit an instrument',
+    'retire-instrument': 'retire or delete an instrument', 'restore-instrument': 'restore an instrument',
+    'add-grant': 'add a grant', 'edit-grant': 'edit a grant', 'retire-grant': 'retire or delete a grant', 'restore-grant': 'restore a grant',
+    'add-service-entry': 'add a service entry', 'edit-service-entry': 'edit a service entry',
+    'se-cancel': 'cancel a service entry', 'se-reinstate': 'reinstate a service entry',
+    'save-billing-rates': 'change the billing rates', 'save-cancellation-rules': 'change the cancellation rules',
+    'save-group-discounts': 'change group discounts and tiers', 'save-category-policies': 'change category billing',
+    'category-rename': 'rename a booking category', 'category-remove': 'remove a booking category',
+    'rename-org': 'rename or merge a lab', 'save-grant-display': 'change how grants are displayed',
+    'add-tier': 'add a pricing tier', 'edit-tier': 'edit a pricing tier',
+    'retire-tier': 'retire or delete a pricing tier', 'restore-tier': 'restore a pricing tier',
+    'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
+    'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
+    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list'
+  };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
   // async. err.dbReadOnly is already toasted by DB.js's assertWritable — surfacing it again here
@@ -1346,7 +1467,7 @@
     const confirmed = [];
     let data = input;
     for (;;) {
-      const res = Commands.run(name, data, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1', confirmed });
+      const res = Commands.run(name, data, { actor: 'ui', admin: isAdminMode(), confirmed });
       if (res.ok) return res;
       if (res.confirm) {
         const c = res.confirm;
@@ -1362,13 +1483,16 @@
         continue;
       }
       const error = res.errors[0];
-      UI.toast(error.message, 'error');
+      // A refusal for want of Admin Mode says where the switch is; the command's own sentence
+      // names what was refused ("Only Admin Mode can add a person").
+      UI.toast(error.code === 'admin-required' ? `${error.message}. Turn on Admin Mode with the switch in the top bar.` : error.message, 'error');
       if (opts.onError) opts.onError(error);
       return null;
     }
   }
 
   function handleAct(act, el) {
+    if (Object.prototype.hasOwnProperty.call(ADMIN_ACTS, act) && !requireAdmin(ADMIN_ACTS[act])) return;
     switch (act) {
       case 'toggle-sidebar': return toggleSidebar();
       case 'theme-toggle': return UI.toggleTheme();
@@ -1385,11 +1509,12 @@
         return;
       }
       case 'reset-demo-sandbox': {
+        // (Admin Mode is required: see ADMIN_ACTS.)
         // Surfaced from the demo banner (showDemoBanner), not from Settings — this data-act
         // only ever fires inside a demo tab, where DB.seedSampleData({ force: true }) is
         // allowed to actually re-seed over existing sandbox data.
         UI.confirmModal('Reset Sandbox?', 'This restores the demo sandbox to its original sample data. Anything you changed here will be lost. This does not affect your real facility records.', { danger: true, confirmText: 'Reset Sandbox' }).then(async (yes) => {
-          if (yes) {
+          if (yes && requireAdmin('reset the demo sandbox')) {
             // Item 4 (second review): seedSampleData() calls clearAllData(), which now propagates
             // an upload-deletion failure instead of swallowing it — report that honestly rather
             // than claiming the sandbox was reset.
@@ -1408,7 +1533,7 @@
       }
       case 'clear-data': {
         UI.confirmModal('Clear All Facility Data', 'Are you sure you want to delete all projects, people, instruments, milestones, and bookings? This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then(async (yes) => {
-          if (yes) {
+          if (yes && requireAdmin('clear all data')) {
             // Item 4 (second review): clearAllData() now propagates an upload-deletion failure
             // instead of swallowing it — report that honestly rather than claiming success.
             try {
@@ -1429,6 +1554,13 @@
       case 'toggle-admin-mode': return toggleAdminMode();
       case 'save-billing-rates': return saveBillingRates();
       case 'save-cancellation-rules': return saveCancellationRules();
+      case 'assistant-toggle': return toggleAssistant(el);
+      case 'clear-security-flags': return clearSecurityFlags();
+      case 'keep-tag': return keepOneOffTag(el.dataset.tag);
+      case 'assistant-save': return saveAssistantSettings();
+      case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
+      case 'assistant-code-generate': return generateAssistantCode();
+      case 'assistant-code-copy': return copyAssistantCode();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -1637,7 +1769,7 @@
             ${vocabField({ category: 'PERSON_TYPES', id: 'np-p-type', label: 'Position / Role', selected: 'PI' })}
             ${listPickerField({ id: 'np-p-org', label: 'Lab / Group / Company', values: orgNames(), modalTitle: 'Lab / Group / Company', category: 'ORG' })}
           </div>
-          <div class="field mt-8"><label>Email Address</label><input type="email" class="input" id="np-p-email" placeholder="elena.rostova@institute.org" /></div>
+          <div class="mt-8">${personIdentifierFields('np-p', null)}</div>
         </div>
 
 
@@ -1719,9 +1851,14 @@
     const inputs = {
       title: 'title', code: 'code', status: 'status', priority: 'priority', piId: 'pi', grantId: 'grant',
       modality: 'modality', funding: 'funding', sample: 'sample', startDate: 'start', endDate: 'end',
-      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', organization: 'p-org'
+      'newPi.firstName': 'p-first', name: 'p-first', type: 'p-type', email: 'p-email', mobile: 'p-mobile', workId: 'p-workid',
+      orcid: 'p-orcid', otherId: 'p-otherid', organization: 'p-org'
     };
-    return (error) => { const el = inputs[error.field] && m.querySelector(`#${prefix}-${inputs[error.field]}`); if (el) el.classList.add('is-invalid'); };
+    return (error) => {
+      // A new PI with no identifier is refused as a whole: mark all five boxes.
+      const ids = error.code === 'identifier-required' ? ['p-email', 'p-mobile', 'p-workid', 'p-orcid', 'p-otherid'] : [inputs[error.field]];
+      ids.forEach((id) => { const el = id && m.querySelector(`#${prefix}-${id}`); if (el) el.classList.add('is-invalid'); });
+    };
   }
 
   async function npSave() {
@@ -1732,7 +1869,10 @@
     const val = (id) => m.querySelector(`#np-${id}`).value;
     if (val('p-first').trim() || val('p-last').trim()) {
       delete input.piId;
-      input.newPi = { firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'), email: val('p-email') };
+      input.newPi = {
+        firstName: val('p-first'), lastName: val('p-last'), type: val('p-type'), organization: val('p-org'),
+        email: val('p-email'), mobile: val('p-mobile'), workId: val('p-workid'), orcid: val('p-orcid'), otherId: val('p-otherid')
+      };
     }
     const res = await runCommand('projects.create', input, { onError: markProjectField(m, 'np') });
     if (!res) return;
@@ -1786,7 +1926,7 @@
           <div class="field">
             <div class="field-vocab-head">
               <label>Principal Investigator (PI)</label>
-              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person" data-tooltip="Register new researcher or PI">${ic('plus')} New Member</button>
+              <button type="button" class="btn btn-secondary btn-sm vocab-add-btn" data-act="ep-add-person"${gateTip('register a new person', 'Register new researcher or PI')}>${ic('plus')} New Member</button>
             </div>
             <select class="input" id="ep-pi">
               <option value="">-- Select or None --</option>
@@ -2067,6 +2207,25 @@
   }
 
   /* ---------------- People CRUD with Labs / Organizations ---------------- */
+  // The five identifiers (owner's ruling P10): a person needs at least one, any one will do. The
+  // rule is people.create / people.update's; this only draws the boxes. `prefix` is the dialog's id
+  // prefix ('p', 'pe', or 'np-p' for the inline form in New Project); `p` the stored person, if any.
+  function personIdentifierFields(prefix, p) {
+    const v = (k) => esc((p && p[k]) || '');
+    return `
+      <div class="field">
+        <label>Identifiers</label>
+        <div class="faint small mb-8">Fill in at least one of these five. They are how two people with the same name are told apart.</div>
+        <div class="grid cols-2">
+          <div class="field"><label for="${prefix}-email">Email Address</label><input type="email" class="input" id="${prefix}-email" value="${v('email')}" placeholder="jane.doe@university.edu" /></div>
+          <div class="field"><label for="${prefix}-mobile">Mobile</label><input type="tel" class="input" id="${prefix}-mobile" value="${v('mobile')}" placeholder="Optional" /></div>
+          <div class="field"><label for="${prefix}-workid">Work ID</label><input class="input" id="${prefix}-workid" value="${v('work_id')}" placeholder="Optional" /></div>
+          <div class="field"><label for="${prefix}-orcid">ORCID iD</label><input class="input" id="${prefix}-orcid" value="${v('orcid')}" placeholder="0000-0002-1825-0097" /></div>
+          <div class="field"><label for="${prefix}-otherid">Other ID</label><input class="input" id="${prefix}-otherid" value="${v('other_id')}" placeholder="Optional" /></div>
+        </div>
+      </div>`;
+  }
+
   function addPerson(callback = null) {
     _personSavedCallback = callback;
 
@@ -2080,12 +2239,9 @@
         </div>
         <div class="grid cols-2">
           ${listPickerField({ id: 'p-dept', label: 'Department', values: deptNames(), modalTitle: 'Department', category: 'DEPT' })}
-          <div class="field"><label>Email Address</label><input type="email" class="input" id="p-email" placeholder="jane.doe@university.edu" /></div>
-        </div>
-        <div class="grid cols-2">
-          <div class="field"><label>Mobile</label><input type="tel" class="input" id="p-mobile" placeholder="Optional" /></div>
           <div class="field"><label>Campus</label><input class="input" id="p-campus" placeholder="e.g. Main campus" /></div>
         </div>
+        ${personIdentifierFields('p', null)}
         <div class="field"><label>Research Focus Notes</label><input class="input" id="p-note" placeholder="e.g. Single-molecule localization microscopy" /></div>
         <div class="field">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="p-is-staff" /> Facility Staff (billable by the hour on bookings)</label>
@@ -2106,13 +2262,19 @@
     return {
       name: val('name'), type: val('type'), organization: val('org'), department: val('dept'),
       email: val('email'), mobile: val('mobile'), campus: val('campus'), note: val('note'),
+      workId: val('workid'), orcid: val('orcid'), otherId: val('otherid'),
       isStaff: m.querySelector(`#${prefix}-is-staff`).checked,
       rate: Number(val('rate')) || 0
     };
   }
-  // The command names the field ('name'); the dialog knows which input that is.
+  // The command names the field ('name'); the dialog knows which input that is. A person with no
+  // identifier at all is refused as a whole, so all five boxes are marked.
   function markPersonField(m, prefix) {
-    return (error) => { if (error.field === 'name') m.querySelector(`#${prefix}-name`).classList.add('is-invalid'); };
+    const boxes = { name: ['name'], email: ['email'], mobile: ['mobile'], workId: ['workid'], orcid: ['orcid'], otherId: ['otherid'] };
+    return (error) => {
+      const ids = error.code === 'identifier-required' ? ['email', 'mobile', 'workid', 'orcid', 'otherid'] : (boxes[error.field] || []);
+      ids.forEach((id) => { const el = m.querySelector(`#${prefix}-${id}`); if (el) el.classList.add('is-invalid'); });
+    };
   }
 
   async function pSave() {
@@ -2148,12 +2310,9 @@
         </div>
         <div class="grid cols-2">
           ${listPickerField({ id: 'pe-dept', label: 'Department', values: deptNames(), selected: p.department || '', modalTitle: 'Department', category: 'DEPT' })}
-          <div class="field"><label>Email Address</label><input type="email" class="input" id="pe-email" value="${esc(p.email || '')}" /></div>
-        </div>
-        <div class="grid cols-2">
-          <div class="field"><label>Mobile</label><input type="tel" class="input" id="pe-mobile" value="${esc(p.mobile || '')}" placeholder="Optional" /></div>
           <div class="field"><label>Campus</label><input class="input" id="pe-campus" value="${esc(p.campus || '')}" placeholder="e.g. Main campus" /></div>
         </div>
+        ${personIdentifierFields('pe', p)}
         <div class="field"><label>Research Focus Notes</label><input class="input" id="pe-note" value="${esc(p.note || '')}" /></div>
         <div class="field">
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="pe-is-staff" ${p.is_staff ? 'checked' : ''} /> Facility Staff (billable by the hour on bookings)</label>
@@ -2344,8 +2503,8 @@
     refresh();
   }
 
-  // Admin-gated per-tier rate override table (roadmap 2.2), same admin-mode gate as the Group
-  // Discounts editor and the booking modal's manual discount override. "selectable" here isn't a
+  // Per-tier rate override table (roadmap 2.2). Editing an instrument at all needs Admin Mode
+  // (ruling A1), so the table is always in the form. "selectable" here isn't a
   // picker rule (there's no join row to silently drop) — but a tier this instrument already has an
   // override for stays listed even if it's since been retired, same union-with-current reasoning,
   // so a retired tier's saved rate is still visible (and still an explicit blank-to-clear away from
@@ -2384,7 +2543,6 @@
     const inst = DB.row('SELECT * FROM instruments WHERE id=?', [id]);
     if (!inst) return;
     const currentSupervisors = DB.rows('SELECT person_id FROM instrument_staff WHERE instrument_id=?', [id]).map((r) => r.person_id);
-    const adminOn = UI.storage.getItem('admin-mode') === '1';
 
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('edit')} Edit Instrument</span></div>
@@ -2409,7 +2567,7 @@
           </div>
         </div>
         ${tokenPickerField('supervisor', 'Supervising Staff', '+ Add staff…')}
-        ${adminOn ? instrumentTierRatesHtml(inst) : ''}
+        ${instrumentTierRatesHtml(inst)}
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
@@ -2475,7 +2633,7 @@
         <div class="field">
           <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:2px">
             <label style="margin-bottom:0">Select Person *</label>
-            <button type="button" class="btn btn-secondary btn-sm" data-act="app-add-person" data-tooltip="Register new researcher or staff" style="padding:2px 7px;font-size:11px">
+            <button type="button" class="btn btn-secondary btn-sm" data-act="app-add-person"${gateTip('register a new person', 'Register new researcher or staff')} style="padding:2px 7px;font-size:11px">
               ${ic('plus')} New Person
             </button>
           </div>
@@ -3193,6 +3351,9 @@
     const org = m._bom.groupOrg;
     const scope = await chooseDiscountScope(org);
     if (!scope) return;
+    // Refused without Admin Mode: nothing about the dialog changes (the booking is not marked as
+    // having its discount revoked), so the person is not left looking at a total that no longer holds.
+    if (scope === 'future' && !requireAdmin('change a lab\u2019s standing discount')) return;
     m._bom.groupDiscount = 'revoke';
     if (scope === 'future') {
       DB.setGroupDiscount(org, 0);
@@ -3485,7 +3646,7 @@
       const el = id && m.querySelector('#' + id);
       if (el) el.disabled = !!locked;
     });
-    if (ids.category) m.querySelectorAll(`.vocab-add-btn[data-target="${ids.category}"]`).forEach((b) => { b.disabled = !!locked; });
+    if (ids.category) m.querySelectorAll(`.vocab-add-btn[data-target="${ids.category}"]`).forEach((b) => { b.disabled = !!locked || !isAdminMode(); });
     ['inst', 'staff'].forEach((kind) => {
       const wrap = m.querySelector(`.token-picker[data-kind="${kind}"]`);
       if (wrap && wrap._setDisabled) wrap._setDisabled(!!locked);
@@ -3665,7 +3826,7 @@
         <label class="row small mb-8" style="gap:6px;align-items:center;cursor:pointer" data-tooltip="Lists people from every lab, not just the one chosen above. Doesn't change this booking's billing group — Group/Lab still decides the discount.">
           <input type="checkbox" id="bk-all-labs" /> Show all labs
         </label>
-        <div class="row mb-8"><button type="button" class="btn btn-mint btn-sm" data-act="bk-add-person" data-tooltip="Register someone not in the list yet">${ic('user')} Register New Person</button></div>
+        <div class="row mb-8"><button type="button" class="btn btn-mint btn-sm" data-act="bk-add-person"${gateTip('register a new person', 'Register someone not in the list yet')}>${ic('user')} Register New Person</button></div>
         ${tokenPickerField('inst', 'Assign Instruments', '+ Add instrument…')}
         ${tokenPickerField('staff', 'Assign Facility Staff', '+ Add facility staff…')}
         <div id="bk-conflicts"></div>
@@ -3745,7 +3906,7 @@
         <label class="row small mb-8" style="gap:6px;align-items:center;cursor:pointer" data-tooltip="Lists people from every lab, not just the one chosen above. Doesn't change this booking's billing group — Group/Lab still decides the discount.">
           <input type="checkbox" id="bke-all-labs" /> Show all labs
         </label>
-        <div class="row mb-8"><button type="button" class="btn btn-mint btn-sm" data-act="bk-add-person" data-tooltip="Register someone not in the list yet">${ic('user')} Register New Person</button></div>
+        <div class="row mb-8"><button type="button" class="btn btn-mint btn-sm" data-act="bk-add-person"${gateTip('register a new person', 'Register someone not in the list yet')}>${ic('user')} Register New Person</button></div>
         ${tokenPickerField('inst', 'Assign Instruments', '+ Add instrument…')}
         ${tokenPickerField('staff', 'Assign Facility Staff', '+ Add facility staff…')}
         <div id="bke-conflicts"></div>
@@ -4335,6 +4496,7 @@
   }
 
   async function doRestore() {
+    if (!requireAdmin('restore a backup')) return;
     // Check the read-only guard before even opening the file picker — DB.restoreBackup() also
     // refuses (see its own assertWritable() call), but there's no reason to make a visitor pick a
     // file and step through the whole preview/confirm flow only to be refused at the very end.
@@ -4348,6 +4510,9 @@
     input.onchange = async () => {
       const f = input.files[0];
       if (!f) return;
+      // The picker and the confirmation take as long as the person takes, and Admin Mode may have
+      // been switched off meanwhile: it is read again here and once more just before the restore.
+      if (!requireAdmin('restore a backup')) return;
       const text = await f.text();
       let data;
       try {
@@ -4396,6 +4561,7 @@
       const body = `Restoring will replace your current database with the uploaded file (current → backup):<br><br>${previewRows}${meta ? `<br><br>${esc(meta)}` : ''}<br><br>${willSafetyBackup ? 'A safety copy of your current data will be downloaded first. ' : ''}Continue?`;
       const ok = await UI.confirmModal('Restore Facility Backup', body, { danger: true, confirmText: 'Restore' });
       if (!ok) return;
+      if (!requireAdmin('restore a backup')) return;
       try {
         if (willSafetyBackup) await performBackupDownload('pre-restore');
         await DB.restoreBackup(data);
@@ -4417,6 +4583,7 @@
   function toggleAdminMode() {
     const on = UI.storage.getItem('admin-mode') === '1';
     UI.storage.setItem('admin-mode', on ? '0' : '1');
+    paintAdminMode();
     refresh();
   }
 
@@ -4426,6 +4593,7 @@
   // overhead_external app_config keys are left exactly as migrate() found or seeded them; they're
   // still read by DB.resolveOverheadForOrg as the fallback for any lab with no tier assigned.
   function saveBillingRates() {
+    if (!requireAdmin('change the billing rates')) return;
     const taxEl = document.getElementById('cfg-tax');
     const curEl = document.getElementById('cfg-currency');
     if (!taxEl) return;
@@ -4455,14 +4623,147 @@
     const beforeEl = document.getElementById('cfg-cancel-before-charge');
     const afterEl = document.getElementById('cfg-cancel-after-charge');
     if (!beforeEl || !afterEl) return;
-    if (UI.storage.getItem('admin-mode') !== '1') {
-      UI.toast('Turn on Admin Mode to change the cancellation rules.', 'error');
-      return;
-    }
+    if (!requireAdmin('change the cancellation rules')) return;
     DB.setConfig('cancel_before_start_charge', Number(beforeEl.value) === 1 ? 1 : 0);
     DB.setConfig('cancel_after_start_charge', Number(afterEl.value) === 1 ? 1 : 0);
     UI.toast('Cancellation rules saved');
     refresh();
+  }
+
+  /* ---------------- Assistant Connection (Settings) ----------------
+     The bridge (js/bridge.js) connects this tab to the helper an AI assistant talks to. It is off
+     until the person turns it on here; it adds no rule and no write of its own (every request ends
+     in Commands.runExternal), and every change it is asked for waits for an Allow in the approval
+     dialog. This is only the card's half: reading its two fields, switching it on and off. */
+  function startAssistantBridge() {
+    if (!global.Bridge) return;
+    Bridge.onChange(paintAssistantStatus);
+    Bridge.start({ atBoot: true });
+  }
+
+  // Patches the status line in place (a re-render would wipe a code the person is still typing).
+  function paintAssistantStatus() {
+    const el = document.getElementById('assistant-status');
+    if (!el) return;
+    el.dataset.status = Bridge.status();
+    const text = el.querySelector('.assistant-status-text');
+    if (text) text.textContent = Bridge.describe();
+  }
+
+  // The card's two fields as the bridge stores them, or null (with the offending field marked and a
+  // toast) when one is not usable.
+  function readAssistantFields() {
+    const portEl = document.getElementById('assistant-port');
+    const codeEl = document.getElementById('assistant-code');
+    if (!portEl || !codeEl) return null;
+    const portNum = Number(portEl.value);
+    if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+      portEl.classList.add('is-invalid');
+      UI.toast('Enter a port from 1 to 65535.', 'error');
+      return null;
+    }
+    const code = codeEl.value.trim();
+    if (!code) {
+      codeEl.classList.add('is-invalid');
+      UI.toast('Enter a pairing code. Generate Code makes one.', 'error');
+      return null;
+    }
+    return { port: portNum, code };
+  }
+
+  function saveAssistantSettings() {
+    const fields = readAssistantFields();
+    if (!fields) return;
+    Bridge.saveSettings(fields);
+    UI.toast('Connection settings saved');
+    refresh();
+  }
+
+  function toggleAssistant(el) {
+    if (el.checked) {
+      // A connection turned off for sending hidden characters (three times) comes back only through
+      // a person with Admin Mode, and only then are the mark and the count cleared.
+      if (Bridge.suspended() && !requireAdmin('turn the assistant connection back on')) { el.checked = false; return; }
+      const fields = readAssistantFields();
+      if (!fields) { el.checked = false; return; }
+      if (Bridge.suspended()) Bridge.clearSuspension();
+      Bridge.saveSettings(fields);
+      Bridge.setEnabled(true);
+      UI.toast('Assistant connection turned on');
+    } else {
+      Bridge.setEnabled(false);
+      UI.toast('Assistant connection turned off');
+    }
+    refresh();
+  }
+
+  // "Keep in List" on a one-off booking tag (owner's ruling B18): it becomes an ordinary term, which
+  // every tag picker offers. Not a command (a Settings action), so Admin Mode is checked here too.
+  function keepOneOffTag(tag) {
+    if (!requireAdmin('keep a one-off tag in the list')) return;
+    if (!DB.promoteOneOffTag(String(tag || ''))) { UI.toast('That tag is no longer a one-off tag', 'error'); refresh(); return; }
+    UI.toast(`"${tag}" is now in the tag list`);
+    refresh();
+  }
+
+  // Empties the Security Flags list. Not a command (it is a Settings action, like the other cards),
+  // so Admin Mode is checked here as well as by the dispatcher.
+  function clearSecurityFlags() {
+    if (!requireAdmin('clear the security flags')) return;
+    DB.run('DELETE FROM security_flags');
+    UI.toast('Security flags cleared');
+    refresh();
+  }
+
+  // A new pairing code: 24 characters from an alphabet without look-alikes (no 0 O 1 l I), drawn
+  // from the browser's secure random source. Bytes that would favour some characters are thrown
+  // away, so every character is equally likely. It only fills the box (and shows it, so it can be
+  // copied); the person saves it, and pastes the same code into the extension's settings.
+  const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  function makePairingCode(length = 24) {
+    const limit = 256 - (256 % CODE_ALPHABET.length);
+    let out = '';
+    while (out.length < length) {
+      const bytes = global.crypto.getRandomValues(new Uint8Array(length * 2));
+      for (let i = 0; i < bytes.length && out.length < length; i++) {
+        if (bytes[i] < limit) out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+      }
+    }
+    return out;
+  }
+
+  function generateAssistantCode() {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    if (!(global.crypto && global.crypto.getRandomValues)) {
+      UI.toast('This browser cannot make a code here. Type one of at least 20 characters instead.', 'error');
+      return;
+    }
+    input.value = makePairingCode();
+    input.classList.remove('is-invalid');
+    input.type = 'text';
+    const toggle = document.getElementById('assistant-code-toggle');
+    if (toggle) {
+      toggle.setAttribute('aria-pressed', 'true');
+      toggle.innerHTML = `${ic('x')} Hide`;
+    }
+    UI.toast('New code made. Copy it into the extension\u2019s settings, then save.');
+  }
+
+  function copyAssistantCode() {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    if (!input.value.trim()) { UI.toast('There is no code to copy yet. Generate one first.', 'error'); return; }
+    return UI.copyToClipboard(input.value.trim(), 'Pairing code copied');
+  }
+
+  function toggleAssistantCodeVisible(el) {
+    const input = document.getElementById('assistant-code');
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    el.setAttribute('aria-pressed', show ? 'true' : 'false');
+    el.innerHTML = `${ic(show ? 'x' : 'eye')} ${show ? 'Hide' : 'Show'}`;
   }
 
   // Saves both the standing discount inputs AND the per-org pricing-tier <select>s the Settings
@@ -4470,6 +4771,7 @@
   // feature) — a blank tier selection clears the org's assignment (DB.setGroupTier deletes the
   // row rather than storing a null, so it falls back to the legacy overhead sum, see db.js).
   function saveGroupDiscounts() {
+    if (!requireAdmin('change group discounts and tiers')) return;
     const inputs = [...document.querySelectorAll('.group-discount-input')];
     // Validate every row BEFORE writing any of them — a partial save (some labs written, one
     // rejected midway) would be more confusing than refusing the whole thing up front.
@@ -4493,6 +4795,7 @@
   // independent DB.setCategoryPolicy call — a facility-SETTINGS write, same "applies to NEW
   // bookings only" framing as the card's own copy; no existing meetings row is ever touched here.
   function saveCategoryPolicies() {
+    if (!requireAdmin('change category billing')) return;
     const rowEls = [...document.querySelectorAll('.cat-policy-row')];
     // Validate every row BEFORE writing any of them, via the same rejectOutOfPercentRange helper
     // every other percent field in this file uses: DB.setCategoryPolicy clamps a negative to 0 as
@@ -4570,6 +4873,7 @@
         <button class="btn btn-primary" id="cat-rename-go">${ic('check')} Rename Category</button>
       </div>`, (modalEl) => {
       modalEl.querySelector('#cat-rename-go').onclick = () => {
+        if (!requireAdmin('rename a booking category')) return;
         const newName = modalEl.querySelector('#cat-rename-to').value.trim();
         if (!newName) { UI.toast('Enter a new name', 'error'); return; }
         if (newName === cat) { UI.toast('That’s already the current name', 'error'); return; }
@@ -4588,6 +4892,7 @@
   // (DB.countBookingCategoryRefs === 0); otherwise the admin is pointed at rename instead, since
   // a category still in use can't just vanish out from under its bookings.
   async function removeCategoryFromSettings(cat) {
+    if (!requireAdmin('remove a booking category')) return;
     const refs = DB.countBookingCategoryRefs(cat);
     if (refs > 0) {
       UI.toast(`This category is still used by ${refs} booking${refs === 1 ? '' : 's'} — rename it instead.`, 'error');
@@ -4639,6 +4944,7 @@
   }
 
   async function renameOrgFromSettings() {
+    if (!requireAdmin('rename or merge a lab')) return;
     const fromEl = document.getElementById('rename-org-from');
     const toEl = document.getElementById('rename-org-to');
     if (!fromEl || !toEl) return;
@@ -4976,8 +5282,6 @@
         </div>
         ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
-        ${!e.is_cancelled && (Number(e.total_cost) || 0) > 0 && UI.storage.getItem('admin-mode') !== '1'
-          ? '<div class="hint" id="see-admin-hint">Lowering this entry\'s charge needs Admin Mode.</div>' : ''}
       </div></div>
       <div class="foot">
         ${e.is_cancelled
@@ -5185,6 +5489,7 @@
   }
 
   function saveGrantDisplay() {
+    if (!requireAdmin('change how grants are displayed')) return;
     const el = document.getElementById('cfg-grant-display');
     if (!el) return;
     DB.setConfig('grant_display', el.value === 'number' ? 'number' : 'name');
@@ -5212,6 +5517,7 @@
   }
 
   function ptSave() {
+    if (!requireAdmin('add a pricing tier')) return;
     const m = UI.topModal();
     const name = m.querySelector('#pt-name').value.trim();
     if (!name) { UI.toast('Tier name required', 'error'); return; }
@@ -5240,6 +5546,7 @@
   }
 
   function ptEditSave(id) {
+    if (!requireAdmin('edit a pricing tier')) return;
     const m = UI.topModal();
     const name = m.querySelector('#pte-name').value.trim();
     if (!name) { UI.toast('Tier name required', 'error'); return; }
@@ -5256,6 +5563,7 @@
      — so it's retired rather than deleted once anything references it. Zero references (a mistyped
      entry, never assigned or billed) is the only case a real delete is offered. */
   async function retirePricingTier(id) {
+    if (!requireAdmin('retire or delete a pricing tier')) return;
     const t = DB.row('SELECT name FROM pricing_tiers WHERE id=?', [id]);
     if (!t) return;
     const refs = DB.countTierRefs(id);
@@ -5295,6 +5603,7 @@
   }
 
   function restorePricingTier(id) {
+    if (!requireAdmin('restore a pricing tier')) return;
     const t = DB.row('SELECT name FROM pricing_tiers WHERE id=?', [id]);
     if (!t) return;
     DB.setRetired('pricing_tiers', id, false);

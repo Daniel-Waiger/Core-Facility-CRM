@@ -66,8 +66,11 @@
   // differs from the one the project already holds, so two old projects that already share a code
   // spelling stay editable.
   function checkCodeFree(code, h, exceptId) {
-    const wanted = fold(code);
-    const clash = DB.rows('SELECT id, code FROM projects WHERE id <> ?', [exceptId == null ? -1 : exceptId]).some((r) => fold(r.code) === wanted);
+    // Compared exactly (fold), not loosely: a code is an identifier, and "IMG2024" and "IMG_2024" are two
+    // codes. (A hidden character in a pasted code is dropped by fold; one the cleaner already replaced
+    // is the "_" it left, and is a real character of the code now.)
+    const wanted = Commands.fold(code);
+    const clash = DB.rows('SELECT id, code FROM projects WHERE id <> ?', [exceptId == null ? -1 : exceptId]).some((r) => Commands.fold(r.code) === wanted);
     if (clash) h.fail('duplicate-code', `The code "${code}" is already used by another project`, 'code');
   }
 
@@ -101,7 +104,11 @@
       lastName: { type: 'string', description: 'Last name.' },
       type: { type: 'string', description: 'Position / Role — a term from the Position / Role list. Defaults to PI.' },
       organization: { type: 'string', description: 'Lab / Group / Company. Free text.' },
-      email: { type: 'string', description: 'Email address.' }
+      email: { type: 'string', description: 'Email address. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId.' },
+      mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
+      workId: { type: 'string', description: 'Work ID: employee, student or staff number at their institution. One of the five identifiers.' },
+      orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), with or without dashes or the https://orcid.org/ address. One of the five identifiers.' },
+      otherId: { type: 'string', description: 'Any other identifier. One of the five identifiers.' }
     }
   };
 
@@ -166,12 +173,13 @@
   Commands.define({
     name: 'projects.create',
     title: 'Create Project',
-    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id.',
+    description: 'Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step, who needs at least one of email, mobile, workId, orcid or otherId), not both; the PI is also added to the project\'s team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({}, PROJECT_FIELDS, { piId: PI_FIELD, newPi: NEW_PI_SCHEMA })
     },
     run(input, h) {
+      h.admin('Only Admin Mode can create a project');
       const v = validateProject(overlay({ title: '', status: 'Initiated', priority: 'Medium', flags: [] }, input), h, null, 'Project title is required', true);
 
       if (input.piId != null && input.newPi) h.fail('pi-conflict', 'Choose an existing person as PI or register a new one, not both', 'piId');
@@ -187,8 +195,8 @@
       const code = generateProjectCode(h);
       checkCodeFree(code, h, null);
 
-      // The inline "Register New Person" form is people.create with the four fields the form has
-      // (name, position, lab, email), run as a step of this command so the person and the project
+      // The inline "Register New Person" form is people.create with the fields the form has
+      // (name, position, lab and the five identifiers), run as a step of this command so the person and the project
       // are one all-or-nothing save and every People rule — position list, namesake question —
       // applies here exactly as it does on the People screen. Its refusals name its own fields
       // (name, type, …) because it is the one refusing. It runs BEFORE the project's own
@@ -197,7 +205,9 @@
       let createdPerson = null;
       if (newName) {
         const type = input.newPi.type === undefined ? 'PI' : h.line(input.newPi.type);
-        const out = h.call('people.create', { name: newName, type, organization: h.line(input.newPi.organization), email: h.line(input.newPi.email) });
+        const np = input.newPi;
+        const out = h.call('people.create', { name: newName, type, organization: h.line(np.organization), email: h.line(np.email),
+          mobile: h.line(np.mobile), workId: h.line(np.workId), orcid: h.line(np.orcid), otherId: h.line(np.otherId) });
         piId = out.id;
         const stored = DB.row('SELECT name, type FROM people WHERE id=?', [piId]);
         createdPerson = { id: piId, name: stored.name, type: stored.type };
@@ -326,10 +336,11 @@
   Commands.define({
     name: 'projects.archive',
     title: 'Archive or Delete Project',
-    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser\'s storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted.',
+    description: 'Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person\'s confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser\'s storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted. Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can archive or delete a project');
       const p = h.need('projects', input.id, 'Project');
       const pid = input.id;
       if (p.is_archived) h.fail('already-archived', `"${p.title}" is already archived`, 'id');
@@ -387,9 +398,10 @@
   Commands.define({
     name: 'projects.restore',
     title: 'Restore Project',
-    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome "restored".',
+    description: 'Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome "restored". Needs Admin Mode.',
     input: { type: 'object', properties: { id: ID('The project\'s id.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can restore a project');
       const p = h.need('projects', input.id, 'Project');
       if (!p.is_archived) h.fail('not-archived', `"${p.title}" is not archived`, 'id');
       DB.setProjectArchived(input.id, false);
@@ -402,9 +414,10 @@
   Commands.define({
     name: 'projects.duplicate',
     title: 'Duplicate Project',
-    description: 'Create a copy of a project as a new template, titled "<title> (Copy)" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a "(Copy)" title that already exists asks again. Works on an archived project; the copy is active.',
+    description: 'Create a copy of a project as a new template, titled "<title> (Copy)" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a "(Copy)" title that already exists asks again. Works on an archived project; the copy is active. Needs Admin Mode.',
     input: { type: 'object', properties: { id: ID('The id of the project to copy.') }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can duplicate a project');
       const src = h.need('projects', input.id, 'Project');
       h.confirm('duplicate-project', {
         title: 'Duplicate Project',

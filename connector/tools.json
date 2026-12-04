@@ -1,0 +1,2746 @@
+[
+  {
+    "name": "bookings.cancel",
+    "title": "Cancel Booking",
+    "description": "Cancel a booking. It stays on the record with its line items and frees its instrument and staff time. Whether its charge still counts toward Project Costs follows the facility's cancellation rules (by default: dropped before the start time, kept after it). After the start time, in Admin Mode, a person chooses to keep or waive the charge (`billing`); without Admin Mode `billing` may only repeat what the rule gives. A booking with no attendees, instruments, staff or cost is an empty note and is deleted permanently instead. Every outcome needs a person's confirmation. The keep-or-waive choice exists only for a booking that has a charge. Deleting an empty booking destroys it completely — its title, notes, action items and tags are lost — and `billing` is ignored there. Returns data.outcome (\"cancelled\" or \"deleted\") and data.billingRetained. Refuses a booking that is already cancelled — use bookings.reinstate to undo.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The booking's id."
+        },
+        "billing": {
+          "type": "string",
+          "enum": [
+            "keep",
+            "waive"
+          ],
+          "description": "Keep or waive the charge. Chosen by a person in Admin Mode when a started booking with a charge is cancelled."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.conflicts",
+    "title": "Check Booking Conflicts",
+    "description": "Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument's own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking's new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The day, YYYY-MM-DD, or blank / null for none."
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "Start time, HH:MM, or blank / null for none."
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "End time, HH:MM, or blank / null for none."
+        },
+        "instrumentIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Instrument ids to check."
+        },
+        "staffIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Facility staff person ids to check."
+        },
+        "category": {
+          "type": "string",
+          "description": "The booking category, for the staff-required warning."
+        },
+        "excludeId": {
+          "type": "integer",
+          "description": "An existing booking being edited: it is not counted against itself."
+        },
+        "skipNotice": {
+          "type": "boolean",
+          "description": "Skip the advance-notice rule. When omitted with excludeId, it is skipped exactly when the date and start time are unchanged from what is stored (an edit that does not move the booking)."
+        },
+        "repeatWeeks": {
+          "type": "integer",
+          "description": "Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil."
+        },
+        "repeatUntil": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created. Blank or null means no repeat."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.create",
+    "title": "New Booking",
+    "description": "Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility's current rates and saved with the booking; the lab's standing group discount applies automatically. Refuses a slot that clashes with another booking or breaks an instrument's booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking's id; data.ids lists every booking created.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "What the session is, for example \"Confocal imaging, live cells\". Required when creating a booking; an edit cannot make it blank."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "The day of the session, YYYY-MM-DD (a local calendar day). Required when creating a booking; an edit cannot make it blank. Past days are allowed, for logging a session after the fact."
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "Start time, HH:MM (24-hour), or blank / null for none. Give start and end together or not at all; a booking with any instrument or staff member must have both."
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "End time, HH:MM (24-hour), after the start, or blank / null for none."
+        },
+        "projectId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The project this session is billed to, or null for facility-wide work. Booking onto an archived project asks for confirmation first."
+        },
+        "grantId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The grant this session is billed against, or null. A retired grant cannot be newly chosen."
+        },
+        "groupOrg": {
+          "type": "string",
+          "description": "The lab / group being billed: blank, or a lab the facility already knows (a lab on someone's record, or one on the Labs list). It decides the lab's standing group discount and its pricing tier."
+        },
+        "category": {
+          "type": "string",
+          "description": "Booking category from the facility's category list (for example \"assisted session\"), or blank. Some categories bill staff at a reduced percent or require a facility staff member."
+        },
+        "note": {
+          "type": "string",
+          "description": "Session notes. May contain simple formatting (bold, italic, lists); anything else is removed before storing."
+        },
+        "actions": {
+          "type": "string",
+          "description": "Next steps / action items, plain text."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
+        },
+        "attendeeIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "People attending (researchers using the session), by person id. Never billed. A retired person cannot be newly added."
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The instrument's id."
+              },
+              "amount": {
+                "type": "number",
+                "description": "Quantity billed for an instrument charged per unit (per sample, per gram, …). Ignored, and stored as 0, for an instrument charged by time — its charge comes from the booking's start and end. Cannot be negative."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once."
+        },
+        "staff": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The facility staff member's person id."
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking's own start–end."
+              },
+              "end": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "End of the time billed for this person (HH:MM), or blank / null."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once."
+        },
+        "manualDiscountPct": {
+          "type": "number",
+          "description": "Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it."
+        },
+        "groupDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
+        },
+        "repeatWeeks": {
+          "type": "integer",
+          "description": "Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil."
+        },
+        "repeatUntil": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created. Blank or null means no repeat."
+        }
+      },
+      "required": [
+        "title",
+        "date"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.get",
+    "title": "Get Booking",
+    "description": "Everything stored about one booking, by the id from bookings.list or instruments.schedule: title, date, times, project, grant, category, tags, note, actions, who attended, each instrument line (amount and what it cost), each staff line (the hours billed — window null means the whole booking — and what it cost), every money figure (subtotal, discounts, total before tax, total), and whether it was cancelled and whether the charge was kept. Use it before changing or cancelling a booking. Works for cancelled bookings too.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The booking's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.list",
+    "title": "List Bookings",
+    "description": "The bookings between two dates (both days included, at most 366 days apart), oldest first: by date, then start time, then id. Each has the id, title, date, times, project (null for a booking that belongs to no project), category, attendees, instruments, staff, the saved total, and whether it is cancelled and whether the charge was kept. Use it to see what is on the calendar, to find a booking's id before bookings.get, bookings.update or bookings.cancel, or to answer \"what did Dana book last month\". Narrow it with projectId, instrumentId or personId (an attendee or a staff member). Cancelled bookings are only listed when includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching bookings that count toward costs, not just this page: a cancelled booking whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not. Ids of people, instruments and projects come from people.find, instruments.find and projects.find. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date",
+          "minLength": 1,
+          "description": "First day, YYYY-MM-DD."
+        },
+        "to": {
+          "type": "string",
+          "format": "date",
+          "minLength": 1,
+          "description": "Last day, YYYY-MM-DD (included). At most 366 days after from."
+        },
+        "projectId": {
+          "type": "integer",
+          "description": "Only bookings of this project."
+        },
+        "instrumentId": {
+          "type": "integer",
+          "description": "Only bookings that use this instrument."
+        },
+        "personId": {
+          "type": "integer",
+          "description": "Only bookings this person attended or staffed."
+        },
+        "includeCancelled": {
+          "type": "boolean",
+          "description": "True to list cancelled bookings too. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.price",
+    "title": "Price Booking",
+    "description": "Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab's group discount and any manual discount, overhead (from the lab's pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking's saved total unchanged (nothing that affects price changed) or re-price it at today's rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today's rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member's billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "Optional: an existing booking to price an edit of."
+        },
+        "title": {
+          "type": "string",
+          "description": "What the session is, for example \"Confocal imaging, live cells\". Required when creating a booking; an edit cannot make it blank."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "The day of the session, YYYY-MM-DD (a local calendar day). Required when creating a booking; an edit cannot make it blank. Past days are allowed, for logging a session after the fact."
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "Start time, HH:MM (24-hour), or blank / null for none. Give start and end together or not at all; a booking with any instrument or staff member must have both."
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "End time, HH:MM (24-hour), after the start, or blank / null for none."
+        },
+        "projectId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The project this session is billed to, or null for facility-wide work. Booking onto an archived project asks for confirmation first."
+        },
+        "grantId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The grant this session is billed against, or null. A retired grant cannot be newly chosen."
+        },
+        "groupOrg": {
+          "type": "string",
+          "description": "The lab / group being billed: blank, or a lab the facility already knows (a lab on someone's record, or one on the Labs list). It decides the lab's standing group discount and its pricing tier."
+        },
+        "category": {
+          "type": "string",
+          "description": "Booking category from the facility's category list (for example \"assisted session\"), or blank. Some categories bill staff at a reduced percent or require a facility staff member."
+        },
+        "note": {
+          "type": "string",
+          "description": "Session notes. May contain simple formatting (bold, italic, lists); anything else is removed before storing."
+        },
+        "actions": {
+          "type": "string",
+          "description": "Next steps / action items, plain text."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
+        },
+        "attendeeIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "People attending (researchers using the session), by person id. Never billed. A retired person cannot be newly added."
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The instrument's id."
+              },
+              "amount": {
+                "type": "number",
+                "description": "Quantity billed for an instrument charged per unit (per sample, per gram, …). Ignored, and stored as 0, for an instrument charged by time — its charge comes from the booking's start and end. Cannot be negative."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once."
+        },
+        "staff": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The facility staff member's person id."
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking's own start–end."
+              },
+              "end": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "End of the time billed for this person (HH:MM), or blank / null."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once."
+        },
+        "manualDiscountPct": {
+          "type": "number",
+          "description": "Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it."
+        },
+        "groupDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
+        },
+        "repeatWeeks": {
+          "type": "integer",
+          "description": "Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil."
+        },
+        "repeatUntil": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Repeat the booking until this day (inclusive), YYYY-MM-DD, on or after the booking date. Each occurrence becomes its own independent booking; at most 52 are created at once, and every occurrence must be free before any is created. Blank or null means no repeat."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.reinstate",
+    "title": "Reinstate Booking",
+    "description": "Undo a cancellation: the booking holds its instrument and staff time again and its charge counts toward Project Costs as normal. Refused if that time has since been booked by someone else or breaks an instrument's booking limits (advance notice is not re-checked). Refuses a booking that is not cancelled. The result says data.outcome \"reinstated\".",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The booking's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "bookings.update",
+    "title": "Edit Booking",
+    "description": "Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking's whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today's rates. Changing the lab applies the new lab's standing discount. A re-price keeps the booking's saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount), and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The booking's id."
+        },
+        "title": {
+          "type": "string",
+          "description": "What the session is, for example \"Confocal imaging, live cells\". Required when creating a booking; an edit cannot make it blank."
+        },
+        "date": {
+          "type": "string",
+          "format": "date",
+          "description": "The day of the session, YYYY-MM-DD (a local calendar day). Required when creating a booking; an edit cannot make it blank. Past days are allowed, for logging a session after the fact."
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "Start time, HH:MM (24-hour), or blank / null for none. Give start and end together or not at all; a booking with any instrument or staff member must have both."
+        },
+        "end": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "time",
+          "description": "End time, HH:MM (24-hour), after the start, or blank / null for none."
+        },
+        "projectId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The project this session is billed to, or null for facility-wide work. Booking onto an archived project asks for confirmation first."
+        },
+        "grantId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The grant this session is billed against, or null. A retired grant cannot be newly chosen."
+        },
+        "groupOrg": {
+          "type": "string",
+          "description": "The lab / group being billed: blank, or a lab the facility already knows (a lab on someone's record, or one on the Labs list). It decides the lab's standing group discount and its pricing tier."
+        },
+        "category": {
+          "type": "string",
+          "description": "Booking category from the facility's category list (for example \"assisted session\"), or blank. Some categories bill staff at a reduced percent or require a facility staff member."
+        },
+        "note": {
+          "type": "string",
+          "description": "Session notes. May contain simple formatting (bold, italic, lists); anything else is removed before storing."
+        },
+        "actions": {
+          "type": "string",
+          "description": "Next steps / action items, plain text."
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Free-form tags. Blank and repeated tags are dropped. A tag the facility's tag list already has (lists.get \"booking-tags\") is simply used. A tag that is not on the list is kept on this booking only, as a one-off tag, and is not offered for other bookings; only a person with Admin Mode in the app can add a tag to the list. When sent on an edit, this list replaces the booking's tags."
+        },
+        "attendeeIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "People attending (researchers using the session), by person id. Never billed. A retired person cannot be newly added."
+        },
+        "instruments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The instrument's id."
+              },
+              "amount": {
+                "type": "number",
+                "description": "Quantity billed for an instrument charged per unit (per sample, per gram, …). Ignored, and stored as 0, for an instrument charged by time — its charge comes from the booking's start and end. Cannot be negative."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once."
+        },
+        "staff": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "The facility staff member's person id."
+              },
+              "start": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking's own start–end."
+              },
+              "end": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "time",
+                "description": "End of the time billed for this person (HH:MM), or blank / null."
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          "description": "Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once."
+        },
+        "manualDiscountPct": {
+          "type": "number",
+          "description": "Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it."
+        },
+        "groupDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "changes.list",
+    "title": "Recent Changes",
+    "description": "The most recent changes made to the facility's records, newest first: when, who made it (actor \"ui\" = a person in the app, \"ai\" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer \"what changed\", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility's local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as \"people.create\"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        },
+        "actor": {
+          "type": "string",
+          "enum": [
+            "ui",
+            "ai"
+          ],
+          "description": "\"ui\" for changes made in the app, \"ai\" for changes made by the assistant."
+        },
+        "command": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Only changes made by this command, for example \"people.create\". Must be a real command name."
+        },
+        "entity": {
+          "type": "string",
+          "enum": [
+            "people",
+            "instruments",
+            "training",
+            "projects",
+            "milestones",
+            "bookings",
+            "grants",
+            "serviceEntries",
+            "customFields",
+            "outputs"
+          ],
+          "description": "Only changes to this kind of record."
+        },
+        "entityId": {
+          "type": "integer",
+          "description": "Only changes to the record with this id (best combined with entity)."
+        },
+        "since": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Only changes made on or after this local calendar day, YYYY-MM-DD."
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Only changes made on or before this local calendar day, YYYY-MM-DD."
+        },
+        "includeInput": {
+          "type": "boolean",
+          "description": "True to include the details that were sent with each change. Default false."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "customFields.create",
+    "title": "Add Custom Field",
+    "description": "Add a custom name/value field to a project (for example \"Ethics Approval No.\" = \"ET-2026-014\"). Both the name and the value are required. If the project already has a field with the same name it asks for confirmation first, and if the project is archived it asks for confirmation before adding to it. Returns the new field's id.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project this field belongs to."
+        },
+        "key": {
+          "type": "string",
+          "description": "Field name, for example \"Ethics Approval No.\". Required. Line breaks are removed."
+        },
+        "value": {
+          "type": "string",
+          "description": "Field value. Required. Line breaks are removed."
+        }
+      },
+      "required": [
+        "projectId",
+        "key",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "customFields.delete",
+    "title": "Delete Custom Field",
+    "description": "Permanently delete a custom field from a project. Needs a person's confirmation, and cannot be undone. The result says data.outcome \"deleted\".",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The custom field's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "customFields.update",
+    "title": "Edit Custom Field",
+    "description": "Change the name and/or value of a project's custom field. Send the id and only what changes. Both name and value must still be filled in afterwards. Renaming it to a name another field on the same project already has asks for confirmation first. A field cannot be moved to another project.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The custom field's id."
+        },
+        "key": {
+          "type": "string",
+          "description": "New field name."
+        },
+        "value": {
+          "type": "string",
+          "description": "New field value."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "facility.now",
+    "title": "Today's Date and Time",
+    "description": "Today's date, the weekday, the current local time and time zone, and the dates and weekdays of the next 7 days. Call it before using any relative date (\"today\", \"tomorrow\", \"Thursday\", \"next week\"), so the date you send is a real calendar day and not a guess.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "grants.create",
+    "title": "Add Grant",
+    "description": "Add a grant that bookings, projects and service entries can be billed against. Returns the new grant's id. If a grant with the same name already exists, it asks for confirmation before adding a second one. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "The grant's name. Required when adding a grant; an edit cannot make it blank."
+        },
+        "number": {
+          "type": "string",
+          "description": "The grant number, for example \"NIH R01-AI154920\". Optional."
+        },
+        "note": {
+          "type": "string",
+          "description": "A short note. Optional."
+        },
+        "userIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer"
+          },
+          "description": "Ids of the people listed as this grant's Allowed Users. Any person who is not retired can be listed (they need not be facility staff). When sent, this is the COMPLETE list: people not in it are removed from the grant; leave it out to keep the list as it is. The list is informational only — nothing else in the app uses it to restrict who can be picked for this grant on a booking, project or service entry."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "grants.find",
+    "title": "Find Grants",
+    "description": "Look up grants by name or number. The id identifies the grant in bookings.create, bookings.update, serviceEntries.create, projects.create and projects.update. Matching ignores upper/lower case and accents and finds the text anywhere. Retired grants are left out unless includeRetired is true; a retired grant cannot be put on new work. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Text to look for in the grant name or number. Leave out to list all."
+        },
+        "includeRetired": {
+          "type": "boolean",
+          "description": "True to include retired grants. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "grants.restore",
+    "title": "Restore Grant",
+    "description": "Undo a retirement: the grant is offered for new work again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The grant's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "grants.retire",
+    "title": "Retire or Delete Grant",
+    "description": "Remove a grant from active use. A grant that any project, booking or service entry is billed against is RETIRED: every record stays exactly as it is, the grant is labelled \"(Retired)\" and stops being offered for new work, and grants.restore undoes it. Only a grant nothing refers to — a typo or a duplicate — is deleted permanently. The Allowed Users list is not history: it goes with the grant when it is deleted, and is left in place when the grant is retired. A grant that is already retired is refused. Both outcomes need a person's confirmation. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The grant's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "grants.update",
+    "title": "Edit Grant",
+    "description": "Change a grant's name, number, note or Allowed Users list. Send the id and only the fields that change; everything else is left as it is. A retired grant can still be edited. Renaming a grant onto a name another grant already has asks for confirmation first. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The grant's id."
+        },
+        "name": {
+          "type": "string",
+          "description": "The grant's name. Required when adding a grant; an edit cannot make it blank."
+        },
+        "number": {
+          "type": "string",
+          "description": "The grant number, for example \"NIH R01-AI154920\". Optional."
+        },
+        "note": {
+          "type": "string",
+          "description": "A short note. Optional."
+        },
+        "userIds": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer"
+          },
+          "description": "Ids of the people listed as this grant's Allowed Users. Any person who is not retired can be listed (they need not be facility staff). When sent, this is the COMPLETE list: people not in it are removed from the grant; leave it out to keep the list as it is. The list is informational only — nothing else in the app uses it to restrict who can be picked for this grant on a booking, project or service entry."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.create",
+    "title": "Add Instrument",
+    "description": "Register a new core instrument with its price, booking constraints and supervising staff. Returns the new instrument's id. If an instrument with the same name already exists, it asks for confirmation before adding a second one. Per-tier rate overrides cannot be set here; add them afterwards with instruments.update. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Instrument name, a single line. Required when adding an instrument; an edit cannot make it blank."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Modality / Technique — a term from the facility's Modality list (for example Confocal, SEM, TEM), or blank. An instrument that already holds a value that is no longer on the list keeps it, but it cannot be newly chosen."
+        },
+        "status": {
+          "type": "string",
+          "description": "Operational status: Available, In-use, Maintenance or Down. A new instrument is Available unless told otherwise. An instrument that already holds some other status keeps it, but it cannot be newly chosen."
+        },
+        "location": {
+          "type": "string",
+          "description": "Where the instrument is, for example a room number. A single line."
+        },
+        "note": {
+          "type": "string",
+          "description": "Configuration notes, for example the laser lines. A single line."
+        },
+        "cost": {
+          "type": "number",
+          "description": "Price per billing unit. Cannot be negative. 0 means no charge."
+        },
+        "costUnit": {
+          "type": "string",
+          "description": "What the cost is charged per, a term from the facility's Billed per list (time, unit, weight, other, or one the facility added). \"time\" bills per hour of the booking; any other unit bills per amount typed in on the booking. Blank means time. An instrument that already holds a unit that is no longer on the list keeps it, but it cannot be newly chosen."
+        },
+        "minDurationMins": {
+          "type": "number",
+          "description": "Shortest booking allowed, in whole minutes. 0 = no minimum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum."
+        },
+        "maxDurationMins": {
+          "type": "number",
+          "description": "Longest booking allowed, in whole minutes. 0 = no maximum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum."
+        },
+        "minGapMins": {
+          "type": "number",
+          "description": "Minimum gap required before and after another booking on this instrument, in whole minutes. 0 = no minimum. Cannot be negative."
+        },
+        "minNoticeHours": {
+          "type": "number",
+          "description": "Minimum advance notice before a booking's start time, in hours. 0 = no minimum. Cannot be negative."
+        },
+        "supervisorIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the facility staff who supervise this instrument. When sent, this REPLACES the whole list (an id left out is removed; send an empty list to remove everyone), so read the current supervisors first with the instruments.get lookup and send the full list you want; when omitted, supervisors are left as they are. Only facility staff who are not retired can be newly added; an existing supervisor who has since retired or is no longer facility staff may stay, but cannot be newly added."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.find",
+    "title": "Find Instruments",
+    "description": "Look up instruments by name, to turn \"the confocal\" into an id. Matching ignores upper/lower case and accents and finds the text anywhere in the name, modality or location. The id identifies the instrument in bookings.create, bookings.update, bookings.conflicts, instruments.schedule, training.create and projects.addInstrument. Each result also has its status (Maintenance or Down means a booking will ask for a person's confirmation), what it costs and per what (costUnit \"time\" is per hour; anything else is per amount entered on the booking), and the booking limits it carries (shortest and longest session in minutes, gap between sessions, notice in hours; 0 means no limit). Retired instruments are left out unless includeRetired is true. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Text to look for in the name, modality or location. Leave out to list all."
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Only instruments with exactly this status (ignoring case and accents). See lists.get \"instrument-status\"."
+        },
+        "includeRetired": {
+          "type": "boolean",
+          "description": "True to include retired instruments. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.get",
+    "title": "Get Instrument",
+    "description": "Everything about one instrument, by the id from instruments.find: what instruments.find shows, plus its current supervisors, its per-tier rate overrides (the price a pricing tier pays instead of the standard cost), how many training records it has and which people are cleared on it today, and how many bookings hold it. Read this before changing an instrument's supervisors with instruments.update (the supervisor list is replaced as a whole, so you need the current one) or its per-tier rates (only the tiers you send change; the ids of the tiers come from lists.get \"pricing-tiers\"). Works for retired instruments too, flagged as retired, and keeps a retired supervisor or a retired tier's override in the lists.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The instrument's id, from instruments.find."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.restore",
+    "title": "Restore Instrument",
+    "description": "Undo a retirement: the instrument is offered for new bookings again and loses the \"(Retired)\" label. Its history was never changed, so nothing else moves. Refused if the instrument is not retired. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The instrument's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.retire",
+    "title": "Retire or Delete Instrument",
+    "description": "Take an instrument out of use. An instrument that appears anywhere in the facility's history (a project, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, billing line items included, it is labelled \"(Retired)\" and stops being offered for new bookings, and instruments.restore undoes it. Only an instrument nothing refers to — a typo or a duplicate — is deleted permanently, together with its supervisors and per-tier rates. Both outcomes need a person's confirmation; the result says which happened. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The instrument's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.schedule",
+    "title": "Instrument Schedule",
+    "description": "Who holds one instrument between two dates (both days included, at most 62 days apart): the live bookings on it, with id, title, date, start and end. Cancelled bookings are not shown, because a cancellation frees the slot. Each booking says blocks: true when it really holds the slot; a booking with no start or no end time is listed but never blocks. The instrument's own status and booking limits come back with the bookings. This is a view of what is booked, NOT the answer to \"can I book this?\": that answer comes from bookings.conflicts, which also applies staff clashes, the instrument's minimum gap between sessions, its minimum and maximum length and its notice rule. The id from instruments.find identifies the instrument; see bookings.get for the full detail of one booking. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "instrumentId": {
+          "type": "integer",
+          "description": "The instrument's id, from instruments.find."
+        },
+        "from": {
+          "type": "string",
+          "format": "date",
+          "minLength": 1,
+          "description": "First day, YYYY-MM-DD."
+        },
+        "to": {
+          "type": "string",
+          "format": "date",
+          "minLength": 1,
+          "description": "Last day, YYYY-MM-DD (included). At most 62 days after from."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "required": [
+        "instrumentId",
+        "from",
+        "to"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "instruments.update",
+    "title": "Edit Instrument",
+    "description": "Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides: each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier's override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The instrument's id."
+        },
+        "name": {
+          "type": "string",
+          "description": "Instrument name, a single line. Required when adding an instrument; an edit cannot make it blank."
+        },
+        "kind": {
+          "type": "string",
+          "description": "Modality / Technique — a term from the facility's Modality list (for example Confocal, SEM, TEM), or blank. An instrument that already holds a value that is no longer on the list keeps it, but it cannot be newly chosen."
+        },
+        "status": {
+          "type": "string",
+          "description": "Operational status: Available, In-use, Maintenance or Down. A new instrument is Available unless told otherwise. An instrument that already holds some other status keeps it, but it cannot be newly chosen."
+        },
+        "location": {
+          "type": "string",
+          "description": "Where the instrument is, for example a room number. A single line."
+        },
+        "note": {
+          "type": "string",
+          "description": "Configuration notes, for example the laser lines. A single line."
+        },
+        "cost": {
+          "type": "number",
+          "description": "Price per billing unit. Cannot be negative. 0 means no charge."
+        },
+        "costUnit": {
+          "type": "string",
+          "description": "What the cost is charged per, a term from the facility's Billed per list (time, unit, weight, other, or one the facility added). \"time\" bills per hour of the booking; any other unit bills per amount typed in on the booking. Blank means time. An instrument that already holds a unit that is no longer on the list keeps it, but it cannot be newly chosen."
+        },
+        "minDurationMins": {
+          "type": "number",
+          "description": "Shortest booking allowed, in whole minutes. 0 = no minimum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum."
+        },
+        "maxDurationMins": {
+          "type": "number",
+          "description": "Longest booking allowed, in whole minutes. 0 = no maximum. Cannot be negative. When both a minimum and a maximum are set, the maximum cannot be shorter than the minimum."
+        },
+        "minGapMins": {
+          "type": "number",
+          "description": "Minimum gap required before and after another booking on this instrument, in whole minutes. 0 = no minimum. Cannot be negative."
+        },
+        "minNoticeHours": {
+          "type": "number",
+          "description": "Minimum advance notice before a booking's start time, in hours. 0 = no minimum. Cannot be negative."
+        },
+        "supervisorIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the facility staff who supervise this instrument. When sent, this REPLACES the whole list (an id left out is removed; send an empty list to remove everyone), so read the current supervisors first with the instruments.get lookup and send the full list you want; when omitted, supervisors are left as they are. Only facility staff who are not retired can be newly added; an existing supervisor who has since retired or is no longer facility staff may stay, but cannot be newly added."
+        },
+        "tierRates": {
+          "type": "array",
+          "description": "Per-tier rate overrides. Each entry names a pricing tier and the rate that tier pays for this instrument (0 is a real override: free). A rate of null removes the override. Only the tiers listed change.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "tierId": {
+                "type": "integer",
+                "description": "The pricing tier's id."
+              },
+              "rate": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "description": "Rate for this tier, or null to remove its override. Cannot be negative."
+              }
+            },
+            "required": [
+              "tierId",
+              "rate"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "lists.get",
+    "title": "Get Allowed Values",
+    "description": "The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its \"about\" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "project-status",
+            "priority",
+            "funding",
+            "project-role",
+            "modality",
+            "sample-type",
+            "project-flags",
+            "person-position",
+            "instrument-status",
+            "cost-unit",
+            "booking-category",
+            "service-unit",
+            "output-type",
+            "milestone-status",
+            "training-level",
+            "pricing-tiers",
+            "labs",
+            "departments",
+            "booking-tags"
+          ],
+          "description": "Which list. Leave out to see every list name."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "milestones.create",
+    "title": "Add Milestone",
+    "description": "Add a deliverable / milestone to a project, optionally with the people responsible and the instruments involved. A project and a title are required (a blank title is refused). Adding to an archived project asks for confirmation first. Returns the new milestone's id.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The id of the project the milestone belongs to."
+        },
+        "name": {
+          "type": "string",
+          "description": "Milestone title. Required when adding a milestone; an edit cannot make it blank."
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Due day, written YYYY-MM-DD, or null / blank for none. A date before the project starts is allowed."
+        },
+        "status": {
+          "type": "string",
+          "description": "pending, in-progress or done. A new milestone is pending."
+        },
+        "note": {
+          "type": "string",
+          "description": "Notes / deliverables: the criteria for completion. Free text."
+        },
+        "ownerIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the people responsible. Any person, not only the project's team. When sent, this list replaces the milestone's owners; send [] to clear them. A retired person already on the milestone may stay; a retired person cannot be newly added."
+        },
+        "instrumentIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the core instruments involved. When sent, this list replaces the milestone's instruments; send [] to clear them. A retired instrument already on the milestone may stay; a retired one cannot be newly added."
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "milestones.delete",
+    "title": "Delete Milestone",
+    "description": "Permanently delete a milestone together with its owner and instrument lists. Needs a person's confirmation. This cannot be undone. The result says data.outcome \"deleted\".",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The milestone's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "milestones.setStatus",
+    "title": "Set Milestone Status",
+    "description": "Change only a milestone's status to pending, in-progress or done. \"done\" counts toward the project's progress; a milestone that is not done and past its due date is overdue.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The milestone's id."
+        },
+        "status": {
+          "type": "string",
+          "description": "pending, in-progress or done."
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "milestones.update",
+    "title": "Edit Milestone",
+    "description": "Change a milestone. Send the id and only the fields that change. ownerIds and instrumentIds, when sent, replace the whole list (so include everyone who should stay, retired or not). A milestone cannot be moved to another project.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The milestone's id."
+        },
+        "name": {
+          "type": "string",
+          "description": "Milestone title. Required when adding a milestone; an edit cannot make it blank."
+        },
+        "dueDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Due day, written YYYY-MM-DD, or null / blank for none. A date before the project starts is allowed."
+        },
+        "status": {
+          "type": "string",
+          "description": "pending, in-progress or done. A new milestone is pending."
+        },
+        "note": {
+          "type": "string",
+          "description": "Notes / deliverables: the criteria for completion. Free text."
+        },
+        "ownerIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the people responsible. Any person, not only the project's team. When sent, this list replaces the milestone's owners; send [] to clear them. A retired person already on the milestone may stay; a retired person cannot be newly added."
+        },
+        "instrumentIds": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "uniqueItems": true,
+          "description": "Ids of the core instruments involved. When sent, this list replaces the milestone's instruments; send [] to clear them. A retired instrument already on the milestone may stay; a retired one cannot be newly added."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "outputs.create",
+    "title": "Add Research Output",
+    "description": "Log a research output (publication, dataset, thesis, software, talk, poster, acknowledgement, …) against a project. Type and title are required. Fields the chosen type does not use (a thesis, talk or poster has no DOI) are stored blank rather than checked. A DOI must look like 10.xxxx/yyyy and a URL must start with http:// or https://. A linked file must already be attached to the same project. If the project is archived it asks for confirmation first. Returns the new output's id.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project the output belongs to."
+        },
+        "type": {
+          "type": "string",
+          "description": "Output type from the facility's Output Type list (publication, acknowledgement, dataset, thesis, software, talk, poster, other, or a type the facility added). Required when adding an output; an edit cannot change it to blank."
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the output. Required when adding an output; an edit cannot make it blank. Line breaks are removed."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Journal citation, repository / accession, venue, institution — what it means depends on the type. Blank for types that do not use it."
+        },
+        "doi": {
+          "type": "string",
+          "description": "DOI, as 10.xxxx/yyyy, \"doi:10.xxxx/yyyy\" or a doi.org link (stored as 10.xxxx/yyyy). Accepted forms: the bare DOI, the DOI after \"doi:\", or after https://doi.org/, https://dx.doi.org/ or http://doi.org/. Output types that do not carry a DOI ignore this field."
+        },
+        "url": {
+          "type": "string",
+          "description": "A full web address starting with http:// or https://."
+        },
+        "authors": {
+          "type": "string",
+          "description": "One author per line, or separated with semicolons."
+        },
+        "acknowledgesFacility": {
+          "type": "boolean",
+          "description": "True if the output acknowledges the facility."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Date of the output, YYYY-MM-DD. Blank or null means \"the day it was logged\"."
+        },
+        "note": {
+          "type": "string",
+          "description": "Free-text note."
+        },
+        "fileId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Id of a file already attached to THIS project to link to the output; null unlinks the file. The file itself is never created or deleted here."
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "outputs.delete",
+    "title": "Delete Research Output",
+    "description": "Permanently delete a research output record. Needs a person's confirmation, and cannot be undone. A file linked to the output stays attached to the project. The result says data.outcome \"deleted\".",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The output's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "outputs.update",
+    "title": "Edit Research Output",
+    "description": "Change a research output. Send the id and only the fields that change; everything else is left as it is. A field the output's type does not use is never checked: it is stored blank if you send a value for it, and cleared when you change the type to one that does not use it; if the type stays the same and you do not send it, the stored value is left exactly as it is. The output stays on its project. fileId relinks the output to another file of the same project (a file of another project is refused), or null unlinks it; unlinking deletes nothing, the file stays attached to the project.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The output's id."
+        },
+        "type": {
+          "type": "string",
+          "description": "Output type from the facility's Output Type list (publication, acknowledgement, dataset, thesis, software, talk, poster, other, or a type the facility added). Required when adding an output; an edit cannot change it to blank."
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the output. Required when adding an output; an edit cannot make it blank. Line breaks are removed."
+        },
+        "reference": {
+          "type": "string",
+          "description": "Journal citation, repository / accession, venue, institution — what it means depends on the type. Blank for types that do not use it."
+        },
+        "doi": {
+          "type": "string",
+          "description": "DOI, as 10.xxxx/yyyy, \"doi:10.xxxx/yyyy\" or a doi.org link (stored as 10.xxxx/yyyy). Accepted forms: the bare DOI, the DOI after \"doi:\", or after https://doi.org/, https://dx.doi.org/ or http://doi.org/. Output types that do not carry a DOI ignore this field."
+        },
+        "url": {
+          "type": "string",
+          "description": "A full web address starting with http:// or https://."
+        },
+        "authors": {
+          "type": "string",
+          "description": "One author per line, or separated with semicolons."
+        },
+        "acknowledgesFacility": {
+          "type": "boolean",
+          "description": "True if the output acknowledges the facility."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Date of the output, YYYY-MM-DD. Blank or null means \"the day it was logged\"."
+        },
+        "note": {
+          "type": "string",
+          "description": "Free-text note."
+        },
+        "fileId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Id of a file already attached to THIS project to link to the output; null unlinks the file. The file itself is never created or deleted here."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.create",
+    "title": "Add Person",
+    "description": "Register a new person: a researcher, lab member or facility staff member. Returns the new person's id. Every person needs at least one of five identifiers: email, mobile, workId, orcid or otherId (any one will do; send every one that is known), or it is refused. People are told apart by these identifiers, not by name: if someone with the same name already exists it asks first and shows that person's lab and identifiers, and if someone under a different name already has the same email, mobile, work ID, ORCID iD or other ID it asks too. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Full name. Required when adding a person; an edit cannot make it blank."
+        },
+        "type": {
+          "type": "string",
+          "description": "Position / Role — a term from the facility's Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank."
+        },
+        "organization": {
+          "type": "string",
+          "description": "Lab / Group / Company. Free text; a new name creates a new lab."
+        },
+        "department": {
+          "type": "string",
+          "description": "Department. Free text."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one."
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Mobile phone number. One of the five identifiers."
+        },
+        "workId": {
+          "type": "string",
+          "description": "Work ID: the person's employee, student or staff number at their institution. One of the five identifiers."
+        },
+        "orcid": {
+          "type": "string",
+          "description": "ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers."
+        },
+        "otherId": {
+          "type": "string",
+          "description": "Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers."
+        },
+        "campus": {
+          "type": "string",
+          "description": "Campus."
+        },
+        "note": {
+          "type": "string",
+          "description": "Research focus notes."
+        },
+        "isStaff": {
+          "type": "boolean",
+          "description": "True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members."
+        },
+        "rate": {
+          "type": "number",
+          "description": "Hourly rate, used only for facility staff. Cannot be negative."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.find",
+    "title": "Find People",
+    "description": "Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said (\"Dana\", \"the postdoc from the Levi lab\") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so \"emilie\" finds \"Émilie\") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, or by any part of them, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Text to look for in the name, lab, email, work ID or other ID, an ORCID iD, or digits of a mobile number. Leave out to list everyone."
+        },
+        "organization": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Only people whose lab / group is exactly this (ignoring case and accents). Use lists.get with name \"labs\" to see the labs."
+        },
+        "staffOnly": {
+          "type": "boolean",
+          "description": "True to list only facility staff."
+        },
+        "includeRetired": {
+          "type": "boolean",
+          "description": "True to include retired people. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.get",
+    "title": "Get Person",
+    "description": "Everything about one person, by the id from people.find: their details, the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The person's id, from people.find."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.restore",
+    "title": "Restore Person",
+    "description": "Undo a retirement: the person is offered for new work again and loses the \"(Retired)\" label. Their history was never changed, so nothing else moves. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The person's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.retire",
+    "title": "Retire or Delete Person",
+    "description": "Remove a person from active use. A person who appears anywhere in the facility's history (a project team, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, they are labelled \"(Retired)\" and stop being offered for new work, and people.restore undoes it. Only a person nothing refers to — a typo or a duplicate — is deleted permanently. Someone who only ever trained others counts as having no history: they are deleted, their name is removed as the trainer from those training records, and the records themselves are kept. Supervising an instrument or being listed as a grant's allowed user does not count as history either and goes with the person. Both outcomes need a person's confirmation; the result says which happened in data.outcome. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The person's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "people.update",
+    "title": "Edit Person",
+    "description": "Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name or any identifier (email, mobile, workId, orcid, otherId) asks for confirmation first when another person already has the same name (it shows that person's lab and identifiers) or the same identifier under a different name; editing anything else never asks, even if an older record already shares a name or identifiers. A person needs at least one identifier: an edit that would remove the last one is refused, but a person saved with none (an older record) can still be edited in every other field. An ORCID iD that is not 16 characters (15 digits and a final digit or X) is refused when it is changed. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The person's id."
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name. Required when adding a person; an edit cannot make it blank."
+        },
+        "type": {
+          "type": "string",
+          "description": "Position / Role — a term from the facility's Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank."
+        },
+        "organization": {
+          "type": "string",
+          "description": "Lab / Group / Company. Free text; a new name creates a new lab."
+        },
+        "department": {
+          "type": "string",
+          "description": "Department. Free text."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one."
+        },
+        "mobile": {
+          "type": "string",
+          "description": "Mobile phone number. One of the five identifiers."
+        },
+        "workId": {
+          "type": "string",
+          "description": "Work ID: the person's employee, student or staff number at their institution. One of the five identifiers."
+        },
+        "orcid": {
+          "type": "string",
+          "description": "ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers."
+        },
+        "otherId": {
+          "type": "string",
+          "description": "Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers."
+        },
+        "campus": {
+          "type": "string",
+          "description": "Campus."
+        },
+        "note": {
+          "type": "string",
+          "description": "Research focus notes."
+        },
+        "isStaff": {
+          "type": "boolean",
+          "description": "True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members."
+        },
+        "rate": {
+          "type": "number",
+          "description": "Hourly rate, used only for facility staff. Cannot be negative."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.addInstrument",
+    "title": "Assign Instrument to Project",
+    "description": "Link a core instrument to a project. Refused if the instrument is retired or is already linked to the project. Linking to an archived project asks for confirmation first.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "instrumentId": {
+          "type": "integer",
+          "description": "The id of the instrument to assign."
+        }
+      },
+      "required": [
+        "projectId",
+        "instrumentId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.addMember",
+    "title": "Add Team Member",
+    "description": "Add a person to a project's team with a role from the facility's Role on Project list (or blank). Refused if the person is retired, or is already on the team (their role is never overwritten; there is no command for changing a role). The role Principal Investigator cannot be given here: set the project's PI with projects.update and piId. (If the person is already named as the project's PI but is missing from the team, they are added as Principal Investigator.) Adding to an archived project asks for confirmation first.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "personId": {
+          "type": "integer",
+          "description": "The id of the person to add."
+        },
+        "role": {
+          "type": "string",
+          "description": "Role on the project, a term from the Role list such as Co-PI, Postdoc, Student or Technician. May be blank."
+        }
+      },
+      "required": [
+        "projectId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.archive",
+    "title": "Archive or Delete Project",
+    "description": "Take a project out of active use. A project that holds anything — team, instruments, milestones, bookings, service entries, files, custom fields or research outputs — is ARCHIVED: everything stays exactly as it is, it leaves the active registry and the dashboard, and projects.restore undoes it. Only a project nothing refers to, such as a typo or a duplicate, is deleted permanently. Both outcomes need a person's confirmation; the result says which happened in data.outcome. An already archived project is refused. When a project is deleted, data.uploadPaths lists the stored names of any uploaded files it owned so the app can clear them from the browser's storage once the delete is done; it is always empty today, because a project that has files is archived, never deleted. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The project's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.create",
+    "title": "Create Project",
+    "description": "Start a new facility project. A title is required (a blank one is refused). The project code is generated (PRJ-YYMM-NNN) and cannot be chosen. Give the PI either as piId (an existing person) or as newPi (a person to register in the same step, who needs at least one of email, mobile, workId, orcid or otherId), not both; the PI is also added to the project's team. If another project already has the same title, or a new PI has the same name as someone already registered, it asks for confirmation first (twice if both apply). Returns the project id, and in data the generated code and, if a person was registered, their id. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Project title. Required when creating a project; an edit cannot make it blank."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status — a term from the facility's Status list (for example Initiated, Active, On-hold, Completed). A new project starts as Initiated."
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority: Low, Medium or High. A new project is Medium."
+        },
+        "grantId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The id of the grant that pays for this project, or null for none. A retired grant cannot be newly chosen."
+        },
+        "modality": {
+          "type": "string",
+          "description": "Modality / Technique — a term from the facility's Modality list, or blank."
+        },
+        "funding": {
+          "type": "string",
+          "description": "Funding Source — a term from the facility's Funding list, or blank."
+        },
+        "sample": {
+          "type": "string",
+          "description": "Sample Type — a term from the facility's Sample list, or blank."
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Risk / Status flags, any of: At-risk, Blocked, Needs-review. When sent, this list replaces the project's flags; send [] to clear them all."
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "First day of the project, written YYYY-MM-DD, or null / blank for none."
+        },
+        "endDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Target end day, written YYYY-MM-DD, or null / blank for none. Cannot be before the start date."
+        },
+        "tags": {
+          "type": "string",
+          "description": "Tags, comma-separated free text."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Scope and protocol notes. Free text."
+        },
+        "piId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The id of the project's Principal Investigator, or null for none. The PI is also placed on the project's team with the role Principal Investigator. A retired person cannot be newly chosen."
+        },
+        "newPi": {
+          "type": "object",
+          "description": "Register a new person and make them the PI, in the same step as creating the project. Use this instead of piId when the PI is not on the people list yet. At least one of firstName and lastName is needed.",
+          "properties": {
+            "firstName": {
+              "type": "string",
+              "description": "First name."
+            },
+            "lastName": {
+              "type": "string",
+              "description": "Last name."
+            },
+            "type": {
+              "type": "string",
+              "description": "Position / Role — a term from the Position / Role list. Defaults to PI."
+            },
+            "organization": {
+              "type": "string",
+              "description": "Lab / Group / Company. Free text."
+            },
+            "email": {
+              "type": "string",
+              "description": "Email address. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId."
+            },
+            "mobile": {
+              "type": "string",
+              "description": "Mobile phone number. One of the five identifiers."
+            },
+            "workId": {
+              "type": "string",
+              "description": "Work ID: employee, student or staff number at their institution. One of the five identifiers."
+            },
+            "orcid": {
+              "type": "string",
+              "description": "ORCID iD: 16 characters (15 digits and a final digit or X), with or without dashes or the https://orcid.org/ address. One of the five identifiers."
+            },
+            "otherId": {
+              "type": "string",
+              "description": "Any other identifier. One of the five identifiers."
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.duplicate",
+    "title": "Duplicate Project",
+    "description": "Create a copy of a project as a new template, titled \"<title> (Copy)\" with a new code and status Initiated. It copies the details, team, assigned instruments, custom fields and milestones (reset to pending, due dates cleared). Bookings, files, service entries, outputs and the grant are not copied. Anyone or any instrument that is retired is left out of the copy, and data.leftOut says how many. Needs confirmation; a \"(Copy)\" title that already exists asks again. Works on an archived project; the copy is active. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The id of the project to copy."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.find",
+    "title": "Find Projects",
+    "description": "Look up projects by code, title or PI name, to turn \"the STORM project\" into an id. Matching ignores upper/lower case and accents and finds the text anywhere. Each result has the id, the code, title, status and the PI. The id identifies the project in bookings.create, bookings.update, serviceEntries.create, milestones.create, projects.update, projects.addMember, projects.addInstrument and the other project commands. Archived projects are left out unless includeArchived is true; adding new work to an archived project needs a person's confirmation. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Text to look for in the code, title or PI name. Leave out to list all."
+        },
+        "status": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Only projects with exactly this status (ignoring case and accents). See lists.get \"project-status\"."
+        },
+        "includeArchived": {
+          "type": "boolean",
+          "description": "True to include archived projects. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.get",
+    "title": "Get Project",
+    "description": "Everything about one project, by the id from projects.find: its details, PI, team with roles, linked instruments, milestones (with owners, status, due date and whether each is overdue today), custom fields, research outputs, grant, and a cost summary of the bookings and service entries billed to it. The cost summary counts every booking and service entry except those cancelled with the charge waived; with from and/or to (days included) it covers only bookings and service entries dated in that range, and says which range it covers. Team, instruments, milestones, custom fields and outputs each show at most 100 entries, with their own total and truncated flag. Works for archived projects too, flagged as archived.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The project's id, from projects.find."
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Cost summary only: count bookings and service entries on or after this day, YYYY-MM-DD. Blank or null means no limit."
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Cost summary only: count bookings and service entries on or before this day, YYYY-MM-DD. Blank or null means no limit."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.removeInstrument",
+    "title": "Unassign Instrument from Project",
+    "description": "Remove an instrument's link to a project. A person is asked to confirm first, naming the instrument, because it cannot be undone from here (link it again with projects.addInstrument). An instrument that is not linked is refused. Milestones that mention the instrument and past bookings are not changed.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "instrumentId": {
+          "type": "integer",
+          "description": "The id of the instrument to unassign."
+        }
+      },
+      "required": [
+        "projectId",
+        "instrumentId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.removeMember",
+    "title": "Remove Team Member",
+    "description": "Take a person off a project's team. A person is asked to confirm first, naming the person, because it cannot be undone from here (add them again with projects.addMember). The project's PI cannot be removed this way: choose another PI with projects.update first. A person who is not on the team is refused. Milestones the person owns and bookings they attended are not changed.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "personId": {
+          "type": "integer",
+          "description": "The id of the person to remove."
+        }
+      },
+      "required": [
+        "projectId",
+        "personId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.restore",
+    "title": "Restore Project",
+    "description": "Bring an archived project back into active use. Nothing it holds was ever changed, so nothing else moves. A project that is not archived is refused. The result says data.outcome \"restored\". Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The project's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.setStatus",
+    "title": "Set Project Status",
+    "description": "Change only a project's status to a term from the facility's Status list (for example Active, On-hold, Completed). The status label \"Archived\" is just a label and does not archive the project; use projects.archive for that. Works on an archived project too.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "status": {
+          "type": "string",
+          "description": "The new status."
+        }
+      },
+      "required": [
+        "id",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "projects.update",
+    "title": "Edit Project",
+    "description": "Change details of an existing project. Send the id and only the fields that change; everything else is left as it is. Changing piId (or setting it to null) also updates the team: the previous PI's Principal Investigator team entry is removed and the new PI is added with that role — a person already on the team under another role has that role replaced by Principal Investigator. Sending the code as blank generates a new one; a code another project already uses is refused (capitals do not matter). Renaming a project to a title another project has asks for confirmation. Works on an archived project too.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The project's id."
+        },
+        "title": {
+          "type": "string",
+          "description": "Project title. Required when creating a project; an edit cannot make it blank."
+        },
+        "status": {
+          "type": "string",
+          "description": "Status — a term from the facility's Status list (for example Initiated, Active, On-hold, Completed). A new project starts as Initiated."
+        },
+        "priority": {
+          "type": "string",
+          "description": "Priority: Low, Medium or High. A new project is Medium."
+        },
+        "grantId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The id of the grant that pays for this project, or null for none. A retired grant cannot be newly chosen."
+        },
+        "modality": {
+          "type": "string",
+          "description": "Modality / Technique — a term from the facility's Modality list, or blank."
+        },
+        "funding": {
+          "type": "string",
+          "description": "Funding Source — a term from the facility's Funding list, or blank."
+        },
+        "sample": {
+          "type": "string",
+          "description": "Sample Type — a term from the facility's Sample list, or blank."
+        },
+        "flags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "uniqueItems": true,
+          "description": "Risk / Status flags, any of: At-risk, Blocked, Needs-review. When sent, this list replaces the project's flags; send [] to clear them all."
+        },
+        "startDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "First day of the project, written YYYY-MM-DD, or null / blank for none."
+        },
+        "endDate": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Target end day, written YYYY-MM-DD, or null / blank for none. Cannot be before the start date."
+        },
+        "tags": {
+          "type": "string",
+          "description": "Tags, comma-separated free text."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Scope and protocol notes. Free text."
+        },
+        "code": {
+          "type": "string",
+          "description": "Project code, such as PRJ-2603-004. Blank generates a fresh one. Must not be used by another project."
+        },
+        "piId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "The id of the project's Principal Investigator, or null for none. The PI is also placed on the project's team with the role Principal Investigator. A retired person cannot be newly chosen."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "serviceEntries.cancel",
+    "title": "Cancel Service Entry",
+    "description": "Cancel a service entry. It is never deleted: it stays on the record. A person is ALWAYS asked before a charged entry is cancelled. Whether the charge stays counted toward Project Costs or is waived is a decision for the person, not for the caller: the person is asked which to do (leave `billing` out and the command asks; a value you send is put to the person to confirm). An entry with no charge (total 0) needs only a plain confirmation, and `billing` is ignored for it. A cancelled entry cannot be cancelled again, and its quantity and rate are locked until it is reinstated. data.outcome is \"cancelled\" and data.billingRetained says whether the charge still counts. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The service entry's id."
+        },
+        "billing": {
+          "type": "string",
+          "enum": [
+            "keep",
+            "waive"
+          ],
+          "description": "Only for an entry with a charge: \"keep\" leaves the charge counting toward Project Costs, \"waive\" drops it."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "serviceEntries.create",
+    "title": "Add Service Entry",
+    "description": "Record a billable piece of work that is not part of a booking — technician time, sample preparation, per-unit items. The total is worked out as quantity x rate (never sent in). If the rate is left out and a staff member is given, the rate is that person's own hourly rate. Quantity defaults to 1 and unit to hour. Returns the new entry's id and its total. If the project is archived, it asks for confirmation first. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": "string",
+          "description": "What was done, for example \"Retroactive image analysis support\". Required when adding an entry; an edit cannot make it blank."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The day the work was done, written YYYY-MM-DD. Leave blank (or null) for today."
+        },
+        "staffId": {
+          "description": "Id of the facility staff member who did the work, or null for none. Must be facility staff and not retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "Id of the project the work is billed to, or null for a facility-wide entry. Asks for confirmation first when the project is archived.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "grantId": {
+          "description": "Id of the grant the work is billed against, or null for none. Must not be retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "instrumentId": {
+          "description": "Id of the instrument the work relates to, or null for none. Must not be retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "qty": {
+          "type": "number",
+          "description": "How many units of work. Cannot be negative."
+        },
+        "unit": {
+          "type": "string",
+          "description": "What one unit is — a term from the facility's Service Entry Unit list (hour, sample, unit, day, other, or one the facility added). Blank means hour."
+        },
+        "rate": {
+          "type": "number",
+          "description": "Price per unit. Cannot be negative."
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "serviceEntries.list",
+    "title": "List Service Entries",
+    "description": "Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching entries that count toward costs, not just this page: a cancelled entry whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Only entries on or after this day, YYYY-MM-DD. Blank or null means no limit."
+        },
+        "to": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "Only entries on or before this day, YYYY-MM-DD. Blank or null means no limit."
+        },
+        "projectId": {
+          "type": "integer",
+          "description": "Only entries of this project, from projects.find."
+        },
+        "includeCancelled": {
+          "type": "boolean",
+          "description": "True to include cancelled entries. Default false."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "description": "How many results to return at most (default 50, never more than 200)."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many results to skip, to reach the next page: send the previous result's offset plus the number of items it returned. Default 0."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "serviceEntries.reinstate",
+    "title": "Reinstate Service Entry",
+    "description": "Undo a cancellation: the entry is active again and its charge counts toward Project Costs as normal. Only a cancelled entry can be reinstated. Its quantity and rate can be changed again afterwards. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The service entry's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "serviceEntries.update",
+    "title": "Edit Service Entry",
+    "description": "Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again as quantity x rate only when quantity or rate is sent, using the stored value for the one that is not — so editing the description alone never moves the total, and neither does sending back the quantity and rate unchanged. Changing the staff member does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity or rate changed until it is reinstated; everything else stays editable. Moving an entry onto an archived project asks for confirmation first. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The service entry's id."
+        },
+        "description": {
+          "type": "string",
+          "description": "What was done, for example \"Retroactive image analysis support\". Required when adding an entry; an edit cannot make it blank."
+        },
+        "date": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The day the work was done, written YYYY-MM-DD. Leave blank (or null) for today."
+        },
+        "staffId": {
+          "description": "Id of the facility staff member who did the work, or null for none. Must be facility staff and not retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "projectId": {
+          "description": "Id of the project the work is billed to, or null for a facility-wide entry. Asks for confirmation first when the project is archived.",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "grantId": {
+          "description": "Id of the grant the work is billed against, or null for none. Must not be retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "instrumentId": {
+          "description": "Id of the instrument the work relates to, or null for none. Must not be retired (unless already on this entry).",
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "qty": {
+          "type": "number",
+          "description": "How many units of work. Cannot be negative."
+        },
+        "unit": {
+          "type": "string",
+          "description": "What one unit is — a term from the facility's Service Entry Unit list (hour, sample, unit, day, other, or one the facility added). Blank means hour."
+        },
+        "rate": {
+          "type": "number",
+          "description": "Price per unit. Cannot be negative."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "training.create",
+    "title": "Add Training Record",
+    "description": "Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record's id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "personId": {
+          "type": "integer",
+          "description": "The person who was trained (the trainee)."
+        },
+        "instrumentId": {
+          "type": "integer",
+          "description": "The instrument the person was trained on. Required when adding a record; must not be retired (unless the record already points at it)."
+        },
+        "level": {
+          "type": "string",
+          "description": "Training level: Regular (may run the instrument unsupervised) or Super User (may also train and supervise others). Defaults to Regular on a new record."
+        },
+        "trainedOn": {
+          "type": "string",
+          "format": "date",
+          "description": "The day the training happened, YYYY-MM-DD. Optional on a new record, where it defaults to today; it cannot be made blank, although an older record that has none can keep it."
+        },
+        "trainerId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Id of the person who gave the training, or null for none. Cannot be the person being trained, and must not be retired (unless already recorded)."
+        },
+        "expiresOn": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The day the training lapses, YYYY-MM-DD, or blank / null if it does not expire. Cannot be before trainedOn (an older record that already has it that way can keep it until one of the two dates changes)."
+        },
+        "note": {
+          "type": "string",
+          "description": "A one-line note."
+        }
+      },
+      "required": [
+        "personId"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "training.delete",
+    "title": "Remove Training Record",
+    "description": "Permanently remove one training record. It cannot be undone, so it needs a person's confirmation. Nothing else refers to a training record. The result says data.outcome \"deleted\". Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": true,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The training record's id."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "training.update",
+    "title": "Edit Training Record",
+    "description": "Change an existing training record. Send the id and only the fields that change; everything else is left as it is. The person who was trained cannot be changed — delete the record and add a new one instead. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "description": "The training record's id."
+        },
+        "instrumentId": {
+          "type": "integer",
+          "description": "The instrument the person was trained on. Required when adding a record; must not be retired (unless the record already points at it)."
+        },
+        "level": {
+          "type": "string",
+          "description": "Training level: Regular (may run the instrument unsupervised) or Super User (may also train and supervise others). Defaults to Regular on a new record."
+        },
+        "trainedOn": {
+          "type": "string",
+          "format": "date",
+          "description": "The day the training happened, YYYY-MM-DD. Optional on a new record, where it defaults to today; it cannot be made blank, although an older record that has none can keep it."
+        },
+        "trainerId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "Id of the person who gave the training, or null for none. Cannot be the person being trained, and must not be retired (unless already recorded)."
+        },
+        "expiresOn": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date",
+          "description": "The day the training lapses, YYYY-MM-DD, or blank / null if it does not expire. Cannot be before trainedOn (an older record that already has it that way can keep it until one of the two dates changes)."
+        },
+        "note": {
+          "type": "string",
+          "description": "A one-line note."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

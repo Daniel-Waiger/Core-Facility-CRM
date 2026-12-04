@@ -147,4 +147,51 @@ describe('note sanitizer and link guard', { skip }, () => {
       assert.equal(got, expected, `isSafeUrl(${JSON.stringify(url)}) should be ${expected}`);
     }
   });
+
+  test('an HTML entity in a booking note cannot become a hidden character: the command cleans what the sanitizer decodes (ruling H1)', async () => {
+    // UI.sanitizeHtml turns &#x202E; into a real direction override, so cleaning the INPUT alone is
+    // not enough — the note is cleaned and counted again after it is sanitised.
+    await page.waitForFunction(() => { try { return !!(window.Commands && window.DB && DB.row('SELECT 1 AS x')); } catch (_) { return false; } }, null, { timeout: 30000 });
+    const out = await page.evaluate(async () => {
+      const hidden = (s) => Array.from(s || '').filter((c) => /[\u202A-\u202E\u2066-\u2069\uFEFF\u200B]|[\u{E0000}-\u{E007F}]/u.test(c)).map((c) => 'U+' + c.codePointAt(0).toString(16).toUpperCase());
+      const trusted = { admin: false, approve: async () => true };
+      const note = '<p>ok &#x202E;evil&#x202C; &#xE0041;&#xE0042; &#8203; &#xFEFF;</p>';
+      const dry = await Commands.runExternal('bookings.create', { title: 'Entity dry', date: '2027-05-04', note }, { dryRun: true }, trusted);
+      const flagsAfterDry = DB.row('SELECT COUNT(*) AS c FROM security_flags').c;
+      const r = await Commands.runExternal('bookings.create', { title: 'Entity test', date: '2027-05-03', note }, {}, trusted);
+      const stored = DB.row('SELECT note FROM meetings WHERE id=?', [r.id]).note;
+      return { ok: r.ok, hc: r.hiddenCharacters, dryHc: dry.hiddenCharacters, flagsAfterDry, stored, left: hidden(stored), flags: DB.rows('SELECT actor, command, field, count FROM security_flags') };
+    });
+    assert.equal(out.ok, true);
+    assert.deepEqual(out.left, [], 'no hidden character is stored: ' + out.stored);
+    assert.deepEqual(out.hc, { count: 5, fields: ['note'] });
+    assert.deepEqual(out.dryHc, { count: 5, fields: ['note'] }, 'a dry run says so too');
+    assert.equal(out.flagsAfterDry, 0, 'and writes no flag');
+    assert.deepEqual(out.flags, [{ actor: 'ai', command: 'bookings.create', field: 'note', count: 5 }]);
+  });
+
+  test('the letters of a tag or an entity do not count as text: a Hebrew note with <b> </b>, <span></span> or &nbsp; and marks around it keeps none (ruling H1, fourth review)', async () => {
+    await page.waitForFunction(() => { try { return !!(window.Commands && window.DB && DB.row('SELECT 1 AS x')); } catch (_) { return false; } }, null, { timeout: 30000 });
+    const out = await page.evaluate(() => {
+      const RLM = '\u200F'; const LRM = '\u200E';
+      const marks = (s) => (s.match(/[\u200E\u200F\u061C]/g) || []).length;
+      const save = (note, n) => {
+        const r = Commands.run('bookings.create', { title: 'Marks ' + n, date: '2027-06-' + String(n).padStart(2, '0'), note }, { actor: 'ui', admin: false });
+        return { ok: r.ok, stored: r.ok ? DB.row('SELECT note FROM meetings WHERE id=?', [r.id]).note : '', hc: r.hiddenCharacters ? r.hiddenCharacters.count : 0 };
+      };
+      const he = (inner) => '<p>\u05D4\u05D5\u05D6\u05DE\u05DF' + RLM + inner + RLM + '\u05DE\u05D9\u05E7\u05E8\u05D5</p>';
+      const en = (inner) => '<p>ordered' + LRM + inner + LRM + 'scope</p>';
+      const res = { shapes: [] };
+      let n = 0;
+      for (const inner of ['<b> </b>', '<span></span> ', '&nbsp;']) {
+        for (const make of [he, en]) { const r = save(make(inner), ++n); res.shapes.push({ inner, ok: r.ok, marks: marks(r.stored), hc: r.hc }); }
+      }
+      const legit = '<p>\u05D4\u05D5\u05D6\u05DE\u05DF ' + RLM + '<b>Zeiss LSM 980</b> \u05DC\u05E9\u05DC\u05D5\u05E9 \u05E9\u05E2\u05D5\u05EA</p>';
+      const l = save(legit, ++n);
+      res.legit = { ok: l.ok, same: l.stored === legit, hc: l.hc };
+      return res;
+    });
+    out.shapes.forEach((r) => { assert.equal(r.ok, true); assert.equal(r.marks, 0, JSON.stringify(r)); assert.equal(r.hc, 2, JSON.stringify(r)); });
+    assert.deepEqual(out.legit, { ok: true, same: true, hc: 0 }, 'one mark at the change of direction stays');
+  });
 });

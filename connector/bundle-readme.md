@@ -1,0 +1,18 @@
+# Core Facility Tracker Connector
+
+This extension lets Claude Desktop look up and change records in Core Facility Tracker, the
+facility tracker that runs in your web browser. It is a small helper program that runs on this
+computer. It stores nothing and decides nothing: it passes each request to the app you have open in
+your browser, and every change waits for you to press Allow there.
+
+Setup, in short:
+
+1. Install this file in Claude Desktop (Settings, Desktop app, Extensions, Advanced settings, Install Extension).
+2. In Core Facility Tracker, open Settings, find Assistant Connection, press Generate Code, and copy the code.
+3. Paste that code into this extension's Pairing Code setting.
+4. Back in the app, press Save Connection Settings and turn the connection on.
+
+The full guide, with what each message means and how to turn it off, is the chapter "Using an AI
+Assistant" in the Core Facility Tracker user manual.
+
+The program is plain Node with no other software bundled. Its source is `server/server.js`.

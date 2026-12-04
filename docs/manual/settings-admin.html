@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings, Admin Mode &amp; Discounts — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=3">
+<link rel="stylesheet" href="manual.css?v=4">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -23,7 +23,7 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 15</p>
       <h1>Settings, Admin Mode &amp; Discounts</h1>
-      <p class="lede">Set your preferences, decide how tax, overhead, staff time and cancellations are billed — and grants are tracked — unlock the extra billing controls with Admin Mode, and give labs their standing discounts.</p>
+      <p class="lede">Set your preferences, decide how tax, overhead, staff time and cancellations are billed — and grants are tracked — turn on Admin Mode to change them, and give labs their standing discounts.</p>
     </header>
 
     <section class="learn-box">
@@ -39,6 +39,7 @@
         <li>Set a standing discount percentage for a lab or group</li>
         <li>Rename or merge a lab/group everywhere it appears, in one step</li>
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
+        <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
         <li>Find the About panel when you need your version number</li>
       </ul>
     </section>
@@ -67,6 +68,7 @@
       <h2 id="billing-rates">Billing rates</h2>
       <p>This card used to hold four numbers — Internal Overhead %, External Overhead %, Tax % and Currency. It now holds two: overhead moved to <a href="#pricing-tiers">Pricing Tiers</a> below, where each lab can be given its own named overhead percentage instead of one flat facility-wide pair. Tax and currency still apply the same way to every booking, so they stayed here.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Billing Rates</strong>.</li>
         <li>Set <strong>Tax %</strong> — applied on top of a booking's after-overhead total.</li>
         <li>Set your <strong>Currency symbol</strong> so totals display the way your facility expects.</li>
@@ -83,13 +85,14 @@
 
       <div class="callout warn"><p><strong>⚠️ Careful.</strong> Changing tax or currency here only affects <em>new</em> bookings from that moment on. Every booking that's already been saved keeps the total it was calculated with when it was saved. Opening it and pressing Save without changing anything that affects the price keeps that total too; only a change to its times, instruments, staff, lab, category or a discount re-prices it, and then at today's rates. So changing today's tax rate will never quietly rewrite last month's invoices. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> for why, and <a href="costs-math.html#worked-example">the worked example</a> for how the numbers actually combine.</p></div>
 
-      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
+      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Turn on Admin Mode, change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
     </section>
 
     <section>
       <h2 id="pricing-tiers">Pricing tiers</h2>
       <p>A pricing tier is a name — Internal, Academia, Industry, or anything your facility calls its own rate categories — paired with one overhead percentage. Create as many as you need, then give each lab one of them so its bookings are overheaded at that lab's own rate instead of one facility-wide pair.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Pricing Tiers</strong>.</li>
         <li>Click <strong>Add Tier</strong>, give it a name and an overhead percentage, and save.</li>
         <li>Assign a tier to a lab from the <strong>Group (Lab / Organization) Discounts &amp; Pricing Tiers</strong> editor under <a href="#admin-mode">Admin Mode</a> — see <a href="#group-discounts">Group discounts</a> below. Each lab gets at most one tier.</li>
@@ -122,6 +125,7 @@
       <h2 id="category-billing">Category Billing</h2>
       <p>Every booking has a category — Sync, Consult, Assisted Session, Training, or anything else your facility has added. This card decides, per category, how much of a facility staff member's normal hourly rate that category's bookings actually bill.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Category Billing</strong>.</li>
         <li>For a category, set <strong>Staff %</strong> — 100% bills a staff member's full normal rate; a lower number (even 0%) bills less, or nothing, for that category's staff time.</li>
         <li>Tick <strong>Requires facility staff</strong> if a booking in that category should refuse to save unless at least one facility staff member is assigned to it.</li>
@@ -147,6 +151,7 @@
       <h2 id="grants">Grants</h2>
       <p>A grant records one funding source — a name, an optional grant number, and a free-text note — so it can be picked on a project or on a booking and later reconciled against everything billed to it.</p>
       <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
         <li>Open <strong>Settings</strong> and find <strong>Grants</strong>, then click <strong>Add Grant</strong>.</li>
         <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>. If another grant already has that name, the app asks whether to continue.</li>
         <li>Build the <strong>Allowed Users</strong> list — your record of who is authorised to spend this grant. It shows as a count in the Grants table. Be aware that the app does <em>not</em> enforce it: the grant stays pickable on any project or booking regardless of who is on the list. Treat it as a note to yourself, not a lock.</li>
@@ -193,14 +198,27 @@
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single toggle that unlocks the billing-sensitive controls in the app: the Group Discounts and Pricing Tier assignment editor, per-instrument pricing-tier rate overrides, the per-booking manual discount, revoking or applying a discount after the fact, the option to waive a charge when cancelling a booking that already started or a service entry, and the two edits that would otherwise undo a charge that now stands: lowering the total of a booking that has already started (or moving it to a time that has not started yet), and lowering a service entry's charge. Changing the two Cancellation Billing Rules is behind Admin Mode as well. Pricing Tiers, Category Billing, the billing rates and Grants themselves are not — anyone can open those cards and change them without turning it on.</p>
+      <p>Admin Mode is a single switch, and it is the app's permission level. It starts <strong>off</strong>, even on a brand-new empty workspace. The switch is in the top bar of every screen, labelled <strong>Admin Mode</strong> with <strong>On</strong> or <strong>Off</strong> beside it, and there is a second one on this page.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Admin Mode off</th><th>Admin Mode on</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>Make, edit, cancel and reinstate bookings (within the cancellation and charge rules). Work inside an existing project: edit its details and status, its milestones, team members, instrument links, custom fields, research outputs and files. Look at every screen and report, make every export, and export a backup.</td>
+            <td>Everything on the left, plus: add, edit, retire, delete and restore people (and a staff member's hourly rate), instruments, training records and grants; add, edit, cancel and reinstate service entries; create, archive, restore and duplicate projects; change every setting on this page; add a new term to a list; rename or merge a lab; restore a backup, clear all data and reset the demo sandbox; and use the billing decisions inside a booking (the manual discount, revoking or applying a lab's discount, waiving a charge, lowering the charge of a booking that has started).</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> and find the <strong>Admin Mode</strong> toggle.</li>
-        <li>Turn it on to reveal the Group Discounts editor, let you change the Cancellation Billing Rules, and show the extra billing controls elsewhere in the app.</li>
-        <li>Turn it off again once you're done — the controls disappear, but nothing you set with it on is undone.</li>
+        <li>Click the <strong>Admin Mode</strong> switch in the top bar (or the toggle on this page) to turn it on.</li>
+        <li>Do the facility work — add the first instruments and people, change a rate, and so on.</li>
+        <li>Turn it off again once you're done. Nothing you set with it on is undone.</li>
       </ol>
+      <p>With it off, the buttons that would be refused are greyed out, and hovering one says <em>Turn on Admin Mode (the switch in the top bar) to …</em>. A refusal, if you do manage to press one, says the same. The group discounts and the Rename / Merge Lab tool stay visible on this page so you can see what exists; they are greyed out until you turn it on. Because Admin Mode starts off, a new empty workspace tells you on its People, Instruments and Projects screens, and on the welcome screen, to turn it on before adding your first people and instruments.</p>
+      <p>An <a href="ai-assistant.html">AI assistant connected through Claude Desktop</a> is always treated as if Admin Mode were off, even when it is on here, so what only the right-hand column allows stays in your own hands.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Careful. This is not a lock.</strong> Admin Mode has no password, no login, and no per-person accounts behind it — there's no such thing as accounts in this app at all. Anyone using this browser on this device can flip the toggle on themselves in a few seconds. Treat it as a "billing controls, show/hide" switch that keeps day-to-day screens simple, not as security that keeps anyone out.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Careful. This is not a lock.</strong> Admin Mode has no password, no login, and no per-person accounts behind it — there's no such thing as accounts in this app at all. Anyone using this browser on this device can flip the toggle on themselves in a few seconds. Treat it as a safeguard that keeps day-to-day work away from facility settings, not as security that keeps anyone out.</p></div>
 
       <div class="callout why"><p><strong>🔍 Why it works this way.</strong> The whole app is <a href="big-ideas.html#your-data-lives-here">a single database sitting in one browser</a> with no server checking who's allowed to do what. Building a real permission system on top of that would be misleading — it would look like security without providing any. A plain toggle is honest about what it actually is: convenience, not protection. See <a href="big-ideas.html#admin-mode">Admin Mode isn't security</a> for more.</p></div>
     </section>
@@ -269,6 +287,28 @@
     </section>
 
     <section>
+      <h2 id="booking-tags">Booking Tags</h2>
+      <p>The <strong>Booking Tags</strong> card shows the facility's tag list, which every tag dropdown on a booking offers, with how many bookings carry each tag. Below it, a group called <strong>One-Off Tags</strong> lists the tags that were typed on a booking without Admin Mode (or sent by the assistant): each is kept on its booking and offered nowhere else. Each row shows how many bookings use it.</p>
+      <ol class="steps">
+        <li>Turn on <strong>Admin Mode</strong>.</li>
+        <li>In the One-Off Tags group, press <strong>Keep in List</strong> beside a tag you want everyone to be offered.</li>
+      </ol>
+      <p>The tag is then an ordinary tag. A one-off tag that no booking uses any more disappears from the group by itself. See <a href="bookings.html#one-off-tags">One-off tags</a> in the Bookings chapter for how a tag becomes one.</p>
+    </section>
+
+    <section>
+      <h2 id="security-flags">Security Flags</h2>
+      <p>Some characters are not drawn on screen but are there: they can hide a message inside an ordinary-looking name, or make text read in a different order from the way it is stored. The app never stores them, with the few exceptions listed below. Whatever is typed into a dialog, or sent by an <a href="ai-assistant.html#hidden-characters">AI assistant</a>, each run of such characters is stored as one underscore (<code>_</code>), so you can see that something was there. The save still goes through, and its message adds a sentence such as <em>2 hidden characters were stored as _.</em></p>
+      <p>Each time this happens a line is added to the <strong>Security Flags</strong> card on this page. It lists <strong>When</strong> it happened, <strong>Who</strong> did it (<em>Person at This Computer</em> or <em>Assistant</em>), <strong>What</strong> was being done, which <strong>Record</strong>, which <strong>Field</strong> or fields (one line for the whole save, naming each field that held hidden characters), and how many <strong>Hidden Characters</strong>. A flag never keeps a copy of the hidden text, and the newest 500 are kept. A flag is written even when the save is then refused. Looking something up is never flagged, and neither is trying a change without making it. The one exception is a request from the assistant: it is flagged the first time the app sees hidden characters in it, even if you then deny it, because that request will never be saved.</p>
+      <p>Anyone can read the list. <strong>Clear Flags</strong> empties it and needs Admin Mode.</p>
+      <p>Which characters count as hidden: every one that is not drawn and is not a letter, digit or symbol, such as zero-width and direction controls, invisible operators, the selectors that change how a character looks, private-use characters and control codes. A character that is not assigned yet is not touched, because it may be a letter that has not been written down yet.</p>
+      <p>A few of them are kept, because ordinary Hebrew, Arabic and emoji text needs them, but only <strong>where they do something</strong>; anywhere else they are stored as an underscore and flagged. That keeps what a kept character could carry small, though not at nothing: the places where one may stand are few, and the text around them shows where. The emoji selector is kept once, straight after an emoji (and a number, <code>#</code> or <code>*</code> only inside a keycap such as 1&#xFE0F;&#x20E3;). The joiner is kept once, between two emoji (a family, a flag, a profession). The non-joiner is kept once, between two letters of a script that uses it (Persian and Arabic, the Indian scripts, Khmer, Myanmar and Sinhala). A left-to-right, right-to-left or Arabic letter mark is kept in two places only: one at the very start of the text and one at the very end, and one in the stretch of spaces and punctuation between two letters that read in different directions (a Hebrew sentence with an English brand name, an English line with a Hebrew word). Hebrew, Arabic, Syriac, Thaana, N&#x2019;Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to left; every other letter reads left to right. A mark beside a space or a number in a sentence that never changes direction does nothing, so it is stored as an underscore and flagged, and so are a second mark in the same place and two in a row. In a booking note the formatting is not text: the letters inside a tag or an entity (the b of bold, the nbsp of a non-breaking space) do not count as English, so a mark on each side of a tag between two Hebrew words is stored as an underscore and flagged, while a mark where a Hebrew sentence really changes to an English brand name in bold is kept. The most that the kept marks can still carry, in text that changes direction at nearly every letter, is about two bits for each change, roughly 300 bytes in 2,000 characters, and such text reads as gibberish. The England, Scotland and Wales flags are kept whole; the no-break and thin spaces, Hebrew points and every ordinary letter are untouched.</p>
+      <p>What arrives with text pasted from Word, PowerPoint, a PDF or a web page is dealt with quietly, without a flag: a soft hyphen, a zero-width space, a combining grapheme joiner and a byte-order mark at the very start or end of a value are dropped; a vertical tab or form feed becomes a space in a one-line box and a line break in a note; the line and paragraph separators are removed from a one-line box. The wrappers that a chat app or a document puts around a copied phone number, address or Hebrew text (the direction embedding, override and isolate controls) are dropped the same way when they stand at the very start or end of a value, up to four at each end; any more than that, or any inside the value, is flagged. A Word list bullet (a private-use character from the Symbol font) at the start of a line is dropped too, and so is one right after a &gt; (the start of a paragraph in a note); it is never stored. A value that holds nothing but invisible characters and spaces (a name that is only a direction mark, or a blank-looking Braille character) is stored as an underscore and flagged, so a name cannot look empty, and the same goes for a value that is left with nothing else once a Word bullet in front of it has been dropped. If a note contains an invisible character written as a code (<code>&amp;#x202E;</code>), it is caught after the note is cleaned up, the same way. A record saved before this rule existed that already holds such a character is left alone until you change that field; in a list such as a booking's tags or a project's flags, until you change that item.</p>
+      <p>When you look something up, direction marks and a byte-order mark in what you typed are simply ignored, so text pasted from a right-to-left document still finds the person it names. A search that holds nothing but such marks is no search at all and lists everyone, as an empty one does. A name pasted with such marks around it still asks the Duplicate Name question when someone with that name is already on record, and so does an email address or phone number pasted with a chat app's wrapper around it.</p>
+      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> There are no separate accounts in this app, so there is nobody to lock out. For a person at the computer the flag is only a record, for whoever later has to act on it. The assistant is different: after it sends hidden characters in three requests, its connection is turned off and only Admin Mode can turn it back on (see <a href="ai-assistant.html#hidden-characters">Hidden characters, and three strikes</a>).</p></div>
+    </section>
+
+    <section>
       <h2 id="about">About</h2>
       <p>The About panel tells you exactly which version of the tracker you're running, which is useful when reporting a problem or checking whether you're on the newest release.</p>
       <ol class="steps">
@@ -288,6 +328,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=3"></script>
+<script src="manual.js?v=4"></script>
 </body>
 </html>

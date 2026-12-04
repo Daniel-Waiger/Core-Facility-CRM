@@ -12,7 +12,8 @@ const { sharedCommands } = require('./helpers/commands');
 const { seedFixture } = require('./helpers/sqlite');
 
 let Commands; let DB; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// People are the facility's side: every command needs Admin Mode (owner's ruling A1), so the wrapper turns it on; a test that checks the refusal passes { admin: false }.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ admin: true }, ctx));
 const person = (id) => DB.row('SELECT * FROM people WHERE id=?', [id]);
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
 
@@ -45,9 +46,9 @@ describe('people.create', () => {
     assert.deepEqual([p.name, p.email, p.note], ['DanaLevi', 'd@x.org', 'ab']);
   });
 
-  test('a name alone is enough; everything else defaults to blank, not staff, rate 0', () => {
-    const p = person(run('people.create', { name: 'Solo' }).id);
-    assert.deepEqual([p.type, p.organization, p.email, p.is_staff, p.rate], ['', '', '', 0, 0]);
+  test('a name and one identifier are enough; everything else defaults to blank, not staff, rate 0', () => {
+    const p = person(run('people.create', { name: 'Solo', email: 'solo@x.org' }).id);
+    assert.deepEqual([p.type, p.organization, p.email, p.mobile, p.work_id, p.orcid, p.other_id, p.is_staff, p.rate], ['', '', 'solo@x.org', '', '', '', '', 0, 0]);
   });
 
   test('a blank name is refused with the dialog\'s own wording, and nothing is stored', () => {
@@ -75,14 +76,14 @@ describe('people.create', () => {
 
   test('a role the facility added to its own list is accepted', () => {
     DB.addVocab('PERSON_TYPES', 'Visiting Scientist');
-    assert.equal(run('people.create', { name: 'Dana', type: 'Visiting Scientist' }).ok, true);
+    assert.equal(run('people.create', { name: 'Dana', type: 'Visiting Scientist', email: 'v@x.org' }).ok, true);
   });
   test('a namesake asks first; confirmed, the second person is added', () => {
-    const res = run('people.create', { name: ' alice ' });
+    const res = run('people.create', { name: ' alice ', email: 'alice.two@x.org' });
     assert.equal(res.confirm.code, 'duplicate-name');
     assert.equal(res.confirm.message, 'There is already a person named "Alice" (Bio Lab). Continue anyway?', 'the existing record is named as stored, with what tells them apart');
     assert.equal(count("people WHERE LOWER(name)='alice'"), 1);
-    assert.equal(run('people.create', { name: 'alice' }, { confirmed: ['duplicate-name'] }).ok, true);
+    assert.equal(run('people.create', { name: 'alice', email: 'alice.two@x.org' }, { confirmed: ['duplicate-name'] }).ok, true);
     assert.equal(count("people WHERE LOWER(name)='alice'"), 2);
   });
 });
@@ -120,20 +121,19 @@ describe('telling people apart: email and mobile identify a person, a name does 
     assert.equal(run('people.create', { name: 'New Person', email: 'new@example.org', mobile: '052-7654321' }).ok, true);
     DB.run("UPDATE people SET mobile='123' WHERE id=?", [dana]);
     assert.equal(run('people.create', { name: 'Short Number', mobile: '123' }).ok, true);
-    assert.equal(run('people.create', { name: 'No Details' }).ok, true);
-    assert.equal(run('people.create', { name: 'No Details Two' }).ok, true, 'two people with no email and no mobile do not match each other');
+    assert.equal(run('people.create', { name: 'Short Number Two', mobile: '123' }).ok, true, 'two short numbers do not match each other');
   });
 
   test('a retired namesake is shown as retired', () => {
     DB.setRetired('people', dana, true);
-    assert.equal(run('people.create', { name: 'Dana Levi' }).confirm.message,
+    assert.equal(run('people.create', { name: 'Dana Levi', email: 'return@example.org' }).confirm.message,
       'There is already a person named "Dana Levi" (retired; Levi Lab, Dana.Levi@Example.org, 050-123 4567). If this is the retired person returning, restore them instead of adding a new record. Continue anyway?');
   });
 
   test('several namesakes are listed', () => {
-    run('people.create', { name: 'Dana Levi', organization: 'Other Lab' }, { confirmed: ['duplicate-name'] });
-    const msg = run('people.create', { name: 'Dana Levi' }).confirm.message;
-    assert.equal(msg, 'There are already 2 people with this name: "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567); "Dana Levi" (Other Lab). Continue anyway?');
+    run('people.create', { name: 'Dana Levi', organization: 'Other Lab', email: 'dl2@example.org' }, { confirmed: ['duplicate-name'] });
+    const msg = run('people.create', { name: 'Dana Levi', email: 'dl3@example.org' }).confirm.message;
+    assert.equal(msg, 'There are already 2 people with this name: "Dana Levi" (Levi Lab, Dana.Levi@Example.org, 050-123 4567); "Dana Levi" (Other Lab, dl2@example.org). Continue anyway?');
   });
 
   test('taking a namesake\'s email or mobile asks; changing them to something nobody shares does not', () => {
@@ -158,6 +158,144 @@ describe('telling people apart: email and mobile identify a person, a name does 
     assert.equal(run('people.update', { id: dana, mobile: '050 123 4567' }).ok, true, 'reformatting your own number is not a change of number');
     // Two records that already share an email (older data) can each still be edited.
     DB.run("UPDATE people SET email='dana.levi@example.org' WHERE id=?", [other]);
+    assert.equal(run('people.update', { id: other, campus: 'North' }).ok, true);
+  });
+});
+
+describe('a person needs at least one identifier (ruling P10)', () => {
+  const NEEDS = { code: 'identifier-required', message: 'Give at least one of: email, mobile, work ID, ORCID iD or other ID.', field: 'email' };
+
+  test('a name alone is refused, with the owner\'s sentence, and nothing is stored', () => {
+    const before = count('people');
+    assert.deepEqual(run('people.create', { name: 'Solo' }).errors, [NEEDS]);
+    assert.deepEqual(run('people.create', { name: 'Solo', email: '  ', mobile: '', workId: ' ', orcid: '', otherId: '' }).errors, [NEEDS], 'blank is not filled in');
+    assert.equal(count('people'), before);
+  });
+
+  for (const [field, value, column] of [['email', 'a@x.org', 'email'], ['mobile', '050-1234567', 'mobile'], ['workId', 'E-1042', 'work_id'], ['orcid', '0000-0002-1825-0097', 'orcid'], ['otherId', 'visitor-7', 'other_id']]) {
+    test(`any ONE of the five is enough: ${field}`, () => {
+      const res = run('people.create', { name: 'Person ' + field, [field]: value });
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.equal(person(res.id)[column], value);
+    });
+  }
+
+  test('all five can be given together, each stored as typed (the ORCID iD with dashes)', () => {
+    const p = person(run('people.create', { name: 'Everything', email: 'e@x.org', mobile: '050-1234567', workId: 'W9', orcid: '0000000218250097', otherId: 'O1' }).id);
+    assert.deepEqual([p.email, p.mobile, p.work_id, p.orcid, p.other_id], ['e@x.org', '050-1234567', 'W9', '0000-0002-1825-0097', 'O1']);
+  });
+
+  test('the identifier is checked after the other refusals of the same save are reported, and before any question', () => {
+    assert.equal(run('people.create', { name: ' ' }).errors[0].code, 'required');
+    assert.equal(run('people.create', { name: 'Alice' }).errors[0].code, 'identifier-required', 'a namesake is not asked until the person is complete');
+  });
+
+  test('an edit that takes away the LAST identifier is refused; one that leaves another is not', () => {
+    const only = run('people.create', { name: 'Only Email', email: 'only@x.org' }).id;
+    assert.deepEqual(run('people.update', { id: only, email: '' }).errors, [NEEDS]);
+    assert.equal(person(only).email, 'only@x.org');
+    assert.equal(run('people.update', { id: only, email: '', workId: 'W1' }).ok, true, 'swapping one identifier for another is fine');
+    assert.equal(run('people.update', { id: only, workId: '' }).errors[0].code, 'identifier-required');
+    const two = run('people.create', { name: 'Two', email: 'two@x.org', orcid: '0000-0002-1825-0097' }).id;
+    assert.equal(run('people.update', { id: two, email: '' }).ok, true, 'one is left');
+  });
+
+  test('a person saved with none (older data) stays editable in every other field, and can be given one', () => {
+    DB.run("INSERT INTO people (name, type) VALUES ('Old Timer', 'PhD')");
+    const id = DB.row("SELECT id FROM people WHERE name='Old Timer'").id;
+    assert.equal(run('people.update', { id, note: 'edited', campus: 'North' }).ok, true);
+    assert.equal(run('people.update', { id, name: 'Old Timer', email: '', note: 'again' }).ok, true, 'sending the blank identifiers back unchanged, as the dialog does');
+    assert.equal(run('people.update', { id, otherId: 'badge-1' }).ok, true);
+    assert.equal(person(id).other_id, 'badge-1');
+  });
+
+  test('projects.create with a brand-new PI inherits the rule, and the PI\'s identifiers are stored', () => {
+    const refused = run('projects.create', { title: 'No Identifier', newPi: { firstName: 'Zed', lastName: 'Q' } });
+    assert.deepEqual(refused.errors.map((e) => e.code), ['identifier-required']);
+    assert.equal(count("projects WHERE title='No Identifier'"), 0);
+    const made = run('projects.create', { title: 'With Work ID', newPi: { firstName: 'Zed', lastName: 'Q', workId: 'W-77', orcid: 'https://orcid.org/0000-0002-1825-009x', mobile: '050-7654321', otherId: 'o' } });
+    assert.equal(made.ok, true, JSON.stringify(made));
+    const p = person(made.data.personId);
+    assert.deepEqual([p.work_id, p.orcid, p.mobile, p.other_id, p.email], ['W-77', '0000-0002-1825-009X', '050-7654321', 'o', '']);
+  });
+});
+
+describe('the ORCID iD (ruling P10)', () => {
+  const BAD = { code: 'invalid-orcid', message: 'ORCID iD must be 16 characters: 15 digits and a final digit or X, for example 0000-0002-1825-0097.', field: 'orcid' };
+  const stored = (orcid) => { const r = run('people.create', { name: 'Orc ' + orcid.length + Math.random(), orcid }); return r.ok ? person(r.id).orcid : r; };
+
+  test('dashes, no dashes, the https://orcid.org/ address and a lower-case x all come out as 0000-0000-0000-000X', () => {
+    assert.equal(stored('0000-0002-1825-0097'), '0000-0002-1825-0097');
+    assert.equal(stored('0000000311112222'), '0000-0003-1111-2222');
+    assert.equal(stored('https://orcid.org/0000-0004-3333-4444'), '0000-0004-3333-4444');
+    assert.equal(stored('http://www.orcid.org/0000000555566667'), '0000-0005-5556-6667');
+    assert.equal(stored('  0000-0001-5109-370x '), '0000-0001-5109-370X');
+  });
+
+  test('anything else is refused: too short, too long, a letter in the middle, an X that is not last, a dash in the wrong place is just a dash', () => {
+    for (const bad of ['0000-0002-1825-009', '0000-0002-1825-00977', '0000-0002-18A5-0097', '0000-0002-1825-X097', 'orcid', 'https://example.org/0000-0002-1825-0097']) {
+      assert.deepEqual(run('people.create', { name: 'Bad', orcid: bad, email: 'b@x.org' }).errors, [BAD], bad);
+    }
+  });
+
+  test('no check digit is verified: a well-formed number with a wrong check digit is accepted', () => {
+    assert.equal(stored('0000-0000-0000-0000'), '0000-0000-0000-0000');
+  });
+
+  test('on an edit it is checked only when the value CHANGES', () => {
+    const id = run('people.create', { name: 'Has Orcid', orcid: '0000-0002-1825-0097' }).id;
+    assert.equal(run('people.update', { id, orcid: '0000000218250097', note: 'same number, no dashes' }).ok, true, 'the same number written another way is no change');
+    assert.equal(person(id).orcid, '0000-0002-1825-0097');
+    assert.deepEqual(run('people.update', { id, orcid: '1234' }).errors, [BAD]);
+    DB.run("UPDATE people SET orcid='not-an-orcid' WHERE id=?", [id]);
+    assert.equal(run('people.update', { id, orcid: 'not-an-orcid', note: 'edited' }).ok, true, 'an older value in any shape comes back untouched');
+    assert.equal(person(id).orcid, 'not-an-orcid');
+    assert.deepEqual(run('people.update', { id, orcid: 'something else' }).errors, [BAD]);
+  });
+});
+
+describe('telling people apart by the new identifiers (ruling P10 extends P9)', () => {
+  let dana;
+  beforeEach(() => {
+    dana = run('people.create', { name: 'Dana Levi', organization: 'Levi Lab', email: 'dana@example.org', workId: 'E-1042', orcid: '0000-0002-1825-0097', otherId: 'Badge-9' }).id;
+  });
+
+  test('the same Work ID under a DIFFERENT name asks, naming the record and the identifier; confirmed, it is added', () => {
+    const res = run('people.create', { name: 'D. Cohen', workId: ' e-1042 ' });
+    assert.deepEqual([res.confirm.code, res.confirm.title], ['duplicate-contact', 'Possible Duplicate']);
+    assert.equal(res.confirm.message, '"Dana Levi" (Levi Lab, dana@example.org, work ID E-1042, ORCID iD 0000-0002-1825-0097, other ID Badge-9) already has this work ID. Two records for one person split their history. Continue anyway?');
+    assert.equal(run('people.create', { name: 'D. Cohen', workId: 'E-1042' }, { confirmed: ['duplicate-contact'] }).ok, true);
+  });
+
+  test('the same ORCID iD asks however it is written, and the same Other ID asks too', () => {
+    assert.equal(run('people.create', { name: 'Someone', orcid: 'https://orcid.org/0000000218250097' }).confirm.code, 'duplicate-contact');
+    assert.match(run('people.create', { name: 'Someone', orcid: '0000-0002-1825-0097' }).confirm.message, /already has this ORCID iD/);
+    assert.match(run('people.create', { name: 'Someone', otherId: 'BADGE-9' }).confirm.message, /already has this other ID/);
+  });
+
+  test('several shared identifiers are listed in words', () => {
+    const res = run('people.create', { name: 'Someone', email: 'dana@example.org', workId: 'E-1042', orcid: '0000-0002-1825-0097' });
+    assert.match(res.confirm.message, /already has this email address, work ID and ORCID iD\./);
+  });
+
+  test('a namesake who also shares one of the new identifiers is called out as the same person', () => {
+    const res = run('people.create', { name: 'dana levi', workId: 'E-1042' });
+    assert.equal(res.confirm.code, 'duplicate-name');
+    assert.match(res.confirm.message, /The work ID is the same too, so this looks like the same person\./);
+  });
+
+  test('different identifiers are simply a new person', () => {
+    assert.equal(run('people.create', { name: 'New', workId: 'E-2000', orcid: '0000-0001-5109-3700', otherId: 'x' }).ok, true);
+  });
+
+  test('an edit asks only when the CHANGE creates the look-alike: taking another person\'s Work ID asks, reformatting your own ORCID does not', () => {
+    const other = run('people.create', { name: 'Other Person', email: 'o@example.org' }).id;
+    assert.equal(run('people.update', { id: other, note: 'unrelated' }).ok, true);
+    assert.equal(run('people.update', { id: other, workId: 'E-1042' }).confirm.code, 'duplicate-contact');
+    assert.equal(run('people.update', { id: other, orcid: '0000000218250097' }).confirm.code, 'duplicate-contact');
+    assert.equal(run('people.update', { id: dana, orcid: 'https://orcid.org/0000-0002-1825-0097' }).ok, true, 'the same ORCID iD written another way is no change');
+    // Two records that already share a Work ID (older data) can each still be edited.
+    DB.run("UPDATE people SET work_id='E-1042' WHERE id=?", [other]);
     assert.equal(run('people.update', { id: other, campus: 'North' }).ok, true);
   });
 });
@@ -355,8 +493,8 @@ describe('people.restore', () => {
 
 describe('every People change is logged; a refusal is not', () => {
   test('one line per change, naming the actor and the command', () => {
-    const made = run('people.create', { name: 'Dana' }, { actor: 'ai' });
-    run('people.create', { name: '' }, { actor: 'ai' });
+    const made = run('people.create', { name: 'Dana', email: 'dana@x.org' }, { actor: 'ai', confirmed: ['admin-decision'] });
+    run('people.create', { name: '' }, { actor: 'ai', confirmed: ['admin-decision'] });
     run('people.retire', { id: ids.alice });                       // stops at the confirmation
     run('people.retire', { id: ids.alice }, { confirmed: ['retire'] });
     assert.deepEqual(
@@ -373,7 +511,7 @@ describe('the People dialogs call the commands (js/app.js runCommand)', () => {
   const { freshApp } = require('./helpers/app-harness');
 
   test('two retire clicks handled in the same turn act once; a later one acts normally', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: { 'admin-mode': '1' } });
     const { DB: db, internals } = app;
     db.run("INSERT INTO people (name, type) VALUES ('One', 'PhD'), ('Two', 'PhD'), ('Three', 'PhD')");
     const first = internals.retirePerson(1);

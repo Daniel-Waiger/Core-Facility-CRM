@@ -16,11 +16,14 @@ const assert = require('node:assert/strict');
 const { freshApp } = require('./helpers/app-harness');
 const { seedFixture } = require('./helpers/sqlite');
 
+// People, instruments, grants and training need Admin Mode (owner's ruling A1): the app reads it from storage.
+const ADMIN_ON = { 'admin-mode': '1' };
+
 // moved from app.js deleteMeetingRaw: the delete is now the empty-booking branch of
 // bookings.cancel (js/commands-bookings.js), reached from the dialogs through cancelBooking.
 describe('deleting an empty booking (bookings.cancel): explicit child cleanup', () => {
   test('deletes meeting_people, meeting_instruments, meeting_staff and the meeting row itself — without relying on cascade', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { alice, sam, scopeA, liveProject } = seedFixture(app.DB);
     app.DB.run("INSERT INTO meetings (project_id, title, date) VALUES (?, 'Session', '2026-01-05')", [liveProject]);
     const id = app.DB.row('SELECT last_insert_rowid() as id').id;
@@ -53,7 +56,7 @@ describe('deleting an empty booking (bookings.cancel): explicit child cleanup', 
 
 describe('archiveProject: zero-ref real delete vs. archive, and join-table safety', () => {
   test('zero references: confirming deletes the project outright (service_entries/project_outputs cleaned explicitly)', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     app.DB.run("INSERT INTO projects (title, code, status, is_archived) VALUES ('Empty', 'P-E', 'Active', 0)");
     const pid = app.DB.row('SELECT last_insert_rowid() as id').id;
     assert.equal(app.DB.countProjectRefs(pid).total, 0, 'sanity check: a brand-new project with nothing attached has zero refs');
@@ -65,7 +68,7 @@ describe('archiveProject: zero-ref real delete vs. archive, and join-table safet
   });
 
   test('any reference at all: archives (is_archived=1) instead of deleting, and touches no join table', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { liveProject } = seedFixture(app.DB); // has 1 team member + 1 instrument — non-zero refs
     assert.ok(app.DB.countProjectRefs(liveProject).total > 0);
 
@@ -82,7 +85,7 @@ describe('archiveProject: zero-ref real delete vs. archive, and join-table safet
   });
 
   test('declining the confirmation leaves a zero-ref project untouched', async () => {
-    const app = await freshApp({ confirm: false });
+    const app = await freshApp({ confirm: false, store: ADMIN_ON });
     app.DB.run("INSERT INTO projects (title, code, status, is_archived) VALUES ('Empty', 'P-E', 'Active', 0)");
     const pid = app.DB.row('SELECT last_insert_rowid() as id').id;
 
@@ -96,7 +99,7 @@ describe('archiveProject: zero-ref real delete vs. archive, and join-table safet
 
 describe('retirePerson: zero-ref real delete vs. retire, and the projects.pi_id gap', () => {
   test('zero references: confirming deletes the person outright (instrument_staff/grant_users/service_entries cleaned explicitly)', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     app.DB.run("INSERT INTO people (name, type, is_staff) VALUES ('Nobody', 'Other', 0)");
     const pid = app.DB.row('SELECT last_insert_rowid() as id').id;
     app.DB.run("INSERT INTO instruments (name, status) VALUES ('Rig X', 'Available')");
@@ -115,7 +118,7 @@ describe('retirePerson: zero-ref real delete vs. retire, and the projects.pi_id 
   });
 
   test('any reference at all (including being a PI on an archived project): retires instead of deleting, and touches no join table', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { alice, liveProject } = seedFixture(app.DB); // Alice is PI on 2 projects + on project_people for both
     assert.ok(app.DB.countPersonRefs(alice).total > 0);
 
@@ -140,7 +143,7 @@ describe('retirePerson: zero-ref real delete vs. retire, and the projects.pi_id 
     'and — per this test — the app\'s own gating means it is never actually needed through the UI. ' +
     'The gap CLAUDE.md and schema.test.js describe is real only for a hypothetical direct-SQL delete ' +
     'that bypasses retirePerson entirely.', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { alice, liveProject } = seedFixture(app.DB);
     const refs = app.DB.countPersonRefs(alice);
     assert.ok(refs.pi > 0 && refs.total === refs.pi + refs.projects, 'sanity check on the fixture shape');
@@ -155,7 +158,7 @@ describe('retirePerson: zero-ref real delete vs. retire, and the projects.pi_id 
 
 describe('retireInstrument: zero-ref real delete vs. retire, and join-table safety', () => {
   test('zero references: confirming deletes the instrument outright (instrument_staff/instrument_tier_rates cleaned explicitly)', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     app.DB.run("INSERT INTO instruments (name, status) VALUES ('Spare Scope', 'Available')");
     const instId = app.DB.row('SELECT last_insert_rowid() as id').id;
     app.DB.run("INSERT INTO pricing_tiers (name) VALUES ('Standard')");
@@ -170,7 +173,7 @@ describe('retireInstrument: zero-ref real delete vs. retire, and join-table safe
   });
 
   test('any reference at all: retires instead of deleting, and touches no join table', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { scopeA, liveProject } = seedFixture(app.DB);
     assert.ok(app.DB.countInstrumentRefs(scopeA).total > 0);
 
@@ -186,7 +189,7 @@ describe('retireInstrument: zero-ref real delete vs. retire, and join-table safe
 
 describe('retireGrant: zero-ref real delete vs. retire', () => {
   test('zero references: confirming deletes the grant outright (meetings/projects/service_entries grant_id nulled, grant_users cleaned)', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { alice, liveProject } = seedFixture(app.DB);
     app.DB.run("INSERT INTO grants (name, number) VALUES ('Unused Grant', 'X-1')");
     const gid = app.DB.row('SELECT last_insert_rowid() as id').id;
@@ -201,7 +204,7 @@ describe('retireGrant: zero-ref real delete vs. retire', () => {
   });
 
   test('any reference at all: retires instead of deleting', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     const { liveProject } = seedFixture(app.DB);
     app.DB.run("INSERT INTO grants (name, number) VALUES ('Active Grant', 'X-2')");
     const gid = app.DB.row('SELECT last_insert_rowid() as id').id;
@@ -220,7 +223,7 @@ describe('retireGrant: zero-ref real delete vs. retire', () => {
 
 describe('retirePricingTier: zero-ref real delete vs. retire', () => {
   test('zero references: confirming deletes the tier outright (instrument_tier_rates cleaned explicitly)', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     app.DB.run("INSERT INTO instruments (name, status) VALUES ('Rig', 'Available')");
     const instId = app.DB.row('SELECT last_insert_rowid() as id').id;
     app.DB.run("INSERT INTO pricing_tiers (name) VALUES ('Unused Tier')");
@@ -235,7 +238,7 @@ describe('retirePricingTier: zero-ref real delete vs. retire', () => {
   });
 
   test('any reference at all: retires instead of deleting', async () => {
-    const app = await freshApp({ confirm: true });
+    const app = await freshApp({ confirm: true, store: ADMIN_ON });
     app.DB.run("INSERT INTO pricing_tiers (name) VALUES ('Assigned Tier')");
     const tid = app.DB.row('SELECT last_insert_rowid() as id').id;
     app.DB.run("INSERT INTO group_tiers (org, tier_id) VALUES ('Bio Lab', ?)", [tid]);

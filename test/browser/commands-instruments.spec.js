@@ -11,7 +11,7 @@
 
 const { test, describe, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, setFlagScript, waitForAppReady } = require('./helpers/browser');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -26,6 +26,8 @@ describe('Instrument and training dialogs save through the command layer', { ski
     browser = await playwright.chromium.launch(chromiumLaunchOptions());
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
+    // The facility's side needs Admin Mode (owner's ruling A1); a test about it being off turns it off itself.
+    await ctx.addInitScript(setFlagScript('admin-mode', '1'));
     page = await ctx.newPage();
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(srv.base + '/index.html?demo=1');
@@ -51,7 +53,7 @@ describe('Instrument and training dialogs save through the command layer', { ski
 
   beforeEach(async () => {
     errors.length = 0;
-    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); UI.closeAllModals(); });
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); UI.closeAllModals(); });
     await page.evaluate(() => App.route('instruments'));
     await page.waitForTimeout(150);
   });
@@ -240,13 +242,14 @@ describe('Instrument and training dialogs save through the command layer', { ski
     assert.deepEqual(errors, []);
   });
 
-  test('edit: per-tier rate inputs exist only in Admin Mode; blank clears an override; a negative is refused and marked', async () => {
+  test('edit: per-tier rate inputs are in the form; blank clears an override; a negative is refused and marked', async () => {
     const i = await instByName("Scope O'Test <b>");
     const tier = await page.evaluate(() => DB.row("SELECT id FROM pricing_tiers WHERE name='Spec Tier'").id);
-    // Without Admin Mode the rows are not in the form, and an existing override is left alone.
+    // Editing an instrument needs Admin Mode as a whole (ruling A1), so the rows are always in the
+    // form, and saving something else leaves an existing override as it is.
     await page.evaluate(([id, t]) => DB.setInstrumentTierRate(id, t, 7), [i.id, tier]);
     await page.click(`tr [data-act="edit-instrument"][data-id="${i.id}"]`);
-    assert.equal(await page.locator('.modal .tier-rate-input').count(), 0);
+    assert.ok(await page.locator('.modal .tier-rate-input').count() > 0);
     await page.click('.modal [data-act="i-edit-save"]');
     assert.equal(await lastToast(), 'Instrument updated');
     assert.equal(await page.evaluate(([id, t]) => DB.listInstrumentTierRates(id).filter((r) => r.tier_id === t).length, [i.id, tier]), 1);

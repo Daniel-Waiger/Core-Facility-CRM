@@ -16,7 +16,8 @@ const { seedFixture } = require('./helpers/sqlite');
 const { REPO } = require('./helpers/load-module');
 
 let Commands; let DB; let ids;
-const run = (name, input, ctx) => Commands.run(name, input, ctx);
+// Grants and service entries are the facility's side: every command needs Admin Mode (owner's ruling A1), so the wrapper turns it on; a test that checks the refusal passes { admin: false }.
+const run = (name, input, ctx) => Commands.run(name, input, Object.assign({ admin: true }, ctx));
 const grant = (id) => DB.row('SELECT * FROM grants WHERE id=?', [id]);
 const entry = (id) => DB.row('SELECT * FROM service_entries WHERE id=?', [id]);
 const count = (sql, params) => DB.row(`SELECT COUNT(*) AS c FROM ${sql}`, params || []).c;
@@ -566,26 +567,28 @@ describe('serviceEntries.update', () => {
   });
 
   test('(ruling S1) sending the quantity re-prices at the stored rate; sending the rate, at the stored quantity', () => {
-    const admin = { admin: true }; // two of these three steps lower the charge, which needs Admin Mode (S4)
     run('serviceEntries.update', { id: e, qty: 3 });
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [3, 50, 150]);
-    run('serviceEntries.update', { id: e, rate: 10 }, admin);
+    run('serviceEntries.update', { id: e, rate: 10 });
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [3, 10, 30]);
-    const res = run('serviceEntries.update', { id: e, qty: 4, rate: 2.5 }, admin);
+    const res = run('serviceEntries.update', { id: e, qty: 4, rate: 2.5 });
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [4, 2.5, 10]);
     assert.equal(res.data.total, 10);
   });
 
-  test('(ruling S4, owner) lowering a live entry\'s charge needs Admin Mode; raising it, or leaving it, does not', () => {
+  test('(ruling S4, owner; now covered by A1) lowering a live entry\'s charge needs Admin Mode, as does every edit of a service entry', () => {
     // e is 2 x 50 = 100.
-    const lower = run('serviceEntries.update', { id: e, qty: 1 });
-    assert.deepEqual(lower.errors, [{ code: 'admin-required', message: "Only Admin Mode can lower a service entry's charge" }]);
-    assert.equal(run('serviceEntries.update', { id: e, qty: 0 }).errors[0].code, 'admin-required', 'the zero-then-cancel route');
-    assert.equal(run('serviceEntries.update', { id: e, rate: 49.99 }).errors[0].code, 'admin-required');
+    const noAdmin = { admin: false };
+    const lower = run('serviceEntries.update', { id: e, qty: 1 }, noAdmin);
+    assert.deepEqual(lower.errors, [{ code: 'admin-required', message: 'Only Admin Mode can edit a service entry' }]);
+    assert.equal(run('serviceEntries.update', { id: e, qty: 0 }, noAdmin).errors[0].code, 'admin-required', 'the zero-then-cancel route');
+    assert.equal(run('serviceEntries.update', { id: e, rate: 49.99 }, noAdmin).errors[0].code, 'admin-required');
+    assert.equal(run('serviceEntries.update', { id: e, qty: 5 }, noAdmin).errors[0].code, 'admin-required', 'raising it is refused too: the whole edit needs Admin Mode');
+    assert.equal(run('serviceEntries.update', { id: e, description: 'x' }, noAdmin).errors[0].code, 'admin-required', 'and so is an edit that touches no money');
     assert.deepEqual(cols(entry(e), ['qty', 'rate', 'total_cost']), [2, 50, 100], 'nothing was written');
     assert.equal(run('serviceEntries.update', { id: e, qty: 4, rate: 25 }).ok, true, 'same total, different figures');
     assert.equal(run('serviceEntries.update', { id: e, qty: 5 }).ok, true, 'a higher total');
-    assert.equal(run('serviceEntries.update', { id: e, qty: 1 }, { admin: true }).ok, true, 'Admin Mode may lower it');
+    assert.equal(run('serviceEntries.update', { id: e, qty: 1 }).ok, true, 'Admin Mode may lower it');
     assert.equal(entry(e).total_cost, 25);
   });
 
@@ -602,8 +605,7 @@ describe('serviceEntries.update', () => {
     const legacy = addEntry({ qty: 1, rate: 1, total_cost: 100 });
     run('serviceEntries.update', { id: legacy, description: 'touched', qty: 1, rate: 1 });
     assert.equal(entry(legacy).total_cost, 100, 'the dialog resent both figures as stored: the total must not move');
-    assert.equal(run('serviceEntries.update', { id: legacy, qty: 2 }).errors[0].code, 'admin-required', '2 x 1 is below the stored 100, so this lowers the charge');
-    run('serviceEntries.update', { id: legacy, qty: 2 }, { admin: true });
+    run('serviceEntries.update', { id: legacy, qty: 2 }); // 2 x 1 is below the stored 100: a lowering, which Admin Mode may do
     assert.equal(entry(legacy).total_cost, 2);
   });
 
@@ -732,38 +734,17 @@ describe('serviceEntries.cancel', () => {
   });
   const state = (id) => cols(entry(id), ['is_cancelled', 'billing_retained']);
 
-  test('(ruling S2) without Admin Mode an entry with a charge asks once, saying the charge is kept and only Admin Mode can waive it', () => {
-    const res = run('serviceEntries.cancel', { id: paid });
-    assert.equal(res.confirm.code, 'cancel');
-    assert.equal(res.confirm.title, 'Cancel Service Entry');
-    assert.equal(res.confirm.confirmText, 'Cancel Entry');
-    assert.equal(res.confirm.cancelText, 'Keep Entry');
-    assert.equal(res.confirm.message, 'Cancel "Paid work"? It stays on the record, and its $100.00 charge still counts toward Project Costs. Only Admin Mode can waive it.');
-    assert.deepEqual(state(paid), [0, 0]);
-  });
-
-  test('(ruling S2) confirmed without Admin Mode, the charge is kept and the entry is stamped cancelled', () => {
-    const res = run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'] });
-    assert.equal(res.message, 'Service entry cancelled — charge kept');
-    assert.equal(res.data.billingRetained, true);
-    assert.deepEqual(state(paid), [1, 1]);
-    assert.notEqual(entry(paid).cancelled_at, '');
-    assert.deepEqual(state(free), [0, 0], 'the other entry is untouched');
-  });
-
-  test('(ruling S2) billing "keep" without Admin Mode is the same as leaving it out', () => {
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'keep' }).confirm.code, 'cancel');
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'keep' }, { confirmed: ['cancel'] }).data.billingRetained, true);
-  });
-
-  test('(ruling S2) billing "waive" without Admin Mode is refused, and nothing is written', () => {
-    const res = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { confirmed: ['cancel'] });
-    assert.deepEqual(res.errors.map((e) => e.code), ['admin-required']);
+  test('(ruling S2; now covered by A1) without Admin Mode a service entry cannot be cancelled at all, whatever `billing` says, and nothing is written', () => {
+    for (const input of [{ id: paid }, { id: paid, billing: 'keep' }, { id: paid, billing: 'waive' }, { id: free }]) {
+      const res = run('serviceEntries.cancel', input, { admin: false, confirmed: ['cancel'] });
+      assert.deepEqual(res.errors, [{ code: 'admin-required', message: 'Only Admin Mode can cancel a service entry' }]);
+    }
     assert.deepEqual(state(paid), [0, 0]);
     assert.equal(entry(paid).cancelled_at, '');
+    assert.deepEqual(state(free), [0, 0]);
   });
 
-  test('(ruling S2) in Admin Mode, an entry with a charge asks which to do — keep or waive', () => {
+  test('(ruling S2) an entry with a charge asks which to do — keep or waive', () => {
     const res = run('serviceEntries.cancel', { id: paid }, { admin: true });
     assert.equal(res.choice.field, 'billing');
     assert.equal(res.choice.title, 'Cancel Service Entry');
@@ -772,7 +753,7 @@ describe('serviceEntries.cancel', () => {
     assert.deepEqual(state(paid), [0, 0]);
   });
 
-  test('(ruling S2) in Admin Mode, "waive" drops the charge and "keep" holds it', () => {
+  test('(ruling S2) "waive" drops the charge and "keep" holds it', () => {
     const waived = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true });
     assert.equal(waived.message, 'Service entry cancelled');
     assert.equal(waived.data.billingRetained, false);
@@ -787,17 +768,15 @@ describe('serviceEntries.cancel', () => {
     assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'half' }, { admin: true }).errors[0].code, 'invalid-value');
   });
 
-  test('an entry with no charge needs only a plain confirmation, with or without Admin Mode, and keeps nothing', () => {
-    for (const admin of [false, true]) {
-      const row = addEntry({ description: 'Nothing due', qty: 0, total_cost: 0 });
-      const res = run('serviceEntries.cancel', { id: row }, { admin });
-      assert.equal(res.confirm.code, 'cancel');
-      assert.equal(res.confirm.message, 'Cancel "Nothing due"? It stays on the record; there\'s no charge to reconcile.');
-      const done = run('serviceEntries.cancel', { id: row }, { admin, confirmed: ['cancel'] });
-      assert.equal(done.message, 'Service entry cancelled');
-      assert.equal(done.data.billingRetained, false);
-      assert.deepEqual(state(row), [1, 0]);
-    }
+  test('an entry with no charge needs only a plain confirmation, and keeps nothing', () => {
+    const row = addEntry({ description: 'Nothing due', qty: 0, total_cost: 0 });
+    const res = run('serviceEntries.cancel', { id: row });
+    assert.equal(res.confirm.code, 'cancel');
+    assert.equal(res.confirm.message, 'Cancel "Nothing due"? It stays on the record; there\'s no charge to reconcile.');
+    const done = run('serviceEntries.cancel', { id: row }, { confirmed: ['cancel'] });
+    assert.equal(done.message, 'Service entry cancelled');
+    assert.equal(done.data.billingRetained, false);
+    assert.deepEqual(state(row), [1, 0]);
   });
 
   test('(ruling S2) whether there is a charge is the STORED total, not quantity times rate: an old row of 2 x 50 with a total of 0 gets the no-charge confirmation', () => {
@@ -807,35 +786,35 @@ describe('serviceEntries.cancel', () => {
     assert.equal(run('serviceEntries.cancel', { id: legacy }, { admin: true }).confirm.code, 'cancel', 'no keep-or-waive choice even in Admin Mode');
     // And the other way round: nothing to multiply, but a stored charge.
     const charged = addEntry({ description: 'Odd row', qty: 0, rate: 0, total_cost: 80 });
-    assert.match(run('serviceEntries.cancel', { id: charged }).confirm.message, /\$80\.00 charge still counts/);
+    assert.match(run('serviceEntries.cancel', { id: charged }).choice.message, /\$80\.00 charge/);
   });
 
   test('billing on an entry with no charge is ignored: in Admin Mode, "keep" still needs only the plain confirmation and keeps nothing', () => {
     for (const actor of ['ui', 'ai']) {
       const row = addEntry({ description: 'No charge', qty: 0, total_cost: 0 });
-      const ask = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { admin: true, actor });
+      const ask = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { actor, confirmed: ['admin-decision'] });
       assert.equal(ask.confirm.code, 'cancel');
       assert.equal(ask.confirm.message, 'Cancel "No charge"? It stays on the record; there\'s no charge to reconcile.');
-      const done = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { admin: true, actor, confirmed: ['cancel'] });
+      const done = run('serviceEntries.cancel', { id: row, billing: 'keep' }, { actor, confirmed: ['admin-decision', 'cancel'] });
       assert.equal(done.data.billingRetained, false);
       assert.deepEqual(state(row), [1, 0]);
     }
   });
 
   test('an outside caller that fills in `billing` itself is put to a person by the core before anything is written', () => {
-    const ask = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai' });
-    // Two questions for an outside caller: the Admin Mode decision itself, then the choice it made.
-    assert.equal(ask.confirm.code, 'admin-decision');
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['admin-decision'] }).confirm.code, 'choice-billing-waive');
+    const ask = run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { actor: 'ai', confirmed: ['admin-decision'] });
+    // One question, not two: the choice's own question already says what the assistant chose.
+    assert.equal(ask.confirm.code, 'choice-billing-waive');
+    assert.match(ask.confirm.message, /The assistant chose: Cancel & Waive Charge/);
     assert.deepEqual(state(paid), [0, 0]);
-    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { admin: true, actor: 'ai', confirmed: ['admin-decision', 'choice-billing-waive'] }).data.billingRetained, false);
+    assert.equal(run('serviceEntries.cancel', { id: paid, billing: 'waive' }, { actor: 'ai', confirmed: ['admin-decision', 'choice-billing-waive'] }).data.billingRetained, false);
     assert.deepEqual(state(paid), [1, 0]);
   });
 
   test('(ruling G6) cancelling a cancelled entry is refused, not turned into a reinstate', () => {
-    run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'] });
+    run('serviceEntries.cancel', { id: paid, billing: 'keep' });
     const stamp = entry(paid).cancelled_at;
-    const res = run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'], admin: true, });
+    const res = run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'] });
     assert.deepEqual([res.errors[0].code, res.errors[0].message], ['already-cancelled', '"Paid work" is already cancelled. To change whether its charge is kept, reinstate it and cancel it again.']);
     assert.deepEqual(state(paid), [1, 1]);
     assert.equal(entry(paid).cancelled_at, stamp);
@@ -846,7 +825,7 @@ describe('serviceEntries.cancel', () => {
   });
 
   test('a dry run cancels nothing', () => {
-    const res = run('serviceEntries.cancel', { id: paid }, { confirmed: ['cancel'], dryRun: true });
+    const res = run('serviceEntries.cancel', { id: paid, billing: 'keep' }, { dryRun: true });
     assert.equal(res.dryRun, true);
     assert.equal(res.data.billingRetained, true);
     assert.deepEqual(state(paid), [0, 0]);
@@ -859,7 +838,7 @@ describe('serviceEntries.cancel', () => {
     const kept = addEntry({ project_id: ids.liveProject, description: 'Kept', total_cost: 50 });
     const plain = addEntry({ project_id: ids.liveProject, description: 'Plain', total_cost: 25 });
     run('serviceEntries.cancel', { id: waived, billing: 'waive' }, { admin: true });
-    run('serviceEntries.cancel', { id: kept }, { confirmed: ['cancel'] });
+    run('serviceEntries.cancel', { id: kept, billing: 'keep' });
     const { rows, totalRevenue } = Reports.computeServiceEntryRows('2026-03-01', '2026-03-31');
     const byId = (id) => rows.find((r) => r.id === id);
     assert.deepEqual([byId(waived).moneyCounts, byId(waived).countedCost], [false, 0]);
@@ -896,11 +875,12 @@ describe('serviceEntries.reinstate', () => {
 
 describe('every Grants and Service Entries change is logged; a refusal or a question is not', () => {
   test('one line per change, naming the actor, the command and the entity', () => {
-    const g = run('grants.create', { name: 'Logged' }, { actor: 'ai' });
-    run('grants.create', { name: '' }, { actor: 'ai' });
+    const asked = { actor: 'ai', confirmed: ['admin-decision'] };   // an outside caller's use of Admin Mode is put to a person
+    const g = run('grants.create', { name: 'Logged' }, asked);
+    run('grants.create', { name: '' }, asked);
     run('grants.retire', { id: g.id });                                  // stops at the confirmation
-    const e = run('serviceEntries.create', { description: 'Logged work', qty: 1, rate: 10 }, { actor: 'ai' });
-    run('serviceEntries.cancel', { id: e.id }, { confirmed: ['cancel'] });
+    const e = run('serviceEntries.create', { description: 'Logged work', qty: 1, rate: 10 }, asked);
+    run('serviceEntries.cancel', { id: e.id, billing: 'keep' });
     assert.deepEqual(
       DB.rows('SELECT actor, command, entity, entity_id, summary FROM change_log ORDER BY id'),
       [

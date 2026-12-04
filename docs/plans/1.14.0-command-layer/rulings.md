@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN).
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -84,6 +84,241 @@ G19 (DESIGN, added after review). `ctx` passed to Commands.run is trusted in-app
     caller goes through Commands.runExternal and can supply nothing but the command's input and
     `dryRun`. No description may tell a caller it can pass admin, now, actor or confirmations.
 
+H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attempt is flagged.
+    OWNER: "replace with underscore, and raise a flag in a safe way, so abusive users lose their
+    access." Everything below that is not that sentence is DEFAULT.
+      Where: ONE place, js/commands.js. Commands.run and Commands.runExternal clean every string
+        anywhere in a command's input (any depth: list items, nested lines) before the handler
+        sees it, for every actor ('ui' and 'ai'). No domain file has a rule of its own. A read-only
+        lookup is cleaned too (so a search for text that was stored as "_" still works) but is
+        never flagged and never annotated.
+      Which characters (DEFAULT; the facility writes Hebrew and English). Rebuilt after the SECOND
+        independent review: the first rule was a hand-written list of bad characters, and a dozen
+        invisible format characters were missing from it (U+FFF9-FFFB, U+1D173-4, U+180B-180F,
+        U+17B4-5, U+2065, U+FFF0, U+13430, U+1BCA0-3 ...), while the characters it KEPT could repeat
+        without limit and spell a message (variation selectors spelling "HELLO", a string of
+        joiners and non-joiners as bits), and a kept one beside a name hid a duplicate
+        ("Dana<ZWNJ> Levi"). The rule is now "every invisible character, unless it is on a short
+        list, and the list is by position".
+        FLAGGED, replaced by ONE "_" per consecutive run (the count is the characters), and flagged:
+          \p{Cf} (format characters); \p{Default_Ignorable_Code_Point} (variation selectors FE00-FE0F
+          and E0100-E01EF, the Mongolian selectors 180B-180F, the Khmer inherent vowels 17B4-5, the
+          Hangul fillers, U+3164, U+FFA0, reserved invisible code points such as U+2065 and
+          U+FFF0-FFF8, tag characters ...); \p{Cc} (C0 and C1 controls, except tab, line feed, carriage
+          return, and the vertical tab and form feed, which are handled below); \p{Co} (private use:
+          DEFAULT; the Apple logo U+F8FF is one); a LONE SURROGATE half U+D800-DFFF (two halves a line
+          break separated rejoined into a tag character once the break was removed, so each is
+          replaced first); the noncharacters (U+FDD0-FDEF and U+xFFFE/xFFFF of every plane: DEFAULT);
+          U+2800 (Braille blank) only when it is all a value holds (a "blank" name; Braille text may
+          contain it); tag characters including U+E0001, except in the three flag emoji.
+          Unassigned code points (\p{Cn}) are NOT flagged (DEFAULT): they are letters not yet written.
+        ALLOWED BY POSITION, a kept character is kept only where it has a job; anywhere else it is
+          flagged like the rest (all DEFAULT, each can be reversed by the owner):
+          U+FE0F / U+FE0E: ONE, directly after an emoji (\p{Emoji}, not ASCII). A digit, # or * is an
+            emoji only inside a keycap, so FE0F after one needs U+20E3 right after it. A second selector
+            in a row, a selector after a letter, and every other variation selector are flagged. (A
+            selector after an emoji that is already coloured changes nothing visible and so can carry
+            one bit per emoji; it is kept because phones write "star + FE0F" all the time, and each bit
+            costs a visible emoji.)
+          U+200D (joiner): ONE, between two \p{Extended_Pictographic} code points; the emoji's own
+            FE0F and a skin-tone modifier may stand before it. Family, flag, profession sequences.
+          U+200C (non-joiner): ONE, between two letters of a script that uses it (Arabic, Syriac, the
+            Indic scripts, Khmer, Myanmar, Sinhala); a combining mark, such as a virama, may stand before
+            it. (The finding allowed any letter; limiting it to the scripts that use one keeps it from
+            being a bit per letter in Latin and Hebrew words. Persian and Arabic words can still hold one
+            at each letter join, which is the residual of this rule.)
+          U+200E, U+200F, U+061C (direction marks). Third review, which found a mark was kept beside
+            EVERY space and punctuation mark (about four bits a space: "KEY=42" was spelled into an
+            English sentence, stored unflagged, no strike). DEFAULT, reversible by the owner: a mark is
+            kept in exactly two kinds of place.
+              (a) At the very start of the value and at the very end (nothing but spaces before or after
+                  it): one at each. Pasted Hebrew often has one.
+              (b) In the stretch of non-letters (spaces, punctuation, digits) between two letters that
+                  read in DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko, and, from the fourth
+                  review, Samaritan, Mandaic, Adlam and Hanifi Rohingya are right to left; every other
+                  letter left to right): ONE mark per stretch, the first.
+            Everywhere else it is replaced and flagged, as is a second mark in a stretch, a mark beside
+            another hidden character, and two in a row. Why: between two letters of one direction a mark
+            changes nothing visible, so the only reason to put one there is to carry a bit.
+            What this leaves (stated plainly; the earlier wording "a kept character can never carry a
+            message" was false): per value, 2 bits at each end (none, LRM, RLM or ALM) and, per change of
+            direction in the text itself, the mark's kind and where it stands in that stretch. One-language
+            text: 4 bits a value, however long. The worst case (fourth review, measured): a text that
+            changes direction at nearly every letter, alternating Hebrew and Latin letters, keeps about
+            853 marks in 1,990 characters, about 2 bits a change and roughly 300 bytes in 2,000
+            characters; it reads as gibberish and the mark's place is all that is hidden. The non-joiner
+            is the larger residual (see U+200C above: one bit per letter pair in Arabic-script and Indic
+            words) and the emoji joiner and selector are one bit per emoji; neither was changed.
+            A BOOKING'S NOTE IS HTML (fourth review, DESIGN): the rule above ran on the raw HTML, so the
+            letters of a tag or an entity (the "b" of <b>, the "nbsp" of &nbsp;) counted as English
+            letters, and a Hebrew note with <b> </b> between two words and a mark on each side kept about
+            four bits a word gap, unflagged (a key was decoded from the stored note). Two designs were
+            possible: judge the note's text content (parse it, map the positions back), or treat the
+            markup as neutral in place. The second was chosen: no parse is needed in the core, the
+            positions stay those of the string, and the text as it will be stored (the sanitised note,
+            through h.cleanText) is judged by the same rule, where every "<" starts a real tag and every
+            "&" a real entity, so what is stored always satisfies it and the sanitiser cannot make a kept
+            mark. In a note a tag (from "<" to its ">") and an entity are skipped: their letters count as
+            neither direction and a mark inside one is not kept; a mark beside or among tags is judged by
+            the text on each side. Only the booking `note` is treated this way (`HTML_NOTE_COMMANDS`, and
+            `h.cleanText(text, field, { html: true })` for the sanitised result); in any other field
+            "<b>" is visible text. A mark at the very start of a note is still judged at the start of the
+            string, so one placed after the opening <p> is not an edge mark (unchanged).
+          The England, Scotland and Wales flag emoji (U+1F3F4, then exactly gbeng, gbsct or gbwls in
+            tag letters, then U+E007F), whole. A black flag followed by any other tag letters is not a
+            flag: the tags are replaced.
+        A VALUE THAT IS ONLY INVISIBLE (third review, DEFAULT): a value holding nothing but spaces and
+          direction marks, silently removed characters, direction controls or the Braille blank is
+          replaced (each run by "_") and flagged, so a name, a title or a tag cannot look empty. This
+          replaces the Braille-only rule. Whitespace alone is not hidden and is left as it is. Fourth
+          review: the question is asked again on what would be STORED, after the silent drops (the
+          bullet, the edge wrappers, the soft hyphen): "<bullet><RLM>" and "<bullet><Braille blank>"
+          had been stored as a lone mark (a name that looked empty, and no flag) because the test ran
+          before the bullet was dropped. A lookup whose query is only invisible becomes "", which is
+          what leaving the query out is.
+        DROPPED SILENTLY AT THE ENDS (third review, DEFAULT): the direction embedding, override and
+          isolate controls U+202A-202E and U+2066-2069, up to FOUR at the very start and four at the very
+          end of a value, balanced or not. A chat app (WhatsApp, Android, iOS) wraps a copied phone number
+          or address in one, and a document wraps a Hebrew text in a pair; flagging them flagged honest
+          people, and, because identifiers are compared exactly (N4), let a duplicate contact through
+          (the pasted email of a person already on record was stored as "_elena…_" and was no
+          duplicate). Anything beyond four at an end, and any inside the value, is replaced and
+          flagged. A spaced mark among them stays and is judged by the rule above.
+        DROPPED SILENTLY, WORD LIST BULLETS (third review, DEFAULT): a private-use character of the
+          Symbol / Wingdings range U+F020-F0FF (U+F0B7 and U+F0A7 are the usual) at the start of a
+          value, of a line, or of an HTML paragraph or list item (right after a ">"), with only
+          spaces or tabs before it. Anywhere else private use stays flagged. The "right after a >"
+          case is not limited to notes: in a one-line field too a bullet right after a ">" is dropped
+          (fourth review: said plainly; it is dropped, never stored, so it carries nothing).
+        REMOVED OR CONVERTED SILENTLY, never flagged (they arrive with text pasted from Word,
+          PowerPoint, PDFs and web pages): the soft hyphen U+00AD, the zero-width space U+200B, the
+          combining grapheme joiner U+034F, a U+FEFF at the very start or end of a value; the vertical
+          tab U+000B and form feed U+000C become a space in a single-line field and a line break in a
+          multi-line one (h.line / h.clean decide, because only they know which a field is); the line
+          and paragraph separators U+2028 and U+2029 are removed from a single-line field like a line
+          break (kept in a multi-line one).
+        UNTOUCHED: tab, line feed, carriage return, the no-break and thin spaces (U+00A0, U+202F,
+          U+2009 ...), Hebrew points and cantillation marks, every ordinary letter, digit and symbol.
+        REALISTIC TEXT THAT IS NOW FLAGGED (so the owner knows the price): the Indic ZWJ that asks for a
+          half form (Kannada, Malayalam, Devanagari ... after a virama), the ZWNJ in Hebrew, Greek or
+          Latin text, the Arabic number signs U+0600-0605 and end of ayah U+06DD (Quranic text), the
+          Japanese ideographic variation selectors U+E0100-E01EF and the standard variation selectors on
+          Han characters, the Khmer inherent vowels, private-use characters (a font's own symbols), and
+          a mark between two letters of the same direction (Word and Google Docs put a right-to-left mark
+          after a number or a Latin word inside a Hebrew sentence, often between two Hebrew words: now
+          flagged), a mark beside a space in a single-direction sentence, a mark after the opening
+          bracket of a value, a private-use bullet in the middle of a line, and a mark after a list
+          number ("1.") before a Hebrew word.
+        The sets and the position rules are named constants and `keptHere` in commands.js, each with the
+        reason it is where it is. Commands.fold and foldLoose remove EVERY \p{Default_Ignorable_Code_Point}
+        and \p{Cf} character before comparing (not a list), so an older stored value and new input still
+        compare equal and no hidden character can make two names differ; foldLoose also removes the
+        "_" the cleaner inserts.
+      Which comparison (DESIGN, from the second review): a NAME (a person's, an instrument's, a grant's,
+        a project title, a custom field's key) is compared with foldLoose, so "_דנה לוי_" (pasted with
+        direction controls around it) is still the namesake of "דנה לוי"; the question's wording is
+        neutral, so one extra question is the worst case. An IDENTIFIER is compared with fold: an
+        email address, Work ID and Other ID (and the ORCID fallback), a project code, and a lab name
+        ("IMG2024" and "IMG_2024" are two codes, "ab@x.org" and "a_b@x.org" two addresses, and the
+        question never claims otherwise). A lab (third review): the booking's own stored spelling and then
+        a lab on the list, EXACTLY (every character, hidden ones included: fold ignores them, so
+        "BioLab" had been stored as the different lab "Bio<hidden>Lab" and took its discount); then
+        fold, and if labs that differ by more than capitals and accents match, none is picked and the
+        person is asked for the exact name (the answer says which one holds a hidden character); then
+        foldLoose only when no lab matches yet ("_Bio Lab_" is "Bio Lab"); several are refused with
+        the labs it could be, so the lab that decides the discount is never guessed. Fourth review:
+        labs that differ ONLY in capitals ("BioLab" at 20%, "biolab" at 0%) were one lab to that rule, so
+        "BIOLAB" silently took the first's discount. Now a name that matches none of them exactly and
+        fits several is refused, in the same plain words, unless they bill the same (the same group
+        discount and the same pricing tier), when the first is used (DEFAULT; it does not matter which);
+        the booking's own lab sent in another case is that lab, nothing being chosen. Labs that differ by
+        a hidden character or an accent are refused whatever they bill (stricter than that, unchanged).
+        The lab a booking already holds comes back untouched when the value is that stored text as the
+        one-line box shows it (line breaks and outer spaces taken off): an old "BioLab " (billed at 5%)
+        was read back as "BioLab", another lab at 20%, by an edit of the title, and re-priced. The booking's
+        category, grant and project cannot do this: the category is compared with its stored value and
+        returned as stored, and a grant and a project are ids. A lab picked from
+        the list arrives exactly as an existing lab is spelled, so it is that lab chosen again and is
+        left as it arrived, not cleaned or flagged (the `groupOrg` and `organization` fields only):
+        nothing new is stored by it. The other lookups that name one record (a project code, a
+        person by email) ignore hidden characters on both sides and then either refuse or ask, so
+        none can pick the wrong record.
+      Bounds (DESIGN, from the second review): input nested deeper than 32 levels is refused,
+        `invalid-input`, before anything is cleaned or checked, by run and runExternal, lookups included
+        (a structure thousands of levels deep overflowed the stack of the cleaner). The cleaner is a loop
+        over the matches of one simple pattern, so a ten-million-character value costs time in proportion
+        and cannot overflow. An outside caller's size limits (20,000 characters a text, 500 a list) are
+        applied BEFORE any text is scanned (third review), to what ARRIVED, so a text over them is refused without being
+        cleaned or flagged (fourth review: the test uses 20,002 direction overrides, which are one "_" once
+        cleaned, so it can tell the order apart; the old one's text kept its length); a list of 500 texts of 20,000 characters is within the limits and is the
+        most the cleaner is ever handed (about 1.5 s of scanning in a browser-class engine, DEFAULT:
+        no new limit was invented). A field's name in a result and a flag is cut at 60 code points (then an
+        ellipsis); the change log's cut falls on a code point and never leaves tag letters at its end.
+      Order of cleaning and transforms (DESIGN, from the review): every input string is cleaned
+        FIRST, in the core. A handler then either only removes whitespace and line breaks (h.line,
+        h.clean, trim), which cannot join characters into a flagged one now that no lone surrogate
+        survives, or builds new text from the input (the booking note is sanitised as HTML, which
+        turns "&#x202E;" into a real override). Both are covered by the core: h.line and h.clean clean
+        again a result that holds a flagged character the value it came from did not, and h.cleanText
+        cleans text a handler builds; what they find is added to the same tally, the same
+        `hiddenCharacters` (also on a dry run) and the same flag. The booking note goes through
+        h.cleanText.
+      A LOOKUP (DEFAULT, from the review): a read-only command drops direction controls and a
+        byte-order mark instead of replacing them, so text pasted from a right-to-left document finds
+        the person it names; other flagged characters still become "_", so the old behaviour holds for
+        them. A query without a "_" of its own also matches a stored value with its "_" runs removed
+        (so "Ann<RLO>Bee" finds "Ann_Bee"); one with a "_" matches literally. A lookup is never flagged.
+      Stored values that already hold such a character are not touched until a person changes that
+        field. An Edit dialog sends every field back, so for actor 'ui' ONLY the core leaves a
+        top-level text field exactly as it arrived when it is exactly what THAT FIELD's own column of
+        the named record holds (`id` plus the domain's table; workId against work_id, and so on), and
+        an element of a top-level list (a booking's tags, a project's flags) when the stored column,
+        split on commas, holds that element exactly (second review: an untouched Edit Project with a
+        stored flag was refused, and an untouched Edit Booking rewrote a stored tag).
+        Nothing new can be stored that way, it is not flagged, and an untouched name is not "renamed".
+        It is never given to the assistant, which sends only what it changes, and a note's text never
+        excuses the same text in a name. test/unit/commands-legacy-rows.test.js plants such rows.
+      What the caller is told (DEFAULT): a successful run's `message` gets one plain sentence,
+        "N hidden characters were stored as _." ("1 hidden character was stored as _."), and every
+        result of a real, dry or refused run carries `hiddenCharacters: { count, fields }` (field
+        paths such as `tags[1]`, at most 25; a key the command does not have is reported as
+        "(unknown field)", never as the text the caller made up). `count` is characters, not runs. A
+        dry run reports it too, so the assistant's approval dialog can say so. The dialogs' toast
+        shows `message`.
+      The flag (DEFAULT, "in a safe way"): table security_flags (at, actor, command, entity,
+        entity_id, field, kind, count). No copy of the text, no REFERENCES, the newest 500 rows kept.
+        ONE row per save or request (corrected after the review: one row per field let a single save
+        push 25 older flags out), its `field` listing the fields, at most 25 names and then "(N more
+        fields)", its `count` the characters in all. It is written for a real run whether the
+        command succeeds or is refused, so it is written in its OWN small transaction AFTER the
+        command's transaction has ended: a refusal rolls the command's writes back, and a flag
+        written inside it would go with them. A confirmation that is answered and run again, and a
+        request that needed several questions, are flagged once. Never for a dry run or a lookup run
+        by Commands.run / runExternal. It is part of the database, so backup and restore carry it,
+        and Clear All Data empties it. Settings has a "Security Flags" card (visible to all; "Clear
+        Flags" needs Admin Mode) and the lookup `security.flags` lists them (Needs Admin Mode). The
+        lookup is marked `internal` in its definition and left out of the assistant's tool list
+        (`Commands.list({ assistant: true })`, which connector/build-tools.js writes to tools.json);
+        a request for it by name would be refused for want of Admin Mode all the same.
+      "Abusive users lose their access" (DEFAULT): there are no accounts, so
+        for the ASSISTANT the bridge counts the requests that carried hidden characters (real runs and
+        dry runs alike, from `hiddenCharacters`, once per request, kept in this browser's storage).
+        The approval dialog shows "This request contains hidden characters. They will be stored as _."
+        in red. At the THIRD such request the bridge declines it and everything queued, turns the
+        connection off and marks it suspended; switching it back on needs Admin Mode, which also clears
+        the mark and the count. Every request the bridge counts has its flag row (corrected after the
+        review: before Allow the bridge only dry-runs, so a request that was denied, refused or was
+        the third strike left none): when it counts one it asks the command layer for the row
+        (`Commands.recordExternalFlag`, actor 'ai', the fields and the count, no text), and the same
+        request, if it then runs for real, is told not to flag again (`flagRecorded`, the token the call
+        filled in with the row's id): the real run COMPLETES the row, filling in the record it created
+        (a create has no id at the dry run) and raising its count and fields if the real run found more
+        than the dry run did; nothing depends on the two agreeing. A request the bridge did not record
+        (its dry run found nothing) is flagged by its own real run. The bridge still writes nothing
+        about records itself.
+        for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
+        user-management feature will act on.
+
 ## 2. Bookings
 
 B1 (OWNER: tighten). Times: start and end are given together or not at all. A booking with any
@@ -144,11 +379,72 @@ B16 (DESIGN). Pricing must be callable WITHOUT writing: export a read-only comma
     on the same internal function create/update use. The dialog's live total will call it.
     The 490 / 546.25 / 589.95 figures in test/unit/money.test.js must be reproducible through it.
 
-B17 (OWNER, decided after the reviews). Once a booking has started its charge stands unless
-    Admin Mode waives it — so the two edits that could undo it need Admin Mode too: moving a
-    booking that has started (cancelled or not) to a date or start time that has not arrived yet,
-    and any change that lowers the total of a booking that has started. Moving it within the
-    past, raising its total, and every edit of a booking that has not started are unaffected.
+    Emails and names compare with Commands.fold; mobiles by digits only (7 or more). The people
+    lookup searches and returns email and mobile. (A dedicated ID-number field does not exist in
+    the data today; adding one is a separate change.) [The ID-number field now exists: see P10.]
+P10 (OWNER, 1.15.0; extends P9). A person must have at least one identifier.
+    OWNER: "it can be multiple fields, but at least [one] has to be filled. Work ID, phone number,
+    or something else you suggest. up to 5 options."
+      The five: Email and Mobile (exist), Work ID (`work_id`), ORCID iD (`orcid`) and Other ID
+        (`other_id`). DEFAULT: the three new ones, their names, and ORCID as the "something else"
+        (a researcher's persistent identifier, usually known) with Other ID as the catch-all. They are
+        additive columns on people.
+      people.create refuses a person with none of the five (`identifier-required`, field `email`:
+        "Give at least one of: email, mobile, work ID, ORCID iD or other ID."). people.update refuses
+        only an edit that REMOVES the last identifier of a person who had one; a person stored with
+        none stays editable in every other field. projects.create with an inline new PI (it takes all
+        five) goes through people.create and inherits the rule, and so do the register-a-person paths
+        of the booking and team dialogs, which open the same dialog.
+      ORCID (DEFAULT shape): accepted with or without dashes (an en dash or a space between the groups
+        too), with an "ORCID:" label in front, and with the https://orcid.org/ address in front and a
+        slash after it (any case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
+        final digit or X is refused (`invalid-orcid`), and only when the value changes. No checksum.
+      Telling people apart: the same Work ID, ORCID iD or Other ID on another person asks exactly as
+        the same email or mobile does (`duplicate-contact` under a different name; the namesake
+        question says "so this looks like the same person" when one is shared), compared with
+        Commands.foldLoose (an ORCID iD in its dashed form; foldLoose is fold without the "_" the
+        hidden-character rule, H1, leaves), and on an edit only when that identifier changes. Retired people count. The questions show the identifiers they matched.
+      Where the new three belong (DEFAULT): the Add and Edit Person dialogs (one group of five
+        boxes), the inline new-PI form of New Project, the Person Profile, the People list's search
+        (which now also searches mobile), people.find and people.get (search and return them; an
+        ORCID iD is found by any part of its 16 characters, with or without dashes, the same as the
+        People screen's search, and in full also as the address or with a label), the full People sheet of the workbook export and the
+        Activity Certificate. NOT in a project report's team list (one contact column, email: the
+        report is made to be shared and a Work ID is internal). The demo dataset gives every person an
+        email and adds Work IDs and two ORCID iDs. The change log blanks a deleted person's typed input
+        whole, so the new fields need nothing of their own.
+
+B18 (OWNER, 1.15.0). A new tag typed without Admin Mode is a one-off tag.
+    OWNER: adding a new tag while saving a booking does not need Admin Mode, "but it won't stay in
+    the vocabulary after this time, and will have a DB flag on it, as unique tag."
+      With Admin Mode a new tag joins the BOOKING_TAG list as it always did (and a one-off tag typed
+        by someone with Admin Mode becomes an ordinary term). Without Admin Mode, and always for the
+        assistant (whatever Admin Mode is in the tab), the tag is kept ON THAT BOOKING and recorded as
+        one-off. A tag the list already has is simply used.
+      The flag (DEFAULT): a column `vocab.one_off` (0 or 1) on the tag's own vocab row. A tag is one
+        word several bookings can carry, so whether it is on the list is a fact about the word; one
+        row answers "listed, one-off, or new?", Admin Mode can promote it (one_off = 0) with no
+        booking touched, and DB.vocabList, the only reader of the list, needs one more condition.
+        A tag already in use on some booking with no row (older data) is "used": every picker has
+        always offered it, so it is not one-off.
+      A one-off tag is not offered by any tag picker (DB.bookingTagCounts leaves it out), not returned
+        by lists.get "booking-tags", and not accepted as an existing term on ANOTHER booking by a
+        caller without Admin Mode: there it becomes that booking's own one-off tag again (one row,
+        two bookings). The booking that holds it keeps and shows it through every edit (the stored
+        value is always allowed), and reports and exports that group by tag read the bookings, so
+        they still show it.
+      Sent versus changed: only a tag that is NEW TO THAT BOOKING is decided about. An edit that sends
+        back the tags the booking already holds promotes nothing, flags nothing and says nothing.
+      Settings (DEFAULT): a "Booking Tags" card with the tag list and a separate group "One-Off Tags",
+        each with the number of bookings using it; "Keep in List" (Admin Mode, `keep-tag` in
+        ADMIN_ACTS) promotes one. A one-off tag no booking uses any more is removed: after a booking
+        is saved, or deleted as an empty note, and by Clear All Data.
+      The message of a save that made one-off tags says so in one plain sentence, and the result's
+        data.oneOffTags names them.
+      Other open commands: none adds a term to a managed list. Only bookings.create and bookings.update
+        write to the vocab table or call DB.addVocab. Milestones, projects, custom fields and outputs
+        refuse a value that is not on its list (h.vocab / h.oneOf); a person's lab and department
+        are free text but only through the people commands, which need Admin Mode.
 
 ## 3. People, training, projects, milestones
 

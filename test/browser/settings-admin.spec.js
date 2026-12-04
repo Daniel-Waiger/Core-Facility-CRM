@@ -106,7 +106,7 @@ describe('Settings: the cancellation rules need Admin Mode', { skip }, () => {
       document.querySelector(s).disabled = false;
     }, [BEFORE, AFTER, SAVE]);
     await page.click(SAVE);
-    assert.equal(await lastToast(), 'Turn on Admin Mode to change the cancellation rules.');
+    assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to change the cancellation rules.');
     assert.deepEqual(await rules(), [0, 1], 'neither value changed');
   });
 

@@ -8,6 +8,30 @@
   const today = global.UI.today;
   const DATE_LOCALE = global.UI.DATE_LOCALE;
 
+  /* ---------------- Admin Mode (owner's ruling A1) ----------------
+     Without Admin Mode a person can make bookings and work inside an existing project; everything
+     on the facility's side is refused (see "Admin Mode is the permission level" in CLAUDE.md).
+     A control that would always be refused is drawn disabled, with the reason as its tooltip, so a
+     person can see it exists and what to do. `data-admin-gate` names what it does: the browser
+     specs find every such control by it, and it is the same phrase the refusal toast uses. */
+  function adminOn() { return global.UI.storage.getItem('admin-mode') === '1'; }
+  function adminHint(what) { return `Turn on Admin Mode (the switch in the top bar) to ${what}.`; }
+  // Attributes for a button that needs Admin Mode: with it on, the button's usual tooltip (if any);
+  // with it off, disabled and saying what to do. Never put a second `title` on the same element.
+  function gate(what, title) {
+    if (adminOn()) return title ? ` title="${esc(title)}"` : '';
+    return ` disabled data-admin-gate="${esc(what)}" title="${esc(adminHint(what))}"`;
+  }
+  // Same for a form control (an input or select) inside a card the whole of which needs Admin Mode.
+  function gateField(what) {
+    return adminOn() ? '' : ` disabled data-admin-gate="${esc(what)}" title="${esc(adminHint(what))}"`;
+  }
+  // A one-line note above a screen or card whose controls are disabled, so the reason is in plain
+  // sight and not only in a tooltip. Empty when Admin Mode is on.
+  function adminNote(text, id) {
+    return adminOn() ? '' : `<div class="admin-hint"${id ? ` id="${id}"` : ''} data-admin-note>${esc(text)} Turn on Admin Mode with the switch in the top bar.</div>`;
+  }
+
   // Small inline tag chips for a booking's `tags` column, shared by the Bookings & Syncs card,
   // the Project Costs table and the calendar chip. Returns '' when there are no tags.
   function tagChips(tags) {
@@ -180,9 +204,10 @@
         </select>
         <button class="btn btn-secondary" data-act="export-all-xlsx" title="Export all projects to one spreadsheet">${ic('file')} Export All</button>
         ${archivedCount ? `<label class="retired-toggle" data-tooltip="Archived projects keep their team, instruments, bookings and billing"><input type="checkbox" id="proj-archived-filter" ${projectFilter.showArchived ? 'checked' : ''} /> Show archived (${archivedCount})</label>` : ''}
-        <button class="btn btn-primary" data-act="new-project">${ic('plus')} New Project</button>
+        <button class="btn btn-primary" data-act="new-project"${gate('create a project')}>${ic('plus')} New Project</button>
       </div>
     </div>
+    ${adminNote('Creating, archiving and duplicating projects needs Admin Mode. Existing projects can be edited without it.', 'projects-admin-note')}
 
     ${!rows.length ? (allProjects.length
       // Whether a FILTER is set is the wrong question: rows can also be hidden because every
@@ -192,7 +217,7 @@
       // blaming a filter the user never set just sends them hunting. Same rule as people() and
       // instruments() below.
       ? emptyState('folder', 'No matching projects', 'Try changing your search or filters.')
-      : emptyState('folder', 'No projects yet', 'Create your first project to start tracking.')) : `
+      : emptyState('folder', 'No projects yet', adminOn() ? 'Create your first project to start tracking.' : 'Create your first project to start tracking. This needs Admin Mode: turn it on with the switch in the top bar first.')) : `
     <div class="card">
       <div class="tbl-wrap">
         <table class="tbl">
@@ -361,13 +386,13 @@
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap" data-tour="proj-exports">
           <button class="btn btn-primary btn-sm" data-act="edit-project" data-id="${p.id}">${ic('edit')} Edit Project</button>
-          <button class="btn btn-secondary btn-sm" data-act="duplicate-project" data-id="${p.id}" title="Duplicate as a new project template">${ic('layers')} Duplicate</button>
+          <button class="btn btn-secondary btn-sm" data-act="duplicate-project" data-id="${p.id}"${gate('duplicate a project', 'Duplicate as a new project template')}>${ic('layers')} Duplicate</button>
           <button class="btn btn-secondary btn-sm" data-act="export-xlsx" title="Export Spreadsheet">${ic('file')} XLSX</button>
           <button class="btn btn-secondary btn-sm" data-act="export-docx" title="Export Word Document">${ic('file')} DOCX</button>
           <button class="btn btn-secondary btn-sm" data-act="export-pdf" title="Export Formatted PDF">${ic('file')} PDF</button>
           ${p.is_archived
-            ? `<button class="btn btn-secondary btn-sm" data-act="restore-project" data-id="${p.id}" title="Restore to the active registry">${ic('rocket')} Restore</button>`
-            : `<button class="btn btn-secondary btn-sm" data-act="archive-project" title="Archive — keeps the team, instruments, bookings and billing">${ic('archive')} Archive</button>`}
+            ? `<button class="btn btn-secondary btn-sm" data-act="restore-project" data-id="${p.id}"${gate('restore a project', 'Restore to the active registry')}>${ic('rocket')} Restore</button>`
+            : `<button class="btn btn-secondary btn-sm" data-act="archive-project"${gate('archive a project', 'Archive — keeps the team, instruments, bookings and billing')}>${ic('archive')} Archive</button>`}
         </div>
       </div>
 
@@ -382,7 +407,7 @@
               ${esc(st)}
             </button>
           `).join('')}
-          <button class="btn btn-sm btn-secondary" data-act="vocab-add" data-cat="STATUS" data-target="" data-label="Status" data-tooltip="Add a custom project status">${ic('plus')} Add Status</button>
+          <button class="btn btn-sm btn-secondary" data-act="vocab-add" data-cat="STATUS" data-target="" data-label="Status"${adminOn() ? ' data-tooltip="Add a custom project status"' : gate('add a new list term')}>${ic('plus')} Add Status</button>
         </div>
       </div>
     </div>
@@ -541,7 +566,7 @@
           mtgs.reduce((s, m) => s + ((m.is_cancelled && !m.billing_retained) ? 0 : (m.total_cost || 0)), 0) +
           entries.reduce((s, e) => s + ((e.is_cancelled && !e.billing_retained) ? 0 : (e.total_cost || 0)), 0)
         ))} total</span>
-        <button class="btn btn-ghost btn-sm" data-act="add-service-entry" data-project-id="${p.id}" title="Log standalone billable work outside any booking">${ic('plus')} Service Entry</button>
+        <button class="btn btn-ghost btn-sm" data-act="add-service-entry" data-project-id="${p.id}"${gate('add a service entry', 'Log standalone billable work outside any booking')}>${ic('plus')} Service Entry</button>
       </div>
       <div class="card-body">
         ${mtgs.length ? `
@@ -593,10 +618,10 @@
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(e.rate || 0))}</td>
                   <td class="mono font-medium" style="text-align:right">${waived ? `<span class="faint" style="text-decoration:line-through">${esc(global.UI.fmtMoney(e.total_cost || 0))}</span>` : esc(global.UI.fmtMoney(e.total_cost || 0))}</td>
                   <td style="text-align:right">
-                    <button class="btn btn-ghost btn-xs" data-act="edit-service-entry" data-id="${e.id}" title="Edit Entry">${ic('edit')}</button>
+                    <button class="btn btn-ghost btn-xs" data-act="edit-service-entry" data-id="${e.id}"${gate('edit a service entry', 'Edit Entry')}>${ic('edit')}</button>
                     ${e.is_cancelled
-                      ? `<button class="btn btn-ghost btn-xs" data-act="se-reinstate" data-id="${e.id}" title="Reinstate">${ic('rocket')}</button>`
-                      : `<button class="btn btn-ghost btn-xs" data-act="se-cancel" data-id="${e.id}" title="Cancel Entry">${ic('archive')}</button>`}
+                      ? `<button class="btn btn-ghost btn-xs" data-act="se-reinstate" data-id="${e.id}"${gate('reinstate a service entry', 'Reinstate')}>${ic('rocket')}</button>`
+                      : `<button class="btn btn-ghost btn-xs" data-act="se-cancel" data-id="${e.id}"${gate('cancel a service entry', 'Cancel Entry')}>${ic('archive')}</button>`}
                   </td>
                 </tr>`; }).join('')}
             </tbody>
@@ -716,8 +741,11 @@
       if (peopleFilter.staffOnly && !r.is_staff) return false;
       if (peopleFilter.type && r.type !== peopleFilter.type) return false;
       if (qLower) {
-        const textToSearch = `${r.name} ${r.type} ${r.organization || ''} ${r.department || ''} ${r.email || ''} ${r.note || ''}`.toLowerCase();
-        if (!textToSearch.includes(qLower)) return false;
+        const textToSearch = `${r.name} ${r.type} ${r.organization || ''} ${r.department || ''} ${r.email || ''} ${r.mobile || ''} ${r.work_id || ''} ${r.orcid || ''} ${r.other_id || ''} ${r.note || ''}`.toLowerCase();
+        // An ORCID iD is stored with dashes but is found with or without them.
+        const dashless = qLower.replace(/-/g, '');
+        const orcidFound = !!r.orcid && dashless !== '' && r.orcid.replace(/-/g, '').toLowerCase().includes(dashless);
+        if (!textToSearch.includes(qLower) && !orcidFound) return false;
       }
       return true;
     });
@@ -727,7 +755,7 @@
       <div class="filter-bar">
         <div class="search-input-wrap grow">
           <span class="search-icon">${ic('search')}</span>
-          <input type="text" class="input search-input" id="people-search" placeholder="Search by name, role, lab, or email..." value="${esc(peopleFilter.query)}" />
+          <input type="text" class="input search-input" id="people-search" placeholder="Search by name, role, lab, email, phone, or ID..." value="${esc(peopleFilter.query)}" />
         </div>
         <select class="input select-filter" id="people-type-filter" style="width:150px">
           <option value="">All Roles</option>
@@ -735,9 +763,10 @@
         </select>
         ${retiredCount ? `<label class="retired-toggle" data-tooltip="Retired people stay on every record they were ever part of"><input type="checkbox" id="people-retired-filter" ${peopleFilter.showRetired ? 'checked' : ''} /> Show retired (${retiredCount})</label>` : ''}
         ${staffCount ? `<label class="retired-toggle" data-tooltip="Billable by the hour on bookings; set on the person's own record"><input type="checkbox" id="people-staff-filter" ${peopleFilter.staffOnly ? 'checked' : ''} /> Facility staff only (${staffCount})</label>` : ''}
-        <button class="btn btn-primary" data-act="add-person" data-tooltip="Register a new researcher or staff">${ic('plus')} Add Person</button>
+        <button class="btn btn-primary" data-act="add-person"${gate('add a person', 'Register a new researcher or staff')}>${ic('plus')} Add Person</button>
       </div>
     </div>
+    ${adminNote('Adding, editing and retiring people needs Admin Mode.', 'people-admin-note')}
 
     <div class="card">
       <div class="row mb-8">
@@ -745,7 +774,7 @@
       </div>
       ${!rows.length ? (allRows.length
         ? emptyState('users', 'No matching people', 'Try changing your search or filters.')
-        : emptyState('users', 'No people yet', 'Add Principal Investigators, lab members, and facility technicians.')) : `
+        : emptyState('users', 'No people yet', adminOn() ? 'Add Principal Investigators, lab members, and facility technicians.' : 'Add Principal Investigators, lab members, and facility technicians. This needs Admin Mode: turn it on with the switch in the top bar first.')) : `
       <div class="tbl-wrap">
         <table class="tbl">
           <colgroup>
@@ -781,10 +810,10 @@
                 <td class="mono small">${r.is_staff ? esc(global.UI.fmtMoney(r.rate || 0)) : '—'}</td>
                 <td style="text-align:right;white-space:nowrap">
                   <button class="btn btn-ghost btn-xs" data-goto="person" data-id="${r.id}" title="Open Profile">${ic('chevron')}</button>
-                  <button class="btn btn-ghost btn-xs" data-act="edit-person" data-id="${r.id}" title="Edit Person">${ic('edit')}</button>
+                  <button class="btn btn-ghost btn-xs" data-act="edit-person" data-id="${r.id}"${gate('edit a person', 'Edit Person')}>${ic('edit')}</button>
                   ${r.is_retired
-                    ? `<button class="btn btn-ghost btn-xs" data-act="restore-person" data-id="${r.id}" title="Restore — make available for new work again">${ic('rocket')}</button>`
-                    : `<button class="btn btn-ghost btn-xs" data-act="retire-person" data-id="${r.id}" title="Retire — keeps every record they appear on">${ic('archive')}</button>`}
+                    ? `<button class="btn btn-ghost btn-xs" data-act="restore-person" data-id="${r.id}"${gate('restore a person', 'Restore — make available for new work again')}>${ic('rocket')}</button>`
+                    : `<button class="btn btn-ghost btn-xs" data-act="retire-person" data-id="${r.id}"${gate('retire or delete a person', 'Retire — keeps every record they appear on')}>${ic('archive')}</button>`}
                 </td>
               </tr>`).join('')}
           </tbody>
@@ -836,7 +865,7 @@
         </div>
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" data-goto="people">Back to People</button>
-          <button class="btn btn-primary btn-sm" data-act="edit-person" data-id="${p.id}">Edit Person</button>
+          <button class="btn btn-primary btn-sm" data-act="edit-person" data-id="${p.id}"${gate('edit a person')}>Edit Person</button>
         </div>
       </div>
     </div>
@@ -849,6 +878,9 @@
           <div class="meta-item"><span class="meta-label">Full Name:</span> <span class="meta-val">${dv(p.name)}</span></div>
           <div class="meta-item"><span class="meta-label">Email:</span> <span class="meta-val">${dv(p.email)}</span></div>
           <div class="meta-item"><span class="meta-label">Mobile:</span> <span class="meta-val">${dv(p.mobile)}</span></div>
+          <div class="meta-item"><span class="meta-label">Work ID:</span> <span class="meta-val">${dv(p.work_id)}</span></div>
+          <div class="meta-item"><span class="meta-label">ORCID iD:</span> <span class="meta-val">${dv(p.orcid)}</span></div>
+          <div class="meta-item"><span class="meta-label">Other ID:</span> <span class="meta-val">${dv(p.other_id)}</span></div>
           <div class="meta-item"><span class="meta-label">Lab / Group / Company:</span> <span class="meta-val">${dv(p.organization)}</span></div>
           <div class="meta-item"><span class="meta-label">Department:</span> <span class="meta-val">${dv(p.department)}</span></div>
           <div class="meta-item"><span class="meta-label">Campus:</span> <span class="meta-val">${dv(p.campus)}</span></div>
@@ -910,7 +942,7 @@
     <div class="card mb-16">
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('cpu')} Instrument Training</span></div>
-        ${p.is_retired ? '' : `<button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}">${ic('plus')} Add Training</button>`}
+        ${p.is_retired ? '' : `<button class="btn btn-primary btn-sm" data-act="training-add" data-person-id="${p.id}"${gate('add a training record')}>${ic('plus')} Add Training</button>`}
       </div>
       <div class="card-body">
         ${training.length ? `
@@ -931,8 +963,8 @@
                   <td class="mono small faint">${rec.expires_on ? fmt(rec.expires_on) : 'No expiry'}${statusBadge}</td>
                   <td class="faint small">${dv(rec.note)}</td>
                   <td style="text-align:right;white-space:nowrap">
-                    <button class="btn btn-ghost btn-xs" data-act="training-edit" data-id="${rec.id}" title="Edit Training Record">${ic('edit')}</button>
-                    <button class="btn btn-ghost btn-xs" data-act="training-del" data-id="${rec.id}" title="Remove Training Record">${ic('trash')}</button>
+                    <button class="btn btn-ghost btn-xs" data-act="training-edit" data-id="${rec.id}"${gate('edit a training record', 'Edit Training Record')}>${ic('edit')}</button>
+                    <button class="btn btn-ghost btn-xs" data-act="training-del" data-id="${rec.id}"${gate('remove a training record', 'Remove Training Record')}>${ic('trash')}</button>
                   </td>
                 </tr>`; }).join('')}
             </tbody>
@@ -1015,9 +1047,10 @@
           ${C.MODALITY.map((m) => `<option value="${m}" ${instrumentFilter.kind === m ? 'selected' : ''}>${m}</option>`).join('')}
         </select>
         ${retiredCount ? `<label class="retired-toggle" data-tooltip="Retired instruments stay on every booking they were used for"><input type="checkbox" id="inst-retired-filter" ${instrumentFilter.showRetired ? 'checked' : ''} /> Show retired (${retiredCount})</label>` : ''}
-        <button class="btn btn-primary" data-act="add-instrument">${ic('plus')} Add Instrument</button>
+        <button class="btn btn-primary" data-act="add-instrument"${gate('add an instrument')}>${ic('plus')} Add Instrument</button>
       </div>
     </div>
+    ${adminNote('Adding, editing and retiring instruments needs Admin Mode.', 'instruments-admin-note')}
 
     <div class="card">
       <div class="row mb-8">
@@ -1025,7 +1058,7 @@
       </div>
       ${!rows.length ? (allRows.length
         ? emptyState('cpu', 'No matching instruments', 'Try changing your search or filters.')
-        : emptyState('cpu', 'No instruments yet', 'Add microscopes, cytometers, or analysis workstations.')) : `
+        : emptyState('cpu', 'No instruments yet', adminOn() ? 'Add microscopes, cytometers, or analysis workstations.' : 'Add microscopes, cytometers, or analysis workstations. This needs Admin Mode: turn it on with the switch in the top bar first.')) : `
       <div class="tbl-wrap">
         <table class="tbl">
           <colgroup>
@@ -1048,10 +1081,10 @@
                 <td><span class="badge neutral">${r.proj_count} project${r.proj_count === 1 ? '' : 's'}</span></td>
                 <td style="text-align:right;white-space:nowrap">
                   <button class="btn btn-ghost btn-xs" data-goto="instrument" data-id="${r.id}" title="Open Profile">${ic('chevron')}</button>
-                  <button class="btn btn-ghost btn-xs" data-act="edit-instrument" data-id="${r.id}" title="Edit Instrument">${ic('edit')}</button>
+                  <button class="btn btn-ghost btn-xs" data-act="edit-instrument" data-id="${r.id}"${gate('edit an instrument', 'Edit Instrument')}>${ic('edit')}</button>
                   ${r.is_retired
-                    ? `<button class="btn btn-ghost btn-xs" data-act="restore-instrument" data-id="${r.id}" title="Restore — make available for new bookings again">${ic('rocket')}</button>`
-                    : `<button class="btn btn-ghost btn-xs" data-act="retire-instrument" data-id="${r.id}" title="Retire — keeps every booking it appears on">${ic('archive')}</button>`}
+                    ? `<button class="btn btn-ghost btn-xs" data-act="restore-instrument" data-id="${r.id}"${gate('restore an instrument', 'Restore — make available for new bookings again')}>${ic('rocket')}</button>`
+                    : `<button class="btn btn-ghost btn-xs" data-act="retire-instrument" data-id="${r.id}"${gate('retire or delete an instrument', 'Retire — keeps every booking it appears on')}>${ic('archive')}</button>`}
                 </td>
               </tr>`).join('')}
           </tbody>
@@ -1173,7 +1206,7 @@
         <div class="row" style="gap:8px;flex-wrap:wrap">
           <button class="btn btn-secondary btn-sm" data-goto="instruments">Back to Instruments</button>
           ${!i.is_retired ? `<button class="btn btn-mint btn-sm" data-act="new-booking" data-date="${today()}" data-inst="${i.id}">${ic('calendar')} New Booking</button>` : ''}
-          <button class="btn btn-primary btn-sm" data-act="edit-instrument" data-id="${i.id}">Edit Instrument</button>
+          <button class="btn btn-primary btn-sm" data-act="edit-instrument" data-id="${i.id}"${gate('edit an instrument')}>Edit Instrument</button>
         </div>
       </div>
     </div>
@@ -1835,6 +1868,120 @@
   }
 
   /* ---------------- Settings ---------------- */
+  /* The Assistant Connection card (Settings). The status line is patched in place by app.js when the
+     bridge's status changes (see paintAssistantStatus), so a half-typed code is never wiped. */
+  function assistantCard() {
+    const B = global.Bridge;
+    if (!B) return '';
+    const on = B.enabled();
+    const status = B.status();
+    const changes = global.DB.rows("SELECT at, summary FROM change_log WHERE actor = 'ai' ORDER BY id DESC LIMIT 10");
+    const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
+    return `
+    <div class="card mb-16" id="assistant-card">
+      <div class="card-title">${ic('sparkles')} Assistant Connection</div>
+      <div class="card-body">
+        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings, whatever Admin Mode is set to here.</div>
+        <div class="row mb-8">
+          <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
+          <label class="row" style="cursor:pointer;gap:8px">
+            <input type="checkbox" id="assistant-on" ${on ? 'checked' : ''} data-act="assistant-toggle" />
+            <span class="small font-medium">${on ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <div class="grid cols-2">
+          <div class="field">
+            <label for="assistant-port">Helper Port</label>
+            <input class="input" id="assistant-port" type="number" min="1" max="65535" step="1" value="${esc(B.port())}" />
+          </div>
+          <div class="field">
+            <label for="assistant-code">Pairing Code</label>
+            <div class="row">
+              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="At least 20 characters" />
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-toggle" data-act="assistant-code-toggle" aria-controls="assistant-code" aria-pressed="false">${ic('eye')} Show</button>
+            </div>
+            <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-generate" data-act="assistant-code-generate">${ic('sparkles')} Generate Code</button>
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-copy" data-act="assistant-code-copy">${ic('copy')} Copy</button>
+            </div>
+            <div class="faint small mt-8">The same code must be in the extension's settings in Claude Desktop. Generate one here, copy it, paste it there, then save.</div>
+          </div>
+        </div>
+        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save">${ic('check')} Save Connection Settings</button>
+        <div class="assistant-status mt-12" id="assistant-status" data-status="${esc(status)}" role="status">
+          <span class="ast-dot" aria-hidden="true"></span>
+          <span class="assistant-status-text">${esc(B.describe(status))}</span>
+        </div>
+        <div class="divider"></div>
+        <div style="font-weight:600" class="mb-8">Recent Assistant Changes</div>
+        ${changes.length ? `
+        <div class="ar-list" id="assistant-changes">
+          ${changes.map((c) => `<div class="ar-row"><div class="ar-k">${esc(when(c.at))}</div><div class="ar-v">${esc(c.summary || '\u2014')}</div></div>`).join('')}
+        </div>` : '<div class="faint small" id="assistant-changes">Nothing yet. Changes the assistant makes, after you allow them, are listed here.</div>'}
+      </div>
+    </div>`;
+  }
+
+  /* The Security Flags card (Settings). Visible to everyone; clearing it needs Admin Mode. Reads the
+     security_flags table directly (the same way Recent Assistant Changes reads change_log): it holds
+     no copy of any text, only when, who, which record and field, and how many characters. */
+  const FLAG_RECORDS = {
+    people: 'Person', meetings: 'Booking', projects: 'Project', milestones: 'Milestone', instruments: 'Instrument',
+    person_instrument_training: 'Training Record', grants: 'Grant', service_entries: 'Service Entry',
+    kv: 'Custom Field', project_outputs: 'Research Output'
+  };
+  const FLAGS_SHOWN = 50;
+  function securityFlagsCard() {
+    const total = global.DB.row('SELECT COUNT(*) AS c FROM security_flags').c;
+    const flags = global.DB.rows('SELECT * FROM security_flags ORDER BY id DESC LIMIT ' + FLAGS_SHOWN);
+    const titles = new Map();
+    if (flags.length && global.Commands) global.Commands.list().forEach((c) => titles.set(c.name, c.title));
+    const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
+    const who = (a) => (a === 'ai' ? 'Assistant' : 'Person at This Computer');
+    const record = (f) => (f.entity ? (FLAG_RECORDS[f.entity] || f.entity) + (f.entity_id != null ? ' #' + f.entity_id : '') : '—');
+    return `
+    <div class="card mb-16" id="security-flags-card">
+      <div class="card-title">${ic('alert')} Security Flags</div>
+      <div class="card-body">
+        <div class="faint small mb-8">Some characters are not drawn on screen but are there, and can hide text or change the order it reads in. Whatever is typed or sent, they are never stored: each run of them is stored as an underscore (_) and the attempt is listed here. A flag never keeps a copy of the hidden text. The newest 500 flags are kept.</div>
+        ${flags.length ? `
+        <div class="tbl-wrap"><table class="tbl" id="security-flags-table">
+          <thead><tr><th>When</th><th>Who</th><th>What</th><th>Record</th><th>Field</th><th>Hidden Characters</th></tr></thead>
+          <tbody>${flags.map((f) => `
+            <tr><td class="small">${esc(when(f.at))}</td><td class="small">${esc(who(f.actor))}</td><td class="small">${esc(titles.get(f.command) || f.command)}</td><td class="small">${esc(record(f))}</td><td class="small mono">${esc(f.field || '—')}</td><td class="small">${esc(String(f.count))}</td></tr>`).join('')}
+          </tbody>
+        </table></div>
+        ${total > flags.length ? `<div class="faint small mt-8">Showing the newest ${flags.length} of ${total}.</div>` : ''}
+        <button class="btn btn-secondary btn-sm mt-8" data-act="clear-security-flags"${gate('clear the security flags')}>${ic('trash')} Clear Flags</button>
+        ` : '<div class="faint small" id="security-flags-empty">Nothing has been flagged.</div>'}
+      </div>
+    </div>`;
+  }
+
+  /* The Booking Tags card (Settings). One-off tags (owner's ruling B18) are tags typed without Admin
+     Mode: each is kept on its booking only and is offered nowhere else. This card lists them in their
+     own group with the number of bookings using each; "Keep in List" promotes one to an ordinary
+     term and needs Admin Mode. */
+  function bookingTagsCard() {
+    const listed = global.DB.bookingTagCounts();
+    const oneOff = global.DB.oneOffTags();
+    const bookings = (n) => `${n} booking${n === 1 ? '' : 's'}`;
+    return `
+    <div class="card mb-16" id="booking-tags-card">
+      <div class="card-title">${ic('tag')} Booking Tags</div>
+      <div class="card-body">
+        <div class="faint small mb-8">A new tag typed while saving a booking joins the list below, which every tag picker offers, only when Admin Mode is on. Without Admin Mode (and always for the assistant) it is a one-off tag: it stays on that booking, is offered nowhere else, and disappears when no booking uses it.</div>
+        <div style="font-weight:600" class="mb-8">Tag List</div>
+        ${listed.length ? `<div class="chips mb-8" id="booking-tags-listed">${listed.map((t) => `<span class="chip">${esc(t.tag)} <span class="faint">×${t.count}</span></span>`).join('')}</div>` : '<div class="faint small mb-8" id="booking-tags-listed">No tags yet.</div>'}
+        <div style="font-weight:600" class="mb-8">One-Off Tags</div>
+        ${oneOff.length ? `
+        <div class="ar-list" id="booking-tags-oneoff">
+          ${oneOff.map((t) => `<div class="ar-row"><div class="ar-k">${esc(t.tag)}</div><div class="ar-v row"><span class="grow small">${esc(bookings(t.count))}</span><button class="btn btn-secondary btn-sm" data-act="keep-tag" data-tag="${esc(t.tag)}"${gate('keep a one-off tag in the list')}>${ic('check')} Keep in List</button></div></div>`).join('')}
+        </div>` : '<div class="faint small" id="booking-tags-oneoff">No one-off tags.</div>'}
+      </div>
+    </div>`;
+  }
+
   function settings() {
     const hideStartup = UI.storage.getItem('crm-hide-startup-modal') === '1';
     const autoBackupEnabled = UI.storage.getItem('auto-backup-enabled') !== '0';
@@ -1849,6 +1996,9 @@
       SELECT g.*, (SELECT COUNT(*) FROM grant_users gu WHERE gu.grant_id = g.id) as user_count
       FROM grants g ORDER BY g.is_retired ASC, g.name ASC`);
     const grantDisplay = global.DB.getConfig('grant_display', 'name');
+    const assistant = assistantCard();
+    const securityFlags = securityFlagsCard();
+    const bookingTags = bookingTagsCard();
     const tiers = global.DB.rows(`
       SELECT t.*, (SELECT COUNT(*) FROM group_tiers gt WHERE gt.tier_id = t.id) as group_count,
              (SELECT COUNT(*) FROM meetings m WHERE m.tier_id = t.id) as booking_count
@@ -1860,6 +2010,7 @@
     const categoryPolicies = bookingCategories.map((cat) => Object.assign({ category: cat }, global.DB.getCategoryPolicyRaw(cat)));
 
     return `
+    ${adminNote('Changing the facility\u2019s settings, or clearing or restoring its data, needs Admin Mode.', 'settings-admin-note')}
     <div class="card mb-16">
       <div class="card-title">${ic('settings')} Preferences</div>
       <div class="card-body">
@@ -1899,7 +2050,7 @@
           <button class="btn btn-secondary btn-sm" data-act="open-startup-modal">${ic('compass')} Open Welcome Screen</button>
           <button class="btn btn-secondary btn-sm" data-act="load-sample-data">${ic('sparkles')} Open Demo Sandbox</button>
           <button class="btn btn-tour btn-sm" data-act="tour">${ic('play')} Launch Guided Tour</button>
-          <button class="btn btn-ghost btn-sm text-danger" style="color:var(--danger)" data-act="clear-data">${ic('trash')} Clear All Data</button>
+          <button class="btn btn-ghost btn-sm text-danger" style="color:var(--danger)" data-act="clear-data"${gate('clear all data')}>${ic('trash')} Clear All Data</button>
         </div>
       </div>
     </div>
@@ -1916,7 +2067,7 @@
         </div>
         <div class="row mt-8" style="gap:10px">
           <button class="btn btn-primary btn-sm" data-act="backup">${ic('file')} Export Backup (.json)</button>
-          <button class="btn btn-secondary btn-sm" data-act="restore">${ic('external')} Restore from Backup</button>
+          <button class="btn btn-secondary btn-sm" data-act="restore"${gate('restore a backup')}>${ic('external')} Restore from Backup</button>
         </div>
         <div class="divider"></div>
         <div class="row mb-8">
@@ -1962,10 +2113,10 @@
       <div class="card-body">
         <div class="faint small mb-8">Tax is applied on top of a booking's after-overhead total. Overhead itself is set per Pricing Tier below — a lab/group with no tier assigned (Admin Mode &gt; Group Discounts) prices at the legacy Internal + External overhead sum this app used before named tiers existed. See a booking's "Cost &amp; Time Breakdown" for the full walkthrough.</div>
         <div class="grid cols-2">
-          <div class="field"><label>Tax %</label><input type="number" min="0" step="any" class="input" id="cfg-tax" value="${esc(global.DB.getConfigNum('tax_pct', 0))}" /></div>
-          <div class="field"><label>Currency Symbol</label><input class="input" id="cfg-currency" value="${esc(global.DB.getConfig('currency', '$'))}" maxlength="4" /></div>
+          <div class="field"><label>Tax %</label><input type="number" min="0" step="any" class="input" id="cfg-tax" value="${esc(global.DB.getConfigNum('tax_pct', 0))}"${gateField('change the billing rates')} /></div>
+          <div class="field"><label>Currency Symbol</label><input class="input" id="cfg-currency" value="${esc(global.DB.getConfig('currency', '$'))}" maxlength="4"${gateField('change the billing rates')} /></div>
         </div>
-        <button class="btn btn-primary btn-sm mt-8" data-act="save-billing-rates">${ic('check')} Save Rates</button>
+        <button class="btn btn-primary btn-sm mt-8" data-act="save-billing-rates"${gate('change the billing rates')}>${ic('check')} Save Rates</button>
         <!-- Read-only: the "legacy Internal + External overhead sum" mentioned above and in the
              Pricing Tiers / Group Discounts cards is a resolved number nowhere else on screen —
              show it so the text isn't naming a figure the user can't see. Not editable; those two
@@ -1977,7 +2128,7 @@
     <div class="card mb-16">
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('tag')} Pricing Tiers</span></div>
-        <button class="btn btn-primary btn-sm" data-act="add-tier">${ic('plus')} Add Tier</button>
+        <button class="btn btn-primary btn-sm" data-act="add-tier"${gate('add a pricing tier')}>${ic('plus')} Add Tier</button>
       </div>
       <div class="card-body">
         <div class="faint small mb-8">Named overhead tiers a lab/group can be assigned to (see the Group Discounts editor under Admin Mode below), replacing the old flat Internal/External overhead split. An instrument's own rate can also be overridden per tier from its Edit Instrument screen (Admin Mode).</div>
@@ -1993,10 +2144,10 @@
                   <td><span class="badge neutral">${t.group_count}</span></td>
                   <td><span class="badge neutral">${t.booking_count}</span></td>
                   <td style="text-align:right;white-space:nowrap">
-                    <button class="btn btn-ghost btn-xs" data-act="edit-tier" data-id="${t.id}" title="Edit Tier">${ic('edit')}</button>
+                    <button class="btn btn-ghost btn-xs" data-act="edit-tier" data-id="${t.id}"${gate('edit a pricing tier', 'Edit Tier')}>${ic('edit')}</button>
                     ${t.is_retired
-                      ? `<button class="btn btn-ghost btn-xs" data-act="restore-tier" data-id="${t.id}" title="Restore — make available for new group assignments again">${ic('rocket')}</button>`
-                      : `<button class="btn btn-ghost btn-xs" data-act="retire-tier" data-id="${t.id}" title="Retire — keeps every group/booking billed under it">${ic('archive')}</button>`}
+                      ? `<button class="btn btn-ghost btn-xs" data-act="restore-tier" data-id="${t.id}"${gate('restore a pricing tier', 'Restore — make available for new group assignments again')}>${ic('rocket')}</button>`
+                      : `<button class="btn btn-ghost btn-xs" data-act="retire-tier" data-id="${t.id}"${gate('retire or delete a pricing tier', 'Retire — keeps every group/booking billed under it')}>${ic('archive')}</button>`}
                   </td>
                 </tr>`).join('')}
             </tbody>
@@ -2012,41 +2163,41 @@
         ${categoryPolicies.map((p) => `
           <div class="row mb-8 cat-policy-row" style="gap:14px;align-items:center;flex-wrap:wrap" data-category="${esc(p.category)}">
             <span class="small font-medium" style="min-width:130px">${esc(p.category)}</span>
-            ${global.DB.protectedBookingCategories().includes(p.category) ? '' : `<button class="btn btn-ghost btn-xs" data-act="category-rename" data-category="${esc(p.category)}" title="Rename Category">${ic('edit')}</button>
-            ${global.DB.countBookingCategoryRefs(p.category) > 0 ? '' : `<button class="btn btn-ghost btn-xs" data-act="category-remove" data-category="${esc(p.category)}" title="Remove Category">${ic('trash')}</button>`}`}
+            ${global.DB.protectedBookingCategories().includes(p.category) ? '' : `<button class="btn btn-ghost btn-xs" data-act="category-rename" data-category="${esc(p.category)}"${gate('rename a booking category', 'Rename Category')}>${ic('edit')}</button>
+            ${global.DB.countBookingCategoryRefs(p.category) > 0 ? '' : `<button class="btn btn-ghost btn-xs" data-act="category-remove" data-category="${esc(p.category)}"${gate('remove a booking category', 'Remove Category')}>${ic('trash')}</button>`}`}
             <div class="field" style="margin:0">
               <label class="small faint">Staff %</label>
-              <input type="number" min="0" max="100" step="1" class="input cat-staff-pct" value="${esc(p.staff_pct)}" style="width:90px" ${p.category === 'training' && p.follow_assisted ? 'disabled' : ''} ${p.category === 'assisted session' ? 'oninput="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()"' : ''} />
+              <input type="number" min="0" max="100" step="1" class="input cat-staff-pct" value="${esc(p.staff_pct)}" style="width:90px" ${(p.category === 'training' && p.follow_assisted) || !adminOn ? 'disabled' : ''}${adminOn ? '' : ` data-admin-gate="change category billing" title="${esc(adminHint('change category billing'))}"`} ${p.category === 'assisted session' ? 'oninput="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()"' : ''} />
             </div>
             <label class="row small" style="gap:6px;align-items:center;cursor:pointer">
-              <input type="checkbox" class="cat-requires-staff" ${p.requires_staff ? 'checked' : ''} /> Requires facility staff
+              <input type="checkbox" class="cat-requires-staff" ${p.requires_staff ? 'checked' : ''}${gateField('change category billing')} /> Requires facility staff
             </label>
             ${p.category === 'training' ? `
             <label class="row small" style="gap:6px;align-items:center;cursor:pointer">
-              <input type="checkbox" class="cat-follow-assisted" ${p.follow_assisted ? 'checked' : ''} onchange="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()" /> Same as assisted session
+              <input type="checkbox" class="cat-follow-assisted" ${p.follow_assisted ? 'checked' : ''}${gateField('change category billing')} onchange="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()" /> Same as assisted session
             </label>
             <span class="cat-follow-hint small faint" ${p.follow_assisted ? '' : 'hidden'}>→ billing at assisted session's ${esc((categoryPolicies.find((q) => q.category === 'assisted session') || { staff_pct: 100 }).staff_pct)}% (the disabled value above is ignored)</span>` : ''}
           </div>`).join('')}
-        <button class="btn btn-primary btn-sm mt-8" data-act="save-category-policies">${ic('check')} Save Category Billing</button>
+        <button class="btn btn-primary btn-sm mt-8" data-act="save-category-policies"${gate('change category billing')}>${ic('check')} Save Category Billing</button>
       </div>
     </div>
 
     <div class="card mb-16">
       <div class="row mb-8">
         <div class="grow"><span class="card-title">${ic('tag')} Grants</span></div>
-        <button class="btn btn-primary btn-sm" data-act="add-grant">${ic('plus')} Add Grant</button>
+        <button class="btn btn-primary btn-sm" data-act="add-grant"${gate('add a grant')}>${ic('plus')} Add Grant</button>
       </div>
       <div class="card-body">
         <div class="faint small mb-8">Grants are picked on bookings and projects for billing reconciliation. There is no stored grant name on those records — every display resolves fresh through the setting below, so a rename never leaves a stale string behind.</div>
         <div class="row mb-16" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
           <div class="field" style="margin:0;max-width:220px">
             <label>Display Grants By</label>
-            <select class="input" id="cfg-grant-display">
+            <select class="input" id="cfg-grant-display"${gateField('change how grants are displayed')}>
               <option value="name" ${grantDisplay === 'number' ? '' : 'selected'}>Name</option>
               <option value="number" ${grantDisplay === 'number' ? 'selected' : ''}>Number</option>
             </select>
           </div>
-          <button class="btn btn-secondary btn-sm" data-act="save-grant-display">${ic('check')} Save Display Setting</button>
+          <button class="btn btn-secondary btn-sm" data-act="save-grant-display"${gate('change how grants are displayed')}>${ic('check')} Save Display Setting</button>
         </div>
         ${grants.length ? `
         <div class="tbl-wrap">
@@ -2060,10 +2211,10 @@
                   <td class="faint small">${esc(g.note || '—')}</td>
                   <td><span class="badge neutral">${g.user_count}</span></td>
                   <td style="text-align:right;white-space:nowrap">
-                    <button class="btn btn-ghost btn-xs" data-act="edit-grant" data-id="${g.id}" title="Edit Grant">${ic('edit')}</button>
+                    <button class="btn btn-ghost btn-xs" data-act="edit-grant" data-id="${g.id}"${gate('edit a grant', 'Edit Grant')}>${ic('edit')}</button>
                     ${g.is_retired
-                      ? `<button class="btn btn-ghost btn-xs" data-act="restore-grant" data-id="${g.id}" title="Restore — make available for new work again">${ic('rocket')}</button>`
-                      : `<button class="btn btn-ghost btn-xs" data-act="retire-grant" data-id="${g.id}" title="Retire — keeps every project/booking billed against it">${ic('archive')}</button>`}
+                      ? `<button class="btn btn-ghost btn-xs" data-act="restore-grant" data-id="${g.id}"${gate('restore a grant', 'Restore — make available for new work again')}>${ic('rocket')}</button>`
+                      : `<button class="btn btn-ghost btn-xs" data-act="retire-grant" data-id="${g.id}"${gate('retire or delete a grant', 'Retire — keeps every project/booking billed against it')}>${ic('archive')}</button>`}
                   </td>
                 </tr>`).join('')}
             </tbody>
@@ -2080,55 +2231,55 @@
         <div class="grid cols-2">
           <div class="field">
             <label>Cancelling Before Start Time</label>
-            <select class="input" id="cfg-cancel-before-charge"${adminOn ? '' : ' disabled'}>
+            <select class="input" id="cfg-cancel-before-charge"${gateField('change the cancellation rules')}>
               <option value="0" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_before_start_charge', 0) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
           <div class="field">
             <label>Cancelling After Start Time</label>
-            <select class="input" id="cfg-cancel-after-charge"${adminOn ? '' : ' disabled'}>
+            <select class="input" id="cfg-cancel-after-charge"${gateField('change the cancellation rules')}>
               <option value="0" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? '' : 'selected'}>Charge Dropped</option>
               <option value="1" ${global.DB.getConfigNum('cancel_after_start_charge', 1) === 1 ? 'selected' : ''}>Charge Kept</option>
             </select>
           </div>
         </div>
         ${adminOn ? '' : '<div class="faint small mt-8" id="cfg-cancel-admin-hint">Turn on Admin Mode to change these rules.</div>'}
-        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules"${adminOn ? '' : ' disabled'}>${ic('check')} Save Cancellation Rules</button>
+        <button class="btn btn-primary btn-sm mt-8" data-act="save-cancellation-rules"${gate('change the cancellation rules')}>${ic('check')} Save Cancellation Rules</button>
       </div>
     </div>
 
-    <div class="card mb-16">
+    <div class="card mb-16" id="admin-mode-card">
       <div class="card-title">${ic('settings')} Admin Mode</div>
       <div class="card-body">
         <div class="row mb-8">
           <div class="grow">
             <div style="font-weight:600">Admin Mode (this browser only)</div>
-            <div class="faint small">Reveals the Group Discounts editor below and the manual per-booking discount override, and lets you change the cancellation rules above. This app has no accounts or login, so this is a local convenience switch, not real access control — anyone using this browser can turn it on.</div>
+            <div class="faint small">With Admin Mode off you can make, change, cancel and reinstate bookings, and work inside an existing project: its details and status, milestones, team, instruments, custom fields, research outputs and files. Everything on the facility's side needs Admin Mode on: adding and editing people, instruments, training records, grants and service entries; creating, archiving and duplicating projects; every setting on this page; restoring a backup and clearing data; and the manual discount on a booking. This app has no accounts or login, so this is a local safeguard switch, not real access control — anyone using this browser can turn it on. The same switch is in the top bar of every screen.</div>
           </div>
           <label class="row" style="cursor:pointer;gap:8px">
             <input type="checkbox" id="pref-admin-mode" ${adminOn ? 'checked' : ''} data-act="toggle-admin-mode" />
             <span class="small font-medium">${adminOn ? 'On' : 'Off'}</span>
           </label>
         </div>
-        ${adminOn ? `
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Group (Lab / Organization) Discounts &amp; Pricing Tiers</div>
         <div class="faint small mb-8">A standing discount percent per lab, auto-applied on a booking whose project's PI belongs to that lab (see the booking's Cost &amp; Time Breakdown) — applies to time-billed instrument cost only. The tier picks which overhead percent that same booking uses; "No tier (legacy)" keeps pricing at the Internal + External overhead sum from Billing Rates above.</div>
+        ${adminOn ? '' : '<div class="faint small mb-8" id="cfg-group-admin-hint">Turn on Admin Mode (the switch in the top bar) to change group discounts and tiers.</div>'}
         ${orgs.length ? orgs.map((org) => {
           const currentTierId = global.DB.getGroupTierId(org);
           const tierOpts = global.DB.rows('SELECT id, name, is_retired FROM pricing_tiers WHERE is_retired=0 OR id=? ORDER BY is_retired, name', [currentTierId || 0]);
           return `
           <div class="row mb-8" style="gap:8px;align-items:center;flex-wrap:wrap">
             <span class="grow small">${esc(org)}</span>
-            <select class="input group-tier-select" data-org="${esc(org)}" style="width:170px" data-tooltip="Pricing tier — decides this lab's overhead percent">
+            <select class="input group-tier-select" data-org="${esc(org)}" style="width:170px" data-tooltip="Pricing tier — decides this lab's overhead percent"${gateField('change group discounts and tiers')}>
               <option value="">-- No tier (legacy) --</option>
               ${tierOpts.map((t) => `<option value="${t.id}" ${t.id === currentTierId ? 'selected' : ''}>${esc(global.UI.retiredName(t.name, t.is_retired))}</option>`).join('')}
             </select>
-            <input type="number" min="0" max="100" step="1" class="input group-discount-input" data-org="${esc(org)}" value="${esc(global.DB.getGroupDiscount(org))}" style="width:80px" data-tooltip="Standing discount %" />
+            <input type="number" min="0" max="100" step="1" class="input group-discount-input" data-org="${esc(org)}" value="${esc(global.DB.getGroupDiscount(org))}" style="width:80px" data-tooltip="Standing discount %"${gateField('change group discounts and tiers')} />
             <span class="faint small">% disc</span>
           </div>`; }).join('') : '<div class="faint small">No labs/organizations on record yet — add people with a Lab / Group / Company to set discounts and tiers for them.</div>'}
-        ${orgs.length ? `<button class="btn btn-primary btn-sm mt-8" data-act="save-group-discounts">${ic('check')} Save Group Discounts &amp; Tiers</button>` : ''}
+        ${orgs.length ? `<button class="btn btn-primary btn-sm mt-8" data-act="save-group-discounts"${gate('change group discounts and tiers')}>${ic('check')} Save Group Discounts &amp; Tiers</button>` : ''}
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Rename / Merge Lab</div>
         <div class="faint small mb-8">Labs are free-text names, so a typo forks a duplicate with its own discount row, pricing tier assignment and Reports line. Rename one everywhere at once — or merge it into an existing name if that name is already in use.</div>
@@ -2136,19 +2287,24 @@
         <div class="row" style="gap:8px;align-items:flex-end;flex-wrap:wrap">
           <div class="field" style="margin:0">
             <label>Existing Name</label>
-            <select class="input" id="rename-org-from" style="min-width:200px">
+            <select class="input" id="rename-org-from" style="min-width:200px"${gateField('rename or merge a lab')}>
               ${renameOrgs.map((o) => `<option value="${esc(o)}">${esc(o)}</option>`).join('')}
             </select>
           </div>
           <div class="field" style="margin:0">
             <label>New Name</label>
-            <input class="input" id="rename-org-to" placeholder="e.g. Bio-Photonics Lab" style="min-width:200px" />
+            <input class="input" id="rename-org-to" placeholder="e.g. Bio-Photonics Lab" style="min-width:200px"${gateField('rename or merge a lab')} />
           </div>
-          <button class="btn btn-primary btn-sm" data-act="rename-org">${ic('edit')} Rename</button>
+          <button class="btn btn-primary btn-sm" data-act="rename-org"${gate('rename or merge a lab')}>${ic('edit')} Rename</button>
         </div>` : '<div class="faint small">No labs/organizations on record yet.</div>'}
-        ` : ''}
       </div>
     </div>
+
+    ${assistant}
+
+    ${bookingTags}
+
+    ${securityFlags}
 
     <div class="card">
       <div class="card-title">${ic('cpu')} Core Facility Tracker</div>
@@ -2184,6 +2340,12 @@
     setCalMode,
     settings,
     emptyState,
+    // Admin Mode helpers (see the block near the top): reports.js and app.js draw their own gated controls with them.
+    adminOn,
+    adminHint,
+    adminGate: gate,
+    adminGateField: gateField,
+    adminNote,
     navCalendar,
     calToday,
     statusBadge,

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Using an AI Assistant — Core Facility Tracker Manual</title>
+<link rel="stylesheet" href="manual.css?v=4">
+<script id="theme-fouc-guard">
+  (function () {
+    try {
+      var t = localStorage.getItem('theme');
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body data-chapter="ai-assistant.html">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"></aside>
+  <main class="content">
+    <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Using an AI Assistant</span></nav>
+    <header class="ch-head">
+      <p class="ch-kicker">Chapter 16</p>
+      <h1>Using an AI Assistant</h1>
+      <p class="lede">Connect Claude Desktop to the tracker so you can ask it, in plain words, about bookings, projects and instruments, and have it propose changes that only happen when you press Allow. Everything stays on your computer except what the assistant itself reads.</p>
+    </header>
+
+    <section class="learn-box">
+      <h2 id="what-youll-learn">What you'll be able to do</h2>
+      <ul>
+        <li>Install the connector in Claude Desktop and pair it with the app.</li>
+        <li>Ask the assistant to look things up, and to make changes you approve one by one.</li>
+        <li>Read an Assistant Request dialog and know what Allow, Deny and Deny and Turn Off do.</li>
+        <li>Know exactly what the assistant can never do, and what each status message means.</li>
+        <li>Turn the connection off, and remove it.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 id="what-it-is">What it is, and what it is not</h2>
+      <p>The assistant connector lets an AI assistant in <strong>Claude Desktop</strong> look at your facility's records and ask the app to change them. It has three parts, and you only ever touch two of them:</p>
+      <ul>
+        <li><strong>An extension for Claude Desktop</strong> — a small helper program, installed from one file. It runs on your computer only. It keeps no records and makes no decisions: it hands each request to the app.</li>
+        <li><strong>The app, open in your browser</strong> — it receives the request, checks it against exactly the same rules the app's own dialogs follow, and shows you anything that would change a record.</li>
+        <li><strong>You</strong> — every change waits for your Allow.</li>
+      </ul>
+      <p>It is not a different way into your data. The assistant gets the reach of a person who is signed in without <a href="settings-admin.html#admin-mode">Admin Mode</a>, and no more, whatever Admin Mode is set to in the app (see <a href="#never">What it can never do</a>). It is off until you turn it on, and it only works while the app is open in a browser tab on the same computer.</p>
+      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> The app has no server and no accounts (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>), so there is nothing out on the internet for an assistant to connect to. The only way in is through your own browser tab, on your own computer, with you sitting in front of it. That is also why the app never sends anything itself: all it does is answer the helper on your computer.</p></div>
+    </section>
+
+    <section>
+      <h2 id="what-leaves">Where your information goes</h2>
+      <p>The app itself sends nothing anywhere, and the helper only talks to the app in your browser on this computer. But the assistant is not part of the app. When you ask it a question, it looks things up, and <strong>whatever it reads becomes part of your conversation with it, which goes to the company that runs the assistant</strong> (for Claude, that is Anthropic, under the terms of your Claude account). That can include names, email addresses, mobile numbers, notes, costs and bookings, because the assistant needs contact details to tell two people with the same name apart.</p>
+      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Treat a question to the assistant the way you would treat sending the same records to a colleague outside your facility. If a record should not leave your institution, do not ask the assistant about it. The assistant also does not see the typed details of earlier changes (the change history's input) unless it asks for them.</p></div>
+    </section>
+
+    <section>
+      <h2 id="what-you-need">What you need</h2>
+      <ul>
+        <li><strong>Claude Desktop</strong> on the computer you work at (it includes what the extension needs to run; you do not install anything else).</li>
+        <li><strong>Chrome or Edge</strong> with Core Facility Tracker open in a tab on the same computer. See <a href="#not-tested">What has not been tested</a> for other browsers.</li>
+        <li>The <strong>extension file</strong>, <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a>. If that link does not download from where you are reading this, the same file is in the <code>connector/dist</code> folder of the project's page on GitHub.</li>
+      </ul>
+      <p>You do not need Admin Mode on to set this up or to use it.</p>
+    </section>
+
+    <section>
+      <h2 id="set-up">Set it up, step by step</h2>
+      <ol class="steps">
+        <li>In the app, open <strong>Settings</strong> and find the <strong>Assistant Connection</strong> card. Press <strong>Generate Code</strong>. A 24-character <strong>Pairing Code</strong> appears in the box, already showing so you can read it (the <strong>Show</strong> and <strong>Hide</strong> button switches this). Press <strong>Copy</strong>.</li>
+        <li>Download the extension file (link above). In Claude Desktop, open <strong>Settings</strong>, then <strong>Desktop app</strong>, press <strong>Manage</strong> next to <strong>Extensions</strong>, open <strong>Advanced settings</strong> and press <strong>Install Extension…</strong>. Choose the file and follow the prompts. (Older versions of Claude Desktop put this under <strong>Settings</strong>, <strong>Extensions</strong>; the wording can differ between versions.)</li>
+        <li>Claude Desktop asks for the extension's settings. Paste the code into <strong>Pairing Code</strong>. Leave <strong>Port</strong> as it is (47821) unless something else on your computer already uses it. Claude Desktop keeps the code in your computer's secure storage.</li>
+        <li>Back in the app, check that <strong>Helper Port</strong> matches (47821 unless you changed it) and press <strong>Save Connection Settings</strong>.</li>
+        <li>Turn on the <strong>Assistant Connection</strong> switch. The status line under the card changes to the connecting message.</li>
+        <li><strong>If you opened the app from its web address</strong> (for example the <code>github.io</code> address, rather than a copy running on your own computer), your browser will ask whether this site may look for and connect to devices on your local network, or words to that effect. Choose <strong>Allow</strong>. This is how a web page is permitted to talk to a program on your own computer, and nothing else; if you choose Block, the connection cannot work (see <a href="#status-lines">the status lines</a> below). A copy of the app served from your own computer (an address starting <code>http://localhost</code>) does not ask.</li>
+        <li>The status line now says the assistant is connected. In Claude Desktop, start a new conversation and ask: <em>“Is Core Facility Tracker connected?”</em> The assistant should check the connection and tell you.</li>
+      </ol>
+      <p>From then on, whenever Claude Desktop is running and the app is open in a tab with the switch on, the two find each other by themselves. You do not repeat these steps.</p>
+      <div class="callout tip"><p><strong>💡 Tip.</strong> The pairing code is a shared secret, not a password to your records: it only lets the app check that the program answering on that port really is your extension, and the extension check the same of the app. You can press Generate Code again at any time; change the extension's Pairing Code to match, and save in the app.</p></div>
+      <p>Pairing codes must be at least 20 characters. If you would rather make your own, make it long and random.</p>
+    </section>
+
+    <section>
+      <h2 id="what-it-can-do">What it can do without asking, and what always needs your Allow</h2>
+      <h3>Without asking</h3>
+      <ul>
+        <li><strong>Look things up:</strong> find people, instruments, projects and grants; open a booking, a person, an instrument or a project in full; list bookings and an instrument's schedule; check for booking conflicts; price a booking; list service entries; read the recent changes; read the lists of allowed values; and ask for today's date and time (so “next Thursday” turns into a real date).</li>
+        <li><strong>Try a change without making it.</strong> The assistant can ask what a change <em>would</em> do. Nothing is saved, and no dialog appears.</li>
+      </ul>
+      <h3>Always needs your Allow</h3>
+      <ul>
+        <li>Making, editing, cancelling and reinstating a booking, including a repeating one.</li>
+        <li>Editing a project's details or status, adding or removing a team member, and linking or unlinking an instrument.</li>
+        <li>Adding, editing, deleting and changing the status of a milestone.</li>
+        <li>Adding, editing and deleting a custom field or a research output.</li>
+      </ul>
+      <p>That includes every delete. Nothing the assistant changes happens until you press <strong>Allow</strong>; after a change is made the screen you are on refreshes so you can see it. The app's Settings card keeps a list of the last ten changes the assistant made: <strong>Recent Assistant Changes</strong>.</p>
+      <p>Because the assistant never has Admin Mode, a new tag in a booking it makes or edits is a <a href="bookings.html#one-off-tags">one-off tag</a>: it stays on that booking and is not added to your tag list. The sentence saying so appears in the dialog, under <strong>What Will Happen</strong>.</p>
+      <p>The app's usual questions still apply. If a change would, for example, put a booking on an instrument already booked at that time, or add work to an archived project, the request is refused or the question is shown to you inside the same dialog, exactly as it would be if you made the change yourself.</p>
+    </section>
+
+    <section>
+      <h2 id="approval-dialog">Reading the approval dialog</h2>
+      <p>Whenever the assistant asks for a change, the app opens a dialog titled <strong>Assistant Request</strong>. From top to bottom:</p>
+      <ul>
+        <li><strong>The kind of change</strong> (for example <em>New Booking</em> or <em>Cancel Booking</em>). A request that removes or cancels something is marked <em>Removes or cancels something</em>.</li>
+        <li><strong>What Was Asked</strong> — every detail the assistant sent, whole. People, instruments, projects and grants are shown by name with their number. A long value sits in a box you can scroll, with its length shown, so nothing is cut off. Invisible characters (zero-width spaces, soft hyphens, direction controls and the like) are shown as a visible marker such as <code>[U+200B]</code>, long runs of blank space are shown as a marker with their length, and a value that contains any of them always shows its length, so you can tell that something is hidden in it.</li>
+        <li><strong>Now</strong> and <strong>Will Be</strong> — when the request edits something that already exists, each changed detail shows what it is now beside what it will be, and who is <strong>Added</strong> to or <strong>Removed</strong> from a list. Details that stay as they are are summed up as a count of unchanged fields.</li>
+        <li><strong>What Will Happen</strong> — the app's own one-line description of the result, worked out by trying the change first without saving it, plus the totals when there are any. When the request edits a booking, each total is shown as <strong>Will Be</strong> beside <strong>Now</strong>, so a change of price reads as a change.</li>
+        <li><strong>About This Record</strong> — when a request removes or cancels something, this says what it belongs to: the project a booking, custom field, milestone or research output sits in, and a custom field's current value, so you are never asked to approve a bare number.</li>
+        <li><strong>Allowing This Also Answers Yes To</strong> — if the change would make the app ask you a question (for example about a charge, or a possible duplicate), the question is listed here. Pressing Allow answers yes to it.</li>
+      </ul>
+      <p>If the request contains hidden characters, a red line at the top of the dialog says <strong>This request contains hidden characters. They will be stored as _.</strong> See <a href="#hidden-characters">Hidden characters</a> below.</p>
+      <p>The dialog is worked out from your records <em>at the moment it opens</em>, not when the assistant asked. If something it showed would read differently by the time you press Allow (for example, a booking's price moved while you were reading), nothing is changed: the dialog opens again with the new content and the line <strong>This request changed while you were deciding.</strong>, and Allow waits a second again. Read it afresh before you allow it.</p>
+      <p>The buttons are:</p>
+      <ul>
+        <li><strong>Allow</strong> makes the change. It ignores clicks for the first second after the dialog appears, so a click meant for something else cannot approve a change by accident.</li>
+        <li><strong>Deny</strong> refuses it. The assistant is told you did not allow it. The next request's dialog waits a few seconds so you are not swamped.</li>
+        <li><strong>Deny and Turn Off</strong> refuses this request and any others waiting, and switches the Assistant Connection off. Use it if requests keep coming that you did not expect.</li>
+      </ul>
+      <p>When a request removes or cancels something, the <strong>Deny</strong> button is the red one, because on a dialog meant to prevent an accident the safe choice should catch the eye.</p>
+      <p>Closing the dialog with <strong>Esc</strong>, clicking outside it, moving to another screen, or simply not answering for about five minutes all count as Deny. A change you did not allow is never made. If you already have a dialog open of your own, or the guided tour is running, the assistant's request waits and a notice tells you; close your dialog, or finish or skip the tour, to see it. Only a few requests can wait in line; any more are turned away with a message that too many are waiting.</p>
+      <div class="callout tip"><p><strong>💡 Tip.</strong> If the dialog does not say what you expected, press Deny. The assistant will tell you what it was trying to do, and you can ask it to try again with different details.</p></div>
+    </section>
+
+    <section>
+      <h2 id="hidden-characters">Hidden characters, and three strikes</h2>
+      <p>Some characters are not drawn on screen but are there. They can hide a message inside an ordinary-looking name, or make text read in a different order from the way it is stored. Whoever sends them, the app stores none of them except the few that ordinary text needs, and those only where they do something: each run of the others is stored as one underscore (<code>_</code>), so you can see that something was there, and the attempt is written to the <strong>Security Flags</strong> list in Settings (see <a href="settings-admin.html#security-flags">Settings and Admin Mode</a>). Ordinary text is not affected: Hebrew and Arabic text keeps a single direction mark where it is needed, Persian keeps its non-joiner between letters, and emoji keep a single joiner or selector. Repeated or misplaced ones, which could be used to spell out a message, are replaced like the rest; in a booking note the letters of its formatting (the b of bold) are not text, so a mark placed around a tag between two words of one language is replaced too. The size limit comes first: a text over 20,000 characters, or a list over 500 entries, is refused as it was sent, even if it would be much shorter once the hidden characters in it were replaced. The harmless leftovers that arrive when text is pasted from Word, a PDF or a web page (a soft hyphen, a zero-width space and a few others) are simply dropped or turned into a space, without a flag.</p>
+      <p>For the assistant there is one more step, because it is the one thing here that can send text you did not type. The app counts the requests that contained hidden characters. A request counts whether or not you allow it, and a trial run counts too, but each request counts once, and each one counted has its own line in the Security Flags list, even if you deny it or it is the one that turns the connection off. The first two are shown to you with the red line described above. At the <strong>third</strong>, the app refuses that request and any others waiting, turns the Assistant Connection off, and the status line says <em>The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.</em> The assistant is told the connection was turned off.</p>
+      <p>To bring it back, turn on Admin Mode (the switch in the top bar), then turn the Assistant Connection switch on again. Without Admin Mode the switch will not turn on, and the app says so. The count starts again from zero when you do this. The count is kept in this browser, so closing or reloading the page does not reset it.</p>
+      <p>When a person types hidden characters into the app, the text is stored the same way and the attempt is flagged, but nobody loses access: there are no separate accounts yet. The flags are kept so that they can be acted on when there are.</p>
+    </section>
+
+    <section>
+      <h2 id="never">What it can never do</h2>
+      <p>The assistant never has Admin Mode. It stays off for the assistant even when it is switched on in the app, and there is no setting to change that. So the assistant can <strong>never</strong>:</p>
+      <ul>
+        <li>add, edit, retire, restore or delete <strong>people</strong> (including a staff member's hourly rate), <strong>instruments</strong>, <strong>training records</strong> or <strong>grants</strong>;</li>
+        <li>add, edit, cancel or reinstate a <strong>service entry</strong>;</li>
+        <li><strong>create, archive, restore or duplicate a project</strong> (it can edit an existing one);</li>
+        <li>make a <strong>billing decision</strong>: give a booking a manual discount, revoke or re-apply a lab's discount, waive a charge, or lower the charge of a booking that has started;</li>
+        <li>change anything in <strong>Settings</strong>: rates and tax, pricing tiers, category billing, group discounts, the cancellation rules, lists of allowed terms, renaming a lab or a category;</li>
+        <li>read the <strong>Security Flags</strong> list in Settings, or turn its own connection back on after it was suspended;</li>
+        <li>touch a project's <strong>files</strong>, make an <strong>export</strong>, take or restore a <strong>backup</strong>, clear all data, or reset the demo sandbox.</li>
+      </ul>
+      <p>If you ask for any of these, the assistant is told <em>Only Admin Mode can …</em> and should tell you to do it yourself in the app. These are the same things the app keeps behind Admin Mode for a person who has it switched off. The list matches <a href="settings-admin.html#admin-mode">the Admin Mode table</a>.</p>
+    </section>
+
+    <section>
+      <h2 id="status-lines">The status line, and what to do about it</h2>
+      <p>The Assistant Connection card shows one status line that updates by itself. These are the messages exactly as the app words them.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>The line says</th><th>What it means and what to do</th></tr></thead>
+        <tbody>
+          <tr><td>Off. The assistant cannot see or change anything.</td><td>You have not turned it on, or you turned it off. Switch Assistant Connection on in Settings when you want to use the assistant.</td></tr>
+          <tr><td>Connecting to the helper… If your browser asks to allow access to devices on your local network, choose Allow.</td><td>The app is looking for the helper. If your browser asks about your local network, choose Allow. This normally lasts a few seconds; if it does not end, see the lines below.</td></tr>
+          <tr><td>Connected. The assistant can look things up; every change waits for your approval here.</td><td>Everything is working. Ask the assistant a question in Claude Desktop.</td></tr>
+          <tr><td>Your browser blocked the connection. Allow this site to access devices on your local network (the padlock icon in the address bar), then turn the connection on again.</td><td>The browser refused to let this page talk to your computer. Allow it from the padlock icon in the address bar, then switch the connection off and on.</td></tr>
+          <tr><td>Whatever answers on this port did not prove it knows your pairing code, so nothing was sent to it. Either the code you entered is not the one you gave the extension in Claude Desktop, or the program on this port is not the helper. Check the code and the port, then save.</td><td>The code in the app and the code in the extension are not the same, or something other than the extension answered on that port. Generate a new code, paste it into the extension, and save in the app.</td></tr>
+          <tr><td>The helper is not running on this port. Start it from Claude Desktop, and this page connects on its own.</td><td>Claude Desktop is not running, the extension is off, or it uses a different port. Open Claude Desktop, check the extension, and check that both ports match.</td></tr>
+          <tr><td>This tab is read-only because the database is open in another tab, so it is not connected. The assistant can connect from the other tab.</td><td>The app is open in another tab that holds your records. Use that tab; this one stays disconnected so the two cannot disagree.</td></tr>
+          <tr><td>Another browser tab took over the connection. This tab tries to take it back every 30 seconds; turn the connection off here to stop that.</td><td>You switched the connection on in a second tab. Close the extra tab, or turn the connection off in the one you do not want.</td></tr>
+          <tr><td>The connection was turned off because the assistant sent hidden characters three times. Turn on Admin Mode to turn it back on.</td><td>Three requests from the assistant contained hidden characters (see <a href="#hidden-characters">Hidden characters</a>). Check Security Flags in Settings, then turn on Admin Mode and switch the Assistant Connection on again if you want to carry on.</td></tr>
+          <tr><td>The connection needs this app to be opened from a web address (https://, or http://localhost), not as a file on your computer. Open it from a web address, then turn the connection on again.</td><td>You opened the app as a file from your computer. Open it from its web address, or from a copy served on your computer (an address starting http://localhost), and switch the connection on again.</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </section>
+
+    <section>
+      <h2 id="troubleshooting">Troubleshooting</h2>
+      <ul>
+        <li><strong>The assistant says Core Facility Tracker is not connected.</strong> The app is not open, the switch is off, or this is not the tab that may write (see the read-only message above). Open the app, open Settings, and check the switch and the status line. You can also ask the assistant to check the connection.</li>
+        <li><strong>The status says the helper is not running.</strong> Claude Desktop starts the helper only when it is open and the extension is on. Open Claude Desktop, and check that the extension appears under Extensions and is switched on. If you changed the Port in one place, change it in the other, then save in the app. Another possible cause is the extension's Pairing Code: if it is missing or shorter than 20 characters, the extension keeps running but does not open its port, so the app says the helper is not running, and the assistant answers every request with <em>The Pairing Code in the extension's settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension's settings, and restart the extension.</em> Do exactly that: Generate Code in the app, Copy, paste it into the extension's Pairing Code setting, then restart the extension.</li>
+        <li><strong>The status says the code does not match.</strong> Press Generate Code in the app, Copy, paste it into the extension's Pairing Code, save the extension's settings, then press Save Connection Settings in the app.</li>
+        <li><strong>Your browser blocked the connection.</strong> Click the padlock (or settings) icon in the address bar, find the permission about your local network, set it to Allow, and turn the Assistant Connection off and on again.</li>
+        <li><strong>The assistant says a request was not approved in time, or gave up waiting.</strong> It should not send the same request again straight away. Look at the app: if an Assistant Request dialog is waiting, answer it. Some versions of Claude Desktop may give up on a request after a minute or so; if you press Allow after the assistant has given up, the change may still be made, and it then appears under <strong>Recent Assistant Changes</strong>. (If the assistant withdrew its request first, the dialog closes by itself and nothing is changed.) Check that list before asking again, so nothing is done twice.</li>
+        <li><strong>A message says the change was made, but the assistant could not be told.</strong> The app made the change, but the helper did not accept the answer (it may have been closed or restarted at that moment). Look under <strong>Recent Assistant Changes</strong> to see what was done, and tell the assistant yourself so it does not ask again.</li>
+        <li><strong>You have the app open in two tabs.</strong> Only one tab may write to your records, and only that one connects. Use the tab that is not read-only.</li>
+        <li><strong>The assistant seems to be missing its tools.</strong> Start a new conversation. If they still do not appear, quit and reopen Claude Desktop.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 id="turn-off">Turn it off, and remove it</h2>
+      <ol class="steps">
+        <li><strong>To pause it:</strong> in the app's Settings, turn the Assistant Connection switch off. The status line says it is off, and the assistant can see and change nothing. The switch only affects this browser.</li>
+        <li><strong>To stop it quickly while a request is on screen:</strong> press <strong>Deny and Turn Off</strong>.</li>
+        <li><strong>To disconnect it from Claude Desktop:</strong> in Claude Desktop, open <strong>Settings</strong>, <strong>Desktop app</strong>, <strong>Manage</strong> next to <strong>Extensions</strong>, open Core Facility Tracker Connector, and switch it off or remove it. (The exact controls can differ between versions of Claude Desktop.)</li>
+        <li>Changes the assistant already made stay, like any other change. You can see them under <strong>Recent Assistant Changes</strong> and undo them the usual way (cancel a booking, edit or delete the record).</li>
+      </ol>
+    </section>
+
+    <section>
+      <h2 id="not-tested">What has not been tested</h2>
+      <p>This feature was built and checked carefully, but not everywhere. In plain terms:</p>
+      <ul>
+        <li><strong>Tested:</strong> the helper and the app working together in Chromium, the browser engine Chrome is built on (an automated copy on a desktop computer), with the app opened from the same computer's own address (<code>localhost</code>), where the browser asks for no permission. The case where the browser <em>refuses</em> the local-network permission was simulated: the test replaced the browser's answer, it did not click Block in a real prompt. A public web address was tried once, while the feature was being planned, in Chromium only (an automated copy), with the local-network permission set to granted and to not granted; nobody has watched the real permission prompt appear in an ordinary browser window.</li>
+        <li><strong>Not tested: Microsoft Edge itself.</strong> It uses the same browser engine as Chrome, so it should behave the same, but nobody has checked.</li>
+        <li><strong>Not supported: Firefox and Safari.</strong> They may block a web page from talking to a program on your computer; they have not been tried.</li>
+        <li><strong>Not tested: tablets and phones.</strong> The helper runs inside Claude Desktop on a computer, so the app and Claude Desktop need to be on the same computer.</li>
+        <li><strong>The Claude Desktop install itself.</strong> The extension file was built following the published format for Claude Desktop extensions and its contents were checked, and the helper inside it was run on its own, but the file has not been installed in a real copy of Claude Desktop by its authors. The menu names above come from Anthropic's published instructions and may differ in your version. If something does not behave as described, please report it.</li>
+      </ul>
+    </section>
+
+    <section class="quiz">
+      <h2 id="check-yourself">Check yourself</h2>
+      <details class="quiz-q">
+        <summary>The assistant asks to add a new person to the app and you have Admin Mode switched on. What happens?</summary>
+        <p>It is refused. The assistant never has Admin Mode, whatever the switch in the app says, so it is told that only Admin Mode can add a person. You add the person yourself.</p>
+      </details>
+      <details class="quiz-q">
+        <summary>An Assistant Request dialog is on screen and you go to another screen without answering. Is the change made?</summary>
+        <p>No. Leaving the dialog, pressing Esc, clicking outside it or not answering for about five minutes all count as Deny.</p>
+      </details>
+      <details class="quiz-q">
+        <summary>Does the app send your records to the assistant's company?</summary>
+        <p>The app itself sends nothing. But whatever the assistant reads to answer you becomes part of your conversation with it, which goes to the company that runs the assistant. Only ask about records you are comfortable sharing.</p>
+      </details>
+    </section>
+
+    <nav class="pager" id="pager"></nav>
+  </main>
+</div>
+<script src="manual.js?v=4"></script>
+</body>
+</html>

@@ -62,7 +62,7 @@
   }
 
   /* ---------------- Toasts ---------------- */
-  function toast(msg, type = 'success') {
+  function toast(msg, type = 'success', lastsMs) {
     const host = document.getElementById('toasts');
     const el = document.createElement('div');
     el.className = 'toast ' + type;
@@ -70,8 +70,9 @@
     el.querySelector('.ic').innerHTML = icon(type === 'success' ? 'check' : 'alert');
     el.querySelector('span:last-child').textContent = msg;
     host.appendChild(el);
-    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; }, 2200);
-    setTimeout(() => el.remove(), 2600);
+    const fadeAt = lastsMs > 0 ? lastsMs : 2200;     // a message that must be read can ask to stay longer
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .2s'; }, fadeAt);
+    setTimeout(() => el.remove(), fadeAt + 400);
   }
 
   /* ---------------- Theme ---------------- */

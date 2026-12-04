@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glossary &amp; FAQ — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=3">
+<link rel="stylesheet" href="manual.css?v=4">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -21,7 +21,7 @@
   <main class="content">
     <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Appendix B — Glossary &amp; FAQ</span></nav>
     <header class="ch-head">
-      <p class="ch-kicker">Chapter 17 · Appendix B</p>
+      <p class="ch-kicker">Chapter 18 · Appendix B</p>
       <h1>Glossary &amp; FAQ</h1>
       <p class="lede">Every term used in this manual in one short list, and quick answers to the questions people ask most — each one links to where it's explained in full.</p>
     </header>
@@ -61,11 +61,14 @@
           <tr id="t-tax"><td><strong>Tax</strong></td><td>A percentage applied on top of the discounted subtotal <em>plus</em> overhead — the last step in a booking's cost. See <a href="costs-math.html#tax">Tax</a>.</td></tr>
           <tr id="t-billed-per"><td><strong>Billed per</strong></td><td>How an instrument charges: <strong>time</strong> multiplies its price by the booking's length in hours; any other option multiplies price by an amount you type in on the booking itself. See <a href="instruments.html#cost-billed-per">Cost &amp; billed per</a>.</td></tr>
           <tr id="t-change-history"><td><strong>Change history</strong></td><td>A short record the app keeps of each change made to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs: when, in the app, which action, and a one-line summary. Every save is recorded, including one that changed nothing, and only the newest 2,000 lines are kept (an estimate: roughly 20 to 50 working days at 40 to 100 changes a day). It cannot undo anything, and there is no screen for it yet. See <a href="big-ideas.html#asks-first">The app asks before it guesses</a>.</td></tr>
-          <tr id="t-admin-mode"><td><strong>Admin Mode</strong></td><td>A toggle that reveals billing-sensitive controls (discounts, waiving charges) and allows the edits that would undo a standing charge. It is not a login and has no password — anyone at this browser can turn it on. See <a href="settings-admin.html#admin-mode">Admin Mode</a>.</td></tr>
+          <tr id="t-admin-mode"><td><strong>Admin Mode</strong></td><td>The switch in the top bar that is the app's permission level. Off (the default), you can make and change bookings and work inside an existing project; on, you can also change the facility's side — people, instruments, grants, service entries, new projects, every setting, backups — and make billing decisions such as discounts and waiving charges. It is not a login and has no password — anyone at this browser can turn it on. See <a href="settings-admin.html#admin-mode">Admin Mode</a>.</td></tr>
           <tr id="t-backup"><td><strong>Backup</strong></td><td>A single file holding your entire tracker — every project, person, booking, and uploaded file — that you export to protect or move your data. See <a href="backups-exports.html#json-backup">Exporting a backup</a>.</td></tr>
           <tr id="t-restore"><td><strong>Restore</strong></td><td>Loading a backup file back into the tracker. Restoring replaces everything currently in the tracker — there is no merge. See <a href="backups-exports.html#restore">Restoring a backup</a>.</td></tr>
           <tr id="t-pwa"><td><strong>PWA (installable app)</strong></td><td>The tracker can be installed from your browser's own menu so it opens in its own window and keeps working offline once loaded. See <a href="getting-started.html#install-pwa">First things first: install it as an app</a>.</td></tr>
-          <tr id="t-vocab"><td><strong>Vocabulary / "+ Add New"</strong></td><td>Dropdown lists (status, role, modality, and similar fields) that grow as you use the app — picking "+ Add New" and typing a value adds it to the shared list, it never literally saves the word "Other." See <a href="big-ideas.html#add-new">"+ Add New" is really "Other"</a>.</td></tr>
+          <tr id="t-identifier"><td><strong>Identifier</strong></td><td>One of the five ways a person is told apart from someone with the same name: email address, mobile number, Work ID, ORCID iD or Other ID. Every person needs at least one. See <a href="people-labs.html#telling-people-apart">Telling two people apart</a>.</td></tr>
+          <tr id="t-one-off-tag"><td><strong>One-off tag</strong></td><td>A booking tag typed without Admin Mode (or sent by the assistant) that is not already on the tag list. It stays on that booking, no tag dropdown offers it, and it disappears when no booking uses it; with Admin Mode, Keep in List in Settings makes it an ordinary tag. See <a href="bookings.html#one-off-tags">One-off tags</a>.</td></tr>
+          <tr id="t-security-flag"><td><strong>Security flag</strong></td><td>A line in Settings that records hidden characters found in what a person typed or the assistant sent: one line for each save or request, naming the fields. The characters are stored as an underscore and the flag never keeps a copy of them. See <a href="settings-admin.html#security-flags">Security Flags</a>.</td></tr>
+          <tr id="t-vocab"><td><strong>Vocabulary / "+ Add New"</strong></td><td>Dropdown lists (status, role, modality, and similar fields) that grow as you use the app — picking "+ Add New" (which needs Admin Mode) and typing a value adds it to the shared list, it never literally saves the word "Other." See <a href="big-ideas.html#add-new">"+ Add New" is really "Other"</a>.</td></tr>
           <tr id="t-demo-data"><td><strong>Sample (demo) data</strong></td><td>A small, realistic set of example people, instruments, projects, and bookings, kept in its own demo sandbox — a separate practice copy of the app that opens in its own browser tab — so you can practice safely without any risk to real records. See <a href="getting-started.html#sample-data">The demo sandbox</a>.</td></tr>
           <tr id="t-conflict"><td><strong>Conflict</strong></td><td>An overlap between two bookings for the same instrument or the same facility staff member on the same day. The booking form warns about a conflict as soon as you've filled in a date and start/end time, and the same check runs again — and actually blocks the save — when you try to save. See <a href="bookings.html#conflicts">Conflicts</a>.</td></tr>
           <tr id="t-utilization"><td><strong>Utilization</strong></td><td>How much an instrument or staff member was actually used over a date range — booked hours, billed hours, and revenue, tracked on the Reports screen. See <a href="reports.html#two-rules">Reports &amp; Utilization</a>.</td></tr>
@@ -95,12 +98,12 @@
 
       <details class="quiz-q"><summary>Does picking "Other" in a dropdown save the word "Other"?</summary><p>No — "+ Add New" is really what "Other" means here. Picking it opens a box to type your own value, which is then added to that field's shared list for next time. See <a href="big-ideas.html#add-new">"+ Add New" is really "Other"</a>.</p></details>
 
-      <details class="quiz-q"><summary>Is Admin Mode a login, and does it keep other people out?</summary><p>No. It's a convenience toggle that shows or hides billing controls, with no password behind it — anyone using this browser can switch it on. See <a href="settings-admin.html#admin-mode">Admin Mode</a>.</p></details>
+      <details class="quiz-q"><summary>Is Admin Mode a login, and does it keep other people out?</summary><p>No. It's a safeguard switch that keeps everyday work away from the facility's own records and settings, with no password behind it — anyone using this browser can switch it on. See <a href="settings-admin.html#admin-mode">Admin Mode</a>.</p></details>
     </section>
 
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=3"></script>
+<script src="manual.js?v=4"></script>
 </body>
 </html>

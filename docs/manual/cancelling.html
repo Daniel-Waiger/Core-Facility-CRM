@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Cancelling &amp; Billing Rules — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=3">
+<link rel="stylesheet" href="manual.css?v=4">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -105,7 +105,7 @@
         <li><strong>Changing it so that its total goes down</strong> — for example removing an instrument or shortening the end time.</li>
       </ul>
       <p>Without Admin Mode the save is refused, and until then the Edit Booking dialog shows a note: <em>"This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode."</em> Correcting a started booking within the past (its notes, project or attendees, or moving it to an earlier day), <em>raising</em> its total, and every edit of a booking that has not started yet are unaffected.</p>
-      <p>These two edits are the ones that would undo the charge itself. Two things stay open without Admin Mode: moving a started booking, or a service entry that has a charge, to a different project or to none (the charge is kept, but it leaves the first project's costs), and changing the other billing settings, which are rates and tax, pricing tiers and category billing. Without Admin Mode a charge that stands cannot be waived, lowered, or escaped by moving the booking to a later time or by changing the cancellation rule.</p>
+      <p>These two edits are the ones that would undo the charge itself. One thing stays open without Admin Mode: moving a started booking to a different project or to none (the charge is kept, but it leaves the first project's costs). Without Admin Mode a charge that stands cannot be waived, lowered, or escaped by moving the booking to a later time or by changing the cancellation rule or any other billing setting; those all need Admin Mode now.</p>
       <div class="callout try"><p><strong>🧪 Try it.</strong> With Admin Mode <strong>off</strong>, open a booking from last week that has a cost, and see the note above its Date and Time fields. Remove its instrument and try to save: the app refuses, because the total would go down. Now turn Admin Mode on and try again — it is allowed, and the booking is re-priced.</p></div>
     </section>
 
@@ -168,7 +168,7 @@
 
     <section>
       <h2 id="service-entries">Service entries are cancelled the same way — with their own dialog</h2>
-      <p>A standalone <strong>service entry</strong> — billable work logged directly against a project, without going through a booking — follows the same core idea: cancelling one never deletes it. It isn't tied to a start time the way a booking is (a service entry has no schedule slot to hold), so it does not read the Before/After Start Time settings above. Instead its charge simply stands, and only <strong>Admin Mode</strong> can waive it: with Admin Mode on, cancelling an entry that has a charge asks the keep-or-waive question directly; with it off, you get a plain confirmation that says the charge still counts. Its quantity and rate are locked while it is cancelled. See <a href="service-entries.html">Service Entries</a> for the full walkthrough.</p>
+      <p>A standalone <strong>service entry</strong> — billable work logged directly against a project, without going through a booking — follows the same core idea: cancelling one never deletes it. It isn't tied to a start time the way a booking is (a service entry has no schedule slot to hold), so it does not read the Before/After Start Time settings above. Instead its charge simply stands unless it is waived, and every service-entry action needs <strong>Admin Mode</strong>: cancelling an entry that has a charge asks the keep-or-waive question directly, and with Admin Mode off the Cancel button is greyed out. Its quantity and rate are locked while it is cancelled. See <a href="service-entries.html">Service Entries</a> for the full walkthrough.</p>
     </section>
 
     <section class="quiz">
@@ -198,6 +198,6 @@
     <nav class="pager" id="pager"></nav>
   </main>
 </div>
-<script src="manual.js?v=3"></script>
+<script src="manual.js?v=4"></script>
 </body>
 </html>

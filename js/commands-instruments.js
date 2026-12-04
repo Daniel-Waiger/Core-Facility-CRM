@@ -121,9 +121,10 @@
   Commands.define({
     name: 'instruments.create',
     title: 'Add Instrument',
-    description: 'Register a new core instrument with its price, booking constraints and supervising staff. Returns the new instrument\'s id. If an instrument with the same name already exists, it asks for confirmation before adding a second one. Per-tier rate overrides cannot be set here; add them afterwards with instruments.update.',
+    description: 'Register a new core instrument with its price, booking constraints and supervising staff. Returns the new instrument\'s id. If an instrument with the same name already exists, it asks for confirmation before adding a second one. Per-tier rate overrides cannot be set here; add them afterwards with instruments.update. Needs Admin Mode.',
     input: { type: 'object', properties: FIELDS, required: ['name'] },
     run(input, h) {
+      h.admin('Only Admin Mode can add an instrument');
       const defaults = { kind: '', status: 'Available', location: '', note: '', cost: 0, costUnit: 'time', minDurationMins: 0, maxDurationMins: 0, minGapMins: 0, minNoticeHours: 0 };
       const v = validate(Object.assign(defaults, input), h, null);
       // Every refusal first, then the question: a person is never asked about a namesake and then
@@ -142,13 +143,13 @@
   Commands.define({
     name: 'instruments.update',
     title: 'Edit Instrument',
-    description: 'Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides and needs Admin Mode to be on (without it, any tierRates entry, including a removal, is refused): each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier\'s override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with.',
+    description: 'Change an existing instrument. Send the id and only the fields that change; everything else is left as it is. A list of supervisorIds replaces the whole supervisor list, so read the current supervisors first with the instruments.get lookup and send the full list you want. tierRates sets per-tier price overrides: each entry is a pricing-tier id (the instruments.get lookup returns them) and a rate, and a rate of null removes that tier\'s override so the tier pays the normal cost; tiers you do not mention are untouched. Past bookings keep the price they were saved with. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({ id: { type: 'integer', description: 'The instrument\'s id.' } }, FIELDS, {
         tierRates: {
           type: 'array',
-          description: 'Per-tier rate overrides, Admin Mode only. Each entry names a pricing tier and the rate that tier pays for this instrument (0 is a real override: free). A rate of null removes the override. Only the tiers listed change.',
+          description: 'Per-tier rate overrides. Each entry names a pricing tier and the rate that tier pays for this instrument (0 is a real override: free). A rate of null removes the override. Only the tiers listed change.',
           items: {
             type: 'object',
             properties: {
@@ -163,6 +164,7 @@
       required: ['id']
     },
     run(input, h) {
+      h.admin('Only Admin Mode can edit an instrument');
       const before = h.need('instruments', input.id, 'Instrument');
       const id = input.id;
       const patch = Object.assign({}, input);
@@ -175,7 +177,8 @@
 
       const tierRates = input.tierRates || [];
       if (tierRates.length) {
-        h.admin('Only Admin Mode can change per-tier rate overrides');
+        // (Per-tier rates are a billing decision, ruling I3; since A1 the whole edit needs Admin
+        // Mode, checked at the top of this handler.)
         const have = new Set(DB.listInstrumentTierRates(id).map((r) => r.tier_id));
         const seen = new Set();
         tierRates.forEach((t, i) => {
@@ -208,10 +211,11 @@
   Commands.define({
     name: 'instruments.retire',
     title: 'Retire or Delete Instrument',
-    description: 'Take an instrument out of use. An instrument that appears anywhere in the facility\'s history (a project, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, billing line items included, it is labelled "(Retired)" and stops being offered for new bookings, and instruments.restore undoes it. Only an instrument nothing refers to — a typo or a duplicate — is deleted permanently, together with its supervisors and per-tier rates. Both outcomes need a person\'s confirmation; the result says which happened.',
+    description: 'Take an instrument out of use. An instrument that appears anywhere in the facility\'s history (a project, a milestone, a booking, a service entry, a training record) is RETIRED: every record stays exactly as it is, billing line items included, it is labelled "(Retired)" and stops being offered for new bookings, and instruments.restore undoes it. Only an instrument nothing refers to — a typo or a duplicate — is deleted permanently, together with its supervisors and per-tier rates. Both outcomes need a person\'s confirmation; the result says which happened. Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The instrument\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can retire or delete an instrument');
       const i = h.need('instruments', input.id, 'Instrument');
       const id = input.id;
       if (i.is_retired) h.fail('already-retired', `${i.name} is already retired`, 'id');
@@ -256,9 +260,10 @@
   Commands.define({
     name: 'instruments.restore',
     title: 'Restore Instrument',
-    description: 'Undo a retirement: the instrument is offered for new bookings again and loses the "(Retired)" label. Its history was never changed, so nothing else moves. Refused if the instrument is not retired.',
+    description: 'Undo a retirement: the instrument is offered for new bookings again and loses the "(Retired)" label. Its history was never changed, so nothing else moves. Refused if the instrument is not retired. Needs Admin Mode.',
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The instrument\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can restore an instrument');
       const i = h.need('instruments', input.id, 'Instrument');
       if (!i.is_retired) h.fail('not-retired', `${i.name} is not retired`, 'id');
       DB.setRetired('instruments', input.id, false);
@@ -320,13 +325,14 @@
   Commands.define({
     name: 'training.create',
     title: 'Add Training Record',
-    description: 'Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record\'s id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument.',
+    description: 'Record that a person was trained on an instrument: the level, the day, who trained them and when it expires. The person (personId) and the instrument (instrumentId) are required. Returns the new record\'s id. The person and the instrument must not be retired, the trainer must be someone other than the trainee, and the expiry cannot be before the training day. A person can have several records for one instrument. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({ personId: { type: 'integer', description: 'The person who was trained (the trainee).' } }, TRAINING_FIELDS),
       required: ['personId']
     },
     run(input, h) {
+      h.admin('Only Admin Mode can add a training record');
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person', current: null });
       const defaults = { level: 'Regular', trainedOn: h.today(), trainerId: null, expiresOn: '', note: '' };
       const v = validateTraining(Object.assign(defaults, input), h, input.personId, null);
@@ -339,13 +345,14 @@
   Commands.define({
     name: 'training.update',
     title: 'Edit Training Record',
-    description: 'Change an existing training record. Send the id and only the fields that change; everything else is left as it is. The person who was trained cannot be changed — delete the record and add a new one instead.',
+    description: 'Change an existing training record. Send the id and only the fields that change; everything else is left as it is. The person who was trained cannot be changed — delete the record and add a new one instead. Needs Admin Mode.',
     input: {
       type: 'object',
       properties: Object.assign({ id: { type: 'integer', description: 'The training record\'s id.' } }, TRAINING_FIELDS),
       required: ['id']
     },
     run(input, h) {
+      h.admin('Only Admin Mode can edit a training record');
       const cur = h.need('person_instrument_training', input.id, 'Training record');
       const patch = Object.assign({}, input);
       delete patch.id;
@@ -361,10 +368,11 @@
   Commands.define({
     name: 'training.delete',
     title: 'Remove Training Record',
-    description: 'Permanently remove one training record. It cannot be undone, so it needs a person\'s confirmation. Nothing else refers to a training record. The result says data.outcome "deleted".',
+    description: 'Permanently remove one training record. It cannot be undone, so it needs a person\'s confirmation. Nothing else refers to a training record. The result says data.outcome "deleted". Needs Admin Mode.',
     destructive: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The training record\'s id.' } }, required: ['id'] },
     run(input, h) {
+      h.admin('Only Admin Mode can remove a training record');
       const rec = h.need('person_instrument_training', input.id, 'Training record');
       const inst = DB.row('SELECT name FROM instruments WHERE id=?', [rec.instrument_id]);
       h.confirm('delete', {

@@ -52,7 +52,7 @@ local-calendar-day date rules, the database invariants described under "Cascadin
 "History is preserved" below, the Reports aggregations agreeing with the booking modal, and the
 `data-act`/icon/version wiring this app is assembled from. The browser group covers the demo
 sandbox isolation guarantee, every screen rendering without a JavaScript error, Settings'
-cancellation rules needing Admin Mode (`settings-admin.spec.js`), the note
+Admin Mode gating the facility's side (`admin-gate.spec.js`, `settings-admin.spec.js`), the note
 sanitizer (which needs a real `DOMParser`, so it cannot run under Node), and one spec per domain
 proving that each dialog hands its command the right fields and shows what it answers (see "The
 command layer" below). The browser group is fully green: the four tag-picker failures that
@@ -74,7 +74,7 @@ that are stay true.
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
 `db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
-commands to `Commands` and exports nothing of its own) → `views.js` (`Views`) → `reports.js`
+commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `views.js` (`Views`) → `reports.js`
 (`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
 use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
 what another has stops and moves the shared piece into `commands.js` (see "The command layer").
@@ -101,6 +101,21 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   screen renders — see "Reports: aggregation lives in one place" below.
 - `js/ui.js` — toasts, the modal system, theme switching, the centralized SVG icon set
   (`ICONS` map + `icon(name)`/`ic(name)` helper), the guided-tour engine, clipboard helper.
+- `js/bridge.js` (`Bridge`) and `connector/server.js` — the assistant connector (off until the person
+  turns it on in Settings). The helper is a dependency-free Node program an AI assistant talks to over
+  MCP; the bridge is the tab's half. Neither holds a rule or a write: every request ends in
+  `Commands.runExternal` with `admin: false`, and every change waits for an Allow in the approval
+  dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
+  `test/browser/assistant-connector.spec.js`): the helper must prove it knows the pairing code
+  (HMAC challenge–response, `connector/README.md`) before the tab sends anything derived from it, and
+  the code itself is never sent; the session token travels in a header and dies with its stream;
+  the dialog shows every value whole (in a bordered, tinted, scrollable box, with its length;
+  every `\p{Cf}` / default-ignorable / control character is replaced by `[U+XXXX]` — direction
+  controls by their short names — and blank runs by a marker, and a value that holds a marker always
+  shows its length) and, for an edit, what is stored now beside what will be (a booking's stored total
+  beside the new one); a removal also names what the record belongs to; requests are
+  handled one at a time with only a few allowed to wait. Anything from a request that reaches the
+  page is escaped; none of it is HTML, a selector or a `data-act`.
 - `js/exports.js` — XLSX (SheetJS)/DOCX (`docx`)/PDF (`jsPDF`) report generation. Each format
   is a separate code path; a new field on a record type needs updating in each one it should
   appear in — they are not driven from one shared field list.
@@ -126,17 +141,156 @@ tiers, category billing, the two cancellation rules, group discounts, vocabulary
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
 and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
 and `importOutputFile` in `app.js`). A connector would have to leave those alone or give them
-commands first. The reason is a later connector for AI assistants (not part of 1.14.0, and no code calls
-`Commands.runExternal` yet): it has to make the same changes under the same rules as the dialogs,
-and that is only true if there is exactly one place each rule is written. The decisions behind the
+commands first. The reason is the assistant connector (1.15.0, see "Assistant connector"), whose
+only way in is `Commands.runExternal`: it has to make the same changes under the same rules as the
+dialogs, and that is only true if there is exactly one place each rule is written. The decisions behind the
 rules, with the facility owner's marked, are in `docs/plans/1.14.0-command-layer/rulings.md` —
 where it and an older comment disagree, it wins.
+
+**Admin Mode is the permission level** (owner's ruling A1). Without Admin Mode a person can only
+create, edit, cancel and reinstate bookings, and work inside an existing project: edit its details
+and status, its milestones, team members, instrument links, custom fields, research outputs and
+files. Everything on the facility's side needs it: people (including a staff member's rate),
+instruments, training records, grants, service entries, creating / archiving / restoring /
+duplicating a project, every Settings change (rates and tax, pricing tiers, category billing,
+group discounts and lab tiers, cancellation rules, list terms, category and lab renames, the grant
+display option), Restore Backup, Clear All Data and resetting the demo sandbox. Every screen,
+report and export, Export Backup, the theme, the tour and the Admin Mode switch itself stay open.
+There is no login, so this is a safeguard on one browser, not access control; it is the permission
+level the app will use when users are managed later. It is held in three places, in this order:
+
+1. **The command** — `h.admin('Only Admin Mode can <verb phrase>')` is the FIRST statement of the
+   handler, before any other refusal, so a person without Admin Mode is told that and not asked to
+   fix a field. This is what binds an outside caller: the assistant bridge always runs with Admin
+   Mode off, so it gets exactly a normal user's reach (and `h.admin` would put even an Admin Mode
+   *on* to a person as an "Admin Mode Decision"). Each gated command's description ends "Needs
+   Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
+   `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
+   `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
+   **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
+   forces the choice: it fails for any command in neither `ADMIN_COMMANDS`
+   (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
+   gated ones refuse `admin-required` first with nothing written, open ones still work. The one
+   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test (the
+   assistant never has Admin Mode, so it can never read the flags) and is defined `internal: true`, so
+   `Commands.list({ assistant: true })`, and with it `connector/tools.json`, leaves it out.
+2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
+   list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
+   ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
+   gated is listed in `ADMIN_ACTS`, which `handleAct` consults first, so a control switched back on
+   from the page still does nothing; the guided tour opens these dialogs by calling their
+   functions directly, which is not a change and is not refused. The demo sandbox's own seeding at
+   boot is the app's action, not a person's, and is not refused.
+3. **The screen** — a control that would always be refused is drawn disabled with its reason as a
+   tooltip (`Views.adminGate`, `data-admin-gate="<what>"`), cards that were hidden are
+   visible-but-disabled, and the always-visible Admin Mode switch in the top bar (`paintAdminMode`)
+   flips the state and redraws the screen. Admin Mode stays off by default, including on an empty
+   installation, so the empty states and the welcome dialog say how to turn it on.
 
 **Where does a new rule go?** In the command, never in the dialog. A rule that exists only
 because a picker hides a record, a select offers certain values, or an input has `min="0"` is not
 a rule: a caller that never sees the form can send what the form never would. A command enforces
 everything the form prevents (ruling G1). The dialog may *also* hint (the Edit Booking dialog's
 "needs Admin Mode" line), but the command is what refuses.
+
+**Hidden characters (ruling H1) are cleaned in ONE place, the core.** `Commands.run` and `runExternal`
+clean every string anywhere in a command's input (any depth) before the handler sees it, for every
+actor, so a domain file has no rule of its own about them and a new text field needs nothing. The rule is
+"every `\p{Cf}`, `\p{Default_Ignorable_Code_Point}`, `\p{Cc}` and `\p{Co}` character, lone surrogate halves and
+noncharacters (unassigned code points are NOT flagged), unless it is on a short allowlist, and the allowlist
+is by POSITION": a run of the flagged ones becomes ONE `_` and is flagged. Kept only where they do a job
+(`keptHere` in `commands.js`): ONE U+FE0E/FE0F straight after an emoji (a keycap digit, `#` or `*` needs U+20E3
+after it), ONE ZWJ between two `Extended_Pictographic` code points (an emoji's own FE0F and a skin tone may
+stand before it), ONE ZWNJ between two letters of a script that uses it (Arabic, Syriac, the Indic scripts,
+Khmer, Myanmar, Sinhala; a combining mark such as a virama may stand before it), a direction mark
+(U+200E/200F/061C) in exactly two kinds of place (`directionMarksKept`): one at the very start and one at the
+very end of a value, and ONE (the first) in the stretch of non-letters between two letters that read in
+DIFFERENT directions (Hebrew, Arabic, Syriac, Thaana, N'Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya right to
+left; every other letter left to right), never beside another hidden character; in a booking's note, which is HTML
+(`HTML_NOTE_COMMANDS`, the top-level `note` of every `bookings.*` command, and `h.cleanText(text, field, { html: true })`
+for the sanitised result), a tag (`<` to `>`) and an entity (`&nbsp;`) are NOT text: their letters count as neither
+direction and a mark inside one is never kept, so `<b> </b>` between two Hebrew words is not "a change of direction"
+(the fourth review decoded a key from exactly that); no other field gets this, because there `<b>` is visible text; and the England, Scotland and Wales flag emoji whole. Everything else of these
+classes, every other variation selector included, is flagged. That keeps what a kept character can carry small,
+not at nothing (the third review found a mark was kept beside every space, about four bits a space): direction
+marks give 2 bits at each end of a value and the mark's kind and place at each change of direction, so one-language
+text carries 4 bits a value, and the worst case, a text that changes direction at nearly every letter, about 2 bits a
+change (roughly 850 marks, 300 bytes, in 2,000 characters); the ZWNJ in Arabic-script and Indic words (one bit per letter pair) and the emoji
+joiner and selector (one bit per emoji) are the larger residuals and were not tightened. Never write that a
+kept character "can never carry a message". `REMOVED_SILENTLY` (soft hyphen, zero-width space, U+034F, a byte-order mark at the
+very start or end, up to four direction embedding / override / isolate controls U+202A-202E and U+2066-2069 at each
+end of a value — a chat app wraps a copied phone number or address in one — and a Word list bullet, a private-use
+character U+F020-F0FF, at the start of a value, a line or a paragraph, `dropEdges` and `WORD_BULLET`) is dropped;
+a value of ONLY invisible characters and spaces (a name that is only U+200F) is replaced and flagged so a name cannot look empty, and that question is asked AGAIN after the bullet, the wrappers and the silent characters have been dropped (`cleanHidden` checks the text that would be stored: `<bullet><RLM>` is a lone mark); `WORD_BULLET`'s "right after a `>`" case applies in a one-line field too, where it only drops a bullet that is never stored (so it carries nothing); a lookup whose query is only invisible becomes `""`, which every lookup treats as no query; a vertical tab or form feed is a space (`h.line`) or a line break (`h.clean`)
+and U+2028/2029 go from a single-line field, all without a flag; the no-break spaces and Hebrew points are
+untouched. The scan is a loop over the matches of one simple pattern (`SCAN`), so a ten-million-character
+value is cleaned in time proportional to its length and cannot overflow the stack; input nested deeper than 32
+levels is refused (`invalid-input`) before anything walks it, in `run` and `runExternal`, lookups included.
+`Commands.fold` and `foldLoose` drop every `\p{Default_Ignorable_Code_Point}` and `\p{Cf}` character, so a hidden
+one cannot make two names differ. Which comparison: a NAME (people, instruments, grants, project titles, a
+custom field's key) uses `foldLoose` (`fold` without the `_`, whose question wording is neutral); an
+IDENTIFIER (email, Work ID, Other ID, ORCID fallback, a project code) uses `fold`. A lab (`checkLab`) is looked up
+by its exact spelling FIRST (`===`, hidden characters included, the booking's own stored spelling before the list),
+then by `fold`, refusing as ambiguous when labs differing by more than capitals and accents match, and also when labs
+differing only in capitals match but do not bill the same (a different group discount or pricing tier; the same
+bill: the first), the booking's own stored lab always being that lab, then by `foldLoose` only when none matched;
+the lab a booking already holds comes back untouched when the value is that stored text as the one-line box shows
+it (`asLine`: a stored `BioLab ` is not turned into `BioLab`, another lab at another discount); a value that arrives exactly as an existing lab (the `groupOrg` and
+`organization` fields only, `restoreKnownLabs`) is that lab picked again and is left as it arrived, so an old
+lab with a hidden character stays choosable and nothing is flagged. An outside caller's size limits are applied
+BEFORE the cleaner scans anything, to what ARRIVED (a test must use text that collapses when cleaned, such as 20,002
+direction overrides, or it cannot tell the order apart). `recordExternalFlag` and the echo read `input.id` only for a command whose schema
+has an `id` field. `Bridge.timing` is a frozen copy; tests shorten it through `Bridge.setTiming`, which exists only
+when the page's harness set `window.__CFT_TEST_HOOKS__` before the scripts loaded (`TEST_HOOKS` in
+`test/browser/helpers/browser.js`). The full sets and their reasons
+are the comment in `commands.js` and ruling H1 in `rulings.md`; the DEFAULT choices there can be reversed by the owner.
+**Order, and why it is sound:** the input is cleaned FIRST; whatever a handler then does either only
+removes whitespace and line breaks (`h.line`, `h.clean`, trim) or builds new text (the booking note is
+sanitised as HTML, which turns `&#x202E;` into a real override). The core covers both: `h.line` and
+`h.clean` clean again a result holding a flagged character the value it came from did not, and
+`h.cleanText(text, field)` cleans text a handler builds (the note goes through it); what they find joins
+the same count, `hiddenCharacters` and flag. **A new transform that can add characters (decoding,
+sanitising, normalising) must go through `h.cleanText`.** A lookup (a read-only command) is cleaned more
+gently: direction controls and a byte-order mark are dropped, not replaced, so pasted right-to-left text
+still finds the person.
+The result carries `hiddenCharacters: { count, fields }` (also on a dry run and a refusal; a key the
+command does not have is reported as `(unknown field)`, never as the caller's text) and a success adds one
+sentence to `message`, which the dialogs' toast shows. The flag is ONE `security_flags` row per save
+(its `field` lists the fields; no copy of the text, no `REFERENCES`, newest 500) written by `recordFlags` in
+its OWN transaction AFTER the command's has ended, because a refusal rolls its writes back and a flag
+written inside would go with them; a dry run and a lookup never write one through `run`/`runExternal`
+(the bridge asks for the rows of the requests it counts, see "Assistant connector"), field names in a result and
+a flag are cut at 60 code points, the change history's cut never leaves stray tag letters, and a confirmed save
+run again is flagged once. A stored value that already holds such a character is untouched until changed:
+an Edit dialog echoes every field back, so, for actor `ui` only, a top-level text field that arrives
+exactly as ITS OWN column of the named record holds it, and an element of a top-level list (`tags[1]`,
+`flags[0]`: the stored column split on commas holds that element exactly), is left as it arrived
+(`restoreEchoes`; a field is compared with its own column, never any column, and the assistant never gets
+it); that keeps "changed, not
+sent" true for H1, and `commands-legacy-rows.test.js` plants such rows. A person at the app is only flagged
+(there are no accounts to lock out); for the assistant see "Assistant connector".
+
+**A person needs one of five identifiers (ruling P10).** Email, mobile, Work ID (`work_id`), ORCID iD
+(`orcid`) and Other ID (`other_id`). `people.create` refuses none (`identifier-required`); `people.update`
+refuses only an edit that REMOVES the last one of a person who had one, so a person saved with none stays
+editable. An ORCID iD is stored as `0000-0000-0000-000X` (`Commands.normalizeOrcid`, in the core because
+the people lookup searches by it too; it accepts dashes, spaces, an `ORCID:` label and the
+`https://orcid.org/` address with a trailing slash, and `people.find` also finds any part of it, as the
+People screen does) and is checked only when it changes. The same Work ID, ORCID iD or
+Other ID on another person asks `duplicate-contact` exactly as an email does (P9). A new place that shows
+or reads a person's email or mobile must decide about the other three (the exports decided: the full
+People sheet and the Activity Certificate carry them, a project report's team list does not).
+
+**A new booking tag is a one-off tag without Admin Mode (ruling B18).** `planTags` / `applyTagPlan` in
+`js/commands-bookings.js`. With Admin Mode a tag the list lacks joins it (`DB.addVocab`); without it, and
+ALWAYS for the assistant, the tag stays on that booking and is a `vocab` row with `one_off = 1`
+(`DB.addOneOffTag`): `DB.vocabList` and `DB.bookingTagCounts` leave it out, so no picker and not
+`lists.get` offers it, and on another booking it becomes that booking's one-off tag again. Only a tag NEW
+TO THAT BOOKING is decided about, so an edit that sends the stored tags back changes nothing. A one-off tag
+no booking uses is removed (`DB.pruneOneOffTags`, after every save and delete); Settings' Booking Tags card
+lists them under "One-Off Tags" and `keep-tag` (Admin Mode) promotes one. No other command adds a term to a
+managed list, and `commands-one-off-tags.test.js` fails if one starts to.
 
 **The contract** (the header of `js/commands.js` is the full text). `Commands.run(name, input,
 ctx)` returns exactly one of:
@@ -160,7 +314,7 @@ plain text; whoever renders them escapes. Wording a dialog used to have is kept 
 
 **`Commands.run` versus `Commands.runExternal`.** `run` takes a `ctx` it *believes*: the app's
 own dialogs build it, so it must never be handed anything that came from outside. `runExternal`
-is for a caller outside the app (the future connector). It believes only the command's input and
+is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
 a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`. A `confirm` is
@@ -175,7 +329,8 @@ nothing the caller does to its own object mid-question changes what is run. A dr
 nothing, so it walks through every confirmation without asking and reports them as `wouldAsk`.
 **A create or an edit that asks no question runs with no person's yes at all**: `approve` is
 called only when a command asks, so whether an outside caller may add or change a record
-unattended is for the connector to decide, not this layer. A `choice` does go back to the caller (it is an ordinary field), but
+unattended is for the connector to decide, not this layer (the bridge decides: it asks a person
+before every change that is not a lookup or a dry run). A `choice` does go back to the caller (it is an ordinary field), but
 `h.choice` routes an outside caller's own answer through a confirmation too, so the decision still
 reaches a person. A command's description may therefore never tell a caller it can pass `admin`,
 `now`, `actor` or confirmations (ruling G19).
@@ -238,10 +393,10 @@ form has been closed meanwhile (`injectPersonOption` checks).
 - `h.line(v)` versus `h.clean(v)` — `line` for a field the dialog shows as a single-line box
   (removes line breaks, then trims), `clean` (trim only) for a textarea or the rich-text note. A
   caller must not be able to store a line break no dialog could.
-- `h.admin(message)` — mandatory for a billing decision (a manual discount that differs from the
-  stored one, revoking or re-applying a lab's discount, waiving a charge, per-tier rate
-  overrides, and the two "undo a standing charge" rules, B17 and S4). Refuses `admin-required`.
-  A command never reads browser storage.
+- `h.admin(message)` — mandatory as the FIRST line of every facility-side command (see "Admin
+  Mode is the permission level") and for a billing decision inside an open one (a manual discount
+  that differs from the stored one, revoking or re-applying a lab's discount, and the booking
+  rule B17). Refuses `admin-required`. A command never reads browser storage.
 - `h.vocab(category, value, …)` / `h.oneOf(value, list, …)` — a value from a managed list or a
   fixed list, with the record's own stored value always allowed (so a legacy value survives an
   edit of something else). `Other` is the list's "add a new term" escape, never storable.
@@ -380,8 +535,86 @@ only reader is the `changes.list` lookup.
 - A rule compares with the **stored** value (previous section), never "was it sent".
 - `null` means *none* for an optional id, date or time, exactly as blank does, so declare such a
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
-- Under `runExternal`, a command that asks nothing runs with no person's yes at all. If a new
-  create or edit should not run unattended, that is the connector's gate to add, not the command's.
+- Under `runExternal`, a command that asks nothing runs with no person's yes at all. The bridge
+  already puts every non-read-only command to a person (the Assistant Request dialog), so a new
+  write command needs nothing extra there; add it to `connector/tools.json` (see below).
+
+### Assistant connector (1.15.0): an AI assistant in Claude Desktop, through the open tab
+
+Three parts, and none holds a rule or a write of its own (everything ends in `Commands.runExternal`):
+
+1. **The helper**, `connector/server.js`: plain Node 18+, **no dependencies**, speaks MCP (JSON-RPC,
+   one object per line) on stdin/stdout to Claude Desktop and HTTP + Server-Sent Events on
+   `127.0.0.1` to the tab. It holds no data. Its tools are `connector/tools.json`, a snapshot of
+   `Commands.list({ assistant: true })` (every command except those defined `internal: true`; MCP name `bookings_create` for `bookings.create`; every write tool also takes an
+   optional `dryRun` the helper strips out), plus its own `connector_status`.
+2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
+   the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
+   { admin: false, approve })`. **`admin` is always `false`**, whatever Admin Mode is in the tab, so
+   the assistant has a normal user's reach (see "Admin Mode is the permission level"). A lookup and a
+   dry run run at once; any other request waits until the person has no dialog open (the guided tour
+   counts as one), does a dry run **at that moment** and builds the Assistant Request dialog from it,
+   and after Allow does one more dry run: if anything the dialog showed (message, totals, Now values,
+   questions) would now read differently, nothing is run and the dialog opens again with "This request
+   changed while you were deciding." and the one-second Allow delay. Only then does it run for real.
+   Deny, Esc, navigating away, the helper withdrawing the request and 290 seconds of silence are all
+   Deny. One request at a time, a few allowed to wait. An answer the helper refuses is retried three
+   times; if a change was made and the assistant still could not be told, the person gets a toast.
+3. **The Settings card** (`assistantCard` in `views.js`, the `assistant-*` cases in `app.js`): switch,
+   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, Recent Assistant Changes.
+
+**The handshake, in three lines** (HMAC-SHA-256, details in `connector/README.md`): the tab sends a
+random nonce and the helper must answer with a proof of the pairing code bound to its port, plus a
+one-use challenge; only then does the tab open the event stream with a token made from the code and
+that challenge; the token dies with the stream. The code itself is never sent, and never appears in
+a tool result. Codes are at least 20 characters: with a shorter one, or the extension's unfilled
+`${user_config.…}` placeholder, the helper keeps speaking MCP **without opening its port** and every
+tool (`connector_status` too) answers, as an error, with a plain sentence about the extension's
+Pairing Code. **There is no lockout** (it was removed: any web page could set it off and then the real
+tab's answer was refused); a valid session token is never refused because of anyone else's requests,
+and challenges are recognised by a mark only the helper can make, so flooding `/hello` cannot evict the
+tab's (see "Challenges" in `connector/README.md`).
+
+**Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
+selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`
+(real runs and dry runs, once per request, in `UI.storage` `assistant-bridge-flagged`), shows a red line in
+the approval dialog, and at the third declines it and everything queued, turns the connection off and sets
+`assistant-bridge-suspended`; the Settings card then shows the `suspended` status line and switching it on
+again needs Admin Mode (`toggleAssistant`), which clears the mark and the count. Every request the
+bridge counts has its `security_flags` row, whatever becomes of it (denied, refused, the third strike):
+before Allow the bridge only dry-runs, so `countHidden` asks the core for it (`Commands.recordExternalFlag`:
+actor `ai`, the fields and the count, no text) and the same request, if it then runs for real, is told not
+to flag again (`trusted.flagRecorded` is the token `recordExternalFlag` filled in with the row's id: the real run
+COMPLETES that row, filling in the record it made and raising the count if it found more than the dry run; a
+`flagRecorded` that is not such a token is the older "already recorded" and writes nothing, one that is false
+lets the real run record its own). The bridge writes no record itself.
+**Timeouts:** the helper waits 5 minutes for the person and the tab lets go
+at 290 s; to cope with a client that gives up sooner, it sends `notifications/progress` every 15 s
+when the call carries `_meta.progressToken`, honours `notifications/cancelled` (the tab is told, so a
+late Allow does nothing), and its "not approved in time" answer tells the assistant not to retry
+blindly. Whether Claude Desktop resets its timer on progress is **UNVERIFIED** (see the README).
+
+**After adding or changing a command, rebuild both files, in this order:**
+
+```bash
+node connector/build-tools.js      # rewrites connector/tools.json from Commands.list({ assistant: true })
+node connector/build-bundle.js     # rewrites connector/dist/core-facility-connector.mcpb
+```
+
+The bundle is a ZIP written by `connector/build-bundle.js` with Node's own `zlib`, in the layout the
+published extension format asks for (`manifest.json` at the root; `connector/manifest.json` is the
+source, the tool list is added at build time). It is committed so a facility manager can download it
+with no tools. **A release rebuilds it**: the manifest `version`, `HELPER_VERSION` in
+`connector/server.js` and `APP_VERSION` move together with the `?v=` strings.
+
+**Tests that guard it:** `connector-server.test.js` (the helper as a real process: MCP, the HTTP
+face, the handshake, queueing, cancellation, progress), `connector-tools.test.js` (`tools.json`
+equals the live `Commands.list({ assistant: true })`), `connector-bundle.test.js` (the archive reads back; its content
+equals its sources, compared by content, so a stale bundle fails; manifest fields follow the
+published format; one version; the unpacked bundle answers MCP), `commands-admin-gate.test.js` (every
+command is classed admin or open), `assistant-docs.test.js` (the manual chapter quotes the app's own
+status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
+Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
 ### The database is relational, but display strings are denormalized alongside it
 
@@ -488,9 +721,8 @@ every started booking's charge without Admin Mode. It is enforced in `app.js`, n
 because Settings writes `DB.setConfig` directly: `views.js` renders the card's two selects and its
 Save button `disabled` with the hint "Turn on Admin Mode to change these rules." when Admin Mode is
 off, and `saveCancellationRules` refuses with a toast regardless, because a disabled control can
-be switched back on from the page (`test/browser/settings-admin.spec.js`). The other Settings
-billing cards (rates and tax, pricing tiers, category billing) are not gated — see
-`docs/plans/1.14.0-command-layer/fix-list.md`. (An older version of this file said before-start
+be switched back on from the page (`test/browser/settings-admin.spec.js`). Since ruling A1 every
+other Settings card is gated the same way — see "Admin Mode is the permission level". (An older version of this file said before-start
 always drops and after-start always keeps; that was only the factory default.)
 
 - Whether the booking has *started* is `hasStarted` inside `commands-bookings.js`, measured against
@@ -523,9 +755,10 @@ always drops and after-start always keeps; that was only the factory default.)
 - Project Costs sums `is_cancelled && !billing_retained` rows as 0, and the XLSX/DOCX/PDF exports
   carry the status so a total reconciles against its rows.
 - Service entries follow the same shape, with one difference: `serviceEntries.cancel` has no start
-  time to consult, so a charge above zero is kept unless **Admin Mode** waives it (a `choice` in
-  Admin Mode, a plain confirmation saying the charge stays otherwise). Its quantity and rate are
-  locked while it is cancelled (S3), and lowering a live entry's charge needs Admin Mode (S4).
+  time to consult, so a charge above zero is kept unless a person in **Admin Mode** waives it (a
+  `choice`). Its quantity and rate are locked while it is cancelled (S3). Since ruling A1 every
+  service-entry command needs Admin Mode, which is why lowering a live entry's charge (S4) and
+  waiving one have no separate check of their own and the no-Admin-Mode wording is gone.
 
 ### Dates are local calendar days, never UTC instants
 
@@ -628,7 +861,7 @@ loaded, `commands.js` after `ui.js`, every `commands-*.js` after it and before `
 `app.js` last — so a new `js/` file needs its `<script>` tag and its `sw.js` entry or that test
 fails. This version string is **independent** from `window.APP_VERSION` in
 `js/consts.js`, which drives the "Version:" text shown in the app's own Settings screen — bump
-both, and add a `CHANGELOG.md` entry (this project's convention: one `## [X.Y.Z] — date` section
+both (and the connector's own three: `connector/manifest.json` `version`, `HELPER_VERSION` in `connector/server.js` and a rebuilt `connector/dist/core-facility-connector.mcpb`, see "Assistant connector"), and add a `CHANGELOG.md` entry (this project's convention: one `## [X.Y.Z] — date` section
 per version, with `### Added`/`Changed`/`Fixed` subsections) matching whichever version
 `APP_VERSION` ends up at.
 

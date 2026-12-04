@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Projects — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=3">
+<link rel="stylesheet" href="manual.css?v=4">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -41,7 +41,9 @@
 
     <section>
       <h2 id="create-a-project">Creating a project</h2>
+      <p>Creating, archiving, restoring and duplicating a project needs <a href="settings-admin.html#admin-mode">Admin Mode</a>; editing a project that already exists does not, and neither does anything inside it (status, milestones, team, instruments, custom fields, outputs, files). With Admin Mode off, <strong>New Project</strong>, <strong>Duplicate</strong>, <strong>Archive</strong> and <strong>Restore</strong> are greyed out, with a hint on hover.</p>
       <ol class="steps">
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the <strong>Admin Mode</strong> switch in the top bar if it isn't already on.</li>
         <li>Click <strong>New Project</strong> — it's available from the sidebar footer and from the top of the Projects registry.</li>
         <li>Type a <strong>Title</strong>. This is the only field that's required. If another project already has the same title, the app asks whether to continue — two projects with one title are easy to mix up, but sometimes that is what you want.</li>
         <li>Choose the <strong>PI</strong> (Principal Investigator) from the existing list of people, or register a brand-new one right there — see <a href="#inline-pi">Registering a new PI inline</a> below.</li>
@@ -114,7 +116,7 @@
       <h2 id="custom-statuses">Adding a custom status</h2>
       <p>If none of the built-in statuses describes your workflow, you can add your own.</p>
       <ol class="steps">
-        <li>On the quick-status bar, click <strong>+ Add Status</strong>.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on — adding a new term to a list is a facility-wide change — then, on the quick-status bar, click <strong>+ Add Status</strong>.</li>
         <li>Type the new status name and save.</li>
         <li>It's now available on the quick-status bar for <em>every</em> project, not just this one, and appears in the Projects registry's Status filter.</li>
       </ol>
@@ -250,7 +252,7 @@
       <h2 id="duplicate">Duplicating a project</h2>
       <p>Duplicating gives you a fresh copy of a project's setup, ready for new work, without repeating all the data entry.</p>
       <ol class="steps">
-        <li>Open the project you want to copy and find its <strong>Duplicate</strong> action.</li>
+        <li>Turn on Admin Mode if it isn't already on, then open the project you want to copy and find its <strong>Duplicate</strong> action.</li>
         <li>Confirm. A new project appears named "<em>original title</em> (Copy)."</li>
         <li>Open the new copy and adjust whatever needs to change — its title, dates, and status are the first things worth checking.</li>
       </ol>
@@ -280,7 +282,7 @@
       <h2 id="archive-restore">Archiving and restoring a project</h2>
       <p>An archived project is closed, and off the dashboard and its overdue lists — so something added to it is easy to lose. For that reason, whenever you <strong>add new work</strong> to an archived project — a booking, a service entry, a milestone, a team member, an assigned instrument, a custom field or a research output — or move an existing booking or service entry onto one, the app first asks <em>"&hellip; is archived. Add this to it anyway?"</em> Answer <strong>Add Anyway</strong> to go ahead. Editing something that is already on the project doesn't ask.</p>
       <ol class="steps">
-        <li>Open the project you want to archive and find its <strong>Archive</strong> action.</li>
+        <li>Turn on Admin Mode if it isn't already on, then open the project you want to archive and find its <strong>Archive</strong> action.</li>
         <li>Read the dialog carefully: if the project has any history at all — team members, instruments, milestones, bookings, service entries, files, custom fields, or research outputs — it lists everything the project holds, including its total billed amount, before you confirm.</li>
         <li>Confirm. The project is archived: it disappears from the dashboard and the main registry, and gets a clear "Archived" banner on its own detail page.</li>
         <li>To bring it back, open it (use the registry's <strong>Show archived</strong> toggle to find it) and click <strong>Restore</strong>.</li>
@@ -325,6 +327,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=3"></script>
+<script src="manual.js?v=4"></script>
 </body>
 </html>

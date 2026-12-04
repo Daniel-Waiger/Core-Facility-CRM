@@ -224,7 +224,8 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     const shown = await liveTotal('bk');
     await save('bk');
 
-    assert.equal(await lastToast(), 'Booking saved');
+    // Admin Mode is off here, so both new tags are one-off tags (ruling B18) and the toast says so.
+    assert.equal(await lastToast(), 'Booking saved The new tags "spec-live" and "Spec Confocal" are one-off tags: kept on this booking only and not added to the tag list, because only Admin Mode can add a tag to the list.');
     assert.equal(await modalCount(), 0);
     const m = await meetingByTitle('Spec Rich Session');
     assert.equal(shown, await money(m.total_cost), 'the total on screen is the total stored');
@@ -240,7 +241,8 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.deepEqual(l.staff.map((r) => [r.person_id, r.start_time, r.end_time]), [[F.stan, '', ''], [F.sue, '09:30', '10:00']]);
     assert.deepEqual(l.staff.map((r) => r.line_cost), [150, 30], 'Stan 3 h × 100 × 50%, Sue 1 h (floor) × 60 × 50%');
     assert.equal(l.inst.find((r) => r.instrument_id === F.prep).line_cost, 60);
-    assert.equal(await page.evaluate(() => UI.parseTags(DB.vocabList('BOOKING_TAG').join(',')).includes('Spec Confocal')), true, 'a new tag joins the tag list');
+    assert.equal(await page.evaluate(() => DB.vocabList('BOOKING_TAG').includes('Spec Confocal')), false, 'without Admin Mode a new tag does not join the tag list');
+    assert.equal(await page.evaluate(() => DB.row("SELECT one_off FROM vocab WHERE category='BOOKING_TAG' AND value='Spec Confocal'").one_off), 1, '... it is flagged one-off in the database');
   });
 
   test('B3: a negative amount is shown in place of the totals and refused on save, naming and marking the amount', async () => {
@@ -664,14 +666,14 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     // Lowering the charge (one hour of the scope, cut to half an hour).
     await page.fill(`${T} #bke-end`, '04:30');
     await save('bke');
-    assert.equal(await lastToast(), 'Only Admin Mode can lower the charge of a booking that has already started');
+    assert.equal(await lastToast(), 'Only Admin Mode can lower the charge of a booking that has already started. Turn on Admin Mode with the switch in the top bar.');
     assert.equal(await modalCount(), 1, 'the dialog stays open');
     assert.deepEqual(await meeting(started), before, 'nothing stored');
     // Moving it to a day that has not arrived.
     await page.fill(`${T} #bke-end`, '05:00');
     await page.fill(`${T} #bke-date`, await day(5));
     await save('bke');
-    assert.equal(await lastToast(), 'Only Admin Mode can move a booking that has already started to a time that has not started yet');
+    assert.equal(await lastToast(), 'Only Admin Mode can move a booking that has already started to a time that has not started yet. Turn on Admin Mode with the switch in the top bar.');
     assert.equal(await modalCount(), 1);
     assert.deepEqual(await meeting(started), before, 'nothing stored');
     // An unrelated edit is not blocked.
@@ -800,6 +802,30 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
     assert.equal(await page.evaluate(() => DB.getGroupDiscount('Future Spec Lab')), 0);
     await save('bk');
     assert.equal((await meetingByTitle('Spec Revoked Future')).group_discount_pct, 0);
+  });
+
+  test('"Apply to Future Too" with Admin Mode switched off meanwhile is refused: the lab keeps its standing discount and the dialog is left as it was', async () => {
+    await page.evaluate(() => { DB.setGroupDiscount('Refused Spec Lab', 30); DB.addVocab('ORG', 'Refused Spec Lab'); });
+    await admin(true);
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Refused Future');
+    await page.fill(`${T} #bk-date`, await day(67));
+    await page.fill(`${T} #bk-start`, '13:00');
+    await page.fill(`${T} #bk-end`, '14:00');
+    await page.selectOption(`${T} #bk-group`, 'Refused Spec Lab');
+    await pick('inst', F.scope);
+    const before = await text(`${T} #bk-bom-summary`);
+    assert.match(before, /Group discount \(Refused Spec Lab, 30%\)\s*Revoke/);
+    await page.click(`${T} [data-act="bom-group-revoke"]`);
+    await admin(false);                                          // the person (or anything else) switches it off while the question is open
+    await answer('future');
+    assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to change a lab\u2019s standing discount.');
+    assert.equal(await page.evaluate(() => DB.getGroupDiscount('Refused Spec Lab')), 30, 'the lab keeps its standing discount');
+    assert.equal(await page.evaluate(() => document.querySelector('.modal')._bom.groupDiscount === 'revoke'), false, 'the dialog was not marked as having its discount revoked');
+    assert.equal(await text(`${T} #bk-bom-summary`), before, 'and the totals were not redrawn without the discount');
+    await admin(true);
+    await page.evaluate(() => UI.closeAllModals());
+    await admin(false);
   });
 
   /* ------------------------------ Cancel, delete, reinstate ------------------------------ */
@@ -1236,7 +1262,8 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
       assert.equal(await page.evaluate(() => document.querySelectorAll('.ms img').length), 0);
       assert.match(await page.textContent('.ms:has-text("Spec Hostile Status")'), /<img src=x onerror=alert\(1\)>/);
       // A booking category that holds markup, in the question asked before it is removed.
-      await page.evaluate((c) => { DB.addVocab('BOOKING_CATEGORY', c); App.route('settings'); }, hostile);
+      // Removing a category needs Admin Mode (owner's ruling A1); the dialogs of this file otherwise run without it.
+      await page.evaluate((c) => { UI.storage.setItem('admin-mode', '1'); DB.addVocab('BOOKING_CATEGORY', c); App.route('settings'); }, hostile);
       await page.waitForSelector('[data-act="category-remove"]');
       await page.evaluate((c) => { document.querySelector(`[data-act="category-remove"][data-category="${CSS.escape(c)}"]`).click(); }, hostile);
       await page.waitForSelector(`${T} .modal .body`);
@@ -1270,4 +1297,117 @@ describe('Booking dialogs save through the command layer', { skip }, () => {
       assert.deepEqual(await lines(id), beforeLines, `demo booking ${id}: lines`);
     }
   });
+
+  /* ---- Owner's ruling B18: a new tag typed without Admin Mode is a one-off tag ---- */
+  const typeTag = async (prefix, tag) => {
+    await page.fill(`${T} .tag-picker[data-for="${prefix}-tags"] .tag-search`, tag);
+    await page.press(`${T} .tag-picker[data-for="${prefix}-tags"] .tag-search`, 'Enter');
+  };
+  const offered = (prefix) => page.evaluate(([s, p]) => {
+    const search = document.querySelector(`${s} .tag-picker[data-for="${p}-tags"] .tag-search`);
+    search.focus(); search.dispatchEvent(new Event('input'));
+    return [...document.querySelectorAll(`${s} .tag-picker[data-for="${p}-tags"] .tag-option:not(.tag-create)`)].map((o) => o.dataset.tag);
+  }, [T, prefix]);
+  const oneOff = () => page.evaluate(() => DB.rows("SELECT value, one_off FROM vocab WHERE category='BOOKING_TAG' ORDER BY value").map((r) => [r.value, r.one_off]));
+  // A booking made as a person WITHOUT Admin Mode would make it (a new tag is then one-off).
+  const makeNoAdmin = (input) => page.evaluate((x) => {
+    const r = Commands.run('bookings.create', x, { actor: 'ui', admin: false });
+    if (!r.ok) throw new Error(JSON.stringify(r));
+    return r.id;
+  }, input);
+
+  test('B18: without Admin Mode the form says a new tag stays on this booking; with it, that hint is gone', async () => {
+    await openNewFromCalendar();
+    assert.equal(await text(`${T} [data-tag-hint]`), 'A new tag you type here is kept on this booking only. Only Admin Mode can add a tag to the list.');
+    await page.evaluate(() => UI.closeAllModals());
+    await admin(true);
+    await openNewFromCalendar();
+    assert.equal(await page.evaluate((s) => !!document.querySelector(`${s} [data-tag-hint]`), T), false);
+  });
+
+  test('B18: a new tag saved without Admin Mode is one-off: the toast says so, no tag picker offers it, and the booking keeps it through an edit', async () => {
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec One-Off Session');
+    await page.fill(`${T} #bk-date`, await day(60));
+    await typeTag('bk', 'one-off-spec');
+    await save('bk');
+    assert.equal(await lastToast(), 'Booking saved The new tag "one-off-spec" is a one-off tag: kept on this booking only and not added to the tag list, because only Admin Mode can add a tag to the list.');
+    const m = await meetingByTitle('Spec One-Off Session');
+    assert.equal(m.tags, 'one-off-spec');
+    assert.equal((await oneOff()).filter((r) => r[0] === 'one-off-spec').map((r) => r[1]).join(), '1');
+    // Not offered by any picker: a fresh New Booking does not list it.
+    await openNewFromCalendar();
+    assert.equal((await offered('bk')).includes('one-off-spec'), false);
+    await page.evaluate(() => UI.closeAllModals());
+    // The booking that holds it still shows it, and keeps it when something else is edited.
+    const holderId = await page.evaluate((live) => {
+      const r = Commands.run('bookings.create', { title: 'Spec Holder', date: UI.todayPlusDays(61), projectId: live, tags: ['holder-oneoff'] }, { actor: 'ui', admin: false });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r.id;
+    }, F.live);
+    await openEditFromProject(F.live, holderId);
+    assert.match(await text(`${T} .tag-picker[data-for="bke-tags"] .token-list`), /holder-oneoff/);
+    await page.fill(`${T} #bke-title`, 'Spec Holder, renamed');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated', 'the tag is not new to this booking, so nothing is said');
+    const holder = await meetingByTitle('Spec Holder, renamed');
+    assert.equal(holder.tags, 'holder-oneoff');
+    assert.deepEqual((await oneOff()).filter((r) => r[0] === 'holder-oneoff'), [['holder-oneoff', 1]]);
+  });
+
+  test('B18: with Admin Mode a new tag joins the list and is offered', async () => {
+    await admin(true);
+    await openNewFromCalendar();
+    await page.fill(`${T} #bk-title`, 'Spec Listed Session');
+    await page.fill(`${T} #bk-date`, await day(62));
+    await typeTag('bk', 'listed-spec');
+    await save('bk');
+    assert.equal(await lastToast(), 'Booking saved');
+    assert.equal((await oneOff()).filter((r) => r[0] === 'listed-spec').map((r) => r[1]).join(), '0');
+    await openNewFromCalendar();
+    assert.equal((await offered('bk')).includes('listed-spec'), true);
+  });
+
+  test('B18: Settings lists one-off tags under "One-Off Tags" with their booking counts; Keep in List needs Admin Mode and makes the tag offered', async () => {
+    await makeNoAdmin({ title: 'Spec Keep A', date: await day(70), tags: ['keepable'] });
+    await makeNoAdmin({ title: 'Spec Keep B', date: await day(71), tags: ['keepable'] });
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); App.route('settings'); });
+    await page.waitForSelector('#booking-tags-card');
+    const card = await text('#booking-tags-card');
+    assert.match(card, /One-Off Tags/);
+    const rows = await page.evaluate(() => [...document.querySelectorAll('#booking-tags-oneoff .ar-row')].map((r) => r.textContent.replace(/\s+/g, ' ').trim()));
+    assert.ok(rows.some((r) => /^keepable\s*2 bookings\s*Keep in List$/.test(r)), rows.join(' | '));
+    const keep = '[data-act="keep-tag"][data-tag="keepable"]';
+    assert.equal(await page.isDisabled(keep), true);
+    assert.match(await page.getAttribute(keep, 'title'), /^Turn on Admin Mode \(the switch in the top bar\) to keep a one-off tag in the list\.$/);
+    // Switched back on from the page, it is still refused.
+    await page.evaluate((k) => { const b = document.querySelector(k); b.disabled = false; b.click(); }, keep);
+    await page.waitForTimeout(200);
+    assert.equal(await lastToast(), 'Turn on Admin Mode (the switch in the top bar) to keep a one-off tag in the list.');
+    assert.equal((await oneOff()).filter((r) => r[0] === 'keepable').map((r) => r[1]).join(), '1');
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('settings'); });
+    await page.waitForSelector('[data-act="keep-tag"][data-tag="keepable"]:not([disabled])');
+    await page.click('[data-act="keep-tag"][data-tag="keepable"]');
+    assert.equal(await lastToast(), '"keepable" is now in the tag list');
+    assert.equal((await oneOff()).filter((r) => r[0] === 'keepable').map((r) => r[1]).join(), '0');
+    assert.match(await text('#booking-tags-listed'), /keepable ×2/);
+    assert.equal((await page.evaluate(() => DB.oneOffTags())).some((t) => t.tag === 'keepable'), false);
+  });
+
+  /* Second review of ruling H1 (N2): the Edit Booking dialog sends the whole tag list back. */
+  test('edit booking: an untouched save keeps a stored tag that holds a hidden character, listing nothing and flagging nobody', async () => {
+    await admin(true);
+    const id = await make({ title: 'Spec Odd Tag', date: await day(70) });
+    await page.evaluate((i) => { DB.run('UPDATE meetings SET tags=? WHERE id=?', ['plain, Old\u202ETag', i]); DB.run('DELETE FROM security_flags'); DB.run("DELETE FROM vocab WHERE category='BOOKING_TAG'"); }, id);
+    await page.evaluate((i) => { document.body.insertAdjacentHTML('beforeend', `<button id="spec-open" data-act="edit-booking" data-id="${i}"></button>`); document.getElementById('spec-open').click(); document.getElementById('spec-open').remove(); }, id);
+    await page.waitForSelector(`${T} #bke-title`);
+    await page.fill(`${T} #bke-title`, 'Spec Odd Tag (renamed)');
+    await save('bke');
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal((await meeting(id)).tags, 'plain, Old\u202ETag', 'not stored as Old_Tag');
+    assert.equal(await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM security_flags').c), 0);
+    assert.equal(await page.evaluate(() => DB.row("SELECT COUNT(*) AS c FROM vocab WHERE category='BOOKING_TAG'").c), 0, 'with Admin Mode too, the stored tag joined no list');
+    await admin(false);
+  });
+
 });
