@@ -162,7 +162,11 @@
   const asLine = (v) => String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim();
   // What an assistant whose contacts are hidden is told when a lab does not fit: the same sentence whichever way it failed (not on the
   // list, could be several, or could be two spellings of the one the booking holds), with the labs on the list, which are stored.
-  const LAB_NOTE = (labs) => ({ assistant: { message: `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}.` } });
+  // When the lab the booking holds is the very one that was refused (it differs from a lab on the list only by spaces), the list
+  // would send the assistant round in a circle: that refusal says to leave the lab out to keep the one the booking holds.
+  const LAB_NOTE = (labs, keepsOwn) => ({ assistant: { message: keepsOwn
+    ? `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}, or leave the lab out to keep the one this booking holds.`
+    : `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}.` } });
 
   function checkLab(value, h, s, sent) {
     const stored = s && s.group_org ? s.group_org : null;
@@ -176,7 +180,7 @@
       // the list has exactly that spelling, it is choosing between two labs that differ only by spaces, which a value without spaces
       // around it cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
       if (sent && h.ctx.actor === 'ai' && value && value !== stored && labs.includes(value)) {
-        return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs));
+        return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs, true));
       }
       return stored;
     }
@@ -649,15 +653,15 @@
   function occurrenceConflicts(dates, check, now) {
     if (dates.length === 1) {
       const conflicts = findConflicts(Object.assign({ date: dates[0] }, check), now);
-      return { list: conflicts, text: conflicts.join('; ') };
+      return { list: conflicts, text: conflicts.join('; '), byDate: conflicts.length ? [{ date: dates[0], conflicts }] : [] };
     }
-    const byDate = [];
+    const lines = []; const byDate = [];
     dates.forEach((d) => {
       const c = findConflicts(Object.assign({ date: d }, check), now);
-      if (c.length) byDate.push(`${d}: ${c.join('; ')}`);
+      if (c.length) { lines.push(`${d}: ${c.join('; ')}`); byDate.push({ date: d, conflicts: c }); }
     });
-    const text = byDate.length ? `Conflicts on ${byDate.length} date(s) — ${byDate.join(' | ')}` : '';
-    return { list: text ? [text] : [], text };
+    const text = lines.length ? `Conflicts on ${lines.length} date(s) — ${lines.join(' | ')}` : '';
+    return { list: text ? [text] : [], text, byDate };
   }
 
   // The confirmations, asked only once nothing is left to refuse, so a person is never asked a
@@ -858,10 +862,14 @@
     name: 'bookings.conflicts',
     title: 'Check Booking Conflicts',
     fromRequest: true,
-    // Built from stored bookings, instruments and people, the day and the times; the staff and repeat advisories repeat
-    // the category and the repeat settings and are not given to an assistant whose contacts are hidden.
+    // Built from stored bookings, instruments and people; the staff and repeat advisories repeat the category and the repeat
+    // settings and are not given to an assistant whose contacts are hidden.
     assistantKeep: ['conflicts', 'instrumentStatus'],
-    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. While the person has not allowed the assistant to see contact details, the answer is terse: the staff and repeat warnings are not returned.',
+    // A series' sentence ("Conflicts on N date(s) — <date>: …") holds the dates the caller sent, and a date can spell the tail of a stored number,
+    // so it never sits inside text that is hidden by value: the assistant gets `byDate` instead, each date (as sent, in a field of its own) with
+    // the clashes of that day, which are worded from stored records only.
+    assistantOmit: (data) => (data && data.occurrences > 1 ? ['conflicts'] : []),
+    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. `byDate` (present only when there is a clash) lists each day that has one, with that day\'s clashes. While the person has not allowed the assistant to see contact details, the answer is terse: the staff and repeat warnings are not returned, and the clashes of a repeating booking come back day by day in `byDate` only, not as one sentence.',
     readOnly: true,
     input: {
       type: 'object',
@@ -910,10 +918,9 @@
         else dates = plan.dates;
       }
       const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
-      return {
-        message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'),
-        data: { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory }
-      };
+      const data = { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory };
+      if (clash.byDate.length) data.byDate = clash.byDate;       // only a day that has a clash is listed
+      return { message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'), data };
     }
   });
 

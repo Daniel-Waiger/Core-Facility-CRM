@@ -426,6 +426,34 @@ D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unles
         spaces, which the residual already counts). Not done: the Edit Booking dialog still cannot move a booking from a lab stored as
         "BioLab " to the listed "BioLab" (it sends every lab trimmed, and the legacy-row tests assert that an untouched save keeps the
         stored lab); the assistant is told which two labs it could mean.
+      THIRD REVIEW OF D1 (task F55c; APPROVE AFTER FIXES: the constructed copy holds, two faults in the by-value matcher remained).
+        M1: a DATE confirmed a guessed mobile number with no Allow. The tails of a number are its digits without leading zeros and
+        without a country code, so 052-026-1220 has the tail 20261220 = the day 2026-12-20; the phone matcher had no date guard and
+        bookings.conflicts wrote the REQUESTED day inside a sentence that is hidden by value ("Conflicts on 2 date(s) — [hidden]: ..."
+        for the right guess, "2026-12-21: ..." for the wrong one); the passive form hid every stored day equal to such a tail
+        (bookings.get gave date "[hidden]"). Decision (DEFAULT): (a) a window of digits that reads as a real calendar day in
+        YYYY-MM-DD, DD.MM.YYYY or DD/MM/YYYY form, or sits against a time by a colon, is not a phone number, and a string that IS a
+        day or a time is never touched. KNOWN GAP, said in the manual: a phone number written exactly like a date inside a note
+        (2026-12-20 for 052-026-1220) is shown; the same digits written otherwise (2026 12 20, 20261220) are hidden. (b) Request text
+        never sits inside a string that is hidden by value: a series' clashes come back as data.byDate [{ date, conflicts }] (the
+        date raw in its own field, the sentences from stored text only) and the one sentence that held the dates is left out of the
+        assistant's copy (assistantOmit). Audit of every kept or looked-up string for an interpolated date, time, number or id: the
+        kept strings are bookings.price (name, costUnit, tierName: stored) and bookings.conflicts (the clash sentences: stored
+        names, titles and times; the series prefix with the request's dates was the only one; instrumentStatus: stored); the
+        lookups' strings are stored text, and the two that repeated the request's days (instruments.schedule's from and to,
+        projects.get's cost range and its sentence) were already left out; the audit test sends a marked date, time and number to
+        every place of every command and looks for it inside any longer string. (c) the differential walks a guess written as a day
+        (three forms), as a time, and as the two ends of a repeat range.
+        M2: some CURRENT numbers were shown. Indexed now, for every stored number: all its digits, without leading zeros, up to
+        three digits of country code taken off, each again without its trunk "0" ("+972 (0)54 ..." meets "054 ...", "+972 54 ..."
+        and "(054) ..."), and the part before an extension marker (x, ext, ext., #, שלוחה); written with any separators.
+        S1: a test with a contact value in an instrument's name, a staff member's name and a clashing booking's title (kept strings
+        read [hidden]). S2: a lab refused because it is the lab the booking already holds (it differs from a listed lab by spaces)
+        says "...or leave the lab out to keep the one this booking holds". S3: the manual, the helper's instructions, the README
+        and the changelog now say that the dates, times and record numbers the assistant sent come back on their own.
+        Nits: an address with a plus tag is the same mailbox and is hidden. NOT done, documented in the manual: ORDER BY on a name or
+        a code that reads [hidden] reveals that record's rank; a record's own off-list stored status, sample or category is accepted
+        for that record in a dry run (and refused for another), which can tell whether a guess equals it; N8 is left as documented.
       The setting (DEFAULT): "Let the Assistant See Contact Details" on the Assistant Connection card, off by
         default, held in this browser's storage (assistant-bridge-contacts; the demo sandbox has its own, like
         every key). Turning it ON needs Admin Mode (requireAdmin, ADMIN_ACTS, disabled with the usual hint) and a

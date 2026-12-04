@@ -294,3 +294,84 @@ describe('a number inside brackets is hidden with them (N7)', () => {
     });
   }
 });
+
+/* ================================================================ the third review: every spelling of a number, in both directions (M2) */
+
+describe('a number is hidden however its country code, trunk zero, brackets and extension are written, stored one way and written another (M2)', () => {
+  // What a facility's people have: the same number as the national form, with a country code, with the trunk "(0)" kept, with brackets.
+  const FAMILIES = [
+    {
+      country: '+972',
+      forms: ['054-321-0987', '0543210987', '054 321 0987', '(054) 321-0987', '+972 54 321 0987', '+972-54-321-0987', '+972 (0)54-321-0987', '+972 (0) 54 321 0987', '+972543210987', '972-54-321-0987', '00972 54 321 0987', '+972.54.321.0987'],
+      other: '054-321-0988'
+    },
+    {
+      country: '+44',
+      forms: ['07700 900123', '+44 7700 900123', '+44 (0)7700 900123', '(07700) 900123', '+447700900123', '0044 7700 900123'],
+      other: '07700 900124'
+    },
+    {
+      country: '+1',
+      forms: ['(212) 555-0123', '212-555-0123', '212.555.0123', '+1 212 555 0123', '+1 (212) 555-0123', '1-212-555-0123', '+12125550123'],
+      other: '212-555-0124'
+    },
+    {
+      country: '+353',
+      forms: ['087 123 4567', '087-1234567', '+353 87 123 4567', '+353 (0)87 123 4567', '+353 (0) 87 123 4567', '(087) 123 4567', '00353 87 123 4567'],
+      other: '087 123 4568'
+    }
+  ];
+  for (const fam of FAMILIES) {
+    test(`${fam.country}: every form stored hides every form written, and another number is left alone`, async () => {
+      const bad = [];
+      for (const stored of fam.forms) {
+        DB.run('DELETE FROM people WHERE id=40');
+        DB.run("INSERT INTO people (id,name,type,mobile) VALUES (40,'Spelled','PhD',?)", [stored]);
+        for (const written of fam.forms) {
+          const got = await note(`call ${written} now`);
+          if (got !== `call ${H} now`) bad.push(`stored ${JSON.stringify(stored)}, written ${JSON.stringify(written)} -> ${JSON.stringify(got)}`);
+        }
+        const clear = await note(`call ${fam.other} now`);
+        if (clear !== `call ${fam.other} now`) bad.push(`stored ${JSON.stringify(stored)} hid the other number ${fam.other}: ${clear}`);
+      }
+      assert.deepEqual(bad, []);
+    });
+  }
+
+  test('a number stored with an extension is hidden when a note writes the number without it, and the other way round', async () => {
+    const EXT = ['03-640-9999 x12', '03-640-9999 X12', '03-640-9999 ext 12', '03-640-9999 ext. 12', '03-640-9999 extension 12', '03-640-9999 #12', '03-640-9999 שלוחה 12', '03-640-9999x12'];
+    const WRITTEN = ['03-640-9999', '(03) 640-9999', '036409999', '+972 3 640 9999', '+972 (0)3-640-9999', '03-640-9999 x12', '03-640-9999 ext. 12'];
+    const bad = [];
+    for (const stored of EXT) {
+      DB.run('DELETE FROM people WHERE id=41');
+      DB.run("INSERT INTO people (id,name,type,mobile) VALUES (41,'Extended','PhD',?)", [stored]);
+      for (const written of WRITTEN) {
+        const got = await note(`call ${written}.`);
+        if (/\d{3}/.test(got.replace(/\bext\b.*|\bx\d+/gi, '').replace(/[^\d]*שלוחה.*/, ''))) bad.push(`stored ${JSON.stringify(stored)}, written ${JSON.stringify(written)} -> ${JSON.stringify(got)}`);
+      }
+      assert.equal(await note('call 03-640-9998'), 'call 03-640-9998');
+    }
+    assert.deepEqual(bad, []);
+    // the number stored without an extension is hidden when a note adds one
+    DB.run('DELETE FROM people WHERE id=41');
+    DB.run("INSERT INTO people (id,name,type,mobile) VALUES (41,'Plain','PhD','03-640-9999')");
+    assert.match(await note('call 03-640-9999 x12'), /^call \[hidden\]/);
+    assert.equal(await note('call 03-640-9999'), `call ${H}`);
+  });
+
+  test('a number glued to the end of a longer one is still not taken for it (the "not inside a longer number" guard stays)', async () => {
+    DB.run("INSERT INTO people (id,name,type,mobile) VALUES (42,'Guard','PhD','054-321-0987')");
+    assert.equal(await note('ref 12-054-321-09871'), 'ref 12-054-321-09871');
+    assert.equal(await note('ref 0543210987 and 054-321-0987.'), `ref ${H} and ${H}.`);
+  });
+});
+
+describe('a mailbox written with a plus tag is the same mailbox (nit)', () => {
+  test('alice.levi+x@lab-example.org is hidden for the stored alice.levi@lab-example.org, and another mailbox is not', async () => {
+    assert.equal(await note('write to alice.levi+x@lab-example.org now'), `write to ${H} now`);
+    assert.equal(await note('write to Alice.Levi+Lab.Orders@Lab-Example.org.'), `write to ${H}.`);
+    assert.equal(await note('write to alice.levi+@lab-example.org'), `write to ${H}`);       // an empty tag: the address is found as it always was
+    assert.equal(await note('write to bob.levi+x@lab-example.org now'), 'write to bob.levi+x@lab-example.org now');
+    assert.equal(await note('write to alice.levi+x@other-example.org now'), 'write to alice.levi+x@other-example.org now');
+  });
+});

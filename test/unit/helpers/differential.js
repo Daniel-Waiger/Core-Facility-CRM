@@ -39,6 +39,12 @@ function places(schema, trail, out) {
   return out;
 }
 
+const formatAt = (schema, trail) => {
+  let at = schema;
+  for (const k of trail) at = typeof k === 'number' ? (at.items || {}) : ((at.properties || {})[k] || {});
+  return at.format;
+};
+
 const where = (command, pos) => `${command} ${pos.trail.length ? pos.trail.join('.') : 'the input'}${pos.as === 'key' ? ' (a made-up key)' : pos.as === 'number' ? ' (a number)' : ''}`;
 
 // The input with `payload` at the place: { value } for a value, { key, value } for a made-up key.
@@ -153,12 +159,29 @@ const SHAPES = [
   }
 ];
 
+/* ---------------- a guess written as a date, a time, the digits of a repeat range ----------------
+   A date can spell the tail of a stored number ("2026-12-20" for 052-026-1220: the tails of a number are its digits without the
+   leading zeros and without a country code of up to three digits) and a time ("21:30") a short ID. Each guess here is a PAIR of values
+   written as a day or a time; the right one is stored (see DATED in the test that uses them) and the wrong one is not. They go to every place
+   a text or a made-up key can stand, so a date that reaches a text, a key or a list is tried everywhere, not only in a date field. */
+const DATED = [
+  { kind: 'mobile as a date', right: '2026-12-20', wrong: '2026-12-21', echoOk: true },
+  { kind: 'mobile as a date, day first', right: '20.12.2026', wrong: '21.12.2026', echoOk: true },
+  { kind: 'mobile as a date with slashes', right: '20/12/2026', wrong: '21/12/2026', echoOk: true },
+  // (at a place that takes a time, a time is what the answer is made of: a booking's price follows its end, so only the other places are compared)
+  { kind: 'ID as a time', right: '21:30', wrong: '21:31', echoOk: true, skipFormat: 'time' }
+];
+const DATE_SHAPES = [
+  { name: 'a date or a time as it is', cheap: true, make: textual((guess) => guess) },
+  { name: 'a date or a time after text', cheap: true, make: textual((guess) => `on ${guess} at the lab`) }
+];
+
 // A key position whose shape needs a value too: the long-text shape puts the text in the value of the key as well.
 const adjust = (shape, pos, payload) => (shape.name === 'over 20,000 characters' && pos.as === 'key' ? { key: payload.key, value: 'y'.repeat(20001) } : payload);
 
-const textLeaks = (json, guess) => {
+const textLeaks = (json, guess, extra) => {
   const text = json.toLowerCase();
-  return FORMS.concat(guess == null ? [] : [guess]).filter((v) => text.includes(String(v).toLowerCase()));
+  return FORMS.concat(extra || [], guess == null ? [] : [guess]).filter((v) => text.includes(String(v).toLowerCase()));
 };
 const leaks = (res, guess) => textLeaks(JSON.stringify(res), guess);
 
@@ -213,7 +236,8 @@ const modesFor = (def) => (def.readOnly ? [{ dry: false, admin: false }]
 
 /* The walk. `shapes` are the shapes to use; `allKinds` the names of those that use all seven kinds of guess at every place (the others take
    one kind per place, in turn, so that each kind is used at about a seventh of the places). Returns { problems, sent }. */
-async function walk({ Commands, reseed, shapes, allKinds, commands }) {
+async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, forms }) {
+  const GS = guesses || GUESSES;
   const problems = []; let sent = 0; let turn = 0;
   const own = ownWords(Commands);
   const check = async (def, spot, shape, g, p, mode) => {
@@ -228,8 +252,15 @@ async function walk({ Commands, reseed, shapes, allKinds, commands }) {
       ja = ja.split(String(Number(digitsOf(g.right)))).join('N');
       jb = jb.split(String(Number(digitsOf(g.wrong)))).join('N');
     }
+    // A date or a time the caller sent may come back as the date or the time it is (a day of a repeat, say). That is its own, and what tells a right guess
+    // from a wrong one is what is made of it: a stored value hidden where the other is not. So the days and times are made alike before they are compared.
+    if (g.echoOk) {
+      const alike = (j) => j.replace(/\d{4}-\d{2}-\d{2}/g, 'D').replace(/\b\d{1,2}[./]\d{1,2}[./]\d{4}\b/g, 'D').replace(/\b\d{2}:\d{2}\b/g, 'T');
+      ja = alike(ja); jb = alike(jb);
+    }
     if (ja !== jb) problems.push(`${label}: a right guess reads differently\n    right: ${ja.slice(0, 260)}\n    wrong: ${jb.slice(0, 260)}`);
-    const l = textLeaks(ja, g.right);
+    // A guess written as a date or a time is a date or a time, which an answer may carry (`echoOk`); it is still told apart by nothing.
+    const l = textLeaks(ja, g.echoOk ? null : g.right, forms);
     if (l.length) problems.push(`${label}: the answer holds ${JSON.stringify(l)}`);
     const back = writtenBack(a, name, p.rin, own);
     if (back.length) problems.push(`${label}: the answer repeats ${JSON.stringify(back.slice(0, 3).map((t) => t.slice(0, 40)))}`);
@@ -240,8 +271,9 @@ async function walk({ Commands, reseed, shapes, allKinds, commands }) {
     for (const spot of places(def.inputSchema, [], [])) {
       for (const shape of shapes) {
         turn += 1;
-        const kinds = allKinds.includes(shape.name) ? GUESSES : [GUESSES[turn % GUESSES.length]];
+        const kinds = allKinds.includes(shape.name) ? GS : [GS[turn % GS.length]];
         for (const g of kinds) {
+          if (g.skipFormat && formatAt(def.inputSchema, spot.trail) === g.skipFormat) continue;
           const made = shape.make(g, spot);
           if (!made) continue;
           const rp = adjust(shape, spot, made.right); const wp = adjust(shape, spot, made.wrong);
@@ -275,4 +307,4 @@ async function walkNames({ Commands, reseed, shapes }) {
   return { problems, sent };
 }
 
-module.exports = { GUESSES, FORMS, SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
+module.exports = { GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };

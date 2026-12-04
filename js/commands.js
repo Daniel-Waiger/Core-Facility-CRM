@@ -250,6 +250,9 @@
       // "what the assistant is told"), and `assistantKeep` names the data keys whose text comes from stored records only.
       fromRequest: !!def.fromRequest,
       assistantKeep: Array.isArray(def.assistantKeep) ? def.assistantKeep.slice() : [],
+      // `assistantOmit(data)`: the keys of the data that are left out of that answer, for the data it is given (a day-by-day
+      // list replaces a sentence that holds the request's own dates, see bookings.conflicts).
+      assistantOmit: typeof def.assistantOmit === 'function' ? def.assistantOmit : null,
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
       input: deepFreeze(closeSchema(JSON.parse(JSON.stringify(def.input)), def.name, 'input')),
@@ -1197,16 +1200,25 @@
 
   /* ---- the index of what is to be hidden ---- */
 
-  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), empty: true }; }
+  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), addresses: new Set(), empty: true }; }
 
-  // A number without its leading zeros, and with up to three digits (a country code) taken off the front,
-  // each at least 8 digits long: 0527654321 and +972 52 765 4321 meet at 527654321. Shorter numbers are
-  // compared whole only, so a 7-digit number is never taken for the tail of a stored one.
-  const phoneTails = (national) => {
-    const out = [];
-    for (let k = 0; k <= 3 && national.length - k >= 8; k++) out.push(national.slice(k));
-    return out;
-  };
+  /* The forms a number is compared in. A number without its leading zeros, and with up to three digits (a country code) taken
+     off the front, each at least 8 digits long, and each again without ITS leading zero (the trunk "0" that stands after a
+     country code in "+972 (0)54 ..." and "+44 (0)77 ..."): 0527654321, +972 52 765 4321 and +972 (0)52 765 4321 all meet at
+     527654321. Shorter numbers are compared whole only, so a 7-digit number is never taken for the tail of a stored one. */
+  function eachPhoneKey(digits, fn) {
+    const national = digits.replace(/^0+/, '');
+    for (let k = 0; k <= 3 && national.length - k >= 8; k++) {
+      const t = national.slice(k);
+      if (fn(t)) return true;
+      const bare = t.replace(/^0+/, '');
+      if (bare.length >= 8 && bare !== t && fn(bare)) return true;
+    }
+    return false;
+  }
+
+  // Where an extension starts in a number written "03-640-9999 x12", "ext. 12", "#12" or "שלוחה 12" (the text is a normalised view).
+  const EXTENSION = /(?<![a-z])(?:ext(?:ension)?|x)\.?\s*\d|#\s*\d|שלוחה\s*\d/i;
 
   // `kind` 'orcid': separators are ignored and the digits are not a number of their own, so they need no
   // care about dates. Anything else is an email or an ID; one made only of digits needs that care.
@@ -1232,14 +1244,28 @@
     idx.empty = false;
   }
 
+  /* Every number is indexed as written (all its digits), without its leading zeros, in every form eachPhoneKey gives, and again for
+     the part before an extension marker: "03-640-9999 x12" is also the number "03-640-9999", which is what a note says. */
   function addPhone(idx, raw) {
-    const d = makeView(String(raw == null ? '' : raw), false, false).text.replace(/\D+/g, '');
-    if (d.length < MIN_CONTACT_LENGTH) return;
-    const national = d.replace(/^0+/, '');
-    idx.phones.add(d);
-    if (national.length >= MIN_CONTACT_LENGTH) idx.phones.add(national);
-    phoneTails(national).forEach((x) => idx.tails.add(x));
-    idx.empty = false;
+    const text = makeView(String(raw == null ? '' : raw), false, false).text;
+    const forms = [text];
+    const ext = EXTENSION.exec(text);
+    if (ext) forms.push(text.slice(0, ext.index));
+    forms.forEach((form) => {
+      const d = form.replace(/\D+/g, '');
+      if (d.length < MIN_CONTACT_LENGTH) return;
+      const national = d.replace(/^0+/, '');
+      idx.phones.add(d);
+      if (national.length >= MIN_CONTACT_LENGTH) idx.phones.add(national);
+      eachPhoneKey(d, (t) => { idx.tails.add(t); return false; });
+      idx.empty = false;
+    });
+  }
+
+  // An address is also the same mailbox with a "+tag" in it: alice.levi+x@lab.org reaches alice.levi@lab.org.
+  function addAddress(idx, raw) {
+    const t = makeView(String(raw == null ? '' : raw), false, false).text.replace(/\s+/g, '');
+    if (t.includes('@') && !t.includes('+') && t.length >= MIN_CONTACT_LENGTH) idx.addresses.add(t);
   }
 
   function addOrcid(idx, raw) {
@@ -1260,7 +1286,7 @@
   function buildContactIndex(rows) {
     const idx = newIndex();
     rows.forEach((p) => {
-      addKey(idx, p.email, 'id'); addKey(idx, p.work_id, 'id'); addKey(idx, p.other_id, 'id');
+      addKey(idx, p.email, 'id'); addAddress(idx, p.email); addKey(idx, p.work_id, 'id'); addKey(idx, p.other_id, 'id');
       addMobile(idx, p.mobile);
       addOrcid(idx, p.orcid);
     });
@@ -1334,6 +1360,7 @@
   const JSON_KEY_VALUE = /("(?:email|mobile|phone|work_?id|orcid|other_?id)"\s*:\s*")((?:[^"\\]|\\.)*)/gi;
   const DIGIT_RUN = /\d+(?:[ \-().\/]{1,3}\d+)*/g;
   const ADDRESS_CHAR = /[A-Za-z0-9._%+\-@]/;
+  const PLUS_ADDRESS = /([a-z0-9._%\-]*[a-z0-9])\+([a-z0-9._%+\-]*)(@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9])/g;
   const MAX_GLUED_GROUP = 512;      // a run of digits longer than this is not a few numbers written together
 
   // Latin letters and digits read as one script, any other letter as another: where the script changes ("בEMP-77123") a
@@ -1342,6 +1369,19 @@
   // Digits with one space, dot or dash between the groups, which is not a date (2026-12-04, 4.12.2026) either.
   const SIMPLE_NUMBER = /^\d+(?:[ .\-]\d+)*$/;
   const DATE_LIKE = /^(?:\d{4}[ .\-]\d{1,2}[ .\-]\d{1,2}|\d{1,2}[ .\-]\d{1,2}[ .\-]\d{2,4})$/;
+
+  /* A calendar day as people write it, and a time: a run that reads as one of these is a date, not a phone number. A number that is written
+     exactly like a date ("2026-12-20", "20.12.2026", "20/12/2026") is ambiguous by its own spelling; it reads as the date. That is a known
+     gap, stated in the manual: a phone number written exactly like a date inside a note is shown, and a string that IS one is never touched. */
+  const DAY_YMD = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+  const DAY_DMY = /^(\d{1,2})([./])(\d{1,2})\2(\d{4})$/;
+  function isDayText(text) {
+    let m = DAY_YMD.exec(text);
+    let y; let mo; let d;
+    if (m) { y = m[1]; mo = m[2]; d = m[3]; } else if ((m = DAY_DMY.exec(text))) { d = m[1]; mo = m[3]; y = m[4]; } else return false;
+    return isCalendarDay(`${y}-${mo.padStart(2, '0')}-${d.padStart(2, '0')}`);
+  }
+  const isDayOrTime = (text) => { const t = text.trim(); return isDayText(t) || TIME_RE.test(t); };
 
   // The tags of a string, as [start, end) spans, in order. (A tag name is one of a fixed list, as in makeView.)
   function tagSpans(s) {
@@ -1435,6 +1475,14 @@
         });
       }
     }
+    if (idx.addresses.size && V.includes('+') && V.includes('@')) {
+      // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org.
+      PLUS_ADDRESS.lastIndex = 0;
+      let m;
+      while ((m = PLUS_ADDRESS.exec(V))) {
+        if (idx.addresses.has(m[1] + m[3])) span(m.index, m.index + m[0].length);
+      }
+    }
     if (idx.phones.size && /\d/.test(V)) {
       DIGIT_RUN.lastIndex = 0;
       let run;
@@ -1448,12 +1496,19 @@
             const all = i === 0 && j === groups.length - 1;
             // A piece of a longer run (a part of a date, a decimal) must be long enough to be a number of its own.
             if (!all && digits.length < 7) continue;
-            if (isPhone(digits, idx)) { const w = widenPhone(V, groups[i][0], groups[j][1]); span(w[0], w[1]); }
+            if (isPhone(digits, idx)) {
+              // Not a date ("2026-12-20" is the tail of 052-026-1220) and not a number attached to a time ("10:20").
+              const from = groups[i][0]; const to = groups[j][1];
+              if (isDayText(V.slice(from, to)) || /\d:$/.test(V.slice(Math.max(0, from - 2), from)) || /^:\d/.test(V.slice(to, to + 2))) continue;
+              const w = widenPhone(V, from, to); span(w[0], w[1]);
+            }
           }
         }
         // Numbers written together with nothing between them ("05012345670539998877"): a group that is covered end to end by
         // stored numbers is hidden whole.
         groups.forEach(([from, , text]) => {
+          // (not a number attached to a time, "10:20261220", as above)
+          if (/\d:$/.test(V.slice(Math.max(0, from - 2), from)) || /^:\d/.test(V.slice(from + text.length, from + text.length + 2))) return;
           if (text.length >= 8 && text.length <= MAX_GLUED_GROUP) glued(text, from, idx, span);
         });
       }
@@ -1463,7 +1518,7 @@
   // Is this run of digits a stored number (with or without a country code and the leading zero)?
   function isPhone(digits, idx) {
     const national = digits.replace(/^0+/, '');
-    return idx.phones.has(digits) || idx.phones.has(national) || phoneTails(national).some((t) => idx.tails.has(t));
+    return idx.phones.has(digits) || idx.phones.has(national) || eachPhoneKey(digits, (t) => idx.tails.has(t));
   }
 
   function glued(text, from, idx, span) {
@@ -1557,6 +1612,8 @@
   function scrubString(s, idx, cache) {
     if (s.length < MIN_CONTACT_LENGTH) return s;
     if (cache.has(s)) return cache.get(s);
+    // A string that IS a calendar day or a time is never a contact value (a date can spell the tail of a number); it is left as it is.
+    if (isDayOrTime(s)) { cache.set(s, s); return s; }
     const ranges = [];
     if (/"\s*:\s*"/.test(s) && /"(?:email|mobile|phone|work_?id|orcid|other_?id)"/i.test(s)) {
       JSON_KEY_VALUE.lastIndex = 0;
@@ -1768,7 +1825,10 @@
       out.message = message;
       if (full.id !== undefined) out.id = full.id;
       if (full.data !== undefined) {
-        const d = lookup ? scrubTree(full.data, st, 0) : constructData(full.data, st, def, 0, 'data');
+        let source = full.data;
+        const omit = def && def.assistantOmit && !lookup && source && typeof source === 'object' ? def.assistantOmit(source) : null;
+        if (omit && omit.length) { source = Object.assign({}, source); omit.forEach((k) => { delete source[k]; }); }
+        const d = lookup ? scrubTree(source, st, 0) : constructData(source, st, def, 0, 'data');
         if (d !== DROP) out.data = d;
       }
       if (full.dryRun) out.dryRun = true;

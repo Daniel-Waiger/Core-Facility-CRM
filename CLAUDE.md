@@ -603,8 +603,14 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   edge of a word (a change of script is an edge), 4 or more; an address wherever it stands with its `@`, the run of address
   characters around it going with it; an ORCID iD wherever its sixteen characters stand; two values written together are one run; an
   all-digit ID only as one number and not inside a date, as stored or, from six digits, with single spaces, dots or dashes between
-  its groups), a mobile by its digits (country code and leading 0 optional, its brackets and `+` with it, numbers written together
-  found when stored numbers cover the run). A span never cuts inside a tag: tags that close what they open inside it go with it,
+  its groups), a mobile by its digits (`eachPhoneKey`: every stored number is indexed as all its digits, without its leading zeros, with up
+  to three digits of country code taken off and each again without its trunk "0" ("+972 (0)54 ..." meets "054 ..." and "+972 54 ..."), and
+  again for the part before an extension marker (`x`, `ext`, `ext.`, `#`, `שלוחה`); it is found with any separators, its brackets and `+`
+  with it, numbers written together found when stored numbers cover the run). **A day or a time is never a phone number (third review):**
+  a window of digits that reads as a real calendar day in `YYYY-MM-DD`, `DD.MM.YYYY` or `DD/MM/YYYY` form (`isDayText`), or is attached to a
+  time by a colon (`10:20261220`), is skipped, and a string that IS a day or a time is returned untouched (`isDayOrTime` in `scrubString`),
+  because the tail of 052-026-1220 is the day 2026-12-20 and a date the caller sent must confirm nothing. KNOWN GAP, said in the manual: a
+  phone number written exactly like a date inside a note is shown. A "+tag" address is the same mailbox (`idx.addresses`, `PLUS_ADDRESS`). A span never cuts inside a tag: tags that close what they open inside it go with it,
   the others stay and each piece of text is hidden (`replaceRanges`). The scrubber never changes stored data. An ID that is an ordinary word hides that word everywhere (N1, said
   in the manual: avoid it); disguised spellings ("dana (at) x.org") are not recognised.
 - **The assistant's copy is constructed, not filtered (no echo).** Hiding a stored value by value inside text that also holds the
@@ -621,7 +627,12 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   fixed in code (`outcome`), and every other text is DROPPED, not masked. A lookup that works its answer out from what it was
   sent (`fromRequest: true`: `bookings.price`, `bookings.conflicts`) is built like a change, and names the data keys whose text
   comes from stored records only (`assistantKeep`: instrument and staff names, a unit, a tier's name, the clash sentences); the
-  lab, the problems' wording and the advisories repeat the request and are not given. The data of any other lookup is stored text
+  lab, the problems' wording and the advisories repeat the request and are not given. **Request text never sits inside a string
+  that is hidden by value** (third review): a series' sentence "Conflicts on N date(s) — <date>: …" held the dates the caller sent, and a
+  date can spell the tail of a stored number, so `bookings.conflicts` also returns `byDate: [{ date, conflicts: [stored sentences] }]`
+  (the date raw, in a field of its own) and the command's `assistantOmit(data)` leaves the sentence out of the assistant's copy when
+  the request repeats; audited, nothing else interpolates a date, time, number or id into a kept or looked-up string (the
+  audit test walks every command with a marked date, time and number). The data of any other lookup is stored text
   (by key and by value, below) and repeats nothing of the request: `instruments.schedule` and `projects.get` do not hand back the
   days and the filter they were asked for (`h.ctx.contactsHidden`). A number the caller sent may come back as a number (a page's
   offset): numbers are never hidden by value, so they confirm nothing. The answers are terse by design (the helper's
@@ -633,7 +644,8 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   number, a made-up key at each level, the command's name) a right guess and a wrong guess of the same shape and length (of each of
   five kinds, a former value and an ordinary word) written plain, quoted, cut by `\n` `\r` `\v` U+2028, as an integer or a numeric
   string, among 1,800 candidates joined by `|` `;` `,` or a space, as one key of 6,000, over 20,000 characters or inside a list of
-  500 get answers that are IDENTICAL byte for byte, dry runs and turned-down runs, with and without Admin Mode; a seeded random
+  500 get answers that are IDENTICAL byte for byte (`-dates` adds guesses written as a day in three forms and as a time, and the two
+  ends of a repeat range), dry runs and turned-down runs, with and without Admin Mode; a seeded random
   walk checks that no text of four characters or more of a request appears in its answer; `assistant-connector.spec.js` repeats a
   handful of shapes through the real bridge.
 - **No oracle:** a lookup compares the text the assistant would be SHOWN, never the stored text: `h.shown(text)` (set only by
