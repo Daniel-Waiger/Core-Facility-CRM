@@ -282,6 +282,13 @@
     kind TEXT NOT NULL DEFAULT 'hidden-characters',
     count INTEGER NOT NULL DEFAULT 0
   );
+  CREATE TABLE IF NOT EXISTS former_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id INTEGER,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    at TEXT NOT NULL
+  );
   CREATE INDEX IF NOT EXISTS ix_milestones_project ON milestones(project_id);
   CREATE INDEX IF NOT EXISTS ix_meetings_project ON meetings(project_id);
   CREATE INDEX IF NOT EXISTS ix_files_project ON files(project_id);
@@ -744,6 +751,24 @@
           field TEXT DEFAULT '',
           kind TEXT NOT NULL DEFAULT 'hidden-characters',
           count INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+    } catch (_) {}
+    // former_contacts (owner's ruling D1): the contact values a person HAD (email, mobile, work_id, orcid,
+    // other_id) before an edit changed or removed them. Kept only so that a booking note or a title that
+    // still quotes an old address is hidden from the assistant like the current one (the minimisation
+    // block in commands.js). It holds the values themselves, because hiding needs to find them inside
+    // other text; it is never returned by any command, never exported, and never leaves this browser except
+    // inside a backup file, as the people table does. It has no REFERENCES: a person who is deleted for good
+    // has their rows removed by the delete itself (people.retire). Written only by people.update.
+    try {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS former_contacts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          person_id INTEGER,
+          kind TEXT NOT NULL,
+          value TEXT NOT NULL,
+          at TEXT NOT NULL
         );
       `);
     } catch (_) {}
@@ -2887,13 +2912,14 @@
       DELETE FROM instruments;
       DELETE FROM change_log;
       DELETE FROM security_flags;
+      DELETE FROM former_contacts;
       DELETE FROM vocab WHERE category='BOOKING_TAG' AND one_off=1;
     `);
     try {
       // Reset AUTOINCREMENT counters so re-seeding starts IDs from 1 again;
       // otherwise seedSampleData's hardcoded cross-references (e.g. milestone.project_id)
       // point at IDs that no longer match once counters have advanced past a prior seed/clear.
-      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training','change_log','security_flags')");
+      db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects','people','instruments','milestones','meetings','files','kv','grants','service_entries','project_outputs','person_instrument_training','change_log','security_flags','former_contacts')");
     } catch (_) { /* sqlite_sequence doesn't exist yet on a brand-new, never-inserted-into database */ }
     // M9: every attachment blob this database ever held is now orphaned (its `files` row is
     // gone above) — without this they lingered in IndexedDB forever and kept shipping inside

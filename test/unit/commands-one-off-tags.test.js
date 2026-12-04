@@ -104,9 +104,14 @@ describe('without Admin Mode a new tag is kept on that booking only', () => {
   });
 
   test('the assistant is always without Admin Mode, even if Admin Mode were somehow on', async () => {
-    const viaExternal = await Commands.runExternal('bookings.create', { title: 'Assistant booking', date: '2027-03-02', tags: ['assistant-tag'] }, {}, { admin: false, approve: async () => true });
+    const viaExternal = await Commands.runExternal('bookings.create', { title: 'Assistant booking', date: '2027-03-02', tags: ['assistant-tag'] }, {}, { admin: false, contacts: true, approve: async () => true });
     assert.equal(viaExternal.ok, true, JSON.stringify(viaExternal));
     assert.match(viaExternal.message, /one-off tag/);
+    // With contact details hidden (the default) the assistant gets a fixed sentence and no tag: a tag the list holds and one it does not read alike.
+    const hidden = await Commands.runExternal('bookings.create', { title: 'Assistant booking', date: '2027-03-02', tags: ['hidden-mode-tag'] }, {}, { admin: false, approve: async () => true });
+    assert.equal(hidden.message, 'New Booking: done.');
+    assert.equal(hidden.data.oneOffTags, undefined);
+    DB.run("DELETE FROM meetings WHERE title='Assistant booking' AND id=(SELECT MAX(id) FROM meetings)"); DB.pruneOneOffTags();
     const withAdminActor = run('bookings.create', { title: 'T', date: '2027-03-03', tags: ['second-tag'] }, { actor: 'ai', admin: true, now: NOW, confirmed: ['admin-decision'] });
     assert.match(withAdminActor.message, /one-off tag/);
     assert.deepEqual(vocabRows(), [['assistant-tag', 1], ['second-tag', 1]]);
@@ -116,7 +121,11 @@ describe('without Admin Mode a new tag is kept on that booking only', () => {
   test('a dry run says it, writes nothing, and the assistant\'s approval dialog can show the sentence', async () => {
     const res = await Commands.runExternal('bookings.create', { title: 'T', date: '2027-03-02', tags: ['dry'] }, { dryRun: true }, { admin: false });
     assert.equal(res.ok, true);
-    assert.match(res.message, /The new tag "dry" is a one-off tag/);
+    assert.equal(res.message, 'New Booking: this would be done.', 'the assistant is not told about the tag: a listed tag and a new one read alike');
+    // The person's dialog reads the sentence (Commands.forPerson), and so does an assistant that may see contact details.
+    assert.match(Commands.forPerson(res).message, /The new tag "dry" is a one-off tag/);
+    const shown = await Commands.runExternal('bookings.create', { title: 'T', date: '2027-03-02', tags: ['dry'] }, { dryRun: true }, { admin: false, contacts: true });
+    assert.match(shown.message, /The new tag "dry" is a one-off tag/);
     assert.deepEqual(vocabRows(), []);
   });
 });

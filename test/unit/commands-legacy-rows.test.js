@@ -205,14 +205,35 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
     }
   });
 
-  test('the assistant\'s edit of the title alone, and its own request to resend the lab', async () => {
+  test('the assistant\'s edit of the title alone keeps the lab and the price', async () => {
     const trusted = { admin: false, approve: async () => true };
     const a = await Commands.runExternal('bookings.update', { id, title: 'By assistant' }, {}, trusted);
     assert.equal(a.ok, true, JSON.stringify(a));
     assert.deepEqual(lab(), legacy);
+  });
+
+  test('P1: the assistant sending the trimmed spelling, when a lab on the list has exactly that spelling, is told which two labs it could mean (it used to be told "done")', async () => {
+    const trusted = { admin: false, approve: async () => true };
     const b = await Commands.runExternal('bookings.update', { id, title: 'By assistant 2', groupOrg: 'BioLab' }, {}, trusted);
-    assert.equal(b.ok, true, JSON.stringify(b));
-    assert.deepEqual(lab(), legacy);
+    assert.equal(b.ok, false, JSON.stringify(b));
+    assert.equal(b.errors[0].code, 'invalid-value');
+    assert.equal(b.errors[0].field, 'groupOrg');
+    assert.match(Commands.forPerson(b).errors[0].message, /^"BioLab" could be the lab this booking holds, "BioLab " \(it has spaces or a line break around it\), or the lab on the list, "BioLab"\./);
+    assert.deepEqual(lab(), legacy, 'nothing was changed');
+    assert.equal(row('meetings', id).title, 'Old');
+    // Nothing is stored, a dry run says the same, and the price question is the same.
+    const dry = await Commands.runExternal('bookings.update', { id, groupOrg: 'BioLab' }, { dryRun: true }, trusted);
+    assert.equal(dry.ok, false);
+    assert.equal(Commands.run('bookings.price', { id, groupOrg: 'BioLab' }, { actor: 'ai' }).ok, false, 'the quote refuses what the save refuses');
+    assert.equal(Commands.run('bookings.price', { id, groupOrg: 'BioLab' }, { actor: 'ui' }).ok, true, 'and for a person at the app the trimmed spelling is the lab the booking holds');
+  });
+
+  test('P1: a lab that is the booking\'s own only because of spaces, with no lab on the list that spells it that way, is still the same lab for the assistant', async () => {
+    DB.run("UPDATE people SET organization='Elsewhere Lab' WHERE name='Bio One'");
+    DB.run("UPDATE meetings SET group_org='Other Lab\t', group_discount_pct=5, total_cost=380 WHERE id=?", [id]);
+    const res = await Commands.runExternal('bookings.update', { id, title: 'Same lab', groupOrg: 'Other Lab' }, {}, { admin: false, approve: async () => true });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(lab(), ['Other Lab\t', 5, 380]);
   });
 
   test('bookings.price for the same edit still says the saved price is kept', () => {

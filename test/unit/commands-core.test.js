@@ -663,12 +663,16 @@ describe('Commands.runExternal: an outside caller is believed about nothing but 
     defineGuardedDelete();
     const asked = [];
     const approve = async (confirm, what) => { asked.push([confirm.code, what.command, what.input.id]); return true; };
-    const res = await Commands.runExternal('test.guarded', { id: 2 }, {}, { approve });
+    const res = await Commands.runExternal('test.guarded', { id: 2 }, {}, { approve, contacts: true });
     assert.equal(res.ok, true);
     assert.deepEqual(asked, [['delete', 'test.guarded', 2]]);
     assert.equal(res.message, `deleted at ${new Date().getFullYear()}`, 'the real clock, not a supplied one');
     assert.deepEqual(DB.rows('SELECT actor, entity_id FROM change_log'), [{ actor: 'ai', entity_id: 2 }]);
     assert.equal(count('people'), 1);
+    // Contact details hidden (the default): the assistant is told a fixed sentence made from the title, not the command's own words.
+    DB.run("INSERT INTO people (name, type) VALUES ('C', 'PI')");
+    const hidden = await Commands.runExternal('test.guarded', { id: 3 }, {}, { approve });
+    assert.equal(hidden.message, 'T: done.');
   });
 
   test('anything but a clear yes is a no', async () => {
@@ -780,7 +784,10 @@ describe('size limits for an outside caller', () => {
     assert.deepEqual([r.ok, r.errors[0].code, r.errors[0].field], [false, 'too-large', 'note']);
     r = await Commands.runExternal('test.echo', { list: [{ deep: { text: long } }] }, {}, {});
     assert.equal(r.errors[0].code, 'too-large');
-    assert.equal(r.errors[0].field, '[0].deep.text'.replace(/^/, 'list'));
+    // The keys under `list` are text the caller made up, so the field stops at the last name the command has (owner's ruling D1).
+    assert.equal(r.errors[0].field, 'list[0]');
+    r = await Commands.runExternal('test.echo', { list: [{ deep: { text: long } }] }, {}, { contacts: true });
+    assert.equal(r.errors[0].field, 'list[0].deep.text', 'with contact details allowed the path is whole');
     r = await Commands.runExternal('test.echo', { list: new Array(501).fill({}) }, {}, {});
     assert.deepEqual([r.errors[0].code, r.errors[0].field], ['too-large', 'list']);
   });

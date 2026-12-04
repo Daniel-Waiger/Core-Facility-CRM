@@ -105,13 +105,16 @@
   // "_" the cleaner stores where a hidden character was taken out of the stored value, so text
   // pasted from a right-to-left document (whose direction controls a lookup drops) still finds
   // the name it was stored under; a query that has one is matched literally ("und_" is not "und").
-  const matcher = (query) => {
+  // While the assistant's contacts are hidden it is the text the assistant could READ that is searched (h.shown: every contact
+  // value in it already replaced), never the stored text, so a search cannot find a number in a field that shows "[hidden]".
+  const matcher = (query, h) => {
     const q = fold(query);
     if (!q) return () => true;
     const loose = !q.includes('_');
-    return (...vals) => vals.some((v) => { const f = fold(v); return f.includes(q) || (loose && f.includes('_') && f.replace(/_+/g, '').includes(q)); });
+    return (...vals) => vals.some((v) => { const f = fold(h.shown(v)); return f.includes(q) || (loose && f.includes('_') && f.replace(/_+/g, '').includes(q)); });
   };
-  const same = (a, b) => fold(a) === fold(b);
+  // The same for a comparison of a stored text with a text asked for: the stored text as it reads to the assistant.
+  const same = (a, b, h) => fold(h.shown(a)) === fold(b);
 
   /* Joined name lists for a set of bookings, from the join tables. LEFT JOINs: a line whose
      person or instrument no longer exists is reported as missing, not dropped. */
@@ -167,6 +170,10 @@
     };
   }
 
+  // A lookup's message is for a person at the app and for an assistant allowed contact details. While contacts are hidden the core
+  // replaces it with one fixed sentence (sentenceOf in commands.js): a count written into text that is hidden by value is an oracle,
+  // so the counts are in `data`, and a number is never to be written into any other text of a lookup's data either (see
+  // test/unit/commands-data-minimisation-steered.test.js).
   // `word` is the singular; a noun that does not just add an "s" is given as [singular, plural].
   const pluralMsg = (n, total, word) => {
     const [one, many] = Array.isArray(word) ? word : [word, word + 's'];
@@ -179,31 +186,34 @@
   Commands.define({
     name: 'people.find',
     title: 'Find People',
-    description: 'Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, or by any part of them, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
+    description: 'Look up people by name or lab, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart. Contact details are private: unless the person has allowed the assistant to see them in the app\'s Settings, each of those five fields reads "[hidden]" when the person has one and is empty when they do not, and they cannot be searched, so searching by an email, phone number, ID or ORCID iD finds nobody; tell the person it is hidden rather than guessing it. When the person has allowed them, they are shown and a search by them works: it finds the text anywhere in the name, lab, email, work ID or other ID, a mobile number by its digits, and an ORCID iD by its 16 characters or any part of them, with or without dashes or the https://orcid.org/ address. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name or lab. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
-        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, lab, email, work ID or other ID, an ORCID iD, or digits of a mobile number. Leave out to list everyone.' },
+        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name or lab. (Only when the person has allowed contact details: also the email, work ID, other ID, an ORCID iD, or digits of a mobile number.) Leave out to list everyone.' },
         organization: { type: 'string', maxLength: 200, description: 'Only people whose lab / group is exactly this (ignoring case and accents). Use lists.get with name "labs" to see the labs.' },
         staffOnly: { type: 'boolean', description: 'True to list only facility staff.' },
         includeRetired: { type: 'boolean', description: 'True to include retired people. Default false.' },
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
+      // Contact details are matched only when the caller may see them: a search that found a person by
+      // an email would confirm the email even if the result then hid it (owner's ruling D1).
+      const contacts = !h.ctx.contactsHidden;
       const where = ['1=1'];
       if (input.staffOnly) where.push('p.is_staff = 1');
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const queryOrcid = Commands.normalizeOrcid(input.query);
       // The same ORCID search the People screen has: any part of the 16 characters, with or without dashes.
       const queryOrcidPart = String(input.query || '').trim().toLowerCase().replace(/-/g, '');
       const queryDigits = /[a-z@]/i.test(String(input.query || '')) ? '' : String(input.query || '').replace(/\D+/g, '');
       const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
-        .filter((p) => has(p.name, p.organization, p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
-        .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
+        .filter((p) => has(p.name, p.organization) || (contacts && (has(p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))))
+        .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization, h));
       return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
         mobile: p.mobile || '', workId: p.work_id || '', orcid: p.orcid || '', otherId: p.other_id || '',
@@ -215,7 +225,7 @@
   Commands.define({
     name: 'people.get',
     title: 'Get Person',
-    description: 'Everything about one person, by the id from people.find: their details, the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
+    description: 'Everything about one person, by the id from people.find: their details (email, mobile, workId, orcid and otherId read "[hidden]" when the person has one, unless the person has allowed the assistant to see contact details in the app\'s Settings), the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
     readOnly: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id, from people.find.' } }, required: ['id'] },
     run(input, h) {
@@ -278,13 +288,13 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(i.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT i.* FROM instruments i WHERE ${where.join(' AND ')} ORDER BY i.name COLLATE NOCASE, i.id`)
         .filter((i) => has(i.name, i.kind, i.location))
-        .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status));
+        .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status, h));
       return listResult(pageJs(list, input, instrumentRow), 'instrument');
     }
   });
@@ -348,7 +358,10 @@
         id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
         blocks: !!(m.start_time && m.end_time), projectId: m.project_id
       }));
-      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: instrumentRow(inst), from: input.from, to: input.to }, res) };
+      // While the assistant's contacts are hidden the answer does not repeat the request (the two days it asked for): a day that
+      // is also a stored identifier would read "[hidden]" for a right guess and as itself for a wrong one.
+      const asked = h.ctx.contactsHidden ? {} : { from: input.from, to: input.to };
+      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: instrumentRow(inst) }, asked, res) };
     }
   });
 
@@ -368,14 +381,14 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeArchived) where.push('COALESCE(p.is_archived,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired
                             FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id WHERE ${where.join(' AND ')} ORDER BY p.code COLLATE NOCASE, p.id`)
         .filter((p) => has(p.code, p.title, p.pi_name))
-        .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status));
+        .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status, h));
       return listResult(pageJs(list, input, (p) => ({
         id: p.id, code: p.code, title: p.title, status: p.status || '', isArchived: bool(p.is_archived),
         pi: link(p.pi_id, p.pi_name, p.pi_retired), piName: p.pi_name == null ? '' : UI.retiredName(p.pi_name, p.pi_retired)
@@ -461,10 +474,13 @@
       const bk = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM meetings WHERE project_id=?' + bq.w + ' ORDER BY date, id', bq.prm));
       const se = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM service_entries WHERE project_id=?' + sq.w + ' ORDER BY date, id', sq.prm));
       const cost = { bookings: bk, serviceEntries: se, total: UI.round2(bk.total + se.total) };
-      cost.range = { from: input.from || null, to: input.to || null };
-      cost.covers = (input.from || input.to)
-        ? `Only bookings and service entries dated ${input.from ? 'from ' + input.from : ''}${input.from && input.to ? ' ' : ''}${input.to ? 'to ' + input.to : ''}.`
-        : 'All bookings and service entries of the project, whatever their date.';
+      // Not repeated to an assistant whose contacts are hidden (see instruments.schedule): the days it asked for are its own.
+      if (!h.ctx.contactsHidden) {
+        cost.range = { from: input.from || null, to: input.to || null };
+        cost.covers = (input.from || input.to)
+          ? `Only bookings and service entries dated ${input.from ? 'from ' + input.from : ''}${input.from && input.to ? ' ' : ''}${input.to ? 'to ' + input.to : ''}.`
+          : 'All bookings and service entries of the project, whatever their date.';
+      }
 
       const project = {
         id: p.id, code: p.code, title: p.title, status: p.status || '', priority: p.priority || '', funding: p.funding || '',
@@ -564,10 +580,10 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(g.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT g.* FROM grants g WHERE ${where.join(' AND ')} ORDER BY g.name COLLATE NOCASE, g.id`).filter((g) => has(g.name, g.number));
       return listResult(pageJs(list, input, (g) => Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '', note: g.note || '' })), 'grant');
     }
@@ -711,7 +727,7 @@
   Commands.define({
     name: 'changes.list',
     title: 'Recent Changes',
-    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true.' + PAGING,
+    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',

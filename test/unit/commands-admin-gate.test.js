@@ -135,7 +135,8 @@ describe('the screen half of the gate (js/app.js)', () => {
     const keys = [...src.slice(start, src.indexOf('};', start)).matchAll(/'([a-z-]+)':/g)].map((m) => m[1]);
     assert.ok(keys.length > 40, 'the list was read');
     for (const k of keys) assert.ok(src.includes(`case '${k}'`), `ADMIN_ACTS names "${k}" but handleAct has no such case`);
-    assert.match(src, /function handleAct\(act, el\) \{\n    if \(Object\.prototype\.hasOwnProperty\.call\(ADMIN_ACTS, act\) && !requireAdmin\(ADMIN_ACTS\[act\]\)\) return;/, 'handleAct consults the list before anything else');
+    // The refusal also puts a check box that the click turned over back to what it was (the review of D1, S2), so it is a block.
+    assert.match(src, /function handleAct\(act, el\) \{\n    if \(Object\.prototype\.hasOwnProperty\.call\(ADMIN_ACTS, act\) && !requireAdmin\(ADMIN_ACTS\[act\]\)\) \{\n(?:      \/\/.*\n)+      if \(el && el\.type === 'checkbox'\) el\.checked = !el\.checked;\n      return;\n    \}/, 'handleAct consults the list before anything else, and leaves no box showing a state it is not in');
   });
 });
 

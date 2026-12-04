@@ -123,7 +123,9 @@
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
       staff: (has(input, 'staff') ? input.staff : (cur ? cur.staff : []))
         .map((st) => ({ id: st.id, start: st.start || '', end: st.end || '' })),
-      groupDiscount: input.groupDiscount || ''
+      groupDiscount: input.groupDiscount || '',
+      // Whether the caller said anything about the lab (an edit that does not leaves the lab it holds alone).
+      labSent: has(input, 'groupOrg')
     };
     if (v.projectId == null) v.projectId = null;
     if (v.grantId == null) v.grantId = null;
@@ -158,17 +160,34 @@
      Two labs that differ only by an underscore ("Bio_Lab" and "BioLab") are never mixed up. */
   // What the single-line box makes of a stored text: h.line without the hidden-character check.
   const asLine = (v) => String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim();
-  function checkLab(value, h, s) {
+  // What an assistant whose contacts are hidden is told when a lab does not fit: the same sentence whichever way it failed (not on the
+  // list, could be several, or could be two spellings of the one the booking holds), with the labs on the list, which are stored.
+  // When the lab the booking holds is the very one that was refused (it differs from a lab on the list only by spaces), the list
+  // would send the assistant round in a circle: that refusal says to leave the lab out to keep the one the booking holds.
+  const LAB_NOTE = (labs, keepsOwn) => ({ assistant: { message: keepsOwn
+    ? `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}, or leave the lab out to keep the one this booking holds.`
+    : `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}.` } });
+
+  function checkLab(value, h, s, sent) {
     const stored = s && s.group_org ? s.group_org : null;
-    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
-    if (stored !== null && asLine(stored) === value) return stored;
-    if (!value) return '';
-    if (stored !== null && stored === value) return stored;
     const labs = h.labs();
-    if (labs.includes(value)) return value;
     // A name that holds a hidden character is shown so that two look-alike names can be told apart.
     const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
-    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
+    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
+    if (stored !== null && asLine(stored) === value) {
+      // The Edit dialog sends every lab trimmed, so for a person at the app the trimmed spelling IS the lab the booking holds
+      // (that echo must not move it). An outside caller can leave the lab out to keep it: when it sends the trimmed spelling and a lab on
+      // the list has exactly that spelling, it is choosing between two labs that differ only by spaces, which a value without spaces
+      // around it cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
+      if (sent && h.ctx.actor === 'ai' && value && value !== stored && labs.includes(value)) {
+        return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs, true));
+      }
+      return stored;
+    }
+    if (!value) return '';
+    if (stored !== null && stored === value) return stored;
+    if (labs.includes(value)) return value;
+    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg', LAB_NOTE(labs));
     const exact = Commands.fold(value);
     const same = labs.filter((l) => Commands.fold(l) === exact);
     if (stored !== null && !same.includes(stored) && Commands.fold(stored) === exact) same.push(stored);
@@ -190,7 +209,7 @@
     if (near.length === 1) return near[0];
     if (!near.length && stored !== null && Commands.foldLoose(stored) === loose) return stored;
     if (near.length > 1) return ambiguous(near);
-    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg');
+    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg', LAB_NOTE(labs));
   }
 
   function noRepeatedIds(h, list, field, what) {
@@ -224,7 +243,7 @@
     // list), or the one already stored. Compared with Commands.fold, so case, accents and stray
     // direction marks do not matter; what is stored is the stored value's own spelling (an edit
     // that re-sends the lab does not change it) or else the list's.
-    v.groupOrg = checkLab(v.groupOrg, h, s);
+    v.groupOrg = checkLab(v.groupOrg, h, s, v.labSent);
     // B6 / BK-36 / FB-18: a term on the booking-category list, exact match, or the stored value.
     v.category = h.vocab('BOOKING_CATEGORY', v.category, { field: 'category', label: 'Category', current: s ? (s.category || '') : null });
     // FB-10: a picker can never hold the same record twice.
@@ -634,15 +653,15 @@
   function occurrenceConflicts(dates, check, now) {
     if (dates.length === 1) {
       const conflicts = findConflicts(Object.assign({ date: dates[0] }, check), now);
-      return { list: conflicts, text: conflicts.join('; ') };
+      return { list: conflicts, text: conflicts.join('; '), byDate: conflicts.length ? [{ date: dates[0], conflicts }] : [] };
     }
-    const byDate = [];
+    const lines = []; const byDate = [];
     dates.forEach((d) => {
       const c = findConflicts(Object.assign({ date: d }, check), now);
-      if (c.length) byDate.push(`${d}: ${c.join('; ')}`);
+      if (c.length) { lines.push(`${d}: ${c.join('; ')}`); byDate.push({ date: d, conflicts: c }); }
     });
-    const text = byDate.length ? `Conflicts on ${byDate.length} date(s) — ${byDate.join(' | ')}` : '';
-    return { list: text ? [text] : [], text };
+    const text = lines.length ? `Conflicts on ${lines.length} date(s) — ${lines.join(' | ')}` : '';
+    return { list: text ? [text] : [], text, byDate };
   }
 
   // The confirmations, asked only once nothing is left to refuse, so a person is never asked a
@@ -780,7 +799,11 @@
   Commands.define({
     name: 'bookings.price',
     title: 'Price Booking',
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent.',
+    fromRequest: true,
+    // Text that comes from stored records only (an instrument's or a person's name, a unit, a tier's name): the lab, the
+    // problems' wording and the like repeat the request and are not given to an assistant whose contacts are hidden.
+    assistantKeep: ['name', 'costUnit', 'tierName'],
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
@@ -838,7 +861,15 @@
   Commands.define({
     name: 'bookings.conflicts',
     title: 'Check Booking Conflicts',
-    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked.',
+    fromRequest: true,
+    // Built from stored bookings, instruments and people; the staff and repeat advisories repeat the category and the repeat
+    // settings and are not given to an assistant whose contacts are hidden.
+    assistantKeep: ['conflicts', 'instrumentStatus'],
+    // A series' sentence ("Conflicts on N date(s) — <date>: …") holds the dates the caller sent, and a date can spell the tail of a stored number,
+    // so it never sits inside text that is hidden by value: the assistant gets `byDate` instead, each date (as sent, in a field of its own) with
+    // the clashes of that day, which are worded from stored records only.
+    assistantOmit: (data) => (data && data.occurrences > 1 ? ['conflicts'] : []),
+    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. `byDate` (present only when there is a clash) lists each day that has one, with that day\'s clashes. While the person has not allowed the assistant to see contact details, the answer is terse: the staff and repeat warnings are not returned, and the clashes of a repeating booking come back day by day in `byDate` only, not as one sentence.',
     readOnly: true,
     input: {
       type: 'object',
@@ -887,10 +918,9 @@
         else dates = plan.dates;
       }
       const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
-      return {
-        message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'),
-        data: { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory }
-      };
+      const data = { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory };
+      if (clash.byDate.length) data.byDate = clash.byDate;       // only a day that has a clash is listed
+      return { message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'), data };
     }
   });
 

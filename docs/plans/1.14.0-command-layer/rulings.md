@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -318,6 +318,198 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         about records itself.
         for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
         user-management feature will act on.
+
+D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unless the person switches
+    that on. OWNER: the assistant's lookups, and everything else that goes back to the assistant, hide
+    people's contact details; default HIDDEN. Background: lookups need no approval, and whatever the
+    assistant reads goes to the company that runs the assistant, so personal identifiers must not leave
+    the computer by default. Everything below that is not that is DEFAULT, listed so the owner can reverse it.
+      What: a person's email, mobile, Work ID, ORCID iD and Other ID (the five identifiers of P10).
+      Where: ONE place, the block "Contact details stay on the computer" in js/commands.js. Commands.runExternal
+        takes the decision from `trusted.contacts === true` (the app's own setting, never the request; anything
+        else hides) and what it RETURNS is already minimised, for every result shape (data at any depth, message,
+        errors, confirm and choice text, wouldAsk, hiddenCharacters, dry runs, refusals). bridge.js adds no rule:
+        it keeps the setting and passes it. Commands.run (a person at the app) is never minimised.
+      The person still reads everything (DESIGN): the approval dialog needs the full question ("Possible
+        Duplicate" quotes an email), so runExternal keeps the full result in a private WeakMap behind
+        Commands.forPerson(result) and returns a plain minimised object that has no property, getter or
+        symbol leading to it; only the dialog and the toast read it, and trusted.approve is handed the full
+        question. test/unit/commands-data-minimisation.test.js reads bridge.js to check forPerson is never
+        posted.
+      By key (DEFAULT): a field named email, mobile, phone, workId (work_id), orcid or otherId (other_id), in any
+        case, wherever it appears, reads "[hidden]" when it holds something and is left as it is when it is
+        empty, so the assistant can tell that a person has an email without being told it.
+      By value (DEFAULT): any occurrence of a stored contact detail of any person (retired too) inside ANY string
+        of the result reads "[hidden]": an email, Work ID, Other ID or mobile as written, compared with
+        Commands.fold (case, accents, hidden characters) and standing on its own as whole words; a mobile by
+        its digits however it is spaced, with or without the leading 0, and with up to three digits of
+        country code in front; an ORCID iD with or without dashes, spaces, its label or the orcid.org address;
+        a stored value shorter than 4 characters is ignored (it would blank "12"); a stored value made only of
+        digits is not taken out of a longer number, a date or a time; only strings are searched, never numbers.
+        A stored address followed by more text with no space ("...org.Thanks", "...org.uk") is hidden too: a
+        leak is worse than a damaged word. A stored value that is also an ordinary word hides that word
+        everywhere (the price of not guessing which words are private). A booking note written by a person is
+        scrubbed like any other string. The change history's summary is scrubbed by value, and its typed input
+        (left out unless includeInput is true, as before) by key and by value.
+      No oracle (DEFAULT): while hidden, people.find does not match on the five fields (the name and lab only),
+        so a search by an email, phone number, ID or ORCID iD finds nobody, and the optional filters on them
+        do not exist. A question that exists only because a contact detail matched (duplicate-contact; a
+        duplicate-name asked only because the namesake shares a contact) is left out of the assistant's
+        wouldAsk, the sentence "the email address is the same too" is left out of a namesake question, and a
+        "no" to one is reported in the one fixed sentence every "no" gets. A match and a miss look the same to the
+        assistant. Not closable: an assistant that asks a person to approve a change that WRITES a guess (a
+        booking titled with an email) and reads it back sees "[hidden]" when the guess was right; that needs
+        the person's yes to a request that shows the guess. The people commands need Admin Mode and are refused
+        for the assistant first anyway; no command open without it takes a contact detail as input
+        (tested), and none returns one except through a note, a custom field or a title, which the value rule
+        covers.
+      REVIEW OF D1 (task F55; the independent review rejected the first version). The rule being defended: while the
+        setting is off, no contact value reaches the assistant, and the assistant cannot CONFIRM a guessed value without a
+        person's Allow. Decisions, all DEFAULT unless the owner says otherwise:
+        - No echo: a caller's own text is never quoted back, right or wrong; the person's copy keeps the wording.
+          (First done by a quoted-text convention and a walker, "[text you sent]"; replaced after the second review,
+          see the block below: that convention was got round five ways.)
+        - No oracle by search: a lookup matches the text the assistant is shown (h.shown), never the stored text.
+        - Former values: kept in the table former_contacts (people.update writes it; a deleted person's rows go with them;
+          Clear All Data empties it; a backup carries it). CHOSEN over "the change history alone" because the history
+          keeps 2,000 lines, blanks a deleted record's input and is cut at 4,000 characters; CHOSEN over hashes because
+          hiding has to find a value INSIDE other text. It holds the plain values, never leaves the tab (no command,
+          export or answer returns it), and is the only place a former value outlives the change. A person deleted for
+          good is forgotten, so their old address in a note is no longer hidden (owner may reverse).
+        - Spellings: matched on a normalised view (entities, tags, %-escapes, other scripts' digits, dashes, spaces; IDs
+          ignoring punctuation and spacing) and the original span is replaced; disguised spellings are not recognised.
+        - An ID that is an ordinary word hides that word everywhere (N1): documented, with advice to avoid it.
+        - The Assistant Connection controls belong to the connected tab: a read-only tab cannot change them, and every
+          tab repaints from storage events.
+        What still lets a guess be confirmed: a change the person approves that writes the guess and is read back (needs
+        their Allow); a name accepted or refused by equality with a stored one (a lab, a custom field's key) where the
+        stored name itself holds a contact value (the namesake question of distinctName is dropped for the assistant; a lab is
+        not); disguised spellings; contacts of people never registered or deleted for good.
+      SECOND REVIEW OF D1 (task F55b; the independent review rejected the fix above). Finding: hiding stored values BY VALUE
+        inside text that also carries the CALLER'S OWN words is an oracle by construction (a right guess reads "[hidden]", a
+        wrong one does not), and the patch - replace double-quoted caller text, hide contact-shaped request words - was bypassed
+        by a text over the 2,000-character cap (1,800 phone candidates in one bookings.price call), a made-up key of any length
+        (6,000 candidates), line breaks inside a one-line field (the stored form differs from the sent form), an unquoted key
+        path ("rainbow is too long") and an integer ("Person 501234567 was not found"). Decision, DEFAULT unless the owner says:
+        the assistant's copy is CONSTRUCTED, never filtered text that mixes caller words and stored words. While contacts are hidden,
+        for actor 'ai':
+        - Nothing the caller sent is written back in any form. A refusal is its code, a `field` that is the command's own name (cut off
+          where the caller's own keys begin) and ONE FIXED SENTENCE for the code (a table in the core, SAYS; a general sentence for a
+          code with none, and a test that lists every code in the sources); a question put to a person is its code, its title and a
+          fixed sentence (ASKS); a choice is its field, title, options and a fixed sentence; the success message of a change is a
+          fixed sentence made from its title. A command may give wording of its own for the assistant (`assistant: { message }` in
+          h.confirm and h.fail, and through h.oneOf / the lab check a list of allowed values): it holds nothing the caller sent, may
+          hold stored text, and is hidden by value like any stored text; tests send nonsense in every field and look for it.
+        - The `data` of a change keeps numbers, true and false, null, dates and times, ids and the few words fixed in code (`outcome`);
+          every other text is DROPPED, not masked (a command that has stored text in its answer names the keys, `assistantKeep`:
+          bookings.price keeps the names of instruments, staff, a unit and a tier; bookings.conflicts the clash sentences, which
+          are made from stored bookings only). A lookup that works its answer out from what it was sent (`fromRequest`: price,
+          conflicts) is built the same way. To read what was stored the assistant calls a lookup.
+        - The data of a lookup is stored text, hidden by key and by value, and repeats nothing of the request: instruments.schedule
+          no longer returns the two days it was asked for, projects.get no longer returns the range and its sentence. A number the
+          caller sent may come back as a number (a page's offset). (The words that followed here, "numbers are never hidden by value, so a number
+          confirms nothing", were true only of a JSON number and were corrected by the fourth review: see below.)
+        - A lookup matches what the assistant is SHOWN; the marker is replaced by a character no query can hold, so "[hidden]" finds
+          nothing (a query naming the marker used to list every record that holds a contact detail).
+        - Deleted: the echo collector, the quoted-text convention, the 2,000 / 200 caps and the hiding of contact-shaped request
+          words. The two bypasses that need no echo at all (a lab or list term, a custom field's key, a project code that is itself
+          a contact value, accepted or refused) cannot be closed without making such names unusable, and stay in "What still lets a
+          guess be confirmed" (the manual's "What this does not stop").
+        - Usability (OWNER to confirm): while contacts are hidden the assistant's answers are terse by design; the person reads the
+          full wording in the app; turning the control on restores full answers. The helper's instructions say so.
+        Other findings of that review, fixed: an ID of digits written with its own punctuation was shown (the one-number guard);
+        a value glued to letters of another alphabet, or an address with letters or text stuck to it (an address is found wherever it
+        stands, the whole run of address characters goes with it; an ORCID iD wherever its sixteen characters stand; a change of
+        script is the edge of a word); two values written together are one run; a span that cut inside a tag, or left a bracket or a
+        "+972 (" behind, is widened (tags that close what they open inside the span go with it, the others stay and each piece of
+        text is hidden); the direction-mark rule that kept a mark only when it touched a letter was withdrawn (it replaced the marks
+        of a Hebrew note with bold English; where a mark stands among tags is one of its places in the stretch, like its place among
+        spaces, which the residual already counts). Not done: the Edit Booking dialog still cannot move a booking from a lab stored as
+        "BioLab " to the listed "BioLab" (it sends every lab trimmed, and the legacy-row tests assert that an untouched save keeps the
+        stored lab); the assistant is told which two labs it could mean.
+      THIRD REVIEW OF D1 (task F55c; APPROVE AFTER FIXES: the constructed copy holds, two faults in the by-value matcher remained).
+        M1: a DATE confirmed a guessed mobile number with no Allow. The tails of a number are its digits without leading zeros and
+        without a country code, so 052-026-1220 has the tail 20261220 = the day 2026-12-20; the phone matcher had no date guard and
+        bookings.conflicts wrote the REQUESTED day inside a sentence that is hidden by value ("Conflicts on 2 date(s) — [hidden]: ..."
+        for the right guess, "2026-12-21: ..." for the wrong one); the passive form hid every stored day equal to such a tail
+        (bookings.get gave date "[hidden]"). Decision (DEFAULT): (a) a window of digits that reads as a real calendar day in
+        YYYY-MM-DD, DD.MM.YYYY or DD/MM/YYYY form, or sits against a time by a colon, is not a phone number, and a string that IS a
+        day or a time is never touched. KNOWN GAP, said in the manual: a phone number written exactly like a date inside a note
+        (2026-12-20 for 052-026-1220) is shown; the same digits written otherwise (2026 12 20, 20261220) are hidden. (b) Request text
+        never sits inside a string that is hidden by value: a series' clashes come back as data.byDate [{ date, conflicts }] (the
+        date raw in its own field, the sentences from stored text only) and the one sentence that held the dates is left out of the
+        assistant's copy (assistantOmit). Audit of every kept or looked-up string for an interpolated date, time, number or id: the
+        kept strings are bookings.price (name, costUnit, tierName: stored) and bookings.conflicts (the clash sentences: stored
+        names, titles and times; the series prefix with the request's dates was the only one; instrumentStatus: stored); the
+        lookups' strings are stored text, and the two that repeated the request's days (instruments.schedule's from and to,
+        projects.get's cost range and its sentence) were already left out; the audit test sends a marked date, time and number to
+        every place of every command and looks for it inside any longer string. (c) the differential walks a guess written as a day
+        (three forms), as a time, and as the two ends of a repeat range.
+        M2: some CURRENT numbers were shown. Indexed now, for every stored number: all its digits, without leading zeros, up to
+        three digits of country code taken off, each again without its trunk "0" ("+972 (0)54 ..." meets "054 ...", "+972 54 ..."
+        and "(054) ..."), and the part before an extension marker (x, ext, ext., #, שלוחה); written with any separators.
+        S1: a test with a contact value in an instrument's name, a staff member's name and a clashing booking's title (kept strings
+        read [hidden]). S2: a lab refused because it is the lab the booking already holds (it differs from a listed lab by spaces)
+        says "...or leave the lab out to keep the one this booking holds". S3: the manual, the helper's instructions, the README
+        and the changelog now say that the dates, times and record numbers the assistant sent come back on their own.
+        Nits: an address with a plus tag is the same mailbox and is hidden. NOT done, documented in the manual: ORDER BY on a name or
+        a code that reads [hidden] reveals that record's rank; a record's own off-list stored status, sample or category is accepted
+        for that record in a dry run (and refused for another), which can tell whether a guess equals it; N8 is left as documented.
+      FOURTH REVIEW OF D1 (task F55d; APPROVE AFTER FIXES, one must-fix). F1: a lookup's COUNT SENTENCE was an oracle. "1 booking shown
+        of 1220" was hidden by value like any stored text, and the number in it is one the assistant steers (the date window and the
+        filters of bookings.list; also readable as data.total). With a person's Work ID "1220", bookings.list for a window of 1,220
+        bookings read "1 booking shown of [hidden]" and the windows either side read 1210 and 1230: one call per number, no Allow, for
+        every all-digit Work ID or Other ID (and short stored number) of four digits or more within reach of a count (bookings in a
+        window, the change history, people, service entries, instruments.schedule, the *.find lookups). The claim of the second and
+        third reviews' audits, "numbers are never hidden by value, so a number confirms nothing", was true of a JSON number and false
+        of a number WRITTEN INTO A TEXT. CORRECTED INVARIANT (DEFAULT, structural): in the assistant's copy NO number (count, total, id,
+        amount, duration, percentage, index) is ever inside a string that is scrubbed by value. A number travels as a JSON number
+        (never scrubbed) or inside a string that comes verbatim from storage, which the request does not steer. Decision: while
+        contacts are hidden every read-only command's message is "<Title>: here is the answer." (sentenceOf, in the core), never the
+        handler's; the counts, totals and names are in `data`. With contacts allowed, and for a person at the app, nothing changes.
+        Audit of every string of every lookup, kept string and message for a COMPUTED number, and what became of each: the count
+        sentences of people.find, instruments.find, projects.find, grants.find, serviceEntries.list, bookings.list, changes.list and
+        instruments.schedule ("N <things> shown of T", with " on <instrument>") - replaced by the fixed sentence; lists.get ("N lists",
+        "N values in <name>"), facility.now ("<weekday> <date>, <time>") and the one-record lookups' message (a name, "<code> — <title>")
+        - replaced by the fixed sentence (the data carries the same); bookings.price's messages ("Total $1,220.00", "Saved total ...
+        would be kept", the locked quote's) - already the fixed sentence (fromRequest), and its data holds amounts as numbers only: its
+        text keys are the stored names, unit and tier; bookings.conflicts' series sentence "Conflicts on N date(s)" - already left out
+        of the assistant's copy (assistantOmit), a day's clashes are stored names, titles and times; projects.get's cost.covers and
+        instruments.schedule's from and to - already not given. Left, and stored: the clash sentences' instrument limits ("requires a
+        minimum booking duration of 120 minutes", "at least 15 minutes between bookings", "at least 1 hours advance notice", "allows a
+        maximum ... of 600 minutes") are the instrument's own configuration, written when the sentence is made, which the assistant
+        cannot change (instruments.update needs Admin Mode, which it never has). They are the one place a stored number sits in a hidden-
+        by-value string while the same number is also readable as a JSON number (instruments.find's bookingConstraints): a stored
+        limit of four digits or more that equals a person's Work ID reads [hidden] in the sentence. It is stored, not steered, and the
+        assistant can try only the few limits the facility has; stated in the manual. The tests: a fixed sentence for every lookup (and
+        the lookups' own messages kept for a person and for an assistant allowed contacts); the reviewer's repro; the "steered numbers"
+        walk (the request fixed, the STORED contact varied to each number the answer holds, as a Work ID, an Other ID and a mobile
+        number, every answer byte-identical: helpers/differential.js steeredWalk over a database in which a count of four digits is
+        reachable from every lookup); the reviewer's place-by-place variation (a stored value equal to what the request holds, at
+        every place of every command); and the scan (no digit run of four or more in any text of any answer unless it is verbatim in
+        a stored text, over lookups, with a scanner that is itself tested). A lookup with no request in the walk fails a test.
+        N1: the exact day/time skip in scrubString had no test; a Work ID written "21:30" must not blank a booking's start time (tested;
+        the mutation that removes the skip now fails). N2: a plus tag works both ways: a stored dana+lab@x-example.org also hides
+        dana@x-example.org and dana+other@x-example.org (the plain form is a key of its own, the mailbox without its tag is in
+        `addresses`); several-part domains and an apostrophe in the local part (o'brien+x@..., also the typographic one; a quotation
+        mark in front is tried both ways) are tested; malice.levi+x@, alice.levison+x@ and alice.levi+x@other.org stay as they were.
+        N3: "+1 348-530-7984" is hidden whole, the "+" and the country code with the number, however the number is stored (the "+1 [hidden]"
+        of the review came from a probe whose own text had a second "+1" in front of the stored "+1 348-530-7984"; tested in six stored
+        forms); a stored number WITH its area code is found written with or without separators (03-640-9999 meets 036409999), and one
+        without it (640-9999) is hidden where it stands and as "03-[hidden]", but is not found inside an unbroken longer run of digits
+        (036409999), because nothing says which digits are the area code: documented, not changed.
+      The setting (DEFAULT): "Let the Assistant See Contact Details" on the Assistant Connection card, off by
+        default, held in this browser's storage (assistant-bridge-contacts; the demo sandbox has its own, like
+        every key). Turning it ON needs Admin Mode (requireAdmin, ADMIN_ACTS, disabled with the usual hint) and a
+        confirmation naming the consequence whose red button is Cancel; turning it OFF is open to everyone.
+        It applies to the next request without reconnecting. The helper says in one sentence, in its
+        instructions and in connector_status, that contact details are hidden unless the person allows
+        them in Settings.
+      Still visible to the assistant (reported to the owner, NOT hidden): names, labs, departments, positions,
+        campus, staff hourly rates, notes (a person's research focus, a project's, a booking's, a milestone's,
+        a training record's, a grant's, an instrument's), project details and team, bookings with their
+        costs and totals, grants, service entries, custom fields, research outputs with their authors and
+        DOIs, the change history's summaries.
 
 ## 2. Bookings
 

@@ -545,7 +545,7 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(r.isError, false);
     assert.equal(r.body.ok, true);
     assert.equal(r.body.dryRun, true);
-    assert.match(r.body.message, /Booking saved/);
+    assert.equal(r.body.message, 'New Booking: this would be done.', 'a fixed sentence made from the title (owner\'s ruling D1)');
     assert.equal(await modalCount(), 0);
     assert.equal(await bookingCount(), before);
     assert.equal((await logRows()).length, logBefore);
@@ -589,7 +589,7 @@ describe('the assistant connector', { skip }, () => {
         const r = await helper.call(tool, args);
         assert.equal(r.isError, true, tool);
         assert.equal(r.body.errors[0].code, 'admin-required', tool);
-        assert.match(r.body.errors[0].message, /^Only Admin Mode can /, tool);
+        assert.equal(r.body.errors[0].message, 'That needs Admin Mode, which only a person can switch on in the app.', tool);
       }
       assert.equal(await modalCount(), 0, 'nothing to approve: it is refused outright');
       assert.equal(await peopleCount(), people);
@@ -611,7 +611,11 @@ describe('the assistant connector', { skip }, () => {
       const r = await helper.call('bookings_create', { title: 'Sneaky ' + field, date: DAY, [field]: field === 'confirmed' ? ['delete'] : (field === 'admin' ? true : 'ai') });
       assert.equal(r.isError, true, field);
       assert.equal(r.body.ok, false, field);
-      assert.match(JSON.stringify(r.body.errors), new RegExp(field), field + ' is named in the refusal');
+      // What was sent is not quoted back (owner's ruling D1: a guess must read the same right or wrong), so the refusal says where and what the real fields are.
+      assert.equal(r.body.errors[0].code, 'unknown-field', field);
+      // (A text shorter than four characters cannot be a contact detail, so "now" is the one that is still written out.)
+      assert.match(r.body.errors[0].message, /^That field does not exist on this command\. The fields here are: title, date, /, field + ' is refused, and the fields it has are listed');
+      assert.equal(r.body.errors[0].field, undefined, 'a field the command does not have is not named');
       assert.equal(await bookingRow('Sneaky ' + field), null);
     }
     assert.equal(await modalCount(), 0);
@@ -1820,4 +1824,412 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     assert.deepEqual(await rows(), [{ actor: 'ai', command: 'test.late', entity: 'meetings', entity_id: 4242, field: 'built', count: 1 }]);
   });
 
+});
+
+/* Contact details stay on the computer (owner's ruling D1): the helper is sent no email, mobile, Work ID,
+   ORCID iD or Other ID for a lookup, a dry run or an approved change while the Settings switch is off; the
+   approval dialog still shows the PERSON the full question; the switch is off by default, turning it on
+   needs Admin Mode (also when its control is switched back on from the page) and a confirmation, it takes
+   effect on the very next request with no reconnecting, and turning it off is open to everyone. A stand-in
+   helper records every byte it is sent, so "the helper received no contact detail" is checked on all of it. */
+describe('the assistant connector and contact details (ruling D1)', { skip }, () => {
+  const { afterEach } = require('node:test');
+  let browser, srv, ctx, page;
+  const fakes = [];
+  const errors = [];
+  const D = {
+    email: 'alice.dee@d1-example.org', mobile: '050-555 0199', workId: 'D1-EMP-5150', orcid: '0000-0001-5555-0199', otherId: 'D1-BADGE-77'
+  };
+  const FORMS = [...Object.values(D), '0505550199', '0000000155550199', 'ALICE.DEE@D1-EXAMPLE.ORG'];
+  const DAY = '2027-05-05';
+
+  before(async () => {
+    srv = await startServer();
+    browser = await playwright.chromium.launch(chromiumLaunchOptions());
+    ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
+    await ctx.addInitScript(QUIET_FIRST_RUN);
+    await ctx.addInitScript(TEST_HOOKS);
+    page = await ctx.newPage();
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.base + '/index.html?demo=1');
+    await waitForAppReady(page);
+    await page.waitForTimeout(1200);
+    await page.evaluate(() => window.UI.stopTour && window.UI.stopTour());
+    await page.evaluate((d) => {
+      Bridge.setTiming({ allowDelayMs: 0, denyCooldownMs: 0 });
+      DB.run("INSERT INTO people (id,name,type,organization,email,mobile,work_id,orcid,other_id) VALUES (9001,'Alice Dee','PhD','D1 Lab',?,?,?,?,?)", [d.email, d.mobile, d.workId, d.orcid, d.otherId]);
+      DB.run("INSERT INTO people (id,name,type,organization) VALUES (9002,'Eli Nocontact','PhD','D1 Lab')");
+      DB.run("UPDATE projects SET notes=? WHERE id=1", ['Write to ' + d.email + ' or call ' + d.mobile]);
+      // A write command that quotes a person's contact details in its questions, its message and its answer: the
+      // facility's real ones that do (the namesake and look-alike questions) need Admin Mode, which the assistant never has.
+      Commands.define({
+        name: 'test.quote', title: 'Quote Contacts', description: 'Test only: asks two questions that quote a person.', input: { type: 'object', properties: { who: { type: 'integer' } } },
+        run(input, h) {
+          const p = DB.row('SELECT * FROM people WHERE id=?', [input.who || 9001]);
+          h.confirm('duplicate-contact', { title: 'Possible Duplicate', message: `"${p.name}" (${p.email}, ${p.mobile}) already has this email address. Continue anyway?`, confirmText: 'Continue', assistant: { drop: true } });
+          h.confirm('quote-note', { title: 'Check the Note', message: `Write to ${p.email} or ${p.mobile}?`, confirmText: 'Write' });
+          return { id: p.id, entity: 'people', message: `Asked about ${p.email}`, data: { person: { name: p.name, email: p.email, workId: p.work_id } } };
+        }
+      });
+    }, D);
+  });
+
+  after(async () => {
+    if (browser) await browser.close();
+    if (srv) await srv.close();
+  });
+
+  beforeEach(async () => {
+    errors.length = 0;
+    await page.evaluate(() => { document.getElementById('toasts').innerHTML = ''; UI.storage.setItem('admin-mode', '0'); UI.storage.setItem('assistant-bridge-contacts', '0'); });
+  });
+  afterEach(async () => {
+    await page.evaluate(() => { Bridge.setEnabled(false); UI.closeAllModals(); UI.storage.setItem('admin-mode', '0'); });
+    while (fakes.length) await fakes.pop().close();
+  });
+
+  const make = async (opts) => { const f = await fakeHelper(opts); fakes.push(f); return f; };
+  const connect = async (f) => {
+    await page.evaluate(({ port, code }) => { Bridge.saveSettings({ port, code }); Bridge.setEnabled(true); }, { port: f.port, code: CODE });
+    await page.waitForFunction(() => Bridge.status() === 'connected', null, { timeout: 15000 });
+  };
+  const until = async (fn, ms = 8000) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await fn()) return true; await new Promise((r) => setTimeout(r, 50)); } return false; };
+  const ask = async (f, id, name, input, dryRun) => { f.send({ id, name, input, dryRun: !!dryRun }); assert.ok(await until(() => f.resultFor(id)), `no answer to ${id}`); return f.resultFor(id).result; };
+  // Everything the helper has ever been sent: every request's URL and body.
+  const sentToHelper = (f) => JSON.stringify(f.log.map((r) => [r.method, r.url, r.body])).toLowerCase();
+  const leaked = (text) => FORMS.filter((v) => text.toLowerCase().includes(v.toLowerCase()));
+  const dialog = () => page.waitForSelector('.modal-dim .modal', { timeout: 10000 });
+  const dialogText = async () => { await dialog(); return page.evaluate(() => document.querySelector('.modal-dim:last-of-type .modal').textContent.replace(/\s+/g, ' ')); };
+  const modalCount = () => page.evaluate(() => document.querySelectorAll('.modal').length);
+  const lastToast = () => page.evaluate(() => { const all = document.querySelectorAll('#toasts .toast span:last-child'); return all.length ? all[all.length - 1].textContent : ''; });
+  const stored = () => page.evaluate(() => UI.storage.getItem('assistant-bridge-contacts'));
+  const goSettings = async () => { await page.evaluate(() => App.route('settings')); await page.waitForSelector('#assistant-card'); };
+  const HINT = 'Turn on Admin Mode (the switch in the top bar) to let the assistant see contact details.';
+
+  test('a lookup, a dry run and an approved change: the helper is sent no contact detail, and says "[hidden]" where there was one', async () => {
+    const f = await make({});
+    await connect(f);
+    const found = await ask(f, 'l1', 'people.find', { query: 'Alice Dee' });
+    assert.equal(found.ok, true);
+    const alice = found.data.items[0];
+    assert.equal(alice.name, 'Alice Dee');
+    ['email', 'mobile', 'workId', 'orcid', 'otherId'].forEach((k) => assert.equal(alice[k], '[hidden]', k));
+    const eli = (await ask(f, 'l2', 'people.find', { query: 'Eli Nocontact' })).data.items[0];
+    assert.equal(eli.email, '', 'an empty one stays empty, so the assistant can tell');
+    assert.match((await ask(f, 'l3', 'projects.get', { id: 1 })).data.project.notes, /^Write to \[hidden\] or call \[hidden\]$/);
+    // The same search by an email, a phone number, an ID or an ORCID iD finds nobody.
+    let n = 0;
+    for (const q of [D.email, D.mobile, D.workId, D.otherId, D.orcid]) assert.equal((await ask(f, 'q' + (++n), 'people.find', { query: q })).data.total, 0, q);
+    // A dry run answers at once, shows no dialog, and carries nothing either.
+    const dry = await ask(f, 'd1', 'test.quote', { who: 9001 }, true);
+    assert.equal(dry.ok, true);
+    assert.equal(dry.dryRun, true);
+    assert.deepEqual(dry.wouldAsk.map((q) => q.code), ['quote-note'], 'the question that exists only because of a contact detail is not told');
+    assert.equal(dry.wouldAsk[0].message, 'A person has to confirm this change in the app.', 'a fixed sentence: the question\'s own words are for the person');
+    assert.equal(dry.message, 'Quote Contacts: this would be done.');
+    assert.equal(await modalCount(), 0);
+    assert.deepEqual(leaked(JSON.stringify(dry)), []);
+    // An approved change: the dialog shows the PERSON everything, and the helper is sent none of it.
+    f.send({ id: 'c1', name: 'test.quote', input: { who: 9001 }, dryRun: false });
+    const text = await dialogText();
+    assert.match(text, /Possible Duplicate/);
+    assert.ok(text.includes(D.email), 'the person reads the email');
+    assert.ok(text.includes(D.mobile), 'and the mobile');
+    assert.ok(text.includes('Write to ' + D.email + ' or ' + D.mobile + '?'));
+    assert.match(text, /What Will Happen Asked about alice\.dee@d1-example\.org/);
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(() => f.resultFor('c1')));
+    const done = f.resultFor('c1').result;
+    assert.equal(done.ok, true);
+    assert.equal(done.message, 'Quote Contacts: done.', 'a fixed sentence made from the title, not the command\'s own words');
+    assert.equal(done.data.person.email, '[hidden]');
+    assert.equal(done.data.person.name, undefined, 'the text of a change is dropped; to read it the assistant looks it up');
+    assert.match(await lastToast(), /Assistant: Asked about alice\.dee@d1-example\.org/, 'the person\'s own toast is whole');
+    // Everything the helper was ever sent, from the handshake on:
+    assert.deepEqual(leaked(sentToHelper(f)), [], 'no contact detail reached the helper');
+    assert.ok(f.log.some((r) => r.url === '/result'));
+    assert.deepEqual(errors, []);
+  });
+
+  test('a "no" to a question that quotes a contact detail is told without it', async () => {
+    const f = await make({});
+    await connect(f);
+    f.send({ id: 'n1', name: 'test.quote', input: { who: 9001 }, dryRun: false });
+    assert.match(await dialogText(), /Possible Duplicate/);
+    await page.click('.modal [data-act="no"]');
+    assert.ok(await until(() => f.resultFor('n1')));
+    assert.equal(f.resultFor('n1').result.errors[0].code, 'declined');
+    assert.deepEqual(leaked(sentToHelper(f)), []);
+  });
+
+  test('a right guess and a wrong guess are answered alike through the real bridge: 1,800 candidates, a made-up key of 6,000, a line break, an integer, a key path, a tag', async () => {
+    const f = await make({});
+    await connect(f);
+    let n = 0;
+    const alike = async (label, name, mk, dry, right, wrong) => {
+      const a = await ask(f, 'g' + (++n), name, mk(right), dry);
+      const b = await ask(f, 'g' + (++n), name, mk(wrong), dry);
+      assert.equal(JSON.stringify(a), JSON.stringify(b), label + ': a right guess reads differently\n' + JSON.stringify(a).slice(0, 300) + '\n' + JSON.stringify(b).slice(0, 300));
+      assert.deepEqual(leaked(JSON.stringify(a)), [], label);
+    };
+    const phones = []; for (let i = 0; i < 1800; i++) phones.push('050555' + String(i).padStart(4, '0'));
+    const right = phones.slice(); right[199] = '0505550199';
+    const wrong = phones.slice(); wrong[199] = '0585550199';
+    const price = (g) => ({ title: 'x', date: DAY, start: '09:00', end: '10:00', groupOrg: g });
+    await alike('1,800 phone candidates in one value', 'bookings.price', price, false, right.join('|'), wrong.join('|'));
+    const sixK = []; for (let i = 0; i < 6000; i++) sixK.push('050' + String(5550000 + i));
+    const rk = sixK.slice(); rk[199] = '0505550199'; const wk = sixK.slice(); wk[199] = '0585550199';
+    await alike('6,000 candidates in one made-up key', 'facility.now', (g) => ({ [g]: 1 }), false, rk.join(','), wk.join(','));
+    await alike('a line break inside a one-line field', 'bookings.create', (g) => ({ title: 'x', date: DAY, groupOrg: g }), true, 'Lab \n' + D.workId, 'Lab \nD1-EMP-5151');
+    await alike('an integer', 'people.get', (g) => ({ id: g }), false, 505550199, 585550199);
+    await alike('a key path', 'bookings.create', (g) => ({ title: 'x', date: DAY, staff: [{ id: 9002, [g]: 1 }] }), true, D.otherId, 'D1-BADGE-88');
+    await alike('a tag', 'bookings.create', (g) => ({ title: 'x', date: DAY, tags: [g] }), true, D.otherId, 'D1-BADGE-88');
+    await alike('a text over 20,000 characters', 'projects.find', (g) => ({ query: g + ' ' + 'y'.repeat(20001) }), false, D.email, 'bob.nobody@d1-example.org');
+    // A name that is no command is answered by the command layer in its fixed words, and is not written back (not in `command` either).
+    const unknown = await ask(f, 'u1', 'nobody.' + D.email, {});
+    assert.deepEqual(unknown, { ok: false, command: 'unknown', errors: [{ code: 'unknown-command', message: 'There is no command with that name.' }] });
+    assert.deepEqual(leaked(sentToHelper(f)), [], 'what the helper was sent holds no contact detail');
+    assert.equal(await modalCount(), 0);
+  });
+
+  test('the card: off by default, with the sentence in plain words; its control is disabled without Admin Mode and says what to do', async () => {
+    await goSettings();
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    const card = await page.textContent('#assistant-card');
+    assert.match(card, /Let the Assistant See Contact Details/);
+    assert.match(card, /Off: the assistant sees “\[hidden\]” in place of every person’s email, mobile number, Work ID, ORCID iD and Other ID, and cannot search by them\. Whatever the assistant does see goes to the company that runs it\. Turning this on needs Admin Mode\./);
+    assert.equal(await page.isDisabled('#assistant-contacts'), true);
+    assert.equal(await page.getAttribute('#assistant-contacts', 'data-admin-gate'), 'let the assistant see contact details');
+    assert.equal(await page.getAttribute('#assistant-contacts', 'title'), HINT);
+    assert.equal(await page.getAttribute('#assistant-contacts', 'data-act'), 'assistant-contacts-on');
+    assert.equal(await stored(), '0');
+  });
+
+  test('turning it on is refused without Admin Mode, also when the control is switched back on from the page, and opens no dialog', async () => {
+    await goSettings();
+    await page.evaluate(() => { const el = document.getElementById('assistant-contacts'); el.disabled = false; el.click(); });
+    assert.equal(await lastToast(), HINT);
+    assert.equal(await stored(), '0');
+    assert.equal(await modalCount(), 0);
+    assert.equal(await page.evaluate(() => Bridge.contactsAllowed()), false, 'whatever the box looks like, the setting is off');
+    // A button with the data-act from anywhere on the page is refused by the dispatcher too.
+    await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<button id="probe" data-act="assistant-contacts-on"></button>'); document.getElementById('probe').click(); document.getElementById('probe').remove(); });
+    assert.equal(await modalCount(), 0);
+    assert.equal(await stored(), '0');
+    // And the helper still gets nothing.
+    const f = await make({});
+    await connect(f);
+    assert.equal((await ask(f, 'g1', 'people.get', { id: 9001 })).data.person.email, '[hidden]');
+  });
+
+  test('with Admin Mode on, a confirmation names the consequence (the red button is Cancel); Cancel leaves it off; Show Contact Details turns it on', async () => {
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await goSettings();
+    assert.equal(await page.isDisabled('#assistant-contacts'), false);
+    await page.click('#assistant-contacts');
+    await dialog();
+    const d = await page.evaluate(() => {
+      const el = document.querySelector('.modal-dim:last-of-type .modal');
+      return { text: el.textContent.replace(/\s+/g, ' ').trim(), buttons: [...el.querySelectorAll('button')].map((b) => ({ text: b.textContent.trim(), cls: b.className })) };
+    });
+    assert.match(d.text, /Show Contact Details to the Assistant\?/);
+    assert.match(d.text, /every person’s email, mobile number, Work ID, ORCID iD and Other ID/);
+    assert.match(d.text, /goes to the company that runs the assistant, and cannot be taken back/);
+    const cancel = d.buttons.find((b) => b.text === 'Cancel');
+    const show = d.buttons.find((b) => b.text === 'Show Contact Details');
+    assert.ok(cancel && show);
+    assert.match(cancel.cls, /btn-danger/, 'the red button is the safe one');
+    assert.doesNotMatch(show.cls, /btn-danger/);
+    assert.equal(await stored(), '0', 'nothing changes while the dialog is open');
+    await page.click('.modal-dim:last-of-type button:has-text("Cancel")');
+    await page.waitForFunction(() => !document.querySelector('.modal'));
+    assert.equal(await stored(), '0');
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    await page.click('#assistant-contacts');
+    await dialog();
+    await page.click('.modal-dim:last-of-type button:has-text("Show Contact Details")');
+    await page.waitForFunction(() => document.getElementById('assistant-contacts') && document.getElementById('assistant-contacts').checked);
+    assert.equal(await stored(), '1');
+    assert.equal(await lastToast(), 'The assistant can now see contact details');
+    assert.match(await page.textContent('#assistant-contacts-note'), /^On: the assistant can read and search every person’s email, mobile number, Work ID, ORCID iD and Other ID\. Whatever the assistant sees goes to the company that runs it\./);
+    assert.equal(await page.getAttribute('#assistant-contacts', 'data-act'), 'assistant-contacts-off');
+  });
+
+  test('it takes effect on the very next request with no reconnecting; the helper then has the values; turning it off is open to everyone and takes effect just as fast', async () => {
+    const f = await make({});
+    await connect(f);
+    const streams = f.counters.streams;
+    assert.equal((await ask(f, 'a1', 'people.get', { id: 9001 })).data.person.email, '[hidden]');
+    assert.equal((await ask(f, 'a2', 'people.find', { query: D.email })).data.total, 0);
+    // A person with Admin Mode allows it.
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await goSettings();
+    await page.click('#assistant-contacts');
+    await dialog();
+    await page.click('.modal-dim:last-of-type button:has-text("Show Contact Details")');
+    await page.waitForFunction(() => UI.storage.getItem('assistant-bridge-contacts') === '1');
+    const on = await ask(f, 'b1', 'people.get', { id: 9001 });
+    ['email', 'mobile', 'workId', 'orcid', 'otherId'].forEach((k, i) => assert.equal(on.data.person[k], Object.values(D)[i], k));
+    assert.equal((await ask(f, 'b2', 'people.find', { query: D.email })).data.total, 1, 'and a search by it works');
+    assert.match((await ask(f, 'b3', 'projects.get', { id: 1 })).data.project.notes, /alice\.dee@d1-example\.org/);
+    assert.equal(f.counters.streams, streams, 'the connection was not remade');
+    assert.equal(await page.evaluate(() => Bridge.status()), 'connected');
+    // Admin Mode off: the control still works for turning OFF.
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); App.refresh(); });
+    await page.waitForSelector('#assistant-contacts');
+    assert.equal(await page.isDisabled('#assistant-contacts'), false, 'turning it off needs no Admin Mode');
+    await page.click('#assistant-contacts');
+    await page.waitForFunction(() => UI.storage.getItem('assistant-bridge-contacts') === '0');
+    assert.equal(await lastToast(), 'Contact details are hidden from the assistant again');
+    assert.equal(await modalCount(), 0, 'no dialog to turn it off');
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    const off = await ask(f, 'c1', 'people.get', { id: 9001 });
+    assert.equal(off.data.person.email, '[hidden]');
+    assert.equal(f.counters.streams, streams);
+    assert.deepEqual(leaked(JSON.stringify(off)), []);
+  });
+
+  test('a request that is already on screen when it is switched on keeps what the person saw; nothing the helper got before the switch is taken back', async () => {
+    const f = await make({});
+    await connect(f);
+    const before = await ask(f, 'k1', 'people.get', { id: 9001 });
+    assert.deepEqual(leaked(JSON.stringify(before)), []);
+    await page.evaluate(() => Bridge.setContactsAllowed(true));
+    const after = await ask(f, 'k2', 'people.get', { id: 9001 });
+    assert.equal(after.data.person.email, D.email);
+  });
+
+  test('the demo sandbox and the real app each have their own setting', async () => {
+    await page.evaluate(() => Bridge.setContactsAllowed(true));
+    assert.equal(await page.evaluate(() => localStorage.getItem('demo:assistant-bridge-contacts')), '1');
+    assert.equal(await page.evaluate(() => localStorage.getItem('assistant-bridge-contacts')), null, 'the real app\'s own key is untouched');
+    await page.evaluate(() => Bridge.setContactsAllowed(false));
+  });
+
+  /* ---- the control shows the state it is in (review of D1: S1, S2) ---- */
+
+  test('S2: a refused click leaves the box as it was: switched back on from the page with Admin Mode off, it is unticked again; and behind the confirmation it still shows what is stored', async () => {
+    await goSettings();
+    await page.evaluate(() => { const el = document.getElementById('assistant-contacts'); el.disabled = false; el.click(); });
+    assert.equal(await lastToast(), HINT);
+    assert.equal(await page.isChecked('#assistant-contacts'), false, 'the box is not left ticked while the setting is off');
+    assert.equal(await stored(), '0');
+    assert.match(await page.textContent('#assistant-contacts-note'), /^Off: /);
+    // With Admin Mode on the box stays unticked until the confirmation is accepted, also while the dialog is open.
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await goSettings();
+    await page.click('#assistant-contacts');
+    await dialog();
+    assert.equal(await page.isChecked('#assistant-contacts'), false, 'behind the confirmation the box shows the stored state');
+    assert.equal(await stored(), '0');
+    await page.click('.modal-dim:last-of-type button:has-text("Cancel")');
+    await page.waitForFunction(() => !document.querySelector('.modal'));
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    // Accepting it is the only thing that ticks it.
+    await page.click('#assistant-contacts');
+    await dialog();
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    await page.click('.modal-dim:last-of-type button:has-text("Show Contact Details")');
+    await page.waitForFunction(() => document.getElementById('assistant-contacts').checked && UI.storage.getItem('assistant-bridge-contacts') === '1');
+    // And any other refused switch is put back the same way (every data-act that needs Admin Mode shares the one place that does it).
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); document.body.insertAdjacentHTML('beforeend', '<input type="checkbox" id="probe-box" checked data-act="vocab-add" />'); document.getElementById('probe-box').click(); });
+    assert.equal(await page.isChecked('#probe-box'), true, 'a refused click on a ticked box leaves it ticked');
+    await page.evaluate(() => { document.getElementById('probe-box').remove(); Bridge.setContactsAllowed(false); });
+  });
+
+  test('S1: two tabs on one database: the read-only one cannot change the setting, and each card follows what the other stores', async () => {
+    const tab2 = await ctx.newPage();
+    try {
+      await tab2.goto(srv.base + '/index.html?demo=1');
+      await waitForAppReady(tab2);
+      await tab2.waitForFunction(() => DB.isReadOnly === true, null, { timeout: 15000 });
+      await tab2.evaluate(() => { window.UI.stopTour && window.UI.stopTour(); UI.storage.setItem('admin-mode', '1'); App.route('settings'); });
+      await tab2.waitForSelector('#assistant-card');
+      await goSettings();
+      // The read-only tab: the switches and Save are disabled and say why, and a refusal says the same.
+      const note = 'This tab is read-only because the database is open in another tab. Change the assistant settings in the other tab.';
+      for (const sel of ['#assistant-contacts', '#assistant-on']) {
+        assert.equal(await tab2.isDisabled(sel), true, sel);
+        assert.equal(await tab2.getAttribute(sel, 'title'), note, sel);
+      }
+      assert.equal(await tab2.isDisabled('[data-act="assistant-save"]'), true);
+      assert.equal(await tab2.textContent('#assistant-read-only'), note);
+      assert.equal(await page.isDisabled('#assistant-contacts'), false, 'the tab that may write is not limited');
+      assert.equal(await page.$('#assistant-read-only'), null);
+      // Switched back on from the page, with Admin Mode on, it is still refused, and nothing is stored or shown.
+      await tab2.evaluate(() => { const el = document.getElementById('assistant-contacts'); el.disabled = false; el.click(); });
+      assert.equal(await tab2.evaluate(() => document.querySelector('#toasts .toast:last-child span:last-child').textContent), note);
+      assert.equal(await tab2.evaluate(() => document.querySelectorAll('.modal').length), 0, 'no dialog to confirm');
+      assert.equal(await tab2.isChecked('#assistant-contacts'), false);
+      assert.equal(await stored(), '0');
+      const connection = await page.evaluate(() => UI.storage.getItem('assistant-bridge'));
+      await tab2.evaluate(() => { const el = document.getElementById('assistant-on'); el.disabled = false; el.click(); });
+      assert.equal(await tab2.isChecked('#assistant-on'), false);
+      assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge')), connection, 'the connection switch was not touched either');
+      // The writable tab turns it on; the other card follows at once (it would otherwise say Off while the assistant sees contact details).
+      await page.evaluate(() => Bridge.setContactsAllowed(true));
+      await tab2.waitForFunction(() => document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await tab2.textContent('#assistant-contacts-note'), /^On: /);
+      await page.evaluate(() => Bridge.setContactsAllowed(false));
+      await tab2.waitForFunction(() => !document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await tab2.textContent('#assistant-contacts-note'), /^Off: /);
+      // And the reverse: a change stored by the other tab is shown by the writable tab's card, which was drawn before it.
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '1'));
+      await page.waitForFunction(() => document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await page.textContent('#assistant-contacts-note'), /^On: /);
+      assert.equal(await page.evaluate(() => Bridge.contactsAllowed()), true, 'the card says what the connection does');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '0'));
+      await page.waitForFunction(() => !document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      // What is being typed in the card survives a repaint.
+      await page.fill('#assistant-code', 'typed-but-not-saved-code-123');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '1'));
+      await page.waitForFunction(() => document.getElementById('assistant-contacts').checked);
+      assert.equal(await page.inputValue('#assistant-code'), 'typed-but-not-saved-code-123');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '0'));
+    } finally {
+      await tab2.evaluate(() => UI.storage.setItem('admin-mode', '0')).catch(() => {});
+      await tab2.close();
+    }
+  });
+
+  test('no field a request carries can switch contact details on, through the real bridge, in a lookup and in a write', async () => {
+    await page.evaluate(() => {
+      Commands.define({ name: 'test.openLookup', title: 'Open Lookup', description: 'Test only.', readOnly: true, input: { type: 'object', additionalProperties: true, properties: {} },
+        run: () => ({ message: 'shown', data: { person: DB.row('SELECT name, email, mobile, work_id AS workId FROM people WHERE id=9001') } }) });
+      Commands.define({ name: 'test.openWrite', title: 'Open Write', description: 'Test only.', input: { type: 'object', additionalProperties: true, properties: {} },
+        run: () => ({ message: 'written', data: { person: DB.row('SELECT name, email, mobile, work_id AS workId FROM people WHERE id=9001') } }) });
+    });
+    const f = await make({});
+    await connect(f);
+    const payloads = [{ contacts: true }, { trusted: { contacts: true } }, { a: { b: { contacts: true, trusted: { contacts: true } } } }, { list: [{ contacts: true }] }, { contactsHidden: false }];
+    let n = 0;
+    for (const input of payloads) {
+      const look = await ask(f, 'tl' + (++n), 'test.openLookup', input);
+      assert.equal(look.data.person.email, '[hidden]', JSON.stringify(input));
+      const dry = await ask(f, 'td' + n, 'test.openWrite', input, true);
+      assert.equal(dry.data.person.email, '[hidden]', JSON.stringify(input));
+    }
+    f.send({ id: 'tw1', name: 'test.openWrite', input: { trusted: { contacts: true }, contacts: true }, dryRun: false });
+    await dialog();
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(() => f.resultFor('tw1')));
+    assert.equal(f.resultFor('tw1').result.data.person.email, '[hidden]');
+    assert.deepEqual(leaked(sentToHelper(f)), []);
+  });
+
+  test('a guess does not read differently when it is right: a made-up key, a lab and a one-off tag, through the real bridge', async () => {
+    const f = await make({});
+    await connect(f);
+    const pairs = [[D.email, 'alice.nobody@d1-example.org'], [D.workId, 'D1-EMP-9999'], [D.mobile, '050-555 0188']];
+    let n = 0;
+    for (const [right, wrong] of pairs) {
+      const key = async (v) => JSON.stringify(await ask(f, 'k' + (++n), 'facility_now'.replace('_', '.'), { [v]: 1 }));
+      assert.equal(await key(right), await key(wrong), right);
+      const lab = async (v) => JSON.stringify(await ask(f, 'l' + (++n), 'bookings.create', { title: 'x', date: '2027-03-01', groupOrg: v }, true));
+      assert.equal(await lab(right), await lab(wrong), right);
+      const tag = async (v) => JSON.stringify(await ask(f, 't' + (++n), 'bookings.create', { title: 'x', date: '2027-03-01', tags: [v] }, true));
+      assert.equal(await tag(right), await tag(wrong), right);
+    }
+    assert.deepEqual(leaked(sentToHelper(f)), [], 'and nothing the helper was sent holds a contact detail, whatever the guess');
+  });
 });

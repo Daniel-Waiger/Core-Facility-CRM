@@ -87,6 +87,19 @@ an optional `dryRun`, which the helper takes out of the arguments and passes bes
 `connector_status` is the helper's own tool; it says whether a tab is connected and where the
 pairing code is shown, but never the code or the file's path. (With no usable pairing code it, like every tool, answers with the sentence about the extension's Pairing Code instead.)
 
+## Contact details are hidden from the assistant (owner's ruling D1)
+
+Whatever the assistant reads goes to the company that runs it, and a lookup needs no approval, so a
+person's email, mobile, Work ID, ORCID iD and Other ID are **hidden by default**: they read `"[hidden]"`
+(an empty one stays empty), a search looks only at the text the assistant is shown, and every message, question and change summary that
+quotes one, a former one included, has it replaced. What the assistant types is never written back to it in any form: while they are hidden its copy of a result is built, not filtered (a refusal is its code, the command's own field name and one fixed sentence; a change's message is made from its title and its data keeps only numbers, dates, times, ids and a few fixed words, each date or time on its own and never inside a sentence; a lookup repeats nothing of the request and starts with one fixed sentence made from its title, "<Title>: here is the answer.", its counts, totals and amounts being plain numbers in `data`: no number is ever written inside a text that is hidden by value, because "1 booking shown of 1220" would read `[hidden]` for a person whose Work ID is 1220), so a guess reads the same right or wrong and the answers are terse by design. The helper does none of that and holds nothing: the rule is one place in the
+app, `Commands.runExternal` (`trusted.contacts`, from the Settings switch "Let the Assistant See Contact
+Details", which only a person with Admin Mode can turn on), so what the tab posts to `POST /result` is
+already minimised. The approval dialog still shows the person the full text, through
+`Commands.forPerson(result)`, which the tab never posts. The helper only tells the assistant, in its
+`instructions` and in `connector_status` (`contactDetails`), what `"[hidden]"` means, why the answers are short and where the person
+changes it. See `docs/plans/1.14.0-command-layer/rulings.md`, ruling D1, and `js/commands.js`.
+
 The helper answers an `initialize` with the client's `protocolVersion` only when it is one of
 `2024-11-05`, `2025-03-26`, `2025-06-18`, otherwise the newest of those. It never replies to a
 message that has no id. A second `tools/call` under a request id that is still waiting is dropped: a line goes to stderr and nothing is written to the client, because any answer under that id would be taken for the first call's.

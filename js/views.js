@@ -1870,11 +1870,17 @@
   /* ---------------- Settings ---------------- */
   /* The Assistant Connection card (Settings). The status line is patched in place by app.js when the
      bridge's status changes (see paintAssistantStatus), so a half-typed code is never wiped. */
+  // The connection and the contact-details choice are held in this browser's storage and read by the one tab that is connected (the
+  // tab that may write). A tab that is read-only because the database is open elsewhere could change what the connected tab does while
+  // its own card shows something else, so it cannot change them: the controls are disabled and say why.
+  const READ_ONLY_HINT = 'This tab is read-only because the database is open in another tab. Change the assistant settings in the other tab.';
+  function tabGate() { return global.DB.isReadOnly ? ` disabled data-read-only-gate title="${esc(READ_ONLY_HINT)}"` : ''; }
   function assistantCard() {
     const B = global.Bridge;
     if (!B) return '';
     const on = B.enabled();
     const status = B.status();
+    const contacts = B.contactsAllowed();
     const changes = global.DB.rows("SELECT at, summary FROM change_log WHERE actor = 'ai' ORDER BY id DESC LIMIT 10");
     const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
     return `
@@ -1882,10 +1888,11 @@
       <div class="card-title">${ic('sparkles')} Assistant Connection</div>
       <div class="card-body">
         <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings, whatever Admin Mode is set to here.</div>
+        ${global.DB.isReadOnly ? `<div class="admin-hint" id="assistant-read-only" data-read-only-note>${esc(READ_ONLY_HINT)}</div>` : ''}
         <div class="row mb-8">
           <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
           <label class="row" style="cursor:pointer;gap:8px">
-            <input type="checkbox" id="assistant-on" ${on ? 'checked' : ''} data-act="assistant-toggle" />
+            <input type="checkbox" id="assistant-on" ${on ? 'checked' : ''} data-act="assistant-toggle"${tabGate()} />
             <span class="small font-medium">${on ? 'On' : 'Off'}</span>
           </label>
         </div>
@@ -1907,11 +1914,24 @@
             <div class="faint small mt-8">The same code must be in the extension's settings in Claude Desktop. Generate one here, copy it, paste it there, then save.</div>
           </div>
         </div>
-        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save">${ic('check')} Save Connection Settings</button>
+        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save"${tabGate()}>${ic('check')} Save Connection Settings</button>
         <div class="assistant-status mt-12" id="assistant-status" data-status="${esc(status)}" role="status">
           <span class="ast-dot" aria-hidden="true"></span>
           <span class="assistant-status-text">${esc(B.describe(status))}</span>
         </div>
+        <div class="divider"></div>
+        <div class="row mb-8">
+          <div class="grow"><div style="font-weight:600">Let the Assistant See Contact Details</div></div>
+          <label class="row" style="cursor:pointer;gap:8px">
+            ${contacts
+    ? `<input type="checkbox" id="assistant-contacts" checked data-act="assistant-contacts-off"${tabGate()} />`
+    : `<input type="checkbox" id="assistant-contacts" data-act="assistant-contacts-on"${tabGate() || gateField('let the assistant see contact details')} />`}
+            <span class="small font-medium">${contacts ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <div class="faint small" id="assistant-contacts-note">${contacts
+    ? 'On: the assistant can read and search every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID. Whatever the assistant sees goes to the company that runs it. Turn this off to hide them again.'
+    : 'Off: the assistant sees \u201C[hidden]\u201D in place of every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID, and cannot search by them. Whatever the assistant does see goes to the company that runs it. Turning this on needs Admin Mode.'}</div>
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Recent Assistant Changes</div>
         ${changes.length ? `
@@ -2346,6 +2366,7 @@
     adminGate: gate,
     adminGateField: gateField,
     adminNote,
+    assistantCard,
     navCalendar,
     calToday,
     statusBadge,

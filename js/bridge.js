@@ -23,6 +23,12 @@
  *     and what a dry run says would happen, and only Allow runs it for real.
  *   • trusted.admin is ALWAYS false, whatever Admin Mode is in this tab. A billing decision stays
  *     in the app.
+ *   • Contact details (email, mobile, Work ID, ORCID iD, Other ID) are hidden from the assistant unless a
+ *     person with Admin Mode has switched that on in Settings (owner's ruling D1). The bridge holds no rule
+ *     about it: it passes the choice as trusted.contacts, and what runExternal returns is already minimised,
+ *     so that is what it posts. The approval dialog (and the toast) read Commands.forPerson(result), the
+ *     full text, because a question that quotes an email is for the person. forPerson is never an argument
+ *     of postResult: test/unit/commands-data-minimisation.test.js reads this file to check it.
  *   • Requests are handled strictly one at a time, and only a few may wait.
  *   • Hidden characters (owner's ruling H1): the command layer stores them as "_" and reports it in
  *     the result's `hiddenCharacters`. The bridge only COUNTS the requests that carried any (a real
@@ -71,6 +77,7 @@
   const KEY_CODE = 'assistant-bridge-code';
   const KEY_FLAGGED = 'assistant-bridge-flagged';        // how many requests carried hidden characters
   const KEY_SUSPENDED = 'assistant-bridge-suspended';    // '1' once the limit was reached
+  const KEY_CONTACTS = 'assistant-bridge-contacts';      // '1' once a person with Admin Mode has let the assistant see contact details
   const FLAG_LIMIT = 3;
 
   const STATUS_TEXT = {
@@ -109,6 +116,17 @@
     return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : DEFAULT_PORT;
   }
   function code() { return UI().storage.getItem(KEY_CODE) || ''; }
+  // Contact details (email, mobile, Work ID, ORCID iD, Other ID) are hidden from the assistant unless this
+  // is on (owner's ruling D1). The bridge only keeps the choice and hands it to the command layer with every
+  // request; what is hidden, and how, is decided there (Commands.runExternal), never here. Read afresh for each
+  // request, so a change in Settings applies to the next one without reconnecting.
+  function contactsAllowed() { return UI().storage.getItem(KEY_CONTACTS) === '1'; }
+  function setContactsAllowed(on) { UI().storage.setItem(KEY_CONTACTS, on ? '1' : '0'); }
+  const trustedNow = () => ({ admin: false, contacts: contactsAllowed() });
+  // Whether a localStorage key (a `storage` event from another tab) is one of this card's settings, so that the card can say what is stored.
+  const SETTING_KEYS = [KEY_ON, KEY_PORT, KEY_CODE, KEY_FLAGGED, KEY_SUSPENDED, KEY_CONTACTS];
+  // A storage event names the key as it is stored: the demo sandbox's own have the prefix js/ui.js gives them.
+  const isSettingKey = (key) => key === null || SETTING_KEYS.map((k) => (global.IS_DEMO ? 'demo:' + k : k)).includes(key);
 
   function setStatus(next) {
     if (status === next) return;
@@ -371,9 +389,10 @@
 
   /* ---------------- Handling one request ---------------- */
 
-  const declined = (name) => ({ ok: false, command: name, errors: [{ code: 'declined', message: 'The person did not allow this change.' }] });
-  const failure = (name, code, message) => ({ ok: false, command: name, errors: [{ code, message }] });
-  const commandLabel = (name) => (typeof name === 'string' ? name.slice(0, 100) : 'unknown');
+  // The name a refusal carries: a command's own name, never text the caller made up (nothing it sent is written back to it).
+  const commandLabel = (name) => (typeof name === 'string' && global.Commands && global.Commands.has(name) ? name : 'unknown');
+  const declined = (name) => ({ ok: false, command: commandLabel(name), errors: [{ code: 'declined', message: 'The person did not allow this change.' }] });
+  const failure = (name, code, message) => ({ ok: false, command: commandLabel(name), errors: [{ code, message }] });
 
   // Calls arrive from the helper one at a time, but this side does not rely on that: it queues, lets
   // only a few wait, and answers the rest at once with a refusal.
@@ -473,23 +492,26 @@
     if (!Commands) return failure(name, 'internal-error', 'The command layer is not loaded.');
     const index = new Map(Commands.list().map((c) => [c.name, c]));
     const def = index.get(name);
-    if (!def) return failure(name, 'unknown-command', 'There is no command named "' + String(name).slice(0, 100) + '".');
     const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : {};
-    const trusted = { admin: false };
+    // A name that is no command is answered by the command layer, with its fixed sentence (it quotes nothing).
+    if (!def) return Commands.runExternal(name, input, {}, trustedNow());
+    // What runExternal returns is already minimised for the assistant, and is the only thing posted. The
+    // person's own reading of a result (a question that quotes an email) is Commands.forPerson(result):
+    // used for the dialog and the toast below, and never handed to postResult.
 
-    if (def.readOnly) return Commands.runExternal(name, input, {}, trusted);
+    if (def.readOnly) return Commands.runExternal(name, input, {}, trustedNow());
     if (dryRun) {
-      const looked = await Commands.runExternal(name, input, { dryRun: true }, trusted);
+      const looked = await Commands.runExternal(name, input, { dryRun: true }, trustedNow());
       return countHidden(state, looked, name, input) ? suspend(state, name) : looked;
     }
 
     // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes.
-    const first = await Commands.runExternal(name, input, { dryRun: true }, trusted);
+    const first = await Commands.runExternal(name, input, { dryRun: true }, trustedNow());
     if (countHidden(state, first, name, input)) return suspend(state, name);
     if (!first.ok) return first;
 
     state.timer = setTimeout(cancelActive, TIMING.askTimeoutMs);
-    const dryRunNow = () => Commands.runExternal(name, input, { dryRun: true }, trusted);
+    const dryRunNow = () => Commands.runExternal(name, input, { dryRun: true }, trustedNow());
 
     // What the person is shown must be what is true when they read it, and what is true when they
     // press Allow. So the dry run that fills the dialog is made at the moment the dialog opens (the
@@ -501,18 +523,20 @@
       if (!(await untilDialogMayOpen(state))) return declined(name);
       const dry = await dryRunNow();
       if (!dry.ok) return dry;                                  // the request cannot be carried out any more
-      const wouldAsk = Array.isArray(dry.wouldAsk) ? dry.wouldAsk : [];
+      const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
+      const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
       const danger = !!def.destructive || wouldAsk.some((q) => q && q.danger);
-      const shown = approvalHtml(def, input, dry, wouldAsk, danger, '');
-      const yes = await askPerson(state, notice ? approvalHtml(def, input, dry, wouldAsk, danger, notice) : shown);
+      const shown = approvalHtml(def, input, mine, wouldAsk, danger, '');
+      const yes = await askPerson(state, notice ? approvalHtml(def, input, mine, wouldAsk, danger, notice) : shown);
       if (state.withdrawn) return declined(name);
       if (!yes || state.cancelled) return declined(name);
 
       const fresh = await dryRunNow();
       if (!fresh.ok) return fresh;
-      const freshAsk = Array.isArray(fresh.wouldAsk) ? fresh.wouldAsk : [];
+      const freshMine = Commands.forPerson(fresh);
+      const freshAsk = Array.isArray(freshMine.wouldAsk) ? freshMine.wouldAsk : [];
       const freshDanger = !!def.destructive || freshAsk.some((q) => q && q.danger);
-      if (approvalHtml(def, input, fresh, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
+      if (approvalHtml(def, input, freshMine, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
 
       // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
       // asks (the records changed while the person was deciding) is put to them in its own dialog.
@@ -523,10 +547,10 @@
         return askConfirmation(state, confirm);
       };
       // `flagRecorded`: a request that carried hidden characters already has its flag (countHidden).
-      const result = await Commands.runExternal(name, input, {}, { admin: false, approve, flagRecorded: state.counted === true ? state.flag : false });
+      const result = await Commands.runExternal(name, input, {}, Object.assign(trustedNow(), { approve, flagRecorded: state.counted === true ? state.flag : false }));
       if (result.ok) {
         state.changed = true;
-        UI().toast('Assistant: ' + (result.message || def.title));
+        UI().toast('Assistant: ' + (Commands.forPerson(result).message || def.title));
         if (global.App && typeof global.App.refresh === 'function') global.App.refresh();
       }
       return result;
@@ -1101,6 +1125,7 @@
     start, stop, setEnabled, saveSettings,
     status: () => status,
     enabled, port, code,
+    contactsAllowed, setContactsAllowed, isSettingKey,
     suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,
     describe,
     onChange(fn) { listeners.push(fn); },

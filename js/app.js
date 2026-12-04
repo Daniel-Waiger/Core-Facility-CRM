@@ -1422,7 +1422,9 @@
     'retire-tier': 'retire or delete a pricing tier', 'restore-tier': 'restore a pricing tier',
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
-    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list'
+    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
+    // Turning the switch OFF (assistant-contacts-off) is open to everyone; only turning it on is gated.
+    'assistant-contacts-on': 'let the assistant see contact details'
   };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
@@ -1492,7 +1494,13 @@
   }
 
   function handleAct(act, el) {
-    if (Object.prototype.hasOwnProperty.call(ADMIN_ACTS, act) && !requireAdmin(ADMIN_ACTS[act])) return;
+    if (Object.prototype.hasOwnProperty.call(ADMIN_ACTS, act) && !requireAdmin(ADMIN_ACTS[act])) {
+      // A refused click on a check box or a switch must not leave it showing a state it is not in: the click has already turned the
+      // box over, and nothing else will turn it back (a control switched on again from the page is the case). The stored state is
+      // what it was before the click.
+      if (el && el.type === 'checkbox') el.checked = !el.checked;
+      return;
+    }
     switch (act) {
       case 'toggle-sidebar': return toggleSidebar();
       case 'theme-toggle': return UI.toggleTheme();
@@ -1561,6 +1569,8 @@
       case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
       case 'assistant-code-generate': return generateAssistantCode();
       case 'assistant-code-copy': return copyAssistantCode();
+      case 'assistant-contacts-on': return allowAssistantContacts(el);
+      case 'assistant-contacts-off': return hideAssistantContacts();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -2215,7 +2225,7 @@
     return `
       <div class="field">
         <label>Identifiers</label>
-        <div class="faint small mb-8">Fill in at least one of these five. They are how two people with the same name are told apart.</div>
+        <div class="faint small mb-8">Fill in at least one of these five. They are how two people with the same name are told apart. Avoid an ordinary word as a Work ID or an Other ID: while the assistant cannot see contact details, that word is blanked wherever it appears in what the assistant reads.</div>
         <div class="grid cols-2">
           <div class="field"><label for="${prefix}-email">Email Address</label><input type="email" class="input" id="${prefix}-email" value="${v('email')}" placeholder="jane.doe@university.edu" /></div>
           <div class="field"><label for="${prefix}-mobile">Mobile</label><input type="tel" class="input" id="${prefix}-mobile" value="${v('mobile')}" placeholder="Optional" /></div>
@@ -4638,7 +4648,31 @@
   function startAssistantBridge() {
     if (!global.Bridge) return;
     Bridge.onChange(paintAssistantStatus);
+    // The settings live in localStorage, which every tab of this site shares: when another tab changes one, this tab's card says so at
+    // once, so it never shows a switch in a state it is not in. (A storage event is never fired in the tab that made the change.)
+    global.addEventListener('storage', (e) => { if (Bridge.isSettingKey(e.key)) repaintAssistantCard(); });
     Bridge.start({ atBoot: true });
+  }
+
+  // The Assistant Connection card drawn again from what is stored, keeping what is being typed in its two boxes.
+  function repaintAssistantCard() {
+    const card = document.getElementById('assistant-card');
+    if (!card || !global.Views || !Views.assistantCard) return;
+    const port = document.getElementById('assistant-port');
+    const code = document.getElementById('assistant-code');
+    const typing = { port: port ? port.value : null, code: code ? code.value : null, type: code ? code.type : 'password', focus: document.activeElement && card.contains(document.activeElement) ? document.activeElement.id : '' };
+    const wrap = document.createElement('div');
+    wrap.innerHTML = Views.assistantCard();
+    const next = wrap.firstElementChild;
+    if (!next) return;
+    card.replaceWith(next);
+    const port2 = document.getElementById('assistant-port');
+    const code2 = document.getElementById('assistant-code');
+    // What the person had typed and not saved is theirs; a value that was just saved elsewhere is shown only if they had not touched the box.
+    if (port2 && typing.port !== null && port && port.defaultValue !== undefined && typing.port !== String(port.defaultValue)) port2.value = typing.port;
+    if (code2 && typing.code !== null && code && typing.code !== String(code.defaultValue)) code2.value = typing.code;
+    if (code2 && typing.type === 'text') toggleAssistantCodeVisible(document.getElementById('assistant-code-toggle'));
+    if (typing.focus) { const f = document.getElementById(typing.focus); if (f && f.focus) f.focus(); }
   }
 
   // Patches the status line in place (a re-render would wipe a code the person is still typing).
@@ -4671,7 +4705,17 @@
     return { port: portNum, code };
   }
 
+  // The assistant settings are read by the tab that is connected (the one that may write), so a read-only tab cannot change them (see
+  // Views.assistantCard). Said in plain words, with the control put back to what is stored; true when it refused.
+  function assistantReadOnly(el, stored) {
+    if (!DB.isReadOnly) return false;
+    if (el && el.type === 'checkbox') el.checked = stored;
+    UI.toast('This tab is read-only because the database is open in another tab. Change the assistant settings in the other tab.', 'error');
+    return true;
+  }
+
   function saveAssistantSettings() {
+    if (assistantReadOnly(null)) return;
     const fields = readAssistantFields();
     if (!fields) return;
     Bridge.saveSettings(fields);
@@ -4680,6 +4724,7 @@
   }
 
   function toggleAssistant(el) {
+    if (assistantReadOnly(el, Bridge.enabled())) return;
     if (el.checked) {
       // A connection turned off for sending hidden characters (three times) comes back only through
       // a person with Admin Mode, and only then are the mark and the count cleared.
@@ -4694,6 +4739,36 @@
       Bridge.setEnabled(false);
       UI.toast('Assistant connection turned off');
     }
+    refresh();
+  }
+
+  /* "Let the Assistant See Contact Details" (owner's ruling D1). Off by default: what the assistant reads goes
+     to the company that runs it, so a person's email, mobile, Work ID, ORCID iD and Other ID are hidden from
+     it until a person with Admin Mode says otherwise. Not a command (it is a Settings choice held in this
+     browser's storage, like the connection switch), so Admin Mode is checked here as well as by the
+     dispatcher; the rule itself, what is hidden and how, lives in the command layer. Turning it OFF is open
+     to everyone. It applies to the next request, with no reconnecting. */
+  async function allowAssistantContacts(el) {
+    // The box shows what is STORED (off) until the confirmation is accepted, also behind the dialog.
+    if (el) el.checked = false;
+    if (assistantReadOnly(el, false)) return;
+    if (!requireAdmin('let the assistant see contact details')) return;
+    const yes = await UI.confirmModal(
+      'Show Contact Details to the Assistant?',
+      'The assistant will be able to read and search every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID. Whatever it reads goes to the company that runs the assistant, and cannot be taken back. You can turn this off again at any time.',
+      { danger: true, confirmText: 'Show Contact Details' }
+    );
+    // The dialog can outlive the switch: check again before anything is stored.
+    if (!yes || !requireAdmin('let the assistant see contact details')) { refresh(); return; }
+    Bridge.setContactsAllowed(true);
+    UI.toast('The assistant can now see contact details');
+    refresh();
+  }
+
+  function hideAssistantContacts() {
+    if (assistantReadOnly(document.getElementById('assistant-contacts'), true)) return;
+    Bridge.setContactsAllowed(false);
+    UI.toast('Contact details are hidden from the assistant again');
     refresh();
   }
 

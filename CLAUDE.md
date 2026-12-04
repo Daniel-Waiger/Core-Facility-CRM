@@ -317,7 +317,7 @@ own dialogs build it, so it must never be handed anything that came from outside
 is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
-a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`. A `confirm` is
+a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`, and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). A `confirm` is
 **never handed back as a code to send again** (the caller could simply send it): `runExternal`
 awaits `trusted.approve(confirm, …)`, which asks the person in the app, and only their yes
 continues — with no `approve` the command is refused (`approval-unavailable`), and a no is
@@ -532,6 +532,11 @@ only reader is the `changes.list` lookup.
 - A helper two domains need goes into `js/commands.js`, added by whoever owns it; never copy it
   into two domain files, and never call one domain's file from another.
 - Every refusal comes before any question, and one yes answers one question (see the helpers).
+- A lookup (or a command's `data`) that returns a person must be covered by
+  `test/unit/commands-data-minimisation.test.js`: give it a sample input in `SAMPLES` there (the test fails
+  for a lookup without one), and if it matches on a person's email, mobile, Work ID, ORCID iD or Other ID, make
+  it skip them while `h.ctx.contactsHidden` is true. A question that exists only because one of them matched
+  needs `assistant: { drop: true }` in `h.confirm` (ruling D1).
 - A rule compares with the **stored** value (previous section), never "was it sent".
 - `null` means *none* for an optional id, date or time, exactly as blank does, so declare such a
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
@@ -574,6 +579,120 @@ Pairing Code. **There is no lockout** (it was removed: any web page could set it
 tab's answer was refused); a valid session token is never refused because of anyone else's requests,
 and challenges are recognised by a mark only the helper can make, so flooding `/hello` cannot evict the
 tab's (see "Challenges" in `connector/README.md`).
+
+**Contact details stay on the computer (owner's ruling D1).** What the assistant reads goes to the company that
+runs it, and a lookup needs no approval, so a person's email, mobile, Work ID, ORCID iD and Other ID are
+**hidden from it by default**, in ONE place: `Commands.runExternal` (the block "Contact details stay on the
+computer" in `js/commands.js`). The rule it defends: while the setting is off, no contact value reaches the
+assistant, and the assistant cannot CONFIRM a guessed value without a person's Allow. It takes the decision from
+`trusted.contacts === true` (anything else hides; no field of a request, at any depth, can say it:
+`test/unit/commands-data-minimisation-trust.test.js` sends the choice in every shape to commands that accept any input,
+and `assistant-connector.spec.js` does it through the real bridge) and what it RETURNS is already minimised. Four parts:
+
+- **By key:** the five fields by key read `"[hidden]"` (an empty one stays empty) at any depth, and a value after such a
+  key in a string that is the front of a cut-off JSON text is hidden too.
+- **By value:** every contact value ever held, inside ANY string of the result (`message`, `errors`, `confirm`,
+  `wouldAsk`, `data`, a note, a change summary). "Ever held" is the people now (retired too), the table
+  `former_contacts` (a value a person had before `people.update` changed or removed it; dropped by the delete branch of
+  `people.retire`, emptied by Clear All Data, in a backup because it is in the database bytes; written because the change
+  history keeps only 2,000 lines, blanks a deleted record's input and is cut at 4,000 characters, so it cannot be the lasting
+  record), and what the people lines of `change_log` show was typed. A string is compared through a NORMALISED VIEW (entities
+  decoded, tags out by a fixed tag-name list, `%XX` of printable ASCII decoded, every script's digits as 0-9, dash and space
+  variants unified, NFKC, hidden characters out; both with and without tags) and the matching span of the ORIGINAL string is
+  replaced: an email, Work ID, Other ID or ORCID iD by its letters and digits with punctuation and spacing ignored (a trie, at the
+  edge of a word (a change of script is an edge), 4 or more; an address wherever it stands with its `@`, the run of address
+  characters around it going with it; an ORCID iD wherever its sixteen characters stand; two values written together are one run; an
+  all-digit ID only as one number and not inside a date, as stored or, from six digits, with single spaces, dots or dashes between
+  its groups), a mobile by its digits (`eachPhoneKey`: every stored number is indexed as all its digits, without its leading zeros, with up
+  to three digits of country code taken off and each again without its trunk "0" ("+972 (0)54 ..." meets "054 ..." and "+972 54 ..."), and
+  again for the part before an extension marker (`x`, `ext`, `ext.`, `#`, `שלוחה`); it is found with any separators, its brackets and `+`
+  with it, numbers written together found when stored numbers cover the run). **A day or a time is never a phone number (third review):**
+  a window of digits that reads as a real calendar day in `YYYY-MM-DD`, `DD.MM.YYYY` or `DD/MM/YYYY` form (`isDayText`), or is attached to a
+  time by a colon (`10:20261220`), is skipped, and a string that IS a day or a time is returned untouched (`isDayOrTime` in `scrubString`),
+  because the tail of 052-026-1220 is the day 2026-12-20 and a date the caller sent must confirm nothing. KNOWN GAP, said in the manual: a
+  phone number written exactly like a date inside a note is shown. A "+tag" address is the same mailbox, whichever of the two is stored (`idx.addresses` holds the mailbox without its tag, `PLUS_ADDRESS`; an apostrophe is part of a mailbox). A stored phone number is not found inside an unbroken longer run of digits (an area code the stored value lacks): documented in the manual. A span never cuts inside a tag: tags that close what they open inside it go with it,
+  the others stay and each piece of text is hidden (`replaceRanges`). The scrubber never changes stored data. An ID that is an ordinary word hides that word everywhere (N1, said
+  in the manual: avoid it); disguised spellings ("dana (at) x.org") are not recognised.
+- **The assistant's copy is constructed, not filtered (no echo).** Hiding a stored value by value inside text that also holds the
+  caller's own words is an oracle by construction (a right guess reads `[hidden]`, a wrong one does not); quoting, capping or hiding
+  contact-shaped words was got round five ways (over a cap, a made-up key of any length, line breaks in a one-line field, an
+  unquoted key path, an integer), so `forAssistant` builds the copy from parts that hold nothing of the request. While contacts are
+  hidden, for actor `ai`: a refusal is `{ code, message, field? }` where the message is ONE FIXED SENTENCE per code (`SAYS` in the core;
+  a general sentence for a code with none, and a test that every code in the sources has one), the `field` is cut at the last name
+  the command's schema has (`safeField`: a made-up key, or a path through one, is never named), and a command may give wording of
+  its own (`assistant: { message }` in `h.confirm` and `h.fail`, and a list of allowed values through `h.oneOf` and the lab
+  check), which holds no request text and is hidden by value; a question (`wouldAsk`) is its code, its title and a fixed sentence
+  (`ASKS`); a choice is its field, title, options and a fixed sentence; the success message of a change is `"<Title>: done."` or
+  `"<Title>: this would be done."`; the `data` of a change keeps numbers, true and false, null, dates and times, ids and the words
+  fixed in code (`outcome`), and every other text is DROPPED, not masked. A lookup that works its answer out from what it was
+  sent (`fromRequest: true`: `bookings.price`, `bookings.conflicts`) is built like a change, and names the data keys whose text
+  comes from stored records only (`assistantKeep`: instrument and staff names, a unit, a tier's name, the clash sentences); the
+  lab, the problems' wording and the advisories repeat the request and are not given. **Request text never sits inside a string
+  that is hidden by value** (third review): a series' sentence "Conflicts on N date(s) — <date>: …" held the dates the caller sent, and a
+  date can spell the tail of a stored number, so `bookings.conflicts` also returns `byDate: [{ date, conflicts: [stored sentences] }]`
+  (the date raw, in a field of its own) and the command's `assistantOmit(data)` leaves the sentence out of the assistant's copy when
+  the request repeats; audited, nothing else interpolates a date, time, number or id into a kept or looked-up string (the
+  audit test walks every command with a marked date, time and number). The data of any other lookup is stored text
+  (by key and by value, below) and repeats nothing of the request: `instruments.schedule` and `projects.get` do not hand back the
+  days and the filter they were asked for (`h.ctx.contactsHidden`). **A lookup's message is one fixed sentence (D1, fourth review):**
+  while contacts are hidden every read-only command is introduced by `"<Title>: here is the answer."` (`sentenceOf` in the core), never by
+  the handler's own message, because "1 booking shown of 1220" put a number the assistant steers (the window, a filter; it also reads
+  it as `data.total`) inside a string that is hidden by value: with a Work ID of 1220 it read `[hidden]` and the next window did not, one
+  call a number, no Allow. Counts, totals and names are in `data`. **The invariant: in the assistant's copy no number (count, total, id,
+  amount, duration, percentage, index) is ever inside a string that is scrubbed by value** — a number travels as a JSON number (never
+  scrubbed; the older wording "numbers are never hidden by value, so they confirm nothing" was true of those only) or inside a string that
+  comes verbatim from storage (stored text, or a stored limit in a clash sentence: "requires a minimum booking duration of 120 minutes" is the
+  instrument's own configuration, which the assistant cannot steer; it can read the same number as `bookingConstraints`, so a stored limit that
+  equals a contact value is the one thing that can still be told, see the ruling). A new lookup, a new `data` text or a new `assistantKeep` key
+  must not write a count, an amount, a duration or an index into a string; the "steered numbers" walk
+  (`steeredWalk` in `helpers/differential.js`: the request fixed, the STORED contact varied to every number the answer holds, every answer
+  byte-identical) and the scan in `commands-data-minimisation-steered.test.js` (no digit run of four or more in any text of an answer unless
+  it is verbatim in a stored text) fail for it, and so does a lookup with no request in `STEERED_REQUESTS`. The answers are terse by design (the helper's
+  `CONTACTS_SENTENCE` says so); the person reads the full wording through `forPerson`; allowing contacts restores full answers.
+  **A new command needs nothing for this, but a new refusal code needs a sentence in `SAYS`** (the test fails until it has one),
+  a new question code one in `ASKS`, and a handler must never put request text in an `assistant` wording.
+  `test/unit/commands-data-minimisation-echo.test.js` (with `-echo-big` and `-echo-random`, and `helpers/differential.js`) is the test
+  that decides: for EVERY command the assistant is offered and EVERY place a value can stand (each text, each list item, each
+  number, a made-up key at each level, the command's name) a right guess and a wrong guess of the same shape and length (of each of
+  five kinds, a former value and an ordinary word) written plain, quoted, cut by `\n` `\r` `\v` U+2028, as an integer or a numeric
+  string, among 1,800 candidates joined by `|` `;` `,` or a space, as one key of 6,000, over 20,000 characters or inside a list of
+  500 get answers that are IDENTICAL byte for byte (`-dates` adds guesses written as a day in three forms and as a time, and the two
+  ends of a repeat range; `-steered` turns it round, the request fixed and the STORED contact varied to every number an answer holds),
+  dry runs and turned-down runs, with and without Admin Mode; a seeded random
+  walk checks that no text of four characters or more of a request appears in its answer; `assistant-connector.spec.js` repeats a
+  handful of shapes through the real bridge.
+- **No oracle:** a lookup compares the text the assistant would be SHOWN, never the stored text: `h.shown(text)` (set only by
+  `runExternal`), used by the shared `matcher` and `same` in `js/commands-queries.js` and by every text search or text filter
+  of a lookup; a new one must use them (`commands-data-minimisation-search.test.js` asks every question about a stored value and
+  compares the answer with the one for a field that holds `[hidden]`). `people.find` does not match on the five fields, and a
+  question that exists only because a contact value matched, or because a stored name holds one (`h.distinctName`), is marked in
+  `h.confirm` with `assistant: { drop: true }` (or `assistant: { message }`): it is left out of the assistant's `wouldAsk` and a
+  "no" to it is reported in the one fixed sentence every "no" gets. A lookup matches what is shown, and the marker is replaced by a
+  character no query can hold, so a query naming `[hidden]` finds nothing. What remains and is said plainly in the manual: a change
+  the person approves that writes the guess and is then read back; a name accepted or refused by equality with a stored one
+  (`checkLab`, a list term, a project code, a custom field's key) where the stored name itself holds a contact value; disguised
+  spellings; contacts of people never registered or deleted for good.
+
+The person's own reading of a result (a "Possible Duplicate" that quotes an email) is `Commands.forPerson(result)`, kept in a
+private `WeakMap` and NOT a property of the returned object, so a spread, a copy or `JSON.stringify` of what is posted holds none
+of it; only the approval dialog and the toast in `bridge.js` call it, and `trusted.approve` is handed the full question. `run` (a
+person at the app) is never minimised. `bridge.js` holds no rule: it keeps the Settings choice (`UI.storage`
+`assistant-bridge-contacts`, namespaced in the demo sandbox like every key) and passes it as `trusted.contacts` with each request, so
+a change applies to the next one with no reconnecting. The control is "Let the Assistant See Contact Details" on the Assistant
+Connection card: turning it ON is `assistant-contacts-on` (in `ADMIN_ACTS`, `requireAdmin`, the control disabled with the usual hint,
+and a danger confirmation whose button is "Show Contact Details"; the box shows the STORED state until it is accepted, and
+`handleAct` puts any check box whose Admin Mode refusal it made back to what it was), turning it OFF is `assistant-contacts-off` and is
+open. The connection and this choice are held in storage that every tab shares and read by the one tab that is connected, so a
+read-only tab cannot change them (`tabGate` in `views.js`, `assistantReadOnly` in `app.js`: the controls are disabled and say why)
+and a `storage` event repaints the card in every tab (`repaintAssistantCard`, `Bridge.isSettingKey`), so it never shows a state it is
+not in. The helper tells the assistant, in its `instructions` and in `connector_status`, what `[hidden]` means (`CONTACTS_SENTENCE` in
+`connector/server.js`); `people.find`, `people.get` and `changes.list` say it in their descriptions. Tests:
+`commands-data-minimisation.test.js` (every lookup needs a sample, every sample must succeed and leak nothing; the matching
+rules, the questions, the change history, a read of `bridge.js`), the four files above and `-spellings` (every form) and `-former`
+(every kind of change, removal, delete, backup), and the last block of `test/browser/assistant-connector.spec.js` (the stand-in
+helper is sent no contact detail for a lookup, a dry run or an approved change; the dialog still shows the person the question; the
+switch, two tabs). Still visible to the assistant: names, labs, departments, positions, notes, projects, bookings, costs, staff rates
+and grants (the owner may decide to hide more).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
 selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`
