@@ -375,3 +375,71 @@ describe('a mailbox written with a plus tag is the same mailbox (nit)', () => {
     assert.equal(await note('write to alice.levi+x@other-example.org now'), 'write to alice.levi+x@other-example.org now');
   });
 });
+
+describe('a mailbox with a plus tag is the same mailbox, whichever of the two is stored (N2)', () => {
+  test('a stored dana+lab@x-example.org also hides dana@x-example.org, and dana+other@x-example.org', async () => {
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (50,'Dana Tagged','PhD','dana+lab@x-example.org')");
+    assert.equal(await note('write to dana+lab@x-example.org now'), `write to ${H} now`);
+    assert.equal(await note('write to dana@x-example.org now'), `write to ${H} now`);
+    assert.equal(await note('write to Dana+Other@X-Example.org.'), `write to ${H}.`);
+    assert.equal(await note('write to dana+@x-example.org'), `write to ${H}`);
+    assert.equal(await note('write to dana@x-example.com and dana.b@x-example.org and dana.b+x@x-example.org'), 'write to dana@x-example.com and dana.b@x-example.org and dana.b+x@x-example.org', 'other mailboxes are not touched');
+    assert.equal(await note('write to mdana+x@x-example.org and danab+x@x-example.org and dana+x@other.org'), 'write to mdana+x@x-example.org and danab+x@x-example.org and dana+x@other.org');
+    // and it is a value the lookups know: a search cannot find it, the field is hidden by key
+    assert.equal((await Commands.runExternal('people.find', { query: 'dana@x-example.org' }, {}, { admin: false })).data.total, 0);
+  });
+
+  test('a mailbox on a domain with several parts: alice.levi+x@lab-example.org.uk for the stored alice.levi@lab-example.org.uk, and the other way round', async () => {
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (51,'Uk Alice','PhD','alice.levi@lab-example.org.uk')");
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (52,'Uk Tagged','PhD','carol.uk+lab@dept.lab-example.ac.uk')");
+    assert.equal(await note('write to alice.levi+x@lab-example.org.uk now'), `write to ${H} now`);
+    assert.equal(await note('write to alice.levi@lab-example.org.uk now'), `write to ${H} now`);
+    assert.equal(await note('write to carol.uk@dept.lab-example.ac.uk, carol.uk+z@dept.lab-example.ac.uk'), `write to ${H}, ${H}`);
+    assert.equal(await note('alice.levi+x@lab-example.org.il and alice.levi+x@example.org.uk'), 'alice.levi+x@lab-example.org.il and alice.levi+x@example.org.uk');
+  });
+
+  test('an apostrophe in the local part: o\'brien+x@x-example.org, in quotes too, and the typographic apostrophe', async () => {
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (53,'Pat O''Brien','PhD','o''brien@x-example.org')");
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (54,'Quin O Neil','PhD','quin.o\u2019neil+lab@x-example.org')");
+    assert.equal(await note('write to o\'brien+x@x-example.org now'), `write to ${H} now`);
+    assert.equal(await note('write to o\'brien@x-example.org now'), `write to ${H} now`);
+    assert.equal(await note('write to \'o\'brien+x@x-example.org\' now'), `write to '${H}' now`, 'a quotation mark in front is not part of the mailbox');
+    assert.equal(await note('write to <o\'brien+x@x-example.org>'), `write to <${H}>`);
+    assert.equal(await note('write to o\u2019brien+x@x-example.org'), `write to ${H}`);
+    assert.equal(await note('write to quin.o\'neil@x-example.org and quin.o\u2019neil+z@x-example.org'), `write to ${H} and ${H}`);
+    assert.equal(await note('write to xo\'brien+x@x-example.org and o\'briens+x@x-example.org'), 'write to xo\'brien+x@x-example.org and o\'briens+x@x-example.org');
+  });
+
+  test('a text full of apostrophes and plus signs is scrubbed in time proportional to its length', async () => {
+    const text = ("'".repeat(40) + 'a+' + "'".repeat(40) + 'b@x-example.org ').repeat(200);
+    const t0 = Date.now();
+    assert.equal(await note(text.slice(0, 19000)), text.slice(0, 19000));
+    assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
+  });
+});
+
+describe('a number written with its country code, or with an area code the stored number lacks (N3)', () => {
+  test('+1 348-530-7984 is hidden whole, the "+" and the country code with the number, whichever way the number is stored', async () => {
+    for (const stored of ['348-530-7984', '+1 348-530-7984', '(348) 530-7984', '3485307984', '+13485307984', '1-348-530-7984']) {
+      DB.run('DELETE FROM people WHERE id=55');
+      DB.run("INSERT INTO people (id,name,type,mobile) VALUES (55,'Us Number','PhD',?)", [stored]);
+      for (const text of ['call +1 348-530-7984 now', 'call +1 (348) 530-7984 now', 'call +1-348-530-7984 now', 'call +1.348.530.7984 now', 'call 1 348 530 7984 now', 'call +1 3485307984 now']) {
+        assert.equal(await note(text), `call ${H} now`, `${stored} / ${text}`);
+      }
+      assert.equal(await note('call +1 348-530-7984 / 00972534 / 123 3485307984'), `call ${H} / 00972534 / ${H}`, stored);
+      assert.ok(!/\+1 \[hidden\]/.test(await note('call +1 348-530-7984 x12')), 'no stray "+1" in front of the mark');
+    }
+  });
+
+  test('an area code the stored number carries is found written together with it, and one it does not carry is the known gap', async () => {
+    DB.run("INSERT INTO people (id,name,type,mobile) VALUES (56,'Area Code','PhD','03-640-9999')");
+    for (const text of ['036409999', '03-640-9999', '03 640 9999', '+972 3 640 9999', '+972-3-640-9999', '(03) 640-9999']) assert.equal(await note(`tel ${text}.`), `tel ${H}.`, text);
+    DB.run('DELETE FROM people WHERE id=56');
+    DB.run("INSERT INTO people (id,name,type,mobile) VALUES (57,'Local Only','PhD','640-9999')");
+    assert.equal(await note('tel 640-9999 and 6409999'), `tel ${H} and ${H}`);
+    // The stored value has no area code, so nothing says which digits of a longer run are the area code. Written with separators the number is
+    // still found whole ("03-[hidden]"); an unbroken run of nine digits is a longer number and is not taken for it (the manual says so).
+    assert.equal(await note('tel 03-640-9999 or 03 6409999'), `tel 03-${H} or 03 ${H}`);
+    assert.equal(await note('tel 036409999'), 'tel 036409999');
+  });
+});

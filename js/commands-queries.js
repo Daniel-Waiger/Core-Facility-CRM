@@ -170,6 +170,10 @@
     };
   }
 
+  // A lookup's message is for a person at the app and for an assistant allowed contact details. While contacts are hidden the core
+  // replaces it with one fixed sentence (sentenceOf in commands.js): a count written into text that is hidden by value is an oracle,
+  // so the counts are in `data`, and a number is never to be written into any other text of a lookup's data either (see
+  // test/unit/commands-data-minimisation-steered.test.js).
   // `word` is the singular; a noun that does not just add an "s" is given as [singular, plural].
   const pluralMsg = (n, total, word) => {
     const [one, many] = Array.isArray(word) ? word : [word, word + 's'];

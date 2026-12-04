@@ -1019,7 +1019,13 @@
          text comes from stored records only (`assistantKeep`); that text is hidden by value. To read what was
          stored the assistant calls a lookup.
        - The data of a lookup is stored text, hidden BY KEY and BY VALUE (below), and repeats nothing the request
-         said (a lookup does not hand back the days or the filter it was asked for).
+         said (a lookup does not hand back the days or the filter it was asked for). Its message is ONE FIXED SENTENCE
+         made from the command's title ("List Bookings: here is the answer."), never the handler's: a count sentence
+         ("1 booking shown of 1220") is a number the assistant steers inside a string hidden by value, an oracle.
+       - THE INVARIANT (fourth review): in the assistant's copy NO number (count, total, id, amount, duration, percentage, index)
+         is ever inside a string that is scrubbed by value. A number travels as a JSON number, which is never scrubbed, or inside a
+         string that comes verbatim from storage (stored text, or a stored limit in a sentence about the instrument: the request
+         does not steer it). test/unit/commands-data-minimisation-steered.test.js holds it.
        - A lookup's search and comparison are made against what the assistant is SHOWN (`h.shown`), never the
          stored text; the marker itself is a character no query can hold, so "[hidden]" finds nothing.
      The person's own copy (Commands.forPerson) keeps every word. With contacts allowed nothing here applies.
@@ -1074,7 +1080,8 @@
                  "confocal LSM"); that is the price of not having to guess which words are private, and the
                  manual says to avoid ordinary words as IDs. Disguised spellings ("dana (at) x.org", a value
                  spelled out in words) are not recognised.
-                 Only strings are searched, never numbers. The people table, the former values and the
+                 Only strings are searched, never numbers: a JSON number is never hidden, which is exactly why no number may
+                 be written into a string (see THE INVARIANT above). The people table, the former values and the
                  history are read when the result is made (and again after a real change), so what was
                  stored a moment ago and what is stored now are both covered. NOTHING STORED IS CHANGED: the
                  scrubbing is applied to a copy on its way out.
@@ -1262,10 +1269,19 @@
     });
   }
 
-  // An address is also the same mailbox with a "+tag" in it: alice.levi+x@lab.org reaches alice.levi@lab.org.
+  /* An address is also the same mailbox with a "+tag" in it, either way round: alice.levi+x@lab.org reaches alice.levi@lab.org, and a stored
+     dana+lab@x.org is the mailbox dana@x.org, which a note may write without the tag (or with another one). `addresses` holds the mailbox
+     as it is without any tag; the plain form of a stored tagged address is also a key of its own, found wherever it stands. An apostrophe
+     (o'brien@x.org, or the typographic one) is part of a mailbox. */
+  const APOSTROPHES = /[\u2018\u2019\u02bc]/g;
   function addAddress(idx, raw) {
-    const t = makeView(String(raw == null ? '' : raw), false, false).text.replace(/\s+/g, '');
-    if (t.includes('@') && !t.includes('+') && t.length >= MIN_CONTACT_LENGTH) idx.addresses.add(t);
+    const t = makeView(String(raw == null ? '' : raw), false, false).text.replace(/\s+/g, '').replace(APOSTROPHES, '\'');
+    const at = t.lastIndexOf('@');
+    if (at < 1) return;
+    const plus = t.slice(0, at).indexOf('+');
+    const base = plus > 0 ? t.slice(0, plus) + t.slice(at) : t;
+    if (base.length >= MIN_CONTACT_LENGTH) idx.addresses.add(base);
+    if (base !== t) addKey(idx, base, 'id');
   }
 
   function addOrcid(idx, raw) {
@@ -1360,7 +1376,7 @@
   const JSON_KEY_VALUE = /("(?:email|mobile|phone|work_?id|orcid|other_?id)"\s*:\s*")((?:[^"\\]|\\.)*)/gi;
   const DIGIT_RUN = /\d+(?:[ \-().\/]{1,3}\d+)*/g;
   const ADDRESS_CHAR = /[A-Za-z0-9._%+\-@]/;
-  const PLUS_ADDRESS = /([a-z0-9._%\-]*[a-z0-9])\+([a-z0-9._%+\-]*)(@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9])/g;
+  const PLUS_ADDRESS = /([a-z0-9._%\-'\u2018\u2019\u02bc]*[a-z0-9])\+([a-z0-9._%+\-]*)(@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9])/g;
   const MAX_GLUED_GROUP = 512;      // a run of digits longer than this is not a few numbers written together
 
   // Latin letters and digits read as one script, any other letter as another: where the script changes ("בEMP-77123") a
@@ -1480,7 +1496,13 @@
       PLUS_ADDRESS.lastIndex = 0;
       let m;
       while ((m = PLUS_ADDRESS.exec(V))) {
-        if (idx.addresses.has(m[1] + m[3])) span(m.index, m.index + m[0].length);
+        // The local part may start after an apostrophe that is only a quotation mark ("'alice.levi+x@lab.org'"): each start is tried.
+        const local = m[1].replace(APOSTROPHES, '\'');
+        const starts = [0];
+        // (a few starts at most, and none in a run too long to be a mailbox, so a text full of apostrophes costs no more than any other)
+        for (let k = 0; k < local.length && local.length <= 256 && starts.length < 8; k++) if (local[k] === '\'') starts.push(k + 1);
+        const from = starts.find((k) => k < local.length && idx.addresses.has(local.slice(k) + m[3]));
+        if (from !== undefined) span(m.index + from, m.index + m[0].length);
       }
     }
     if (idx.phones.size && /\d/.test(V)) {
@@ -1804,9 +1826,14 @@
     return out;
   }
 
+  /* The ONE sentence a result is introduced by, for every command, lookups included. A lookup's own message ("1 booking shown of 1220") holds
+     numbers the assistant steers (the window it asked for, a filter) and can read back as a number in `data.total`: scrubbed by value it
+     is an ORACLE, since a count equal to a stored Work ID reads "[hidden]" and a count one off does not, one call a number, no Allow. So the
+     assistant's message never comes from the handler: it is built from the command's own title, and the counts, totals and names are in
+     `data`, where a number is a JSON number (never scrubbed) and a text is stored text. */
   const sentenceOf = (full, def) => {
     const title = def.title;
-    if (def.readOnly) return def.fromRequest ? `${title}: here is the answer.` : null;
+    if (def.readOnly) return `${title}: here is the answer.`;
     return full.dryRun ? `${title}: this would be done.` : `${title}: done.`;
   };
 
@@ -1819,8 +1846,7 @@
     const out = { ok: full.ok === true, command: def ? name : 'unknown' };
     const lookup = !!def && def.readOnly && !def.fromRequest;
     if (full.ok) {
-      const fixed = def ? sentenceOf(full, def) : null;
-      let message = fixed === null ? scrubString(String(full.message || ''), st.idx, st.cache) : fixed;
+      let message = def ? sentenceOf(full, def) : '';
       if (full.hiddenCharacters && !lookup) message = (message ? message + ' ' : '') + hiddenSentence(full.hiddenCharacters.count);
       out.message = message;
       if (full.id !== undefined) out.id = full.id;

@@ -93,6 +93,33 @@ describe('M1(a): a date or a time is not a phone number, and a stored day is nev
   });
 });
 
+describe('N1: a stored ID written as a time or a day does not blank a booking\'s own time or day', () => {
+  // The skip in scrubString is exact: a string that IS a calendar day or a time is never a contact value (a date can spell the tail of a number).
+  // The case where it matters is a person whose Work ID is literally "21:30" or "2026-06-10": the booking that starts at 21:30 on that day must
+  // still read 21:30 and 2026-06-10, wherever a lookup shows them.
+  test('a Work ID "21:30" leaves a booking\'s start time alone, and a Work ID "2026-06-10" leaves its day alone', async () => {
+    DB.run("INSERT INTO people (id,name,type,work_id,other_id) VALUES (50,'Clock Carl','PhD','21:30','2026-06-10')");
+    DB.run("INSERT INTO meetings (id,project_id,title,date,start_time,end_time,total_cost,category) VALUES (60,1,'Late','2026-06-10','21:30','22:30',0,'consult')");
+    DB.run('INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (60,1,0,0)');
+    const got = (await ext('bookings.get', { id: 60 })).data;
+    assert.equal(got.start, '21:30');
+    assert.equal(got.end, '22:30');
+    assert.equal(got.date, '2026-06-10');
+    const list = (await ext('bookings.list', { from: '2026-06-10', to: '2026-06-10' })).data.items.find((b) => b.id === 60);
+    assert.deepEqual([list.date, list.start, list.end], ['2026-06-10', '21:30', '22:30']);
+    const sched = (await ext('instruments.schedule', { instrumentId: 1, from: '2026-06-10', to: '2026-06-10' })).data.items.find((b) => b.id === 60);
+    assert.deepEqual([sched.date, sched.start, sched.end], ['2026-06-10', '21:30', '22:30']);
+    DB.run("INSERT INTO milestones (id,project_id,name,due_date,status) VALUES (9,1,'Due','2026-06-10','pending')");
+    assert.equal((await ext('projects.get', { id: 1 })).data.milestones.items.find((m) => m.id === 9).dueDate, '2026-06-10');
+    const clash = (await ext('bookings.conflicts', { date: '2026-06-10', start: '21:45', end: '22:00', instrumentIds: [1] })).data;
+    assert.ok(clash.conflicts.some((c) => c.includes('21:30–22:30')), JSON.stringify(clash.conflicts));
+    // beside other text the ID is still an ID: only a string that IS a day or a time is left alone
+    assert.equal(await note('sign in at 21:30 sharp'), `sign in at ${H} sharp`);
+    assert.equal(await note('badge 21:30'), `badge ${H}`);
+    assert.equal(await note('21:30'), '21:30', 'a string that is only the time is a time');
+  });
+});
+
 describe('M1(b): what the caller sent never sits inside a string that is hidden by value', () => {
   test('a series\' clashes come back day by day, each day raw in a field of its own, from stored text only', async () => {
     DB.run('UPDATE instruments SET min_duration_mins=120 WHERE id=1');

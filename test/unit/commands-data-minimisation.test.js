@@ -298,7 +298,10 @@ describe('by value: stored contact details inside any string', () => {
     assert.equal(res.data.project.notes, 'ID [hidden] and 2026-06-10 and 12:34 and 1,234.50 and 1234x and [hidden]');
     assert.equal(res.data.project.startDate, '2026-01-01');
     assert.equal(res.data.milestones.items[0].dueDate, '2026-06-01');
-    assert.match((await ext('facility.now', {})).message, /\b20\d\d-\d\d-\d\d\b/, 'today\'s date, whatever the year');
+    // (the date is in the data: a lookup's message is a fixed sentence while contact details are hidden)
+    const now = await ext('facility.now', {});
+    assert.match(now.data.today, /^20\d\d-\d\d-\d\d$/, 'today\'s date, whatever the year');
+    assert.equal(now.message, 'Today\'s Date and Time: here is the answer.');
   });
 
   test('only strings are searched: a number that equals a stored ID is left alone', async () => {

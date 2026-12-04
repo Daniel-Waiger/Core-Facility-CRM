@@ -610,7 +610,7 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   a window of digits that reads as a real calendar day in `YYYY-MM-DD`, `DD.MM.YYYY` or `DD/MM/YYYY` form (`isDayText`), or is attached to a
   time by a colon (`10:20261220`), is skipped, and a string that IS a day or a time is returned untouched (`isDayOrTime` in `scrubString`),
   because the tail of 052-026-1220 is the day 2026-12-20 and a date the caller sent must confirm nothing. KNOWN GAP, said in the manual: a
-  phone number written exactly like a date inside a note is shown. A "+tag" address is the same mailbox (`idx.addresses`, `PLUS_ADDRESS`). A span never cuts inside a tag: tags that close what they open inside it go with it,
+  phone number written exactly like a date inside a note is shown. A "+tag" address is the same mailbox, whichever of the two is stored (`idx.addresses` holds the mailbox without its tag, `PLUS_ADDRESS`; an apostrophe is part of a mailbox). A stored phone number is not found inside an unbroken longer run of digits (an area code the stored value lacks): documented in the manual. A span never cuts inside a tag: tags that close what they open inside it go with it,
   the others stay and each piece of text is hidden (`replaceRanges`). The scrubber never changes stored data. An ID that is an ordinary word hides that word everywhere (N1, said
   in the manual: avoid it); disguised spellings ("dana (at) x.org") are not recognised.
 - **The assistant's copy is constructed, not filtered (no echo).** Hiding a stored value by value inside text that also holds the
@@ -634,8 +634,20 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   the request repeats; audited, nothing else interpolates a date, time, number or id into a kept or looked-up string (the
   audit test walks every command with a marked date, time and number). The data of any other lookup is stored text
   (by key and by value, below) and repeats nothing of the request: `instruments.schedule` and `projects.get` do not hand back the
-  days and the filter they were asked for (`h.ctx.contactsHidden`). A number the caller sent may come back as a number (a page's
-  offset): numbers are never hidden by value, so they confirm nothing. The answers are terse by design (the helper's
+  days and the filter they were asked for (`h.ctx.contactsHidden`). **A lookup's message is one fixed sentence (D1, fourth review):**
+  while contacts are hidden every read-only command is introduced by `"<Title>: here is the answer."` (`sentenceOf` in the core), never by
+  the handler's own message, because "1 booking shown of 1220" put a number the assistant steers (the window, a filter; it also reads
+  it as `data.total`) inside a string that is hidden by value: with a Work ID of 1220 it read `[hidden]` and the next window did not, one
+  call a number, no Allow. Counts, totals and names are in `data`. **The invariant: in the assistant's copy no number (count, total, id,
+  amount, duration, percentage, index) is ever inside a string that is scrubbed by value** — a number travels as a JSON number (never
+  scrubbed; the older wording "numbers are never hidden by value, so they confirm nothing" was true of those only) or inside a string that
+  comes verbatim from storage (stored text, or a stored limit in a clash sentence: "requires a minimum booking duration of 120 minutes" is the
+  instrument's own configuration, which the assistant cannot steer; it can read the same number as `bookingConstraints`, so a stored limit that
+  equals a contact value is the one thing that can still be told, see the ruling). A new lookup, a new `data` text or a new `assistantKeep` key
+  must not write a count, an amount, a duration or an index into a string; the "steered numbers" walk
+  (`steeredWalk` in `helpers/differential.js`: the request fixed, the STORED contact varied to every number the answer holds, every answer
+  byte-identical) and the scan in `commands-data-minimisation-steered.test.js` (no digit run of four or more in any text of an answer unless
+  it is verbatim in a stored text) fail for it, and so does a lookup with no request in `STEERED_REQUESTS`. The answers are terse by design (the helper's
   `CONTACTS_SENTENCE` says so); the person reads the full wording through `forPerson`; allowing contacts restores full answers.
   **A new command needs nothing for this, but a new refusal code needs a sentence in `SAYS`** (the test fails until it has one),
   a new question code one in `ASKS`, and a handler must never put request text in an `assistant` wording.
@@ -645,7 +657,8 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   five kinds, a former value and an ordinary word) written plain, quoted, cut by `\n` `\r` `\v` U+2028, as an integer or a numeric
   string, among 1,800 candidates joined by `|` `;` `,` or a space, as one key of 6,000, over 20,000 characters or inside a list of
   500 get answers that are IDENTICAL byte for byte (`-dates` adds guesses written as a day in three forms and as a time, and the two
-  ends of a repeat range), dry runs and turned-down runs, with and without Admin Mode; a seeded random
+  ends of a repeat range; `-steered` turns it round, the request fixed and the STORED contact varied to every number an answer holds),
+  dry runs and turned-down runs, with and without Admin Mode; a seeded random
   walk checks that no text of four characters or more of a request appears in its answer; `assistant-connector.spec.js` repeats a
   handful of shapes through the real bridge.
 - **No oracle:** a lookup compares the text the assistant would be SHOWN, never the stored text: `h.shown(text)` (set only by

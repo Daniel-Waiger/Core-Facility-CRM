@@ -307,4 +307,127 @@ async function walkNames({ Commands, reseed, shapes }) {
   return { problems, sent };
 }
 
-module.exports = { GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
+
+/* ---------------- steered numbers: a count, a total, an amount, a duration the request can produce ----------------
+   The other walks send a guess and compare a right one with a wrong one. This one turns it round: the REQUEST is fixed and what is STORED
+   varies. A number a request can steer (how many bookings are in a window it chose, a total, the sum of an hour's rate, a page offset) is
+   readable as a JSON number in the answer. So if it also appeared inside a TEXT that is hidden by value ("1 booking shown of 1220"), a person
+   whose Work ID is 1220 would turn it into "[hidden]" and one whose Work ID is 1221 would not: one call a number, no Allow, and the count
+   confirms the guess. The rule (owner's ruling D1, fifth review): in the assistant's copy a number travels only as a JSON number (which is
+   never scrubbed) or inside a text that is stored verbatim. `steeredWalk` runs each request once with contact values that equal no number in
+   the answer and once for each number the answer holds, stored as a Work ID, an Other ID and a mobile number, and every answer must be
+   identical, byte for byte. */
+
+const LETTERS = (n) => { let s = ''; let k = n; do { s = String.fromCharCode(97 + (k % 26)) + s; k = Math.floor(k / 26); } while (k > 0); return s; };
+
+// Enough records for a count of four digits to be reachable from every lookup that counts. Names carry no digits, so no stored text
+// holds a number the answer might also hold.
+function plantSteered(DB) {
+  DB.run('BEGIN');
+  try {
+    // Three people whose contact values the walk sets (see setSteered); the first is Eli Empty of the contact-data seed.
+    DB.run("INSERT INTO people (id,name,type) VALUES (6,'Steer Six','PhD'),(7,'Steer Seven','PhD')");
+    DB.run("INSERT INTO instruments (id,name,kind,status,location,cost,cost_unit,min_duration_mins,max_duration_mins,min_gap_mins,min_notice_hours) VALUES (2,'Pricey','Confocal','Available','Room B',1221.5,'time',30,900,15,1)");
+    for (let i = 0; i < 1010; i++) DB.run('INSERT INTO instruments (name,kind,status,cost,cost_unit) VALUES (?,?,?,?,?)', ['Extra ' + LETTERS(i), 'Confocal', 'Available', 10, 'time']);
+    for (let i = 0; i < 1020; i++) DB.run('INSERT INTO grants (name,number) VALUES (?,?)', ['Grant ' + LETTERS(i), 'g' + LETTERS(i)]);
+    for (let i = 0; i < 1050; i++) DB.run("INSERT INTO projects (title,code,status,priority) VALUES (?,?,'Active','High')", ['Project ' + LETTERS(i), 'x' + LETTERS(i)]);
+    for (let i = 0; i < 1100; i++) DB.run("INSERT INTO people (name,type,organization) VALUES (?,'PhD','Levi Lab')", ['Person ' + LETTERS(i)]);
+    // 20 bookings a day for 65 days from 2026-01-01: 1,220 of them are in the first 61 days. Each holds instrument 1 and has Alice attending.
+    for (let i = 0; i < 1300; i++) {
+      const day = new Date(Date.UTC(2026, 0, 1 + Math.floor(i / 20))).toISOString().slice(0, 10);
+      DB.run("INSERT INTO meetings (project_id,title,date,start_time,end_time,total_cost,category,attendees) VALUES (1,'Run',?,?,?,12.35,'consult','Alice Levi')", [day, '09:00', '09:30']);
+      const id = DB.row('SELECT last_insert_rowid() AS id').id;
+      DB.run('INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (?,1,0,12.35)', [id]);
+      DB.run('INSERT INTO meeting_people (meeting_id,person_id) VALUES (?,1)', [id]);
+    }
+    for (let i = 0; i < 1150; i++) DB.run("INSERT INTO service_entries (project_id,person_id,instrument_id,date,description,qty,unit,rate,total_cost) VALUES (1,2,1,?,'Prep',1,'hour',45,45)", ['2026-02-' + String(1 + (i % 27)).padStart(2, '0')]);
+    for (let i = 0; i < 1200; i++) DB.run('INSERT INTO change_log (at,actor,command,entity,entity_id,summary,input) VALUES (?,?,?,?,?,?,?)', ['2026-03-01T08:00:00.000Z', 'ui', 'bookings.update', 'meetings', 1, 'Booking saved', '{}']);
+    DB.run('COMMIT');
+  } catch (e) { DB.run('ROLLBACK'); throw e; }
+}
+
+// The requests that can reach a four-digit number: counts of a window it chose (a day more or less moves the count by twenty), the count and
+// the sum of a project, a price, a duration, a page.
+const STEERED_REQUESTS = [
+  ['bookings.list', { from: '2026-01-01', to: '2026-03-01', limit: 1 }],
+  ['bookings.list', { from: '2026-01-01', to: '2026-03-02', limit: 1 }],
+  ['bookings.list', { from: '2026-01-01', to: '2026-03-03', limit: 3, offset: 1216 }],
+  ['bookings.list', { from: '2026-01-01', to: '2026-03-02', instrumentId: 1, personId: 1, limit: 1 }],
+  ['instruments.schedule', { instrumentId: 1, from: '2026-01-01', to: '2026-03-02', limit: 2 }],
+  ['instruments.schedule', { instrumentId: 1, from: '2026-01-02', to: '2026-03-03', limit: 2 }],
+  ['serviceEntries.list', { limit: 1 }],
+  ['serviceEntries.list', { from: '2026-02-01', to: '2026-02-27', projectId: 1, limit: 2 }],
+  ['changes.list', { limit: 1 }],
+  ['changes.list', { entity: 'bookings', limit: 2, offset: 1195 }],
+  ['people.find', { limit: 1 }],
+  ['people.find', { organization: 'Levi Lab', limit: 1, offset: 1094 }],
+  ['people.find', { query: 'Person', limit: 2 }],
+  ['instruments.find', { limit: 1 }],
+  ['instruments.find', { query: 'Extra', limit: 1 }],
+  ['grants.find', { limit: 1 }],
+  ['projects.find', { limit: 1 }],
+  ['projects.find', { query: 'Project', limit: 1, offset: 1048 }],
+  ['people.get', { id: 1 }],
+  ['instruments.get', { id: 1 }],
+  ['instruments.get', { id: 2 }],
+  ['projects.get', { id: 1 }],
+  ['projects.get', { id: 1, from: '2026-01-01', to: '2026-03-02' }],
+  ['bookings.get', { id: 1 }],
+  ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '10:00', instruments: [{ id: 2 }] }],
+  ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '10:30', instruments: [{ id: 2 }, { id: 1 }], staff: [{ id: 2 }], manualDiscountPct: 5 }],
+  ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '12:10', instruments: [{ id: 2 }] }],
+  ['bookings.conflicts', { date: '2026-02-03', start: '09:00', end: '09:30', instrumentIds: [1, 2] }],
+  ['bookings.conflicts', { date: '2026-12-20', start: '00:00', end: '20:20', instrumentIds: [2], repeatUntil: '2027-01-17' }],
+  ['lists.get', {}],
+  ['lists.get', { name: 'labs' }],
+  ['lists.get', { name: 'booking-category' }],
+  ['facility.now', {}]
+];
+
+// Every number a result holds, as the texts a stored value could be written as: the number, the number without its sign or its point, the
+// way an amount is written to the cent, with a separator for thousands, and the digits of any number inside a text. Ids are left out (a key
+// named id, or ending in Id or Ids): a row's own id is not a count, a total or an amount the request steers.
+function numbersIn(value, out, key) {
+  const isId = key != null && /(^|[a-z])(id|ids)$/i.test(String(key)) || key === 'asOf';
+  if (typeof value === 'number' && Number.isFinite(value) && !isId) {
+    const n = Math.abs(value);
+    out.add(String(n)); out.add(n.toFixed(2)); out.add(String(n).replace('.', ''));
+    out.add(n.toFixed(2).replace('.', ''));
+    if (n >= 1000) { out.add(n.toLocaleString('en-US')); out.add(n.toLocaleString('en-US', { minimumFractionDigits: 2 })); }
+    if (n >= 100) out.add(String(Math.round(n)).padStart(4, '0'));
+  } else if (typeof value === 'string') {
+    (value.match(/\d+/g) || []).forEach((d) => { if (d.length >= 3) out.add(d); });
+  } else if (Array.isArray(value)) value.forEach((v) => numbersIn(v, out, key));
+  else if (value && typeof value === 'object') Object.keys(value).forEach((k) => numbersIn(value[k], out, k));
+  return out;
+}
+
+// The contact values of the three people the walk varies (an Other ID, a Work ID and a mobile number), set to one value.
+const STEER_PEOPLE = [[4, 'work_id'], [6, 'other_id'], [7, 'mobile']];
+function setSteered(DB, value) {
+  STEER_PEOPLE.forEach(([id, col]) => DB.run(`UPDATE people SET ${col}=? WHERE id=?`, [value, id]));
+}
+const NEUTRAL = '7391';
+
+async function steeredWalk({ Commands, DB, requests, limit }) {
+  const problems = []; let sent = 0; let compared = 0;
+  for (const [name, input] of requests || STEERED_REQUESTS) {
+    // The numbers this answer holds, read with contact values shown (a hidden answer would hide the very text they are in).
+    setSteered(DB, NEUTRAL);
+    const shown = await Commands.runExternal(name, input, {}, { admin: false, contacts: true });
+    const numbers = [...numbersIn(shown, new Set())].filter((n) => n.replace(/\D/g, '').length >= 4 && n !== NEUTRAL && !/^0+$/.test(n)).sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
+    const base = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: false }));
+    sent += 2;
+    if (!shown.ok) problems.push(`${name} ${JSON.stringify(input)}: the request is refused (${JSON.stringify(shown.errors)})`);
+    for (const n of numbers.slice(0, limit || 60)) {
+      setSteered(DB, n);
+      const got = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: false }));
+      sent += 1; compared += 1;
+      if (got !== base) problems.push(`${name} ${JSON.stringify(input)} with a stored contact value of ${JSON.stringify(n)}:\n    stored a number elsewhere: ${base.slice(0, 220)}\n    stored this number:        ${got.slice(0, 220)}`);
+    }
+  }
+  setSteered(DB, NEUTRAL);
+  return { problems, sent, compared };
+}
+
+module.exports = { plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
