@@ -216,6 +216,7 @@
         name: nameChanged ? true : (contactChanged ? 'shared' : false),
         contact: nameChanged || contactChanged
       });
+      keepFormerContacts(before, v, h);
       DB.run('UPDATE people SET name=?, type=?, organization=?, department=?, email=?, note=?, is_staff=?, rate=?, mobile=?, campus=?, work_id=?, orcid=?, other_id=? WHERE id=?',
         [v.name, v.type, v.organization, v.department, v.email, v.note, v.isStaff, v.rate, v.mobile, v.campus, v.workId, v.orcid, v.otherId, input.id]);
       // meetings.attendees is a stored copy of attendee names for display. Only a rename can leave
@@ -225,6 +226,31 @@
       return { id: input.id, entity: 'people', message: 'Person updated' };
     }
   });
+
+  /* The contact values a person has BEFORE an edit that changes or removes them, kept so that a note or a title that
+     still quotes one is hidden from an assistant whose contacts are hidden (owner's ruling D1; the block "Contact
+     details stay on the computer" in commands.js says why they are kept, and where they never go). A value that stays
+     the same, or only changes in the way it is written (a mobile's spaces, an ORCID iD's dashes, capitals), is not a
+     former value. Called inside the command's transaction, so a refusal keeps none. The newest 5,000 are kept. */
+  const FORMER_COLUMNS = [['email', 'email'], ['mobile', 'mobile'], ['work_id', 'workId'], ['orcid', 'orcid'], ['other_id', 'otherId']];
+  function keepFormerContacts(before, v, h) {
+    const same = {
+      email: (a, b) => Commands.fold(a) === Commands.fold(b),
+      mobile: (a, b) => digits(a) === digits(b),
+      work_id: (a, b) => Commands.fold(a) === Commands.fold(b),
+      orcid: (a, b) => orcidKey(a) === orcidKey(b),
+      other_id: (a, b) => Commands.fold(a) === Commands.fold(b)
+    };
+    let wrote = false;
+    FORMER_COLUMNS.forEach(([column, field]) => {
+      const old = String(before[column] == null ? '' : before[column]).trim();
+      if (!old || same[column](old, v[field])) return;
+      if (DB.row('SELECT 1 AS x FROM former_contacts WHERE person_id=? AND kind=? AND value=?', [before.id, column, old])) return;
+      DB.run('INSERT INTO former_contacts (person_id, kind, value, at) VALUES (?,?,?,?)', [before.id, column, old, h.now().toISOString()]);
+      wrote = true;
+    });
+    if (wrote) DB.run('DELETE FROM former_contacts WHERE id <= (SELECT MAX(id) FROM former_contacts) - 5000');
+  }
 
   const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -259,6 +285,8 @@
         // A training record this person GAVE belongs to the trainee: keep it, clear the trainer.
         DB.run('UPDATE person_instrument_training SET trainer_id=NULL WHERE trainer_id=?', [id]);
         DB.run('DELETE FROM people WHERE id=?', [id]);
+        // The values they had go too (see keepFormerContacts): a person deleted for good is forgotten, like their log lines.
+        DB.run('DELETE FROM former_contacts WHERE person_id=?', [id]);
         return { id, entity: 'people', message: 'Person deleted', data: { outcome: 'deleted' } };
       }
 

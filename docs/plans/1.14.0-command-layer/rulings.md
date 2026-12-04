@@ -363,6 +363,27 @@ D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unles
         for the assistant first anyway; no command open without it takes a contact detail as input
         (tested), and none returns one except through a note, a custom field or a title, which the value rule
         covers.
+      REVIEW OF D1 (task F55; the independent review rejected the first version). The rule being defended: while the
+        setting is off, no contact value reaches the assistant, and the assistant cannot CONFIRM a guessed value without a
+        person's Allow. Decisions, all DEFAULT unless the owner says otherwise:
+        - No echo: a caller's own text is never quoted back, right or wrong ("[text you sent]"); the person's copy keeps
+          the wording. Found by the quoted-text convention and a walker over every command (see CLAUDE.md).
+        - No oracle by search: a lookup matches the text the assistant is shown (h.shown), never the stored text.
+        - Former values: kept in the table former_contacts (people.update writes it; a deleted person's rows go with them;
+          Clear All Data empties it; a backup carries it). CHOSEN over "the change history alone" because the history
+          keeps 2,000 lines, blanks a deleted record's input and is cut at 4,000 characters; CHOSEN over hashes because
+          hiding has to find a value INSIDE other text. It holds the plain values, never leaves the tab (no command,
+          export or answer returns it), and is the only place a former value outlives the change. A person deleted for
+          good is forgotten, so their old address in a note is no longer hidden (owner may reverse).
+        - Spellings: matched on a normalised view (entities, tags, %-escapes, other scripts' digits, dashes, spaces; IDs
+          ignoring punctuation and spacing) and the original span is replaced; disguised spellings are not recognised.
+        - An ID that is an ordinary word hides that word everywhere (N1): documented, with advice to avoid it.
+        - The Assistant Connection controls belong to the connected tab: a read-only tab cannot change them, and every
+          tab repaints from storage events.
+        What still lets a guess be confirmed: a change the person approves that writes the guess and is read back (needs
+        their Allow); a name accepted or refused by equality with a stored one (a lab, a custom field's key) where the
+        stored name itself holds a contact value (the namesake question of distinctName is dropped for the assistant; a lab is
+        not); disguised spellings; contacts of people never registered or deleted for good.
       The setting (DEFAULT): "Let the Assistant See Contact Details" on the Assistant Connection card, off by
         default, held in this browser's storage (assistant-bridge-contacts; the demo sandbox has its own, like
         every key). Turning it ON needs Admin Mode (requireAdmin, ADMIN_ACTS, disabled with the usual hint) and a

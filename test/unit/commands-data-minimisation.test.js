@@ -379,7 +379,7 @@ describe('no oracle: while hidden, a lookup does not match on contact details', 
     const log = await ext('changes.list', { command: ALICE.email });
     assert.equal(log.ok, false);
     assert.equal(log.errors[0].code, 'unknown-command');
-    assert.equal(log.errors[0].message, 'There is no command named "[hidden]"');
+    assert.equal(log.errors[0].message, 'There is no command named "[text you sent]"', 'what the caller sent is never quoted back, right or wrong (see the echo test)');
     const shown = await ext('changes.list', { command: ALICE.email }, {}, SHOW);
     assert.match(shown.errors[0].message, /alice\.levi@lab-example\.org/);
   });

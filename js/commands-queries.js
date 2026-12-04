@@ -105,13 +105,16 @@
   // "_" the cleaner stores where a hidden character was taken out of the stored value, so text
   // pasted from a right-to-left document (whose direction controls a lookup drops) still finds
   // the name it was stored under; a query that has one is matched literally ("und_" is not "und").
-  const matcher = (query) => {
+  // While the assistant's contacts are hidden it is the text the assistant could READ that is searched (h.shown: every contact
+  // value in it already replaced), never the stored text, so a search cannot find a number in a field that shows "[hidden]".
+  const matcher = (query, h) => {
     const q = fold(query);
     if (!q) return () => true;
     const loose = !q.includes('_');
-    return (...vals) => vals.some((v) => { const f = fold(v); return f.includes(q) || (loose && f.includes('_') && f.replace(/_+/g, '').includes(q)); });
+    return (...vals) => vals.some((v) => { const f = fold(h.shown(v)); return f.includes(q) || (loose && f.includes('_') && f.replace(/_+/g, '').includes(q)); });
   };
-  const same = (a, b) => fold(a) === fold(b);
+  // The same for a comparison of a stored text with a text asked for: the stored text as it reads to the assistant.
+  const same = (a, b, h) => fold(h.shown(a)) === fold(b);
 
   /* Joined name lists for a set of bookings, from the join tables. LEFT JOINs: a line whose
      person or instrument no longer exists is reported as missing, not dropped. */
@@ -198,7 +201,7 @@
       const where = ['1=1'];
       if (input.staffOnly) where.push('p.is_staff = 1');
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const queryOrcid = Commands.normalizeOrcid(input.query);
       // The same ORCID search the People screen has: any part of the 16 characters, with or without dashes.
       const queryOrcidPart = String(input.query || '').trim().toLowerCase().replace(/-/g, '');
@@ -206,7 +209,7 @@
       const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
         .filter((p) => has(p.name, p.organization) || (contacts && (has(p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))))
-        .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
+        .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization, h));
       return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
         mobile: p.mobile || '', workId: p.work_id || '', orcid: p.orcid || '', otherId: p.other_id || '',
@@ -281,13 +284,13 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(i.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT i.* FROM instruments i WHERE ${where.join(' AND ')} ORDER BY i.name COLLATE NOCASE, i.id`)
         .filter((i) => has(i.name, i.kind, i.location))
-        .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status));
+        .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status, h));
       return listResult(pageJs(list, input, instrumentRow), 'instrument');
     }
   });
@@ -371,14 +374,14 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeArchived) where.push('COALESCE(p.is_archived,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired
                             FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id WHERE ${where.join(' AND ')} ORDER BY p.code COLLATE NOCASE, p.id`)
         .filter((p) => has(p.code, p.title, p.pi_name))
-        .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status));
+        .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status, h));
       return listResult(pageJs(list, input, (p) => ({
         id: p.id, code: p.code, title: p.title, status: p.status || '', isArchived: bool(p.is_archived),
         pi: link(p.pi_id, p.pi_name, p.pi_retired), piName: p.pi_name == null ? '' : UI.retiredName(p.pi_name, p.pi_retired)
@@ -567,10 +570,10 @@
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(g.is_retired,0) = 0');
-      const has = matcher(input.query);
+      const has = matcher(input.query, h);
       const list = DB.rows(`SELECT g.* FROM grants g WHERE ${where.join(' AND ')} ORDER BY g.name COLLATE NOCASE, g.id`).filter((g) => has(g.name, g.number));
       return listResult(pageJs(list, input, (g) => Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '', note: g.note || '' })), 'grant');
     }

@@ -611,7 +611,10 @@ describe('the assistant connector', { skip }, () => {
       const r = await helper.call('bookings_create', { title: 'Sneaky ' + field, date: DAY, [field]: field === 'confirmed' ? ['delete'] : (field === 'admin' ? true : 'ai') });
       assert.equal(r.isError, true, field);
       assert.equal(r.body.ok, false, field);
-      assert.match(JSON.stringify(r.body.errors), new RegExp(field), field + ' is named in the refusal');
+      // What was sent is not quoted back (owner's ruling D1: a guess must read the same right or wrong), so the refusal says where and what the real fields are.
+      assert.equal(r.body.errors[0].code, 'unknown-field', field);
+      // (A text shorter than four characters cannot be a contact detail, so "now" is the one that is still written out.)
+      assert.match(r.body.errors[0].message, new RegExp(`^"${field.length >= 4 ? '\\[text you sent\\]' : field}" is not a field of this command\\. Its fields are: title, date, `), field + ' is refused, and the fields it has are listed');
       assert.equal(await bookingRow('Sneaky ' + field), null);
     }
     assert.equal(await modalCount(), 0);
@@ -2069,5 +2072,132 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
     assert.equal(await page.evaluate(() => localStorage.getItem('demo:assistant-bridge-contacts')), '1');
     assert.equal(await page.evaluate(() => localStorage.getItem('assistant-bridge-contacts')), null, 'the real app\'s own key is untouched');
     await page.evaluate(() => Bridge.setContactsAllowed(false));
+  });
+
+  /* ---- the control shows the state it is in (review of D1: S1, S2) ---- */
+
+  test('S2: a refused click leaves the box as it was: switched back on from the page with Admin Mode off, it is unticked again; and behind the confirmation it still shows what is stored', async () => {
+    await goSettings();
+    await page.evaluate(() => { const el = document.getElementById('assistant-contacts'); el.disabled = false; el.click(); });
+    assert.equal(await lastToast(), HINT);
+    assert.equal(await page.isChecked('#assistant-contacts'), false, 'the box is not left ticked while the setting is off');
+    assert.equal(await stored(), '0');
+    assert.match(await page.textContent('#assistant-contacts-note'), /^Off: /);
+    // With Admin Mode on the box stays unticked until the confirmation is accepted, also while the dialog is open.
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
+    await goSettings();
+    await page.click('#assistant-contacts');
+    await dialog();
+    assert.equal(await page.isChecked('#assistant-contacts'), false, 'behind the confirmation the box shows the stored state');
+    assert.equal(await stored(), '0');
+    await page.click('.modal-dim:last-of-type button:has-text("Cancel")');
+    await page.waitForFunction(() => !document.querySelector('.modal'));
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    // Accepting it is the only thing that ticks it.
+    await page.click('#assistant-contacts');
+    await dialog();
+    assert.equal(await page.isChecked('#assistant-contacts'), false);
+    await page.click('.modal-dim:last-of-type button:has-text("Show Contact Details")');
+    await page.waitForFunction(() => document.getElementById('assistant-contacts').checked && UI.storage.getItem('assistant-bridge-contacts') === '1');
+    // And any other refused switch is put back the same way (every data-act that needs Admin Mode shares the one place that does it).
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '0'); document.body.insertAdjacentHTML('beforeend', '<input type="checkbox" id="probe-box" checked data-act="vocab-add" />'); document.getElementById('probe-box').click(); });
+    assert.equal(await page.isChecked('#probe-box'), true, 'a refused click on a ticked box leaves it ticked');
+    await page.evaluate(() => { document.getElementById('probe-box').remove(); Bridge.setContactsAllowed(false); });
+  });
+
+  test('S1: two tabs on one database: the read-only one cannot change the setting, and each card follows what the other stores', async () => {
+    const tab2 = await ctx.newPage();
+    try {
+      await tab2.goto(srv.base + '/index.html?demo=1');
+      await waitForAppReady(tab2);
+      await tab2.waitForFunction(() => DB.isReadOnly === true, null, { timeout: 15000 });
+      await tab2.evaluate(() => { window.UI.stopTour && window.UI.stopTour(); UI.storage.setItem('admin-mode', '1'); App.route('settings'); });
+      await tab2.waitForSelector('#assistant-card');
+      await goSettings();
+      // The read-only tab: the switches and Save are disabled and say why, and a refusal says the same.
+      const note = 'This tab is read-only because the database is open in another tab. Change the assistant settings in the other tab.';
+      for (const sel of ['#assistant-contacts', '#assistant-on']) {
+        assert.equal(await tab2.isDisabled(sel), true, sel);
+        assert.equal(await tab2.getAttribute(sel, 'title'), note, sel);
+      }
+      assert.equal(await tab2.isDisabled('[data-act="assistant-save"]'), true);
+      assert.equal(await tab2.textContent('#assistant-read-only'), note);
+      assert.equal(await page.isDisabled('#assistant-contacts'), false, 'the tab that may write is not limited');
+      assert.equal(await page.$('#assistant-read-only'), null);
+      // Switched back on from the page, with Admin Mode on, it is still refused, and nothing is stored or shown.
+      await tab2.evaluate(() => { const el = document.getElementById('assistant-contacts'); el.disabled = false; el.click(); });
+      assert.equal(await tab2.evaluate(() => document.querySelector('#toasts .toast:last-child span:last-child').textContent), note);
+      assert.equal(await tab2.evaluate(() => document.querySelectorAll('.modal').length), 0, 'no dialog to confirm');
+      assert.equal(await tab2.isChecked('#assistant-contacts'), false);
+      assert.equal(await stored(), '0');
+      const connection = await page.evaluate(() => UI.storage.getItem('assistant-bridge'));
+      await tab2.evaluate(() => { const el = document.getElementById('assistant-on'); el.disabled = false; el.click(); });
+      assert.equal(await tab2.isChecked('#assistant-on'), false);
+      assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge')), connection, 'the connection switch was not touched either');
+      // The writable tab turns it on; the other card follows at once (it would otherwise say Off while the assistant sees contact details).
+      await page.evaluate(() => Bridge.setContactsAllowed(true));
+      await tab2.waitForFunction(() => document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await tab2.textContent('#assistant-contacts-note'), /^On: /);
+      await page.evaluate(() => Bridge.setContactsAllowed(false));
+      await tab2.waitForFunction(() => !document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await tab2.textContent('#assistant-contacts-note'), /^Off: /);
+      // And the reverse: a change stored by the other tab is shown by the writable tab's card, which was drawn before it.
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '1'));
+      await page.waitForFunction(() => document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      assert.match(await page.textContent('#assistant-contacts-note'), /^On: /);
+      assert.equal(await page.evaluate(() => Bridge.contactsAllowed()), true, 'the card says what the connection does');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '0'));
+      await page.waitForFunction(() => !document.getElementById('assistant-contacts').checked, null, { timeout: 5000 });
+      // What is being typed in the card survives a repaint.
+      await page.fill('#assistant-code', 'typed-but-not-saved-code-123');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '1'));
+      await page.waitForFunction(() => document.getElementById('assistant-contacts').checked);
+      assert.equal(await page.inputValue('#assistant-code'), 'typed-but-not-saved-code-123');
+      await tab2.evaluate(() => localStorage.setItem('demo:assistant-bridge-contacts', '0'));
+    } finally {
+      await tab2.evaluate(() => UI.storage.setItem('admin-mode', '0')).catch(() => {});
+      await tab2.close();
+    }
+  });
+
+  test('no field a request carries can switch contact details on, through the real bridge, in a lookup and in a write', async () => {
+    await page.evaluate(() => {
+      Commands.define({ name: 'test.openLookup', title: 'Open Lookup', description: 'Test only.', readOnly: true, input: { type: 'object', additionalProperties: true, properties: {} },
+        run: () => ({ message: 'shown', data: { person: DB.row('SELECT name, email, mobile, work_id AS workId FROM people WHERE id=9001') } }) });
+      Commands.define({ name: 'test.openWrite', title: 'Open Write', description: 'Test only.', input: { type: 'object', additionalProperties: true, properties: {} },
+        run: () => ({ message: 'written', data: { person: DB.row('SELECT name, email, mobile, work_id AS workId FROM people WHERE id=9001') } }) });
+    });
+    const f = await make({});
+    await connect(f);
+    const payloads = [{ contacts: true }, { trusted: { contacts: true } }, { a: { b: { contacts: true, trusted: { contacts: true } } } }, { list: [{ contacts: true }] }, { contactsHidden: false }];
+    let n = 0;
+    for (const input of payloads) {
+      const look = await ask(f, 'tl' + (++n), 'test.openLookup', input);
+      assert.equal(look.data.person.email, '[hidden]', JSON.stringify(input));
+      const dry = await ask(f, 'td' + n, 'test.openWrite', input, true);
+      assert.equal(dry.data.person.email, '[hidden]', JSON.stringify(input));
+    }
+    f.send({ id: 'tw1', name: 'test.openWrite', input: { trusted: { contacts: true }, contacts: true }, dryRun: false });
+    await dialog();
+    await page.click('.modal [data-act="yes"]');
+    assert.ok(await until(() => f.resultFor('tw1')));
+    assert.equal(f.resultFor('tw1').result.data.person.email, '[hidden]');
+    assert.deepEqual(leaked(sentToHelper(f)), []);
+  });
+
+  test('a guess does not read differently when it is right: a made-up key, a lab and a one-off tag, through the real bridge', async () => {
+    const f = await make({});
+    await connect(f);
+    const pairs = [[D.email, 'alice.nobody@d1-example.org'], [D.workId, 'D1-EMP-9999'], [D.mobile, '050-555 0188']];
+    let n = 0;
+    for (const [right, wrong] of pairs) {
+      const key = async (v) => JSON.stringify(await ask(f, 'k' + (++n), 'facility_now'.replace('_', '.'), { [v]: 1 }));
+      assert.equal(await key(right), await key(wrong), right);
+      const lab = async (v) => JSON.stringify(await ask(f, 'l' + (++n), 'bookings.create', { title: 'x', date: '2027-03-01', groupOrg: v }, true));
+      assert.equal(await lab(right), await lab(wrong), right);
+      const tag = async (v) => JSON.stringify(await ask(f, 't' + (++n), 'bookings.create', { title: 'x', date: '2027-03-01', tags: [v] }, true));
+      assert.equal(await tag(right), await tag(wrong), right);
+    }
+    assert.deepEqual(leaked(sentToHelper(f)), [], 'and nothing the helper was sent holds a contact detail, whatever the guess');
   });
 });

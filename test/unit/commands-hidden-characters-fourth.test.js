@@ -126,6 +126,33 @@ describe('1: the letters of a tag or an entity are not English letters (a bookin
     assert.equal(count, 1);
   });
 
+  test('P2: a mark with a tag on EACH side of it has no letter to touch and is replaced; empty tags give it no places to stand', () => {
+    day = 0;     // this test saves many notes: start the dates again (a booking with no instrument clashes with nothing)
+    const empty = '<b></b>'.repeat(5);
+    const between = `<p>א${empty}${RLM}${empty}a</p>`;            // Hebrew | tags mark tags | English
+    const [stored, count] = saveNote(between);
+    assert.equal(marksIn(stored), 0, 'the review\'s probe: the mark between five empty tags on each side is not kept');
+    assert.equal(count, 1);
+    // Wherever the empty tags stand, a mark that touches a letter on one side is the one kept place a change of direction has.
+    for (const [shape, note] of [
+      ['touching the Hebrew letter', `<p>א${RLM}${empty}a</p>`], ['touching the English letter', `<p>א${empty}${RLM}a</p>`],
+      ['tags only after the letter', `<p>א${RLM}${empty} a</p>`], ['a space between', `<p>א${empty} ${RLM}a</p>`]
+    ]) {
+      const [kept, n] = saveNote(note);
+      assert.equal(kept, note, shape);
+      assert.equal(n, 0, shape);
+    }
+    // The same text with the mark moved along the tags is one place (or none), never eleven: of the eleven spots only the two that touch a letter keep it.
+    let keptAt = 0;
+    const spots = 11;
+    for (let k = 0; k < spots; k++) {
+      const note = `<p>א${'<b></b>'.repeat(k)}${RLM}${'<b></b>'.repeat(spots - 1 - k)}a</p>`;
+      if (marksIn(saveNote(note)[0])) keptAt += 1;
+    }
+    assert.equal(keptAt, 2, 'only the two places beside a letter');
+    day = 0;
+  });
+
   test('an English word in a Hebrew note at each change, in bold: a mark at each is kept', () => {
     const note = `<p>אחד ${RLM}<b>one</b>${LRM} שניים ${RLM}<i>two</i>${LRM} שלושה</p>`;
     const [stored, count] = saveNote(note);
@@ -254,7 +281,9 @@ describe('5: a name that fits several labs is refused unless they bill the same'
     DB.setGroupDiscount('BioLab', 20); DB.setGroupDiscount('biolab', 0);
     const r = await Commands.runExternal('bookings.create', { title: 'Lab', date: '2027-03-01', groupOrg: 'BIOLAB' }, {}, trusted);
     assert.equal(r.ok, false);
-    assert.match(r.errors[0].message, /^"BIOLAB" could be any of "biolab", "BioLab"\./);
+    // What the assistant typed is not quoted back (owner's ruling D1); the labs it must choose between are.
+    assert.match(r.errors[0].message, /^"\[text you sent\]" could be any of "biolab", "BioLab"\./);
+    assert.match(Commands.forPerson(r).errors[0].message, /^"BIOLAB" could be any of "biolab", "BioLab"\./, 'the person reads the whole of it');
   });
 
   test('the same discount and the same tier: it does not matter which, so the first is used', () => {

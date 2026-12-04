@@ -780,7 +780,8 @@ describe('size limits for an outside caller', () => {
     assert.deepEqual([r.ok, r.errors[0].code, r.errors[0].field], [false, 'too-large', 'note']);
     r = await Commands.runExternal('test.echo', { list: [{ deep: { text: long } }] }, {}, {});
     assert.equal(r.errors[0].code, 'too-large');
-    assert.equal(r.errors[0].field, '[0].deep.text'.replace(/^/, 'list'));
+    // The keys under `list` are text the caller made up, so the path names where they stand and not what they are (owner's ruling D1).
+    assert.equal(r.errors[0].field, 'list[0].[text you sent].[text you sent]');
     r = await Commands.runExternal('test.echo', { list: new Array(501).fill({}) }, {}, {});
     assert.deepEqual([r.errors[0].code, r.errors[0].field], ['too-large', 'list']);
   });

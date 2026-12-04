@@ -123,6 +123,10 @@
   function contactsAllowed() { return UI().storage.getItem(KEY_CONTACTS) === '1'; }
   function setContactsAllowed(on) { UI().storage.setItem(KEY_CONTACTS, on ? '1' : '0'); }
   const trustedNow = () => ({ admin: false, contacts: contactsAllowed() });
+  // Whether a localStorage key (a `storage` event from another tab) is one of this card's settings, so that the card can say what is stored.
+  const SETTING_KEYS = [KEY_ON, KEY_PORT, KEY_CODE, KEY_FLAGGED, KEY_SUSPENDED, KEY_CONTACTS];
+  // A storage event names the key as it is stored: the demo sandbox's own have the prefix js/ui.js gives them.
+  const isSettingKey = (key) => key === null || SETTING_KEYS.map((k) => (global.IS_DEMO ? 'demo:' + k : k)).includes(key);
 
   function setStatus(next) {
     if (status === next) return;
@@ -1119,7 +1123,7 @@
     start, stop, setEnabled, saveSettings,
     status: () => status,
     enabled, port, code,
-    contactsAllowed, setContactsAllowed,
+    contactsAllowed, setContactsAllowed, isSettingKey,
     suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,
     describe,
     onChange(fn) { listeners.push(fn); },

@@ -123,7 +123,9 @@
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
       staff: (has(input, 'staff') ? input.staff : (cur ? cur.staff : []))
         .map((st) => ({ id: st.id, start: st.start || '', end: st.end || '' })),
-      groupDiscount: input.groupDiscount || ''
+      groupDiscount: input.groupDiscount || '',
+      // Whether the caller said anything about the lab (an edit that does not leaves the lab it holds alone).
+      labSent: has(input, 'groupOrg')
     };
     if (v.projectId == null) v.projectId = null;
     if (v.grantId == null) v.grantId = null;
@@ -158,16 +160,25 @@
      Two labs that differ only by an underscore ("Bio_Lab" and "BioLab") are never mixed up. */
   // What the single-line box makes of a stored text: h.line without the hidden-character check.
   const asLine = (v) => String(v == null ? '' : v).replace(/[\r\n\u2028\u2029]+/g, '').replace(/[\u000B\u000C]+/g, ' ').trim();
-  function checkLab(value, h, s) {
+  function checkLab(value, h, s, sent) {
     const stored = s && s.group_org ? s.group_org : null;
-    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
-    if (stored !== null && asLine(stored) === value) return stored;
-    if (!value) return '';
-    if (stored !== null && stored === value) return stored;
     const labs = h.labs();
-    if (labs.includes(value)) return value;
     // A name that holds a hidden character is shown so that two look-alike names can be told apart.
     const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
+    // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
+    if (stored !== null && asLine(stored) === value) {
+      // The Edit dialog sends every lab trimmed, so for a person at the app the trimmed spelling IS the lab the booking holds
+      // (that echo must not move it). An outside caller can leave the lab out to keep it: when it sends the trimmed spelling and a lab on
+      // the list has exactly that spelling, it is choosing between two labs that differ only by spaces, which a value without spaces
+      // around it cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
+      if (sent && h.ctx.actor === 'ai' && value && value !== stored && labs.includes(value)) {
+        return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg');
+      }
+      return stored;
+    }
+    if (!value) return '';
+    if (stored !== null && stored === value) return stored;
+    if (labs.includes(value)) return value;
     const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg');
     const exact = Commands.fold(value);
     const same = labs.filter((l) => Commands.fold(l) === exact);
@@ -224,7 +235,7 @@
     // list), or the one already stored. Compared with Commands.fold, so case, accents and stray
     // direction marks do not matter; what is stored is the stored value's own spelling (an edit
     // that re-sends the lab does not change it) or else the list's.
-    v.groupOrg = checkLab(v.groupOrg, h, s);
+    v.groupOrg = checkLab(v.groupOrg, h, s, v.labSent);
     // B6 / BK-36 / FB-18: a term on the booking-category list, exact match, or the stored value.
     v.category = h.vocab('BOOKING_CATEGORY', v.category, { field: 'category', label: 'Category', current: s ? (s.category || '') : null });
     // FB-10: a picker can never hold the same record twice.

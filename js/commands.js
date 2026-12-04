@@ -201,7 +201,7 @@
         const sub = path ? `${path}.${key}` : key;
         if (!Object.prototype.hasOwnProperty.call(props, key)) {
           if (schema.additionalProperties === false) {
-            errors.push({ code: 'unknown-field', field: sub, message: `${sub} is not a field of this command` });
+            errors.push({ code: 'unknown-field', field: sub, message: `${path ? path + '.' : ''}"${key}" is not a field of this command. ${Object.keys(props).length ? `Its fields are: ${Object.keys(props).join(', ')}.` : 'It takes no fields.'}` });
           }
           return;
         }
@@ -435,8 +435,11 @@
          worst case is a text that changes direction at nearly every letter (one Hebrew letter, one
          Latin letter, and so on): about 2 bits per change, so roughly 850 marks and 300 bytes in 2,000
          characters; it reads as gibberish, and the mark's own place in it is the only thing hidden. The
-         markup of a note adds nothing: a tag is not text, so it has no edges of its own, and what counts
-         is the change of direction between the letters on either side of it.
+         markup of a note adds no place for a mark: a tag is not text, so it has no edges of its own, and
+         what counts is the change of direction between the letters on either side of it; and a mark in a note is
+         kept only when it touches a letter on at least one side (no tag between it and the nearest letter
+         before it, or none between it and the nearest letter after it), so that empty tags cannot make places
+         for it to stand. A mark with a tag on EACH side of it, between two tags of a note, is replaced.
        emoji joiner and variation selector: one bit (there or not) at each place an emoji sequence can
          hold one (between two emoji, after an emoji). A text without emoji has none.
        zero-width non-joiner: one bit at EVERY pair of adjacent letters of an Arabic-script, Indic, Khmer,
@@ -607,16 +610,29 @@
     }
     let prevDir = 0;             // the direction of the last letter before this point (0: none yet)
     let pending = -1;            // the first mark since that letter
+    // A note's markup is skipped, but a tag between a mark and a letter would give the mark places to stand that carry
+    // nothing a reader sees (five empty tags on each side of it are eleven places). So a mark in a note is kept only when it
+    // touches a letter on at least one side: no tag between it and the nearest letter before it, or none between it and the
+    // nearest letter after it. (Reviewed after the fifth round, P2.)
+    let tagBeforeMark = false;   // a tag lay between the last letter and the pending mark
+    let tagAfterMark = false;    // a tag lies between the pending mark and now
+    let tagSinceLetter = false;  // a tag was skipped since the last letter, with no mark yet
     for (let i = 0; i < n; i++) {
       const c = t.charCodeAt(i);
-      if (c === 0x200E || c === 0x200F || c === 0x061C) { if (pending < 0) pending = i; continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C) {
+        if (pending < 0) { pending = i; tagBeforeMark = tagSinceLetter; tagAfterMark = false; }
+        continue;
+      }
       if (html) {
         // Markup is not text: skip a whole tag or entity, so nothing in it counts as a letter or a mark.
         if (c === 0x3C && i + 1 < n) {
           const k = t.charCodeAt(i + 1);
           if ((k >= 65 && k <= 90) || (k >= 97 && k <= 122) || k === 0x2F) {
             const close = t.indexOf('>', i + 2);
-            if (close !== -1) { i = close; continue; }
+            if (close !== -1) {
+              if (pending < 0) tagSinceLetter = true; else tagAfterMark = true;
+              i = close; continue;
+            }
           }
         } else if (c === 0x26) {
           const len = entityLength(t, i);
@@ -628,8 +644,9 @@
       else if (isHighSurrogate(c) && i + 1 < n && isLowSurrogate(t.charCodeAt(i + 1))) { d = directionOfText(t.slice(i, i + 2)); i++; }
       else d = directionOf(c);
       if (d === 1) continue;
-      if (pending >= 0 && prevDir !== 0 && prevDir !== d) keep.add(pending);
+      if (pending >= 0 && prevDir !== 0 && prevDir !== d && !(tagBeforeMark && tagAfterMark)) keep.add(pending);
       pending = -1;
+      tagSinceLetter = false;
       prevDir = d;
     }
     marksFor = t;
@@ -972,33 +989,83 @@
      assistant. So everything runExternal hands back to an outside caller is MINIMISED here, in one
      place, unless the app says (`trusted.contacts === true`, from a Settings switch only a person with
      Admin Mode can turn on) that the person has allowed it. "Contact details" are a person's email,
-     mobile, Work ID, ORCID iD and Other ID. Two rules, both applied to the whole result — `data` at any
-     depth, `message`, every error and question, `wouldAsk`, `hiddenCharacters`, a dry run, a refusal:
+     mobile, Work ID, ORCID iD and Other ID. The rule being defended: while they are hidden, no contact
+     value reaches the assistant, and the assistant cannot CONFIRM a guessed value without a person's
+     Allow. Four parts, all applied to the whole result — `data` at any depth, `message`, every error and
+     question, `wouldAsk`, `hiddenCharacters`, a dry run, a refusal:
 
        BY KEY    wherever an object has a key that names one of the five (email, mobile, phone, workId,
                  orcid, otherId, in any case and spelling, snake_case included), a value that is there
                  reads "[hidden]" and an empty one stays empty, so the assistant can still tell that a
-                 person has an email on record without being told what it is.
-       BY VALUE  every string is searched for the stored contact details of every person on record
-                 (retired ones too), and an occurrence reads "[hidden]". A message that quotes a namesake's
-                 email, a booking note that says "write to dana@x.org" and a change summary are all caught.
-                 What counts as an occurrence (DEFAULTS, the owner may reverse them):
-                   - a stored value shorter than 4 characters is ignored, so "12" does not blank every 12;
-                   - an email, Work ID, Other ID or mobile as written: the same text, whatever its case,
-                     accents or hidden characters (Commands.fold), standing on its own: it must begin and
-                     end at a letter or digit, so a Work ID "1234" is not found inside "A12345";
-                   - a mobile by its digits: any run of digits written with spaces, dashes, dots or
+                 person has an email on record without being told what it is. In a string that is only
+                 the front of a cut-off JSON text ('{"email":"ben@x.org","note":"cut off…'), the value
+                 after such a key is hidden too, whether or not it is closed.
+       BY VALUE  every string is searched for every contact value on record, and an occurrence reads
+                 "[hidden]". "On record" means the CURRENT ones (every person, retired ones too) and the
+                 FORMER ones: a value that was changed or removed is kept, for exactly this, in the table
+                 former_contacts (written by people.update, dropped with a person who is deleted for good),
+                 and any value found in the change history's people inputs (change_log), which also covers
+                 a database from before that table existed. A booking note that quotes an address the person
+                 no longer has is therefore caught as one that quotes the address they have.
+                 What counts as an occurrence (DEFAULTS, the owner may reverse them): the text is compared
+                 through a NORMALISED VIEW of itself — HTML entities decoded (&#64; &nbsp;), tags taken out
+                 (a tag name is one of a fixed list, so "<alice@x.org>" is text), %-escapes of the printable
+                 ASCII range decoded (%40), the digits of every script written as 0-9, every dash and space
+                 variant one dash and one space, capitals, accents and hidden characters set aside as
+                 Commands.fold does — and the matching replaces the corresponding span of the ORIGINAL
+                 string, so what is shown is still what is stored apart from the hidden part:
+                   - an email, Work ID, Other ID or ORCID iD is its letters and digits with every
+                     punctuation mark and space ignored ("EMP-77123" is "EMP 77123" and "EMP77123"), standing
+                     on its own: it must begin and end at the edge of a word, so a Work ID "1234" is not found
+                     inside "A12345", and a value of 4 characters or more is needed (a shorter one is ignored,
+                     so "12" does not blank every 12);
+                   - an ID made only of digits is hidden only when written as ONE number, and not when it
+                     sits inside a longer number, a date or a time ("2026" in 2026-12-04): a coincidence
+                     would otherwise damage every date in a result;
+                   - a mobile by its digits: any run of digits written with spaces, dashes, dots, slashes or
                      brackets between them whose digits are the stored ones, with or without the leading 0
                      and with up to three digits of country code in front (054-123 4567 is +972 54 123 4567);
-                   - an ORCID iD with or without dashes, spaces, the "ORCID:" label or the orcid.org address;
-                   - a stored value made only of digits is not taken for one when it sits inside a longer
-                     number, a date or a time ("2026" in 2026-12-04), because that would damage every date
-                     in a result for the sake of a coincidence.
-                 A value that is also an ordinary word hides that word everywhere; that is the price of
-                 not having to guess which words are private.
-       Only strings are searched, never numbers: a total or an id that happens to equal a stored Work ID is
-       not touched. The people table is read when the result is made (and again before a real change runs),
-       so what was stored a moment ago and what is stored now are both covered.
+                   - an ORCID iD with or without dashes, spaces, dots, the "ORCID:" label or the orcid.org
+                     address;
+                   - markup that splits a value ("alice.levi@<b>lab</b>-example.org") is looked through, and
+                     the whole span, tags included, is replaced.
+                 A value that is also an ordinary word hides that word everywhere ("confocal" is blanked in
+                 "confocal LSM"); that is the price of not having to guess which words are private, and the
+                 manual says to avoid ordinary words as IDs. Disguised spellings ("dana (at) x.org", a value
+                 spelled out in words) are not recognised.
+                 Only strings are searched, never numbers. The people table, the former values and the
+                 history are read when the result is made (and again after a real change), so what was
+                 stored a moment ago and what is stored now are both covered. NOTHING STORED IS CHANGED: the
+                 scrubbing is applied to a copy on its way out.
+       NO ECHO   A caller's own text that comes back inside a message, an error, a question or the data of
+                 a change must read the same whether the text was a right guess or a wrong one, otherwise
+                 "[hidden] is not a field of this command" tells the caller its guess was right. So for an
+                 outside caller whose contacts are hidden, outside the data of a lookup (which shows stored
+                 records, not what was asked), every QUOTED occurrence of text it sent ("the text", in straight
+                 double quotes: a handler that quotes caller text writes it that way, and the walker test in
+                 commands-data-minimisation-echo.test.js fails for one that does not) reads "[text you sent]",
+                 as does a data string equal to one; the text is each text value and each piece of one cut at
+                 commas, semicolons and line breaks (exact capitals, so a stored lab that differs from what was
+                 sent is still shown), each key it made up (in a `field` path too), and an unknown command name.
+                 Every contact-SHAPED word of what it sent (an "@", four digits or more, an ORCID shape) is hidden
+                 wherever it is written back, even changed a little. The person's own reading
+                 (Commands.forPerson) is the full wording.
+       NO ORACLE While contacts are hidden a lookup matches the text a field would SHOW the assistant (every
+                 contact value already replaced), never the stored text: `h.shown(text)`, used by every
+                 text search and every text comparison of a lookup, so "050 123 4" finds nothing in a
+                 location that reads "Room 1, ask [hidden]". A question that exists only because a contact
+                 value matched (a namesake that shares an email) or because a stored name holds one is not
+                 put in the result at all: a command marks such a question with `assistant: { drop: true }`
+                 (or gives the wording that is safe, `assistant: { message }`) in h.confirm, and the
+                 caller's wouldAsk and its "the person did not confirm" answer leave it out or word it
+                 without the reason. The person still sees the real question.
+       WHAT REMAINS (said plainly in the manual): an assistant that asks a person to approve a change that
+                 writes a guess (a booking titled with an email), and reads it back, sees "[hidden]" if the
+                 guess was right; that needs the person's yes to a request that shows the guess. A name
+                 that is accepted or refused according to whether it equals a stored one (a lab, a custom
+                 field's key) can confirm a guess only where the stored name itself holds a contact value.
+                 A contact of a person who was never registered, or deleted for good, and a spelling that
+                 is disguised, are not recognised.
 
      THE PERSON STILL READS EVERYTHING. A "Possible Duplicate" question that quotes an email is for the
      person in the approval dialog. runExternal does NOT hand that to the caller: it hands the caller the
@@ -1006,29 +1073,112 @@
      private WeakMap behind Commands.forPerson(result), which only the dialog calls. The caller's object
      holds no unminimised text at all — not as a hidden property, not as a getter — so no spread, copy,
      JSON.stringify or postMessage of it can carry any; a copy of it is not linked to the full one at all.
-     The question passed to `trusted.approve` is the full one, because approve is the person.
-
-     NO ORACLE. While contacts are hidden a lookup does not match on them (people.find reads
-     `h.ctx.contactsHidden` and searches the name and lab only), and a question that exists only because a
-     contact detail matched is not put in the result at all: a command marks such a question with
-     `assistant: { drop: true }` (or gives the wording that is safe, `assistant: { message }`) in h.confirm,
-     and the caller's wouldAsk and its "the person did not confirm" answer leave it out or word it without
-     the reason. The person still sees the real question. What cannot be closed: an assistant that asks a
-     person to approve a change that writes a guess (a booking titled with an email) and then reads it back
-     will see "[hidden]" if the guess was right. That needs the person's yes to a request that shows the guess. */
+     The question passed to `trusted.approve` is the full one, because approve is the person. */
   const HIDDEN_MARK = '[hidden]';
+  const ECHO_MARK = '[text you sent]';
   const CONTACT_KEY = /^(email|mobile|phone|workid|orcid|otherid)/;
   const contactKey = (k) => CONTACT_KEY.test(String(k).toLowerCase().replace(/[\s_\-]+/g, ''));
   const MIN_CONTACT_LENGTH = 4;
-  const MAX_CONTACT_WORDS = 8;     // a stored value of more words than this is looked for as a whole string
-  const WORD = /[\p{L}\p{N}]+/gu;
-  const DASHES = '\\-\\u2010-\\u2015\\u2212';
-  const ORCID_TEXT = new RegExp(`(?<![\\p{L}\\p{N}])\\d{4}[\\s${DASHES}]?\\d{4}[\\s${DASHES}]?\\d{4}[\\s${DASHES}]?\\d{3}[\\dXx](?![\\p{L}\\p{N}])`, 'gu');
-  const DIGIT_RUN = new RegExp('\\d+(?:[\\s().\\-\\u2010-\\u2015\\u2212]{1,2}\\d+)*', 'g');
   const MAX_PHONE_GROUPS = 6;      // a number written in more groups than this is not one
+  const CONTACT_FIELDS = ['email', 'mobile', 'work_id', 'orcid', 'other_id'];
 
   const personalViews = new WeakMap();   // minimised result -> the full one (see forPerson)
   const confirmNotes = new WeakMap();    // a question object -> what an assistant whose contacts are hidden may be told
+
+  /* ---- the normalised view of a string ---- */
+
+  const ENTITY_NAMES = {
+    nbsp: ' ', ensp: ' ', emsp: ' ', thinsp: ' ', numsp: ' ', puncsp: ' ', hairsp: ' ', nonbreakingspace: ' ', tab: ' ', newline: ' ',
+    amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', commat: '@', period: '.', hyphen: '-', dash: '-', ndash: '-', mdash: '-',
+    minus: '-', lowbar: '_', lpar: '(', rpar: ')', sol: '/', bsol: '\\', plus: '+', percnt: '%', colon: ':', comma: ',', semi: ';',
+    num: '#', midast: '*', equals: '=', quest: '?', excl: '!'
+  };
+  const VIEW_ENTITY = /&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,15});/y;
+  const TAG_NAMES = 'a|abbr|b|big|blockquote|br|caption|center|cite|code|col|colgroup|dd|del|div|dl|dt|em|font|h[1-6]|hr|i|img|ins|kbd|li|mark|ol|p|pre|q|s|samp|small|span|strike|strong|sub|sup|table|tbody|td|tfoot|th|thead|tr|tt|u|ul|var';
+  const TAG_AT = new RegExp(`<\\/?(?:${TAG_NAMES})(?=[\\s/>])[^<>]*>|<!--[\\s\\S]*?-->`, 'iy');
+  const ND_CHAR = /^\p{Nd}$/u;
+  const MARK_CHAR = /^\p{M}$/u;
+  const ALNUM_UNIT = /[\p{L}\p{N}]/u;
+  const NON_ASCII = /[^\x00-\x7f]/;
+  const DIGIT_VALUE = new Map();
+
+  function decodeEntity(body) {
+    if (body[0] === '#') {
+      const cp = (body[1] === 'x' || body[1] === 'X') ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      if (!(cp > 0) || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return null;
+      return String.fromCodePoint(cp);
+    }
+    const k = body.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(ENTITY_NAMES, k) ? ENTITY_NAMES[k] : null;
+  }
+
+  // The 0-9 digit a decimal digit of another script stands for. Unicode writes every such script as a run of ten
+  // starting at its zero, so the position inside the run of consecutive digits says which it is.
+  function digitOf(ch) {
+    let v = DIGIT_VALUE.get(ch);
+    if (v === undefined) {
+      const cp = ch.codePointAt(0);
+      let z = cp;
+      while (z > cp - 50 && ND_CHAR.test(String.fromCodePoint(z - 1))) z -= 1;
+      v = String((cp - z) % 10);
+      DIGIT_VALUE.set(ch, v);
+    }
+    return v;
+  }
+
+  // One cluster (a letter and its combining marks, or a decoded character) as it is compared.
+  function normText(t) {
+    let x = t.normalize('NFKC').replace(IGNORABLE, '').toLowerCase();
+    if (NON_ASCII.test(x)) x = x.replace(/\p{Nd}/gu, digitOf).replace(/[\p{Pd}−]/gu, '-').replace(/[\p{Z}\u0080-\u009f]/gu, ' ');
+    return x.replace(/[\u0000-\u0008\u000a-\u001f\u007f\t]/g, ' ');
+  }
+
+  /* A view of `s`: `text` is the normalised characters and `from`/`to` give, for each of them, the span of the
+     ORIGINAL string it came from (a decoded "&#64;" is one character whose span is the five). `strip` takes
+     the tags out; `decode` reads entities and %-escapes. */
+  function makeView(s, strip, decode) {
+    const out = []; const from = []; const to = [];
+    const n = s.length;
+    const emit = (str, a, b) => { for (let k = 0; k < str.length; k++) { out.push(str[k]); from.push(a); to.push(b); } };
+    let i = 0;
+    while (i < n) {
+      const c = s[i];
+      if (c === '<' && strip) {
+        TAG_AT.lastIndex = i;
+        const m = TAG_AT.exec(s);
+        if (m) { i += m[0].length; continue; }
+      } else if (decode && c === '&') {
+        VIEW_ENTITY.lastIndex = i;
+        const m = VIEW_ENTITY.exec(s);
+        const d = m ? decodeEntity(m[1]) : null;
+        if (d !== null) { emit(normText(d), i, i + m[0].length); i += m[0].length; continue; }
+      } else if (decode && c === '%' && i + 2 < n && /^[0-9a-fA-F]{2}$/.test(s.substr(i + 1, 2))) {
+        const v = parseInt(s.substr(i + 1, 2), 16);
+        if (v >= 0x20 && v < 0x7f) { emit(normText(String.fromCharCode(v)), i, i + 3); i += 3; continue; }
+      }
+      const cp = s.codePointAt(i);
+      let j = i + (cp > 0xFFFF ? 2 : 1);
+      while (j < n) {
+        const next = String.fromCodePoint(s.codePointAt(j));
+        if (!MARK_CHAR.test(next)) break;
+        j += next.length;
+      }
+      emit(normText(s.slice(i, j)), i, j);
+      i = j;
+    }
+    return { text: out.join(''), from, to };
+  }
+
+  // The letters and digits of a view, with where each stands in it.
+  function project(text) {
+    const chars = []; const pos = [];
+    for (let k = 0; k < text.length; k++) if (ALNUM_UNIT.test(text[k])) { chars.push(text[k]); pos.push(k); }
+    return { A: chars.join(''), pos };
+  }
+
+  /* ---- the index of what is to be hidden ---- */
+
+  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), empty: true }; }
 
   // A number without its leading zeros, and with up to three digits (a country code) taken off the front,
   // each at least 8 digits long: 0527654321 and +972 52 765 4321 meet at 527654321. Shorter numbers are
@@ -1039,54 +1189,154 @@
     return out;
   };
 
-  function buildContactIndex(rows) {
-    const literals = new Set(); const numeric = new Set(); const whole = [];
-    const phones = new Set(); const tails = new Set(); const orcids = new Set();
-    const wordCounts = new Set(); let longest = 0;
-    const addLiteral = (v) => {
-      const core = String(v == null ? '' : v).trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
-      const f = fold(core);
-      if ([...f].length < MIN_CONTACT_LENGTH) return;
-      const words = (f.match(WORD) || []).length;
-      if (!words) return;
-      if (words > MAX_CONTACT_WORDS) { whole.push(f); return; }
-      literals.add(f); wordCounts.add(words); longest = Math.max(longest, f.length);
-      if (/^\d+$/.test(f)) numeric.add(f);
-    };
-    rows.forEach((p) => {
-      addLiteral(p.email); addLiteral(p.work_id); addLiteral(p.other_id); addLiteral(p.mobile); addLiteral(p.orcid);
-      const d = String(p.mobile == null ? '' : p.mobile).replace(/\D+/g, '');
-      if (d.length >= MIN_CONTACT_LENGTH) {
-        const national = d.replace(/^0+/, '');
-        phones.add(d); phones.add(national);
-        phoneTails(national).forEach((x) => tails.add(x));
-      }
-      const o = String(p.orcid == null ? '' : p.orcid).trim();
-      if (o) { const n = normalizeOrcid(o); if (n) orcids.add(n); }
-    });
-    return { literals, numeric, whole, phones, tails, orcids, counts: [...wordCounts].sort((a, b) => b - a), longest,
-      empty: !literals.size && !whole.length && !phones.size && !orcids.size };
-  }
-
-  function contactRows() {
-    return global.DB.rows('SELECT email, mobile, work_id, orcid, other_id FROM people');
-  }
-
-  // Replaces every stored contact detail in one string. Ranges are collected first and merged, so
-  // overlapping finds (an ORCID that is also a digit run) become one mark.
-  function scrubString(s, idx, cache) {
-    if (s.length < MIN_CONTACT_LENGTH || idx.empty) return s;
-    if (cache.has(s)) return cache.get(s);
-    const ranges = [];
-    if (idx.orcids.size) {
-      ORCID_TEXT.lastIndex = 0;
-      let m;
-      while ((m = ORCID_TEXT.exec(s))) { const n = normalizeOrcid(m[0]); if (n && idx.orcids.has(n)) ranges.push([m.index, m.index + m[0].length]); }
+  // `kind` 'orcid': separators are ignored and the digits are not a number of their own, so they need no
+  // care about dates. Anything else is an email or an ID; one made only of digits needs that care.
+  function addKey(idx, raw, kind) {
+    const A = project(makeView(String(raw == null ? '' : raw), false, false).text).A;
+    if (A.length < MIN_CONTACT_LENGTH) return;
+    let node = idx.trie;
+    for (let k = 0; k < A.length; k++) {
+      let next = node.get(A[k]);
+      if (!next) { next = new Map(); node.set(A[k], next); }
+      node = next;
     }
-    if (idx.phones.size && /\d/.test(s)) {
+    const numeric = kind !== 'orcid' && /^[0-9]+$/.test(A);
+    const prev = node.get('');
+    node.set('', { numeric: prev ? (prev.numeric && numeric) : numeric });
+    idx.empty = false;
+  }
+
+  function addPhone(idx, raw) {
+    const d = makeView(String(raw == null ? '' : raw), false, false).text.replace(/\D+/g, '');
+    if (d.length < MIN_CONTACT_LENGTH) return;
+    const national = d.replace(/^0+/, '');
+    idx.phones.add(d);
+    if (national.length >= MIN_CONTACT_LENGTH) idx.phones.add(national);
+    phoneTails(national).forEach((x) => idx.tails.add(x));
+    idx.empty = false;
+  }
+
+  function addOrcid(idx, raw) {
+    const o = String(raw == null ? '' : raw).trim();
+    if (!o) return;
+    const n = normalizeOrcid(o);
+    if (n) addKey(idx, n.replace(/-/g, ''), 'orcid'); else addKey(idx, o, 'id');
+  }
+
+  function addMobile(idx, raw) {
+    const v = String(raw == null ? '' : raw).trim();
+    if (!v) return;
+    addPhone(idx, v);
+    // A number written with letters in it ("ext") is also looked for as written.
+    if (/[a-z]/i.test(makeView(v, false, false).text)) addKey(idx, v, 'id');
+  }
+
+  function buildContactIndex(rows) {
+    const idx = newIndex();
+    rows.forEach((p) => {
+      addKey(idx, p.email, 'id'); addKey(idx, p.work_id, 'id'); addKey(idx, p.other_id, 'id');
+      addMobile(idx, p.mobile);
+      addOrcid(idx, p.orcid);
+    });
+    return idx;
+  }
+
+  // The five fields of a record, found in text that is not a row: a field NAMED as one of them, in a JSON text (also when the
+  // text was cut off and is no longer JSON).
+  const FIELD_OF_KEY = (k) => {
+    const x = String(k).toLowerCase().replace(/[\s_\-]+/g, '');
+    return x === 'email' ? 'email' : (x === 'mobile' || x === 'phone') ? 'mobile' : x === 'workid' ? 'work_id' : x === 'orcid' ? 'orcid' : x === 'otherid' ? 'other_id' : null;
+  };
+  const JSON_FIELD = /"(email|mobile|phone|work_?id|orcid|other_?id)"\s*:\s*"((?:[^"\\]|\\.)*)"/gi;
+
+  function rowsFromLogInput(text, rows) {
+    let parsed = null;
+    try { parsed = JSON.parse(text); } catch (_) { parsed = null; }
+    const take = (o) => {
+      if (!o || typeof o !== 'object' || Array.isArray(o)) return;
+      Object.keys(o).forEach((k) => {
+        const f = FIELD_OF_KEY(k);
+        if (f && typeof o[k] === 'string' && o[k].trim()) rows.push({ [f]: o[k] });
+      });
+    };
+    if (parsed && typeof parsed === 'object') { take(parsed); take(parsed.newPi); return; }
+    JSON_FIELD.lastIndex = 0;
+    let m;
+    while ((m = JSON_FIELD.exec(text))) {
+      const f = FIELD_OF_KEY(m[1]);
+      let v = m[2];
+      try { v = JSON.parse('"' + v + '"'); } catch (_) { /* keep as is */ }
+      if (f && String(v).trim()) rows.push({ [f]: v });
+    }
+  }
+
+  // What a one-line summary of a people command may hold: an address, an ORCID iD or a number written out.
+  const SUMMARY_SHAPES = [
+    [/[^\s,;()<>"'\[\]]+@[^\s,;()<>"'\[\]]+\.[A-Za-z]{2,}/g, 'email'],
+    [/\b\d{4}[ \-]?\d{4}[ \-]?\d{4}[ \-]?\d{3}[\dXx]\b/g, 'orcid'],
+    [/\+?\d[\d ().\-]{6,}\d/g, 'mobile']
+  ];
+
+  /* Every contact value the facility has ever held: the people now, the values a person had before an edit
+     (the table former_contacts), and what the change history shows was typed for a person. The history is
+     only the newest 2,000 lines and a delete blanks its input, so the table is what lasts. */
+  function contactRows() {
+    const DB = global.DB;
+    const rows = DB.rows('SELECT email, mobile, work_id, orcid, other_id FROM people');
+    const seen = new Set();
+    const add = (r) => {
+      const f = Object.keys(r)[0];
+      const key = f + '\u0000' + r[f];
+      if (!seen.has(key)) { seen.add(key); rows.push(r); }
+    };
+    try {
+      DB.rows('SELECT kind, value FROM former_contacts').forEach((r) => { if (CONTACT_FIELDS.includes(r.kind) && r.value) add({ [r.kind]: r.value }); });
+    } catch (_) { /* a database from before the table: the history below covers it */ }
+    try {
+      const logged = [];
+      DB.rows("SELECT summary, input FROM change_log WHERE command LIKE 'people.%' OR command = 'projects.create'").forEach((r) => {
+        if (r.input) rowsFromLogInput(String(r.input), logged);
+        if (r.summary) SUMMARY_SHAPES.forEach(([re, kind]) => { (String(r.summary).match(re) || []).forEach((v) => logged.push({ [kind]: v })); });
+      });
+      logged.forEach(add);
+    } catch (_) { /* no change_log yet */ }
+    return rows;
+  }
+
+  /* ---- scrubbing a string ---- */
+
+  const JSON_KEY_VALUE = /("(?:email|mobile|phone|work_?id|orcid|other_?id)"\s*:\s*")((?:[^"\\]|\\.)*)/gi;
+  const DIGIT_RUN = /\d+(?:[ \-().\/]{1,3}\d+)*/g;
+
+  // The spans of `view` that hold a contact value, as spans of the original string.
+  function matchView(view, idx, ranges) {
+    const V = view.text;
+    const span = (a, b) => ranges.push([view.from[a], view.to[b - 1]]);
+    if (idx.trie.size) {
+      const { A, pos } = project(V);
+      for (let k = 0; k < A.length; k++) {
+        if (k && pos[k] - pos[k - 1] === 1) continue;           // inside a word: a value starts at the edge of one
+        let node = idx.trie;
+        for (let m = k; m < A.length; m++) {
+          node = node.get(A[m]);
+          if (!node) break;
+          const end = node.get('');
+          if (end === undefined) continue;
+          if (m + 1 < A.length && pos[m + 1] - pos[m] === 1) continue;     // and ends at the edge of one
+          const a = pos[k]; const b = pos[m] + 1;
+          if (end.numeric) {
+            // One number, and not a part of a date, a time or a bigger number ("2026" in 2026-12-04, 1234 in 1,234.50).
+            if (pos[m] - pos[k] !== m - k) continue;
+            if (/\d[\-\/:.,]$/.test(V.slice(Math.max(0, a - 2), a)) || /^[\-\/:.,]\d/.test(V.slice(b, b + 2))) continue;
+          }
+          span(a, b);
+        }
+      }
+    }
+    if (idx.phones.size && /\d/.test(V)) {
       DIGIT_RUN.lastIndex = 0;
       let run;
-      while ((run = DIGIT_RUN.exec(s))) {
+      while ((run = DIGIT_RUN.exec(V))) {
         const groups = []; const g = /\d+/g; let x;
         while ((x = g.exec(run[0]))) groups.push([run.index + x.index, run.index + x.index + x[0].length, x[0]]);
         for (let i = 0; i < groups.length; i++) {
@@ -1097,33 +1347,29 @@
             // A piece of a longer run (a part of a date, a decimal) must be long enough to be a number of its own.
             if (!all && digits.length < 7) continue;
             const national = digits.replace(/^0+/, '');
-            const hit = idx.phones.has(digits) || idx.phones.has(national) || phoneTails(national).some((x) => idx.tails.has(x));
+            const hit = idx.phones.has(digits) || idx.phones.has(national) || phoneTails(national).some((t) => idx.tails.has(t));
             // A "+" in front of the number belongs to it.
-            if (hit) ranges.push([i === 0 && s[groups[0][0] - 1] === '+' ? groups[0][0] - 1 : groups[i][0], groups[j][1]]);
+            if (hit) span(i === 0 && V[groups[0][0] - 1] === '+' ? groups[0][0] - 1 : groups[i][0], groups[j][1]);
           }
         }
       }
     }
-    if (idx.literals.size && idx.counts.length) {
-      const tokens = []; let t;
-      WORD.lastIndex = 0;
-      while ((t = WORD.exec(s))) tokens.push([t.index, t.index + t[0].length]);
-      const reach = idx.longest * 4 + 16;
-      for (let i = 0; i < tokens.length; i++) {
-        for (const n of idx.counts) {
-          const j = i + n - 1;
-          if (j >= tokens.length) continue;
-          const a = tokens[i][0]; const b = tokens[j][1];
-          if (b - a < MIN_CONTACT_LENGTH || b - a > reach) continue;
-          const f = fold(s.slice(a, b));
-          if (!idx.literals.has(f)) continue;
-          // "2026" in 2026-12-04 or 1234 in 1,234.50 is a number's part, not a Work ID.
-          if (idx.numeric.has(f) && (/\d[\-\/:.,]$/.test(s.slice(Math.max(0, a - 2), a)) || /^[\-\/:.,]\d/.test(s.slice(b, b + 2)))) continue;
-          ranges.push([a, b]);
-          i = j;
-          break;
-        }
-      }
+  }
+
+  // Replaces every contact value in one string. Spans are collected first and merged, so overlapping finds
+  // (an ORCID iD that is also a digit run) become one mark. Cached per request.
+  function scrubString(s, idx, cache) {
+    if (s.length < MIN_CONTACT_LENGTH) return s;
+    if (cache.has(s)) return cache.get(s);
+    const ranges = [];
+    if (/"\s*:\s*"/.test(s) && /"(?:email|mobile|phone|work_?id|orcid|other_?id)"/i.test(s)) {
+      JSON_KEY_VALUE.lastIndex = 0;
+      let m;
+      while ((m = JSON_KEY_VALUE.exec(s))) if (m[2].length) ranges.push([m.index + m[1].length, m.index + m[1].length + m[2].length]);
+    }
+    if (!idx.empty) {
+      matchView(makeView(s, false, true), idx, ranges);
+      if (s.indexOf('<') !== -1) matchView(makeView(s, true, true), idx, ranges);
     }
     let out = s;
     if (ranges.length) {
@@ -1136,20 +1382,101 @@
       }
       out += s.slice(at);
     }
-    if (idx.whole.length) {
-      const f = fold(s);
-      if (idx.whole.some((w) => f.includes(w))) out = HIDDEN_MARK;
-    }
     cache.set(s, out);
     return out;
   }
 
-  // A copy of `value` with the five fields hidden by key and every stored contact detail hidden by value.
-  function scrubTree(value, idx, cache, depth) {
-    if (typeof value === 'string') return scrubString(value, idx, cache);
+  /* ---- what a request sent, to be hidden where it is written back ---- */
+
+  const MAX_ECHO_TOKENS = 2000;
+  const MAX_ECHO_LENGTH = 2000;
+  const MAX_ECHO_CHARS = 200000;      // all the texts together: the pattern built from them stays small
+  const MIN_ECHO_LENGTH = 4;
+  const DATE_OR_TIME = /^\d{4}-\d{2}-\d{2}$|^\d{1,2}:\d{2}$/;
+
+  // Does a word look like a contact value: an address, four digits or more, an ORCID iD?
+  function contactShaped(word) {
+    if (word.length > 200 || DATE_OR_TIME.test(word)) return false;
+    const v = makeView(word, false, true).text;
+    return v.includes('@') || (v.match(/\d/g) || []).length >= 4;
+  }
+
+  /* The texts of a request that must read the same whichever way they were guessed. `tokens` are the texts to
+     blank where they are written back; `shaped` the contact-shaped words (and whole values) of them, hidden even
+     when written back a little changed. A value the schema fixes (an enum, a date, a time) is not a guess. */
+  function collectEcho(schema, value, st) {
+    if (typeof value === 'string') {
+      if (schema && (schema.enum || schema.format === 'date' || schema.format === 'time')) return;
+      const whole = value.trim();
+      const add = (t) => {
+        if (t.length >= MIN_ECHO_LENGTH && t.length <= MAX_ECHO_LENGTH && st.tokens.size < MAX_ECHO_TOKENS && !st.tokens.has(t) && st.chars + t.length <= MAX_ECHO_CHARS) { st.tokens.add(t); st.chars += t.length; }
+      };
+      add(whole);
+      whole.split(/[,;\n\r]+/).forEach((p) => add(p.trim()));
+      if (st.shaped.size < MAX_ECHO_TOKENS) {
+        if (contactShaped(whole)) st.shaped.add(whole);
+        whole.split(/[\s,;]+/).forEach((w) => { if (w && contactShaped(w) && st.shaped.size < MAX_ECHO_TOKENS) st.shaped.add(w); });
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach((v) => collectEcho(schema && schema.items, v, st));
+    } else if (value && typeof value === 'object') {
+      const props = schema && schema.properties;
+      Object.keys(value).forEach((k) => {
+        const known = props && Object.prototype.hasOwnProperty.call(props, k);
+        if (!known) {
+          if (k.length >= MIN_ECHO_LENGTH && k.length <= MAX_ECHO_LENGTH && st.tokens.size < MAX_ECHO_TOKENS && !st.tokens.has(k) && st.chars + k.length <= MAX_ECHO_CHARS) { st.tokens.add(k); st.chars += k.length; }
+          if (contactShaped(k) && st.shaped.size < MAX_ECHO_TOKENS) st.shaped.add(k);
+        }
+        collectEcho(known ? props[k] : null, value[k], st);
+      });
+    }
+  }
+
+  const escapeRegExp = (s) => s.replace(/[\\^$.*+?()[\]{}|\/]/g, '\\$&');
+  // The texts of a request, as the patterns that find them where they are written back: quoted (how every message
+  // writes a text it was given back: "the text"), and bare (a field path such as newPi.<the key>).
+  function echoPatterns(tokens) {
+    const list = [...tokens].sort((a, b) => b.length - a.length);
+    if (!list.length) return null;
+    try {
+      const alts = list.map(escapeRegExp).join('|');
+      return { quoted: new RegExp('"(?:' + alts + ')"', 'gu'), bare: new RegExp(alts, 'gu'), whole: new Set(list) };
+    } catch (_) { return { quoted: null, bare: null, whole: new Set(list) }; }
+  }
+
+  function echoIndex(shaped) {
+    const idx = newIndex();
+    shaped.forEach((w) => {
+      addKey(idx, w, 'id'); addPhone(idx, w); addOrcid(idx, w);
+    });
+    return idx;
+  }
+
+  /* ---- the result ---- */
+
+  // `st`: { idx, cache, echo: echoPatterns()|null, shapedIdx, shapedCache, unknown: name|null }. `echoed` says whether
+  // a caller's own text can be in this part of the result (all of it except the data of a lookup).
+  function scrubText(s, st, echoed, key) {
+    let t = s;
+    if (echoed && st.echo) {
+      if (st.echo.whole.has(t.trim())) t = ECHO_MARK;
+      else if (key === 'field') { if (st.echo.bare) t = t.replace(st.echo.bare, ECHO_MARK); }
+      else if (st.echo.quoted) t = t.replace(st.echo.quoted, '"' + ECHO_MARK + '"');
+    }
+    t = scrubString(t, st.idx, st.cache);
+    if (echoed && st.shapedIdx) t = scrubString(t, st.shapedIdx, st.shapedCache);
+    return t;
+  }
+
+  // Not the words a caller's text can sit in: what a question's buttons say, and a code.
+  const NOT_ECHOED = new Set(['code', 'confirmText', 'cancelText']);
+
+  // A copy of `value` with the five fields hidden by key and every contact value hidden by value.
+  function scrubTree(value, st, echoed, depth, key) {
+    if (typeof value === 'string') return NOT_ECHOED.has(key) ? scrubString(value, st.idx, st.cache) : scrubText(value, st, echoed, key);
     if (!value || typeof value !== 'object') return value;
     if (depth > 64) return HIDDEN_MARK;
-    if (Array.isArray(value)) return value.map((v) => scrubTree(v, idx, cache, depth + 1));
+    if (Array.isArray(value)) return value.map((v) => scrubTree(v, st, echoed, depth + 1, key));
     const out = {};
     Object.keys(value).forEach((k) => {
       const v = value[k];
@@ -1157,7 +1484,7 @@
         const empty = v === null || v === undefined || v === false || (typeof v === 'string' && v.trim() === '');
         out[k] = empty ? v : HIDDEN_MARK;
       } else {
-        out[k] = scrubTree(v, idx, cache, depth + 1);
+        out[k] = scrubTree(v, st, echoed, depth + 1, k);
       }
     });
     return out;
@@ -1165,7 +1492,7 @@
 
   // What an outside caller may be told when contacts are hidden: the result with each question that
   // exists only because a contact detail matched left out (or reworded), then minimised.
-  function forAssistant(full, idx) {
+  function forAssistant(full, st, lookup) {
     let res = full;
     if (Array.isArray(full.wouldAsk)) {
       const asks = [];
@@ -1178,7 +1505,15 @@
       res = Object.assign({}, full);
       if (asks.length) res.wouldAsk = asks; else delete res.wouldAsk;
     }
-    return scrubTree(res, idx, new Map(), 0);
+    const out = {};
+    Object.keys(res).forEach((k) => {
+      const v = res[k];
+      if (k === 'data') out[k] = scrubTree(v, st, !lookup, 0, k);
+      else if (k === 'hiddenCharacters') out[k] = scrubTree(v, st, false, 0, k);
+      else if (k === 'command') out[k] = st.unknown && v === st.unknown ? ECHO_MARK : scrubString(String(v), st.idx, st.cache);
+      else out[k] = scrubTree(v, st, true, 0, k);
+    });
+    return out;
   }
 
   // The question as the person was shown it, for the one place that is allowed to read it: the
@@ -1247,6 +1582,9 @@
       // Set only by runExternal, from the app's own setting (see "Contact details stay on the computer"):
       // a lookup reads it to leave the contact fields out of what it matches.
       contactsHidden: c.contactsHidden === true,
+      // Set only by runExternal while contacts are hidden: what a text would read like to the assistant (the contact
+      // values in it replaced). A lookup compares THAT, never the stored text (see "NO ORACLE").
+      scrub: typeof c.scrub === 'function' ? c.scrub : null,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
       // Set only by runExternal: the exact questions (code + title + message) a person has said
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
@@ -1370,6 +1708,10 @@
       },
 
       fail: stop,
+
+      // The text as the assistant would be shown it. For anyone else it is the text itself. A lookup's text search and
+      // text comparison use this, so what they find is what the assistant could already read (owner's ruling D1).
+      shown: (v) => (ctx.scrub && typeof v === 'string' ? ctx.scrub(v) : v),
 
       // One yes answers one question. If a command asks two different things under the same
       // code — a namesake project title, then a namesake for the new PI it creates — the second
@@ -1558,10 +1900,14 @@
         // what they are about to duplicate, not what they typed.
         const existing = DB.rows(sql, params).find((r) => foldLoose(r.v) === wanted);
         if (existing) {
+          // A namesake whose name holds a contact value would tell a caller whose contacts are hidden that its guess of that
+          // value was right (the question exists, or it does not): such a question is the person's alone.
+          const holds = ctx.scrub && ctx.scrub(String(existing.v)) !== String(existing.v);
           h.confirm('duplicate-name', {
             title: 'Duplicate Name',
             message: `There is already ${/^[aeiou]/i.test(o.label || 'record') ? 'an' : 'a'} ${o.label || 'record'} named "${String(existing.v).trim()}". Continue anyway?`,
-            confirmText: 'Continue'
+            confirmText: 'Continue',
+            assistant: holds ? { drop: true } : undefined
           });
         }
       },
@@ -1716,7 +2062,7 @@
      refuses a choice the caller is not allowed to make.
      The request is cleaned of hidden characters once, here, and a flag is recorded once for the
      whole request (a real run only), however many questions it took. */
-  async function runExternalFull(name, input, request, trusted) {
+  async function runExternalFull(name, input, request, trusted, hiding) {
     const dryRun = !!request && request.dryRun === true;
     const t = trusted || {};
     // Whether the caller may see contact details. Only the app's own `trusted.contacts` can say yes.
@@ -1731,11 +2077,13 @@
     const big = def ? tooLarge(frozen, '') : null;
     if (big) return { ok: false, command: name, errors: [big] };
     const found = def ? cleanInput(def, frozen, { actor: 'ai' }) : null;
+    // What was sent, as it is stored from here on (hidden characters replaced): the texts a result must not echo.
+    if (hiding) hiding.cleaned = frozen;
     const shared = { found, where: { entity: '', id: null }, derived: null };
     // What was flagged, with whatever the handler's last run added (see h.cleanText).
     const report = () => (def && !def.readOnly ? summarize(found, shared.derived) : null);
     const now = new Date();
-    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide });
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide, scrub: hiding ? hiding.scrub : null });
     // How the caller is told which question was put to the person: a question that exists only because a
     // contact detail matched is not named while contacts are hidden (see "Contact details stay on the computer").
     const named = (q, capital) => (hide && confirmNotes.has(q) ? (capital ? 'A question' : 'a question') + ' about this change' : `"${q.title}"`);
@@ -1785,8 +2133,23 @@
     // stored before it ran is hidden too; a lookup and a dry run change nothing.
     const mayChange = !!def && !def.readOnly && !(request && request.dryRun === true);
     const before = mayChange ? contactRows() : [];
-    const full = await runExternalFull(name, input, request, t);
-    const out = forAssistant(full, buildContactIndex(before.concat(contactRows())));
+    const nowRows = contactRows();
+    const cache = new Map();
+    const idxNow = buildContactIndex(nowRows);
+    // What the command itself sees while it runs (a lookup compares what the assistant could read).
+    const hiding = { scrub: (text) => scrubString(text, idxNow, cache), cleaned: null };
+    // The texts this request sent, from what arrived and from what it was cleaned to (see "NO ECHO").
+    const echo = { tokens: new Set(), shaped: new Set(), chars: 0 };
+    if (!def) echo.tokens.add(String(name));
+    try { collectEcho(def ? def.input : null, JSON.parse(JSON.stringify(input == null ? {} : input)), echo); } catch (_) { /* not plain data: refused below */ }
+    const full = await runExternalFull(name, input, request, t, hiding);
+    if (hiding.cleaned) collectEcho(def ? def.input : null, hiding.cleaned, echo);
+    const st = {
+      idx: mayChange ? buildContactIndex(before.concat(contactRows())) : idxNow, cache: mayChange ? new Map() : cache,
+      echo: echoPatterns(echo.tokens), shapedIdx: echo.shaped.size ? echoIndex(echo.shaped) : null, shapedCache: new Map(),
+      unknown: def ? null : String(name)
+    };
+    const out = forAssistant(full, st, !!def && def.readOnly === true);
     personalViews.set(out, full);
     return out;
   }
