@@ -600,27 +600,53 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   decoded, tags out by a fixed tag-name list, `%XX` of printable ASCII decoded, every script's digits as 0-9, dash and space
   variants unified, NFKC, hidden characters out; both with and without tags) and the matching span of the ORIGINAL string is
   replaced: an email, Work ID, Other ID or ORCID iD by its letters and digits with punctuation and spacing ignored (a trie, at the
-  edge of a word, 4 or more; an all-digit ID only as one number and not inside a date), a mobile by its digits (country code and
-  leading 0 optional). The scrubber never changes stored data. An ID that is an ordinary word hides that word everywhere (N1, said
+  edge of a word (a change of script is an edge), 4 or more; an address wherever it stands with its `@`, the run of address
+  characters around it going with it; an ORCID iD wherever its sixteen characters stand; two values written together are one run; an
+  all-digit ID only as one number and not inside a date, as stored or, from six digits, with single spaces, dots or dashes between
+  its groups), a mobile by its digits (country code and leading 0 optional, its brackets and `+` with it, numbers written together
+  found when stored numbers cover the run). A span never cuts inside a tag: tags that close what they open inside it go with it,
+  the others stay and each piece of text is hidden (`replaceRanges`). The scrubber never changes stored data. An ID that is an ordinary word hides that word everywhere (N1, said
   in the manual: avoid it); disguised spellings ("dana (at) x.org") are not recognised.
-- **No echo:** text the caller sent that comes back in a message, error, question or the data of a write must read the same
-  whether it was a right guess or a wrong one. Outside the data of a lookup, every QUOTED occurrence of text it sent (each text
-  value and each comma, semicolon or line piece of one, each made-up key, an unknown command name) reads `"[text you sent]"`, a
-  `field` path hides a made-up key, and every contact-SHAPED word of the request is hidden wherever it comes back. **A handler
-  that quotes caller text writes it in straight double quotes** (`"${value}"`): that is how the core finds it, and
-  `test/unit/commands-data-minimisation-echo.test.js` walks EVERY command the assistant is offered (a right and a wrong guess of
-  each of five kinds and of a word, in every string position, every made-up key at every level, the command's name; dry runs and
-  turned-down runs, with and without Admin Mode) and fails when two answers differ, so an unquoted echo cannot ship.
+- **The assistant's copy is constructed, not filtered (no echo).** Hiding a stored value by value inside text that also holds the
+  caller's own words is an oracle by construction (a right guess reads `[hidden]`, a wrong one does not); quoting, capping or hiding
+  contact-shaped words was got round five ways (over a cap, a made-up key of any length, line breaks in a one-line field, an
+  unquoted key path, an integer), so `forAssistant` builds the copy from parts that hold nothing of the request. While contacts are
+  hidden, for actor `ai`: a refusal is `{ code, message, field? }` where the message is ONE FIXED SENTENCE per code (`SAYS` in the core;
+  a general sentence for a code with none, and a test that every code in the sources has one), the `field` is cut at the last name
+  the command's schema has (`safeField`: a made-up key, or a path through one, is never named), and a command may give wording of
+  its own (`assistant: { message }` in `h.confirm` and `h.fail`, and a list of allowed values through `h.oneOf` and the lab
+  check), which holds no request text and is hidden by value; a question (`wouldAsk`) is its code, its title and a fixed sentence
+  (`ASKS`); a choice is its field, title, options and a fixed sentence; the success message of a change is `"<Title>: done."` or
+  `"<Title>: this would be done."`; the `data` of a change keeps numbers, true and false, null, dates and times, ids and the words
+  fixed in code (`outcome`), and every other text is DROPPED, not masked. A lookup that works its answer out from what it was
+  sent (`fromRequest: true`: `bookings.price`, `bookings.conflicts`) is built like a change, and names the data keys whose text
+  comes from stored records only (`assistantKeep`: instrument and staff names, a unit, a tier's name, the clash sentences); the
+  lab, the problems' wording and the advisories repeat the request and are not given. The data of any other lookup is stored text
+  (by key and by value, below) and repeats nothing of the request: `instruments.schedule` and `projects.get` do not hand back the
+  days and the filter they were asked for (`h.ctx.contactsHidden`). A number the caller sent may come back as a number (a page's
+  offset): numbers are never hidden by value, so they confirm nothing. The answers are terse by design (the helper's
+  `CONTACTS_SENTENCE` says so); the person reads the full wording through `forPerson`; allowing contacts restores full answers.
+  **A new command needs nothing for this, but a new refusal code needs a sentence in `SAYS`** (the test fails until it has one),
+  a new question code one in `ASKS`, and a handler must never put request text in an `assistant` wording.
+  `test/unit/commands-data-minimisation-echo.test.js` (with `-echo-big` and `-echo-random`, and `helpers/differential.js`) is the test
+  that decides: for EVERY command the assistant is offered and EVERY place a value can stand (each text, each list item, each
+  number, a made-up key at each level, the command's name) a right guess and a wrong guess of the same shape and length (of each of
+  five kinds, a former value and an ordinary word) written plain, quoted, cut by `\n` `\r` `\v` U+2028, as an integer or a numeric
+  string, among 1,800 candidates joined by `|` `;` `,` or a space, as one key of 6,000, over 20,000 characters or inside a list of
+  500 get answers that are IDENTICAL byte for byte, dry runs and turned-down runs, with and without Admin Mode; a seeded random
+  walk checks that no text of four characters or more of a request appears in its answer; `assistant-connector.spec.js` repeats a
+  handful of shapes through the real bridge.
 - **No oracle:** a lookup compares the text the assistant would be SHOWN, never the stored text: `h.shown(text)` (set only by
   `runExternal`), used by the shared `matcher` and `same` in `js/commands-queries.js` and by every text search or text filter
   of a lookup; a new one must use them (`commands-data-minimisation-search.test.js` asks every question about a stored value and
   compares the answer with the one for a field that holds `[hidden]`). `people.find` does not match on the five fields, and a
   question that exists only because a contact value matched, or because a stored name holds one (`h.distinctName`), is marked in
   `h.confirm` with `assistant: { drop: true }` (or `assistant: { message }`): it is left out of the assistant's `wouldAsk` and a
-  "no" to it is reported as "a question about this change". What remains and is said plainly in the manual: a change the person
-  approves that writes the guess and is then read back; a name accepted or refused by equality with a stored one (`checkLab`,
-  a custom field's key) where the stored name itself holds a contact value; disguised spellings; contacts of people never
-  registered or deleted for good.
+  "no" to it is reported in the one fixed sentence every "no" gets. A lookup matches what is shown, and the marker is replaced by a
+  character no query can hold, so a query naming `[hidden]` finds nothing. What remains and is said plainly in the manual: a change
+  the person approves that writes the guess and is then read back; a name accepted or refused by equality with a stored one
+  (`checkLab`, a list term, a project code, a custom field's key) where the stored name itself holds a contact value; disguised
+  spellings; contacts of people never registered or deleted for good.
 
 The person's own reading of a result (a "Possible Duplicate" that quotes an email) is `Commands.forPerson(result)`, kept in a
 private `WeakMap` and NOT a property of the returned object, so a spread, a copy or `JSON.stringify` of what is posted holds none

@@ -45,7 +45,7 @@ describe('a spelling that used to slip past', () => {
     ['visa9981x', H],
     ['0000.0002.1825.0097', H],
     ['0000 0002 1825 0097', H],
-    ['0000-0002-1825-009<b>7</b>', H + '</b>'],
+    ['0000-0002-1825-009<b>7</b>', H + '<b>' + H + '</b>'],            // the tag opened inside the value stays, so the markup stays balanced
     ['٠٥٠ ١٢٣ ٤٥٦٧', H],                       // Arabic-Indic digits
     ['０５０－１２３－４５６７', H],              // full-width digits and dash
     ['EMP-٧٧١٢٣', H],
@@ -53,9 +53,9 @@ describe('a spelling that used to slip past', () => {
     ['alice.levi@lab‑example.org', H],                                                         // a non-breaking hyphen
     ['alice.levi@lab–example.org', H],
     ['+972 50 123 4567', H],
-    ['<p>call <b>050</b> 123 4567</p>', '<p>call <b>' + H + '</p>'],
+    ['<p>call <b>050</b> 123 4567</p>', '<p>call <b>' + H + '</b>' + H + '</p>'],
     ['050<b>123</b>4567', H],
-    ['<b>alice.levi@</b>lab-example.org', '<b>' + H],
+    ['<b>alice.levi@</b>lab-example.org', '<b>' + H + '</b>' + H],
     ['<a href="mailto:alice.levi@lab-example.org">mail</a>', '<a href="mailto:' + H + '">mail</a>']
   ];
   for (const [stored, shown] of SLIPPED) {
@@ -94,9 +94,9 @@ describe('what already worked still does, and what must not be touched is not', 
     ['EMP-771234', 'EMP-771234'],
     ['xEMP-77123', 'xEMP-77123'],
     ['ÉMP-77123', 'ÉMP-77123'],
-    ['alice.levi@lab-example.org.uk', H + '.uk'],
+    ['alice.levi@lab-example.org.uk', H],                    // the whole run of address characters around a value goes
     ['a 0501234567 b', `a ${H} b`],
-    ['a (050) 123-4567. b', `a (${H}. b`],
+    ['a (050) 123-4567. b', `a ${H}. b`],
     ['a +972-50-123-4567 b', `a ${H} b`],
     ['a 972 50 123 4567 b', `a ${H} b`],
     ['a 00972501234567 b', `a ${H} b`],
@@ -149,4 +149,148 @@ describe('scrubbing stays linear and never loops', () => {
     const out = (await time('EMP-77123 and 050 123 4567; '.repeat(700))).out;
     assert.equal(out, `${H} and ${H}; `.repeat(700));
   });
+});
+
+/* ================================================================ the reviewer's third round: punctuation, glued letters, markup, glued values */
+
+describe('a number written the way it is stored is hidden, with its punctuation (N2)', () => {
+  const dash = (extra) => {
+    DB.run("INSERT INTO people (id,name,type,email,mobile,work_id,orcid,other_id) VALUES (20,'Num Dash','PhD','','', '0312-5567', '', '12345678-2')");
+    DB.run("INSERT INTO people (id,name,type,email,mobile,work_id,orcid,other_id) VALUES (21,'Num Plain','PhD','','', '88001234', '', '')");
+    return extra;
+  };
+  const TABLE = [
+    ['Work ID 0312-5567 here', `Work ID ${H} here`],
+    ['Work ID 0312-5567', `Work ID ${H}`],
+    ['0312-5567.', `${H}.`],
+    ['(0312-5567)', `(${H})`],
+    ['Work ID 03125567 here', `Work ID ${H} here`],
+    ['Work ID 0312 5567 here', `Work ID ${H} here`],
+    ['ID 12345678-2 here', `ID ${H} here`],
+    ['ID 123456782 here', `ID ${H} here`],
+    ['ID 12345678 2 here', `ID ${H} here`],
+    ['staff 88001234 now', `staff ${H} now`],
+    ['staff 8800-1234 now', `staff ${H} now`],
+    ['staff 8800 1234 now', `staff ${H} now`],
+    ['staff 8800.1234 now', `staff ${H} now`],
+    // not hidden: another number, a longer one, a date or a time
+    ['0312-55678 here', '0312-55678 here'],
+    ['2026-0312-5567 here', '2026-0312-5567 here'],
+    ['on 2026-12-04 and 12:34', 'on 2026-12-04 and 12:34']
+  ];
+  for (const [stored, shown] of TABLE) {
+    test(`${JSON.stringify(stored)} reads ${JSON.stringify(shown)}`, async () => {
+      dash();
+      assert.equal(await note(stored), shown);
+    });
+  }
+  test('a stored ID that is a date is not hidden wherever a date stands', async () => {
+    DB.run("INSERT INTO people (id,name,type,work_id) VALUES (22,'Datey','PhD','20261204')");
+    assert.equal(await note('due 2026-12-04, id 20261204'), `due 2026-12-04, id ${H}`);
+  });
+});
+
+describe('a value glued to letters, or to another value, is hidden (N3, N7)', () => {
+  const PREFIXES = ['ב', 'ל', 'מ', 'ש', 'ו', 'כ', 'ה'];     // the one-letter words a Hebrew sentence glues to what follows
+  for (const p of PREFIXES) {
+    test(`Hebrew prefix ${p}: "${p}alice.levi@lab-example.org", "${p}EMP-77123", "${p}0501234567", "${p}0000-0002-1825-0097"`, async () => {
+      assert.equal(await note(`שלחו ${p}alice.levi@lab-example.org`), `שלחו ${p}${H}`);
+      assert.equal(await note(`${p}EMP-77123`), `${p}${H}`);
+      assert.equal(await note(`${p}VISA-9981X now`), `${p}${H} now`);
+      assert.equal(await note(`${p}0501234567`), `${p}${H}`);
+      assert.equal(await note(`${p}0000-0002-1825-0097`), `${p}${H}`);
+    });
+  }
+  const TABLE = [
+    ['alice.levi@lab-example.orgThanks', H],
+    ['Emailalice.levi@lab-example.org', H],
+    ['xalice.levi@lab-example.org', H],
+    ['alice.levi@lab-example.org_x', H],
+    ['alice.levi@lab-example.org.uk', H],
+    ['Email:alice.levi@lab-example.org', `Email:${H}`],
+    ['to:alice.levi@lab-example.org, thanks', `to:${H}, thanks`],
+    ['alice.levi@lab-example.org.', `${H}.`],
+    ['alice.levi@lab-example.orgalice.levi@lab-example.org', H],
+    ['alice.levi@lab-example.org alice.levi@lab-example.org', `${H} ${H}`],
+    ['שלחו ל-alice.levi@lab-example.org', `שלחו ל${H}`],
+    ['אalice.levi@lab-example.orgב', `א${H}ב`],
+    ['id0000000218250097', `id${H}`],
+    ['טלפון:0501234567', `טלפון:${H}`],
+    // two values written together are one run, found whole
+    ['EMP-77123EMP-88456', H],
+    ['EMP-77123VISA-9981X', H],
+    ['EMP-77123 EMP-88456', `${H} ${H}`],
+    ['0501234567527654321', H],
+    ['05012345670539998877', H],
+    ['0501234567 0527654321', `${H} ${H}`],
+    // but a value inside a longer word is another word
+    ['EMP-77123a', 'EMP-77123a'],
+    ['xEMP-77123', 'xEMP-77123'],
+    ['TEMP-77123', 'TEMP-77123'],
+    ['EMP-771234', 'EMP-771234'],
+    ['VISA-9981Xyz', 'VISA-9981Xyz'],
+    ['05012345678', '05012345678'],
+    ['a 0501234568 b', 'a 0501234568 b']
+  ];
+  for (const [stored, shown] of TABLE) {
+    test(`${JSON.stringify(stored)} reads ${JSON.stringify(shown)}`, async () => {
+      assert.equal(await note(stored), shown);
+    });
+  }
+  test('an address is not extended across a tag, a space or a comma, so the words around it stay', async () => {
+    assert.equal(await note('<p>Thanks</p><p>alice.levi@lab-example.org</p>'), `<p>Thanks</p><p>${H}</p>`);
+    assert.equal(await note('write to alice.levi@lab-example.org, Alice'), `write to ${H}, Alice`);
+  });
+});
+
+describe('a value split by markup is hidden without cutting a tag or leaving one half (N7)', () => {
+  // [stored, what is read]: printed here so that a change of the rule shows what it does.
+  const TABLE = [
+    ['<b>EMP-</b>77123 end', `<b>${H}</b>${H} end`],
+    ['x <b>EMP</b>-77123 y', `x <b>${H}</b>${H} y`],
+    ['<p>call <b>050</b> 123 4567</p>', `<p>call <b>${H}</b>${H}</p>`],
+    ['<b>alice.levi@</b>lab-example.org', `<b>${H}</b>${H}`],
+    ['0000-0002-1825-009<b>7</b>', `${H}<b>${H}</b>`],
+    ['alice.levi@<b>lab</b>-example.org', H],
+    ['alice.levi<b>@</b>lab-example.org', H],
+    ['050<b>123</b>4567', H],
+    ['<i><b>EMP</b>-77123</i>', `<i><b>${H}</b>${H}</i>`],
+    ['<span>EMP-77123</span>', `<span>${H}</span>`],
+    ['<a href="mailto:alice.levi@lab-example.org">mail</a>', `<a href="mailto:${H}">mail</a>`],
+    ['<a href="mailto:alice.levi@lab-example.org">alice.levi@lab-example.org</a>', `<a href="mailto:${H}">${H}</a>`],
+    ['pre<span>alice.levi@lab-example.org</span>post', `pre<span>${H}</span>post`],
+    ['<br>EMP-<br>77123', `<br>${H}`]            // a line break closes nothing and opens nothing, so it goes with the value
+  ];
+  for (const [stored, shown] of TABLE) {
+    test(`${JSON.stringify(stored)} reads ${JSON.stringify(shown)}`, async () => {
+      assert.equal(await note(stored), shown);
+    });
+  }
+  test('whatever is read has as many tags opened as closed, wherever the value is cut', async () => {
+    const tags = (t) => ({ open: (t.match(/<(?!\/)[a-z][^>]*>/gi) || []).filter((x) => !/^<(br|hr|img)/i.test(x)).length, close: (t.match(/<\/[a-z]+>/gi) || []).length });
+    for (const [stored] of TABLE) {
+      const before = tags(stored); const after = tags(await note(stored));
+      assert.equal(after.open - after.close, before.open - before.close, stored);
+      assert.ok(!/<[^>]*$/.test(await note(stored)), `a tag cut in two: ${stored}`);
+    }
+  });
+});
+
+describe('a number inside brackets is hidden with them (N7)', () => {
+  const TABLE = [
+    ['(050) 123-4567', H],
+    ['a (050) 123-4567. b', `a ${H}. b`],
+    ['tel: (050)1234567', `tel: ${H}`],
+    ['+972 (0)50 123 4567', H],
+    ['+972 (0) 50-123-4567 ok', `${H} ok`],
+    ['(+972) 50 123 4567', H],
+    ['[050 123 4567]', `[${H}]`],
+    ['(call 050 123 4567)', `(call ${H})`],
+    ['(050 123 4567)', `(${H})`]
+  ];
+  for (const [stored, shown] of TABLE) {
+    test(`${JSON.stringify(stored)} reads ${JSON.stringify(shown)}`, async () => {
+      assert.equal(await note(stored), shown);
+    });
+  }
 });

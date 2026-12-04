@@ -356,7 +356,7 @@ D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unles
         do not exist. A question that exists only because a contact detail matched (duplicate-contact; a
         duplicate-name asked only because the namesake shares a contact) is left out of the assistant's
         wouldAsk, the sentence "the email address is the same too" is left out of a namesake question, and a
-        "no" to one is reported as "a question about this change". A match and a miss look the same to the
+        "no" to one is reported in the one fixed sentence every "no" gets. A match and a miss look the same to the
         assistant. Not closable: an assistant that asks a person to approve a change that WRITES a guess (a
         booking titled with an email) and reads it back sees "[hidden]" when the guess was right; that needs
         the person's yes to a request that shows the guess. The people commands need Admin Mode and are refused
@@ -366,8 +366,9 @@ D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unles
       REVIEW OF D1 (task F55; the independent review rejected the first version). The rule being defended: while the
         setting is off, no contact value reaches the assistant, and the assistant cannot CONFIRM a guessed value without a
         person's Allow. Decisions, all DEFAULT unless the owner says otherwise:
-        - No echo: a caller's own text is never quoted back, right or wrong ("[text you sent]"); the person's copy keeps
-          the wording. Found by the quoted-text convention and a walker over every command (see CLAUDE.md).
+        - No echo: a caller's own text is never quoted back, right or wrong; the person's copy keeps the wording.
+          (First done by a quoted-text convention and a walker, "[text you sent]"; replaced after the second review,
+          see the block below: that convention was got round five ways.)
         - No oracle by search: a lookup matches the text the assistant is shown (h.shown), never the stored text.
         - Former values: kept in the table former_contacts (people.update writes it; a deleted person's rows go with them;
           Clear All Data empties it; a backup carries it). CHOSEN over "the change history alone" because the history
@@ -384,6 +385,47 @@ D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unles
         their Allow); a name accepted or refused by equality with a stored one (a lab, a custom field's key) where the
         stored name itself holds a contact value (the namesake question of distinctName is dropped for the assistant; a lab is
         not); disguised spellings; contacts of people never registered or deleted for good.
+      SECOND REVIEW OF D1 (task F55b; the independent review rejected the fix above). Finding: hiding stored values BY VALUE
+        inside text that also carries the CALLER'S OWN words is an oracle by construction (a right guess reads "[hidden]", a
+        wrong one does not), and the patch - replace double-quoted caller text, hide contact-shaped request words - was bypassed
+        by a text over the 2,000-character cap (1,800 phone candidates in one bookings.price call), a made-up key of any length
+        (6,000 candidates), line breaks inside a one-line field (the stored form differs from the sent form), an unquoted key
+        path ("rainbow is too long") and an integer ("Person 501234567 was not found"). Decision, DEFAULT unless the owner says:
+        the assistant's copy is CONSTRUCTED, never filtered text that mixes caller words and stored words. While contacts are hidden,
+        for actor 'ai':
+        - Nothing the caller sent is written back in any form. A refusal is its code, a `field` that is the command's own name (cut off
+          where the caller's own keys begin) and ONE FIXED SENTENCE for the code (a table in the core, SAYS; a general sentence for a
+          code with none, and a test that lists every code in the sources); a question put to a person is its code, its title and a
+          fixed sentence (ASKS); a choice is its field, title, options and a fixed sentence; the success message of a change is a
+          fixed sentence made from its title. A command may give wording of its own for the assistant (`assistant: { message }` in
+          h.confirm and h.fail, and through h.oneOf / the lab check a list of allowed values): it holds nothing the caller sent, may
+          hold stored text, and is hidden by value like any stored text; tests send nonsense in every field and look for it.
+        - The `data` of a change keeps numbers, true and false, null, dates and times, ids and the few words fixed in code (`outcome`);
+          every other text is DROPPED, not masked (a command that has stored text in its answer names the keys, `assistantKeep`:
+          bookings.price keeps the names of instruments, staff, a unit and a tier; bookings.conflicts the clash sentences, which
+          are made from stored bookings only). A lookup that works its answer out from what it was sent (`fromRequest`: price,
+          conflicts) is built the same way. To read what was stored the assistant calls a lookup.
+        - The data of a lookup is stored text, hidden by key and by value, and repeats nothing of the request: instruments.schedule
+          no longer returns the two days it was asked for, projects.get no longer returns the range and its sentence. A number the
+          caller sent may come back as a number (a page's offset): numbers are never hidden by value, so a number confirms nothing.
+        - A lookup matches what the assistant is SHOWN; the marker is replaced by a character no query can hold, so "[hidden]" finds
+          nothing (a query naming the marker used to list every record that holds a contact detail).
+        - Deleted: the echo collector, the quoted-text convention, the 2,000 / 200 caps and the hiding of contact-shaped request
+          words. The two bypasses that need no echo at all (a lab or list term, a custom field's key, a project code that is itself
+          a contact value, accepted or refused) cannot be closed without making such names unusable, and stay in "What still lets a
+          guess be confirmed" (the manual's "What this does not stop").
+        - Usability (OWNER to confirm): while contacts are hidden the assistant's answers are terse by design; the person reads the
+          full wording in the app; turning the control on restores full answers. The helper's instructions say so.
+        Other findings of that review, fixed: an ID of digits written with its own punctuation was shown (the one-number guard);
+        a value glued to letters of another alphabet, or an address with letters or text stuck to it (an address is found wherever it
+        stands, the whole run of address characters goes with it; an ORCID iD wherever its sixteen characters stand; a change of
+        script is the edge of a word); two values written together are one run; a span that cut inside a tag, or left a bracket or a
+        "+972 (" behind, is widened (tags that close what they open inside the span go with it, the others stay and each piece of
+        text is hidden); the direction-mark rule that kept a mark only when it touched a letter was withdrawn (it replaced the marks
+        of a Hebrew note with bold English; where a mark stands among tags is one of its places in the stretch, like its place among
+        spaces, which the residual already counts). Not done: the Edit Booking dialog still cannot move a booking from a lab stored as
+        "BioLab " to the listed "BioLab" (it sends every lab trimmed, and the legacy-row tests assert that an untouched save keeps the
+        stored lab); the assistant is told which two labs it could mean.
       The setting (DEFAULT): "Let the Assistant See Contact Details" on the Assistant Connection card, off by
         default, held in this browser's storage (assistant-bridge-contacts; the demo sandbox has its own, like
         every key). Turning it ON needs Admin Mode (requireAdmin, ADMIN_ACTS, disabled with the usual hint) and a

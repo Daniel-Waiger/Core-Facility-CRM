@@ -18,7 +18,7 @@ const NOW = new Date(2026, 5, 15, 12, 0, 0);
 const ADMIN = { actor: 'ui', admin: true, now: NOW };
 let Commands; let DB; let shared;
 before(async () => { shared = await sharedCommands(); installNoteSanitizerStubs(); });
-beforeEach(() => { const app = shared.reset(); Commands = app.Commands; DB = app.DB; seedContacts(DB); });
+beforeEach(() => { const app = shared.reset(); Commands = app.Commands; DB = app.DB; seedContacts(DB); DB.run('DELETE FROM former_contacts'); });    // the shared data holds a former value of its own: these tests count them
 
 const H = '[hidden]';
 const run = (name, input) => Commands.run(name, input, ADMIN);

@@ -92,12 +92,12 @@ pairing code is shown, but never the code or the file's path. (With no usable pa
 Whatever the assistant reads goes to the company that runs it, and a lookup needs no approval, so a
 person's email, mobile, Work ID, ORCID iD and Other ID are **hidden by default**: they read `"[hidden]"`
 (an empty one stays empty), a search looks only at the text the assistant is shown, and every message, question and change summary that
-quotes one, a former one included, has it replaced; what the assistant types is never quoted back to it (`"[text you sent]"`), so a guess reads the same right or wrong. The helper does none of that and holds nothing: the rule is one place in the
+quotes one, a former one included, has it replaced. What the assistant types is never written back to it in any form: while they are hidden its copy of a result is built, not filtered (a refusal is its code, the command's own field name and one fixed sentence; a change's message is made from its title and its data keeps only numbers, dates, ids and a few fixed words; a lookup repeats nothing of the request), so a guess reads the same right or wrong and the answers are terse by design. The helper does none of that and holds nothing: the rule is one place in the
 app, `Commands.runExternal` (`trusted.contacts`, from the Settings switch "Let the Assistant See Contact
 Details", which only a person with Admin Mode can turn on), so what the tab posts to `POST /result` is
 already minimised. The approval dialog still shows the person the full text, through
 `Commands.forPerson(result)`, which the tab never posts. The helper only tells the assistant, in its
-`instructions` and in `connector_status` (`contactDetails`), what `"[hidden]"` means and where the person
+`instructions` and in `connector_status` (`contactDetails`), what `"[hidden]"` means, why the answers are short and where the person
 changes it. See `docs/plans/1.14.0-command-layer/rulings.md`, ruling D1, and `js/commands.js`.
 
 The helper answers an `initialize` with the client's `protocolVersion` only when it is one of

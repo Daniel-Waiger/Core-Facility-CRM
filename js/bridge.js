@@ -389,9 +389,10 @@
 
   /* ---------------- Handling one request ---------------- */
 
-  const declined = (name) => ({ ok: false, command: name, errors: [{ code: 'declined', message: 'The person did not allow this change.' }] });
-  const failure = (name, code, message) => ({ ok: false, command: name, errors: [{ code, message }] });
-  const commandLabel = (name) => (typeof name === 'string' ? name.slice(0, 100) : 'unknown');
+  // The name a refusal carries: a command's own name, never text the caller made up (nothing it sent is written back to it).
+  const commandLabel = (name) => (typeof name === 'string' && global.Commands && global.Commands.has(name) ? name : 'unknown');
+  const declined = (name) => ({ ok: false, command: commandLabel(name), errors: [{ code: 'declined', message: 'The person did not allow this change.' }] });
+  const failure = (name, code, message) => ({ ok: false, command: commandLabel(name), errors: [{ code, message }] });
 
   // Calls arrive from the helper one at a time, but this side does not rely on that: it queues, lets
   // only a few wait, and answers the rest at once with a refusal.
@@ -491,8 +492,9 @@
     if (!Commands) return failure(name, 'internal-error', 'The command layer is not loaded.');
     const index = new Map(Commands.list().map((c) => [c.name, c]));
     const def = index.get(name);
-    if (!def) return failure(name, 'unknown-command', 'There is no command named "' + String(name).slice(0, 100) + '".');
     const input = rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput) ? rawInput : {};
+    // A name that is no command is answered by the command layer, with its fixed sentence (it quotes nothing).
+    if (!def) return Commands.runExternal(name, input, {}, trustedNow());
     // What runExternal returns is already minimised for the assistant, and is the only thing posted. The
     // person's own reading of a result (a question that quotes an email) is Commands.forPerson(result):
     // used for the dialog and the toast below, and never handed to postResult.

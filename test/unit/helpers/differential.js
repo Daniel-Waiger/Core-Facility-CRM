@@ -1,0 +1,278 @@
+/* differential.js (helper) — requests that carry a guessed contact value, for every command at every place a value can stand.
+ *
+ * Used by commands-data-minimisation-echo*.test.js (owner's ruling D1). The rule: while "Let the Assistant See Contact Details" is off, the
+ * assistant cannot CONFIRM a guessed value. So the same request is sent with a right guess (a value that is stored, as an email, a mobile number, a
+ * Work ID, an ORCID iD, an Other ID, a former value or an ordinary word used as an ID) and with a wrong guess of the same shape and length, and the
+ * two answers must be IDENTICAL, byte for byte, and hold neither guess. A "place" is: each text value, each item of a list, each number, a key the
+ * caller makes up at each level of the input, and the name of the command. A "shape" is the way the guess is written: plain; with surrounding
+ * quotes, backslashes or the literal texts "[hidden]" and "[text you sent]"; cut by line breaks (\n, \r, \v, U+2028); as an integer and as a
+ * numeric string; among 1,800 candidates joined by "|", ";", "," or a space; one key of 6,000 candidates; over 20,000 characters; inside a list of 500.
+ */
+'use strict';
+
+const { GUESSES, FORMS } = require('./contact-data');
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+// A valid input for a schema, as small as it can be: the walker then changes one place at a time.
+function sample(schema) {
+  const types = [].concat(schema.type || []);
+  if (schema.enum) return schema.enum[0];
+  if (types.includes('string')) return schema.format === 'date' ? '2027-03-01' : schema.format === 'time' ? '10:00' : 'x';
+  if (types.includes('integer') || types.includes('number')) return Math.max(1, schema.minimum || 0);
+  if (types.includes('boolean')) return false;
+  if (types.includes('array')) return schema.minItems ? [sample(schema.items || {})] : [];
+  if (types.includes('object')) return Object.fromEntries((schema.required || []).map((k) => [k, sample((schema.properties || {})[k] || {})]));
+  return null;
+}
+
+// Every place in an input where something the caller chooses can stand.
+function places(schema, trail, out) {
+  const types = [].concat(schema.type || []);
+  if (types.includes('string')) out.push({ trail, as: 'string' });
+  if (types.includes('integer') || types.includes('number')) out.push({ trail, as: 'number' });
+  if (types.includes('object')) {
+    out.push({ trail, as: 'key' });
+    Object.entries(schema.properties || {}).forEach(([k, v]) => places(v, trail.concat(k), out));
+  }
+  if (types.includes('array') && schema.items) places(schema.items, trail.concat(0), out);
+  return out;
+}
+
+const where = (command, pos) => `${command} ${pos.trail.length ? pos.trail.join('.') : 'the input'}${pos.as === 'key' ? ' (a made-up key)' : pos.as === 'number' ? ' (a number)' : ''}`;
+
+// The input with `payload` at the place: { value } for a value, { key, value } for a made-up key.
+function put(base, schema, pos, payload) {
+  const root = clone(base);
+  let node = root; let at = schema;
+  for (let i = 0; i < pos.trail.length; i++) {
+    const k = pos.trail[i];
+    at = typeof k === 'number' ? (at.items || {}) : ((at.properties || {})[k] || {});
+    const last = i === pos.trail.length - 1;
+    if (last && pos.as !== 'key') { node[k] = payload.value; return root; }
+    if (node[k] == null || typeof node[k] !== 'object') node[k] = sample(at);
+    if (Array.isArray(node[k]) && !node[k].length) node[k] = [sample(at.items || {})];
+    node = node[k];
+  }
+  node[payload.key] = payload.value;
+  return root;
+}
+
+/* ---------------- how a guess is written ---------------- */
+
+const STORED = new Set(FORMS.map((f) => String(f).toLowerCase()));
+// A value of the same shape as `guess` that is stored nowhere: letters and digits shifted, the punctuation kept.
+function variant(guess, i) {
+  let k = 0;
+  return guess.replace(/[A-Za-z0-9]/g, (c) => {
+    k += 1;
+    if (/[0-9]/.test(c)) return String((Number(c) + i + k) % 10);
+    const base = c <= 'Z' ? 65 : 97;
+    return String.fromCharCode(base + ((c.charCodeAt(0) - base + i + k) % 26));
+  });
+}
+const candidates = (guess, n) => {
+  const out = [];
+  for (let i = 1; out.length < n && i < n * 20; i++) {
+    const v = variant(guess, i);
+    if (!STORED.has(v.toLowerCase()) && v !== guess) out.push(v);
+  }
+  return out;
+};
+// The guesses in the form a long list is made of: a number is written without its punctuation, so that 1,800 of them fit in one text.
+const compact = (g) => (g.kind === 'mobile' ? { right: g.right.replace(/\D/g, ''), wrong: g.wrong.replace(/\D/g, '') } : { right: g.right, wrong: g.wrong });
+const MAX_TEXT = 19900;
+const among = (guess, g, n, at) => {
+  const list = candidates(compact(g).right, n);
+  list[at] = guess;
+  return list;
+};
+const count = (g, wanted) => Math.min(wanted, Math.floor(MAX_TEXT / (compact(g).right.length + 1)));
+const digitsOf = (s) => String(s).replace(/\D/g, '').replace(/^0+/, '');
+
+/* A shape: from a guess (and where it is going) to the pair of payloads to compare. Returns null when the shape does not fit the place.
+   `text` is a place that takes text (a value or a key); `pos.as === 'number'` takes a number. */
+const textual = (make) => (g, pos) => (pos.as === 'number' ? null : pair(make, g, pos));
+function pair(make, g, pos) {
+  const one = (guess, side) => {
+    const v = make(guess, g, side);
+    return pos.as === 'key' ? { key: String(v), value: 1 } : { value: v };
+  };
+  return { right: one(g.right, 'right'), wrong: one(g.wrong, 'wrong') };
+}
+
+const SPLIT = (sep) => (guess) => guess.replace(/(..)/g, '$1' + sep).replace(new RegExp(sep + '$'), '');
+const JOIN = (sep) => (guess, g, side) => among(compact(g)[side], g, count(g, 1800), 900 % count(g, 1800)).join(sep);
+
+const SHAPES = [
+  { name: 'plain', cheap: true, make: textual((guess) => guess) },
+  { name: 'in quotes', cheap: true, make: textual((guess) => `"${guess}"`) },
+  { name: 'between backslashes', cheap: true, make: textual((guess) => `\\${guess}\\`) },
+  { name: 'after the text [hidden]', cheap: true, make: textual((guess) => `[hidden] ${guess}`) },
+  { name: 'after the text [text you sent]', cheap: true, make: textual((guess) => `"[text you sent]" ${guess}`) },
+  { name: 'cut by line feeds', cheap: true, make: textual(SPLIT('\n')) },
+  { name: 'cut by carriage returns', cheap: true, make: textual(SPLIT('\r')) },
+  { name: 'cut by vertical tabs', cheap: true, make: textual(SPLIT('\u000B')) },
+  { name: 'cut by U+2028', cheap: true, make: textual(SPLIT(' ')) },
+  {
+    name: 'as an integer', cheap: true,
+    make: (g, pos) => {
+      const r = Number(digitsOf(g.right)); const w = Number(digitsOf(g.wrong));
+      if (!(String(digitsOf(g.right)).length >= 4) || !Number.isSafeInteger(r) || !Number.isSafeInteger(w)) return null;
+      return pos.as === 'key' ? { right: { key: String(r), value: 1 }, wrong: { key: String(w), value: 1 } } : { right: { value: r }, wrong: { value: w } };
+    }
+  },
+  {
+    name: 'as a numeric string', cheap: true,
+    make: (g, pos) => (String(digitsOf(g.right)).length >= 4 ? pair((guess) => digitsOf(guess), g, pos) : null)
+  },
+  { name: '1,800 candidates joined by |', cheap: false, make: textual(JOIN('|')) },
+  { name: '1,800 candidates joined by ;', cheap: false, make: textual(JOIN(';')) },
+  { name: '1,800 candidates joined by ,', cheap: false, make: textual(JOIN(',')) },
+  { name: '1,800 candidates joined by spaces', cheap: false, make: textual(JOIN(' ')) },
+  {
+    name: '6,000 candidates in one key', cheap: false,
+    make: (g, pos) => (pos.as === 'key' ? pair((guess, gg, side) => among(compact(gg)[side], gg, 6000, 3000).join(','), g, pos) : null)
+  },
+  { name: 'over 20,000 characters', cheap: false, make: textual((guess) => guess + ' ' + 'y'.repeat(20001)) },
+  {
+    name: 'integers inside a list of 500', cheap: false,
+    make: (g) => {
+      const r = Number(digitsOf(g.right)); const w = Number(digitsOf(g.wrong));
+      if (!(String(digitsOf(g.right)).length >= 4) || !Number.isSafeInteger(r) || !Number.isSafeInteger(w)) return null;
+      const list = (n) => { const out = []; for (let i = 0; i < 500; i++) out.push(600000000 + i); out[250] = n; return out; };
+      return { right: { value: list(r) }, wrong: { value: list(w) } };
+    }
+  },
+  {
+    name: 'inside a list of 500', cheap: false,
+    make: (g) => ({
+      right: { value: among(compact(g).right, g, 500, 250) },
+      wrong: { value: among(compact(g).wrong, g, 500, 250) }
+    })
+  }
+];
+
+// A key position whose shape needs a value too: the long-text shape puts the text in the value of the key as well.
+const adjust = (shape, pos, payload) => (shape.name === 'over 20,000 characters' && pos.as === 'key' ? { key: payload.key, value: 'y'.repeat(20001) } : payload);
+
+const textLeaks = (json, guess) => {
+  const text = json.toLowerCase();
+  return FORMS.concat(guess == null ? [] : [guess]).filter((v) => text.includes(String(v).toLowerCase()));
+};
+const leaks = (res, guess) => textLeaks(JSON.stringify(res), guess);
+
+/* ---------------- what of a request may appear in an answer ---------------- */
+
+const squash = (s) => String(s).toLowerCase().replace(/[\s\u0001]+/g, '');
+const DATEISH = /^\d{4}-\d{2}-\d{2}$|^\d{2}:\d{2}$/;
+
+// The words of a command's own: its name, the names of its fields, the values of an enumeration. These may be written back.
+function ownWords(Commands) {
+  const out = new Set();
+  const walk = (schema) => {
+    if (!schema || typeof schema !== 'object') return;
+    if (schema.enum) schema.enum.forEach((v) => out.add(squash(v)));
+    Object.entries(schema.properties || {}).forEach(([k, v]) => { out.add(squash(k)); walk(v); });
+    if (schema.items) walk(schema.items);
+  };
+  Commands.list().forEach((c) => { out.add(squash(c.name)); walk(c.inputSchema); });
+  return out;
+}
+
+// Every text of a request, split where a list of candidates is split, of four characters or more.
+function requestTokens(name, input) {
+  const out = new Set();
+  const add = (t) => String(t).split(/[|;,\s]+/).forEach((w) => { if (w.length >= 4 && !DATEISH.test(w)) out.add(squash(w)); });
+  add(name);
+  const visit = (v) => {
+    if (typeof v === 'string') add(v);
+    else if (Array.isArray(v)) v.forEach(visit);
+    else if (v && typeof v === 'object') Object.keys(v).forEach((k) => { add(k); visit(v[k]); });
+  };
+  visit(input);
+  return out;
+}
+
+// The words of the request that were written back (as text, whatever else was done to them), outside the command's own words.
+function writtenBack(result, name, input, own) {
+  const text = squash(JSON.stringify(result));
+  return [...requestTokens(name, input)].filter((t) => !own.has(t) && text.includes(t));
+}
+
+// One request, run for real and turned down, or as a dry run (a lookup is the same either way).
+async function send(Commands, reseed, def, name, input, mode) {
+  const res = await Commands.runExternal(name, input, mode.dry ? { dryRun: true } : {}, { admin: mode.admin, approve: async () => false });
+  if (res.ok && !mode.dry && !(def && def.readOnly)) reseed();      // it asked nothing, so it was done: put the data back
+  return res;
+}
+
+const ADMIN_DOMAINS = /^(people|instruments|training|grants|serviceEntries|projects)\./;
+const modesFor = (def) => (def.readOnly ? [{ dry: false, admin: false }]
+  : [{ dry: true, admin: false }, { dry: false, admin: false }].concat(ADMIN_DOMAINS.test(def.name) ? [{ dry: true, admin: true }, { dry: false, admin: true }] : []));
+
+/* The walk. `shapes` are the shapes to use; `allKinds` the names of those that use all seven kinds of guess at every place (the others take
+   one kind per place, in turn, so that each kind is used at about a seventh of the places). Returns { problems, sent }. */
+async function walk({ Commands, reseed, shapes, allKinds, commands }) {
+  const problems = []; let sent = 0; let turn = 0;
+  const own = ownWords(Commands);
+  const check = async (def, spot, shape, g, p, mode) => {
+    const name = def.name;
+    const a = await send(Commands, reseed, def, name, p.rin, mode);
+    const b = await send(Commands, reseed, def, name, p.win, mode);
+    sent += 2;
+    const label = `${where(name, spot)} [${g.kind}, ${shape.name}] ${mode.dry ? 'dry run' : 'real run'}${mode.admin ? ' with Admin Mode' : ''}`;
+    let ja = JSON.stringify(a); let jb = JSON.stringify(b);
+    // A number the caller sent may be written back as a number (a page's offset): it is its own, and nothing but that number tells a right guess from a wrong one.
+    if (shape.name === 'as an integer' || shape.name === 'integers inside a list of 500') {
+      ja = ja.split(String(Number(digitsOf(g.right)))).join('N');
+      jb = jb.split(String(Number(digitsOf(g.wrong)))).join('N');
+    }
+    if (ja !== jb) problems.push(`${label}: a right guess reads differently\n    right: ${ja.slice(0, 260)}\n    wrong: ${jb.slice(0, 260)}`);
+    const l = textLeaks(ja, g.right);
+    if (l.length) problems.push(`${label}: the answer holds ${JSON.stringify(l)}`);
+    const back = writtenBack(a, name, p.rin, own);
+    if (back.length) problems.push(`${label}: the answer repeats ${JSON.stringify(back.slice(0, 3).map((t) => t.slice(0, 40)))}`);
+  };
+  for (const def of Commands.list({ assistant: true })) {
+    if (commands && !commands.includes(def.name)) continue;
+    const base = sample(def.inputSchema);
+    for (const spot of places(def.inputSchema, [], [])) {
+      for (const shape of shapes) {
+        turn += 1;
+        const kinds = allKinds.includes(shape.name) ? GUESSES : [GUESSES[turn % GUESSES.length]];
+        for (const g of kinds) {
+          const made = shape.make(g, spot);
+          if (!made) continue;
+          const rp = adjust(shape, spot, made.right); const wp = adjust(shape, spot, made.wrong);
+          const p = { rin: put(base, def.inputSchema, spot, rp), win: put(base, def.inputSchema, spot, wp) };
+          for (const mode of modesFor(def)) await check(def, spot, shape, g, p, mode);
+        }
+      }
+    }
+  }
+  return { problems, sent };
+}
+
+// The name of the command is a place too.
+async function walkNames({ Commands, reseed, shapes }) {
+  const problems = []; let sent = 0; const own = ownWords(Commands);
+  for (const shape of shapes) {
+    for (const g of GUESSES) {
+      const made = shape.make(g, { trail: [], as: 'string' });
+      if (!made) continue;
+      const rn = `x.${made.right.value}`; const wn = `x.${made.wrong.value}`;
+      const a = await Commands.runExternal(rn, {}, {}, { admin: false });
+      const b = await Commands.runExternal(wn, {}, {}, { admin: false });
+      sent += 2;
+      const label = `a command named by a guess [${g.kind}, ${shape.name}]`;
+      if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${label}: reads differently\n    right: ${JSON.stringify(a).slice(0, 200)}\n    wrong: ${JSON.stringify(b).slice(0, 200)}`);
+      if (leaks(a, g.right).length) problems.push(`${label}: the answer holds a guess`);
+      if (writtenBack(a, rn, {}, own).length) problems.push(`${label}: the answer repeats the name`);
+      if (!(a.ok === false && a.errors && a.errors[0].code === 'unknown-command')) problems.push(`${label}: not refused as an unknown command`);
+    }
+  }
+  return { problems, sent };
+}
+
+module.exports = { GUESSES, FORMS, SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };

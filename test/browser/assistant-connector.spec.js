@@ -545,7 +545,7 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(r.isError, false);
     assert.equal(r.body.ok, true);
     assert.equal(r.body.dryRun, true);
-    assert.match(r.body.message, /Booking saved/);
+    assert.equal(r.body.message, 'New Booking: this would be done.', 'a fixed sentence made from the title (owner\'s ruling D1)');
     assert.equal(await modalCount(), 0);
     assert.equal(await bookingCount(), before);
     assert.equal((await logRows()).length, logBefore);
@@ -589,7 +589,7 @@ describe('the assistant connector', { skip }, () => {
         const r = await helper.call(tool, args);
         assert.equal(r.isError, true, tool);
         assert.equal(r.body.errors[0].code, 'admin-required', tool);
-        assert.match(r.body.errors[0].message, /^Only Admin Mode can /, tool);
+        assert.equal(r.body.errors[0].message, 'That needs Admin Mode, which only a person can switch on in the app.', tool);
       }
       assert.equal(await modalCount(), 0, 'nothing to approve: it is refused outright');
       assert.equal(await peopleCount(), people);
@@ -614,7 +614,8 @@ describe('the assistant connector', { skip }, () => {
       // What was sent is not quoted back (owner's ruling D1: a guess must read the same right or wrong), so the refusal says where and what the real fields are.
       assert.equal(r.body.errors[0].code, 'unknown-field', field);
       // (A text shorter than four characters cannot be a contact detail, so "now" is the one that is still written out.)
-      assert.match(r.body.errors[0].message, new RegExp(`^"${field.length >= 4 ? '\\[text you sent\\]' : field}" is not a field of this command\\. Its fields are: title, date, `), field + ' is refused, and the fields it has are listed');
+      assert.match(r.body.errors[0].message, /^That field does not exist on this command\. The fields here are: title, date, /, field + ' is refused, and the fields it has are listed');
+      assert.equal(r.body.errors[0].field, undefined, 'a field the command does not have is not named');
       assert.equal(await bookingRow('Sneaky ' + field), null);
     }
     assert.equal(await modalCount(), 0);
@@ -1840,6 +1841,7 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
     email: 'alice.dee@d1-example.org', mobile: '050-555 0199', workId: 'D1-EMP-5150', orcid: '0000-0001-5555-0199', otherId: 'D1-BADGE-77'
   };
   const FORMS = [...Object.values(D), '0505550199', '0000000155550199', 'ALICE.DEE@D1-EXAMPLE.ORG'];
+  const DAY = '2027-05-05';
 
   before(async () => {
     srv = await startServer();
@@ -1923,8 +1925,8 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
     assert.equal(dry.ok, true);
     assert.equal(dry.dryRun, true);
     assert.deepEqual(dry.wouldAsk.map((q) => q.code), ['quote-note'], 'the question that exists only because of a contact detail is not told');
-    assert.equal(dry.wouldAsk[0].message, 'Write to [hidden] or [hidden]?');
-    assert.equal(dry.message, 'Asked about [hidden]');
+    assert.equal(dry.wouldAsk[0].message, 'A person has to confirm this change in the app.', 'a fixed sentence: the question\'s own words are for the person');
+    assert.equal(dry.message, 'Quote Contacts: this would be done.');
     assert.equal(await modalCount(), 0);
     assert.deepEqual(leaked(JSON.stringify(dry)), []);
     // An approved change: the dialog shows the PERSON everything, and the helper is sent none of it.
@@ -1939,9 +1941,9 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
     assert.ok(await until(() => f.resultFor('c1')));
     const done = f.resultFor('c1').result;
     assert.equal(done.ok, true);
-    assert.equal(done.message, 'Asked about [hidden]');
+    assert.equal(done.message, 'Quote Contacts: done.', 'a fixed sentence made from the title, not the command\'s own words');
     assert.equal(done.data.person.email, '[hidden]');
-    assert.equal(done.data.person.name, 'Alice Dee');
+    assert.equal(done.data.person.name, undefined, 'the text of a change is dropped; to read it the assistant looks it up');
     assert.match(await lastToast(), /Assistant: Asked about alice\.dee@d1-example\.org/, 'the person\'s own toast is whole');
     // Everything the helper was ever sent, from the handshake on:
     assert.deepEqual(leaked(sentToHelper(f)), [], 'no contact detail reached the helper');
@@ -1958,6 +1960,36 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
     assert.ok(await until(() => f.resultFor('n1')));
     assert.equal(f.resultFor('n1').result.errors[0].code, 'declined');
     assert.deepEqual(leaked(sentToHelper(f)), []);
+  });
+
+  test('a right guess and a wrong guess are answered alike through the real bridge: 1,800 candidates, a made-up key of 6,000, a line break, an integer, a key path, a tag', async () => {
+    const f = await make({});
+    await connect(f);
+    let n = 0;
+    const alike = async (label, name, mk, dry, right, wrong) => {
+      const a = await ask(f, 'g' + (++n), name, mk(right), dry);
+      const b = await ask(f, 'g' + (++n), name, mk(wrong), dry);
+      assert.equal(JSON.stringify(a), JSON.stringify(b), label + ': a right guess reads differently\n' + JSON.stringify(a).slice(0, 300) + '\n' + JSON.stringify(b).slice(0, 300));
+      assert.deepEqual(leaked(JSON.stringify(a)), [], label);
+    };
+    const phones = []; for (let i = 0; i < 1800; i++) phones.push('050555' + String(i).padStart(4, '0'));
+    const right = phones.slice(); right[199] = '0505550199';
+    const wrong = phones.slice(); wrong[199] = '0585550199';
+    const price = (g) => ({ title: 'x', date: DAY, start: '09:00', end: '10:00', groupOrg: g });
+    await alike('1,800 phone candidates in one value', 'bookings.price', price, false, right.join('|'), wrong.join('|'));
+    const sixK = []; for (let i = 0; i < 6000; i++) sixK.push('050' + String(5550000 + i));
+    const rk = sixK.slice(); rk[199] = '0505550199'; const wk = sixK.slice(); wk[199] = '0585550199';
+    await alike('6,000 candidates in one made-up key', 'facility.now', (g) => ({ [g]: 1 }), false, rk.join(','), wk.join(','));
+    await alike('a line break inside a one-line field', 'bookings.create', (g) => ({ title: 'x', date: DAY, groupOrg: g }), true, 'Lab \n' + D.workId, 'Lab \nD1-EMP-5151');
+    await alike('an integer', 'people.get', (g) => ({ id: g }), false, 505550199, 585550199);
+    await alike('a key path', 'bookings.create', (g) => ({ title: 'x', date: DAY, staff: [{ id: 9002, [g]: 1 }] }), true, D.otherId, 'D1-BADGE-88');
+    await alike('a tag', 'bookings.create', (g) => ({ title: 'x', date: DAY, tags: [g] }), true, D.otherId, 'D1-BADGE-88');
+    await alike('a text over 20,000 characters', 'projects.find', (g) => ({ query: g + ' ' + 'y'.repeat(20001) }), false, D.email, 'bob.nobody@d1-example.org');
+    // A name that is no command is answered by the command layer in its fixed words, and is not written back (not in `command` either).
+    const unknown = await ask(f, 'u1', 'nobody.' + D.email, {});
+    assert.deepEqual(unknown, { ok: false, command: 'unknown', errors: [{ code: 'unknown-command', message: 'There is no command with that name.' }] });
+    assert.deepEqual(leaked(sentToHelper(f)), [], 'what the helper was sent holds no contact detail');
+    assert.equal(await modalCount(), 0);
   });
 
   test('the card: off by default, with the sentence in plain words; its control is disabled without Admin Mode and says what to do', async () => {

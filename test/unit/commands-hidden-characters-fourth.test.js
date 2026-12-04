@@ -126,30 +126,39 @@ describe('1: the letters of a tag or an entity are not English letters (a bookin
     assert.equal(count, 1);
   });
 
-  test('P2: a mark with a tag on EACH side of it has no letter to touch and is replaced; empty tags give it no places to stand', () => {
-    day = 0;     // this test saves many notes: start the dates again (a booking with no instrument clashes with nothing)
-    const empty = '<b></b>'.repeat(5);
-    const between = `<p>א${empty}${RLM}${empty}a</p>`;            // Hebrew | tags mark tags | English
-    const [stored, count] = saveNote(between);
-    assert.equal(marksIn(stored), 0, 'the review\'s probe: the mark between five empty tags on each side is not kept');
-    assert.equal(count, 1);
-    // Wherever the empty tags stand, a mark that touches a letter on one side is the one kept place a change of direction has.
+  test('a mark at a real change of direction stays, whatever tags stand on each side of it (reviewed: a rule that replaced it was withdrawn)', () => {
+    day = 0;
     for (const [shape, note] of [
-      ['touching the Hebrew letter', `<p>א${RLM}${empty}a</p>`], ['touching the English letter', `<p>א${empty}${RLM}a</p>`],
-      ['tags only after the letter', `<p>א${RLM}${empty} a</p>`], ['a space between', `<p>א${empty} ${RLM}a</p>`]
+      ['Hebrew bold, mark, English italic', `<b>שלום</b>${LRM} <i>hello</i>`],
+      ['English bold, mark, Hebrew bold', `<b>hello</b>${RLM}<b>שלום</b>`],
+      ['paragraph, strong, mark, em', `<p><strong>שלום</strong>${LRM}<em>world</em></p>`],
+      ['no tags at all', `שלום${LRM} <i>hello</i>`]
     ]) {
-      const [kept, n] = saveNote(note);
+      const [kept, n, res] = saveNote(note);
       assert.equal(kept, note, shape);
       assert.equal(n, 0, shape);
+      assert.equal(res.hiddenCharacters, undefined, shape);
     }
-    // The same text with the mark moved along the tags is one place (or none), never eleven: of the eleven spots only the two that touch a letter keep it.
-    let keptAt = 0;
-    const spots = 11;
-    for (let k = 0; k < spots; k++) {
-      const note = `<p>א${'<b></b>'.repeat(k)}${RLM}${'<b></b>'.repeat(spots - 1 - k)}a</p>`;
-      if (marksIn(saveNote(note)[0])) keptAt += 1;
+    day = 0;
+  });
+
+  test('where a kept mark stands among empty tags is one of its places, like its place among spaces: the stretch keeps the ONE mark, and a second is replaced', () => {
+    day = 0;
+    const empty = '<b></b>'.repeat(5);
+    const space = ' '.repeat(10);
+    const among = (k, pad, mark) => `<p>א${pad.repeat(k)}${mark}${pad.repeat(10 - k)}a</p>`;
+    // Eleven places among empty tags and eleven among spaces keep the one mark; the count of marks is what is bounded.
+    let tagKept = 0; let spaceKept = 0;
+    for (let k = 0; k <= 10; k++) {
+      tagKept += marksIn(saveNote(among(k, '<b></b>', RLM))[0]);
+      spaceKept += marksIn(saveNote(among(k, ' ', RLM))[0]);
     }
-    assert.equal(keptAt, 2, 'only the two places beside a letter');
+    assert.equal(tagKept, 11);
+    assert.equal(spaceKept, 11);
+    const [stored, count] = saveNote(`<p>א${empty}${RLM}${empty}${RLM}a</p>`);
+    assert.equal(marksIn(stored), 1, 'one mark in a stretch, the first');
+    assert.equal(count, 1);
+    assert.ok(space.length === 10);
     day = 0;
   });
 
@@ -281,8 +290,8 @@ describe('5: a name that fits several labs is refused unless they bill the same'
     DB.setGroupDiscount('BioLab', 20); DB.setGroupDiscount('biolab', 0);
     const r = await Commands.runExternal('bookings.create', { title: 'Lab', date: '2027-03-01', groupOrg: 'BIOLAB' }, {}, trusted);
     assert.equal(r.ok, false);
-    // What the assistant typed is not quoted back (owner's ruling D1); the labs it must choose between are.
-    assert.match(r.errors[0].message, /^"\[text you sent\]" could be any of "biolab", "BioLab"\./);
+    // What the assistant typed is not quoted back (owner's ruling D1); the labs it must choose between are told, in one sentence whatever the reason.
+    assert.equal(r.errors[0].message, 'That lab does not match exactly one lab on the list. Send the exact name of one of: Bio Lab, biolab, BioLab, Core.');
     assert.match(Commands.forPerson(r).errors[0].message, /^"BIOLAB" could be any of "biolab", "BioLab"\./, 'the person reads the whole of it');
   });
 

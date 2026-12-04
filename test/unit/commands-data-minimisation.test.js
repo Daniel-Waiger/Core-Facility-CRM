@@ -237,7 +237,7 @@ describe('by value: stored contact details inside any string', () => {
     const mk = (note) => { DB.run('UPDATE projects SET notes=? WHERE id=1', [note]); return ext('projects.get', { id: 1 }).then((r) => r.data.project.notes); };
     assert.equal(await mk('a 0501234567 b'), 'a [hidden] b');
     assert.equal(await mk('a 050 123 4567 b'), 'a [hidden] b');
-    assert.equal(await mk('a (050) 123-4567. b'), 'a ([hidden]. b');
+    assert.equal(await mk('a (050) 123-4567. b'), 'a [hidden]. b', 'its brackets go with it');
     assert.equal(await mk('a +972-50-123-4567 b'), 'a [hidden] b');
     assert.equal(await mk('a 1234567 b'), 'a 1234567 b', 'the tail of a stored number is not the number');
     assert.equal(await mk('a 00972501234567 b'), 'a [hidden] b');
@@ -266,7 +266,7 @@ describe('by value: stored contact details inside any string', () => {
     assert.equal(await mk('xEMP-77123'), 'xEMP-77123');
     assert.equal(await mk('ÉMP-77123'), 'ÉMP-77123');
     // A stored address followed by more text with no space ("...org.Thanks") must not leak, so an address that merely STARTS with it is hidden too.
-    assert.equal(await mk('alice.levi@lab-example.org.uk'), '[hidden].uk');
+    assert.equal(await mk('alice.levi@lab-example.org.uk'), '[hidden]', 'the whole run of address characters around the value goes');
   });
 
   test('a hidden character inside a stored value does not let it through', async () => {
@@ -379,7 +379,7 @@ describe('no oracle: while hidden, a lookup does not match on contact details', 
     const log = await ext('changes.list', { command: ALICE.email });
     assert.equal(log.ok, false);
     assert.equal(log.errors[0].code, 'unknown-command');
-    assert.equal(log.errors[0].message, 'There is no command named "[text you sent]"', 'what the caller sent is never quoted back, right or wrong (see the echo test)');
+    assert.equal(log.errors[0].message, 'There is no command with that name.', 'what the caller sent is never quoted back, right or wrong (see the echo test)');
     const shown = await ext('changes.list', { command: ALICE.email }, {}, SHOW);
     assert.match(shown.errors[0].message, /alice\.levi@lab-example\.org/);
   });
@@ -454,17 +454,19 @@ describe('a question a write command asks quotes contact details: the person rea
     const no = await ext('people.create', { name: 'Zed Zeta', email: ALICE.email }, {}, { admin: true, approve: async (q) => approver(q) });
     assert.equal(no.ok, false);
     assert.equal(no.errors[0].code, 'declined');
-    assert.equal(no.errors[0].message, 'Not done: the person was asked a question about this change and did not confirm.');
+    assert.equal(no.errors[0].message, 'Not done: the person was asked to confirm this change and did not.', 'a fixed sentence: no title, no reason');
     assert.ok(!/Possible Duplicate/.test(JSON.stringify(no)));
     const shown = await ext('people.create', { name: 'Zed Zeta', email: ALICE.email }, {}, { admin: true, contacts: true, approve: async (q) => approver(q) });
     assert.equal(shown.errors[0].message, 'Not done: the person was asked "Possible Duplicate" and did not confirm.');
     // With nobody to ask, the Admin Mode question is the first one and is named as it always was.
     const none = await ext('people.create', { name: 'Zed Zeta', email: ALICE.email }, {}, { admin: true });
     assert.equal(none.errors[0].code, 'approval-unavailable');
-    // A question that does not depend on a contact is named as it always was.
+    // Whatever the question was, the assistant is told the same fixed sentence; with contacts allowed the title is named as it always was.
     DB.run('UPDATE projects SET is_archived=1 WHERE id=1');
     const decl = await ext('bookings.create', { title: 'On archive', date: '2027-03-01', projectId: 1 }, {}, { approve: async () => false });
-    assert.equal(decl.errors[0].message, 'Not done: the person was asked "Project Archived" and did not confirm.');
+    assert.equal(decl.errors[0].message, 'Not done: the person was asked to confirm this change and did not.');
+    const declShown = await ext('bookings.create', { title: 'On archive', date: '2027-03-01', projectId: 1 }, {}, { contacts: true, approve: async () => false });
+    assert.equal(declShown.errors[0].message, 'Not done: the person was asked "Project Archived" and did not confirm.');
   });
 
   test('a refusal never carries a contact detail (an unknown command echoes what was sent)', async () => {

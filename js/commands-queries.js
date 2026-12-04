@@ -354,7 +354,10 @@
         id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
         blocks: !!(m.start_time && m.end_time), projectId: m.project_id
       }));
-      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: instrumentRow(inst), from: input.from, to: input.to }, res) };
+      // While the assistant's contacts are hidden the answer does not repeat the request (the two days it asked for): a day that
+      // is also a stored identifier would read "[hidden]" for a right guess and as itself for a wrong one.
+      const asked = h.ctx.contactsHidden ? {} : { from: input.from, to: input.to };
+      return { message: pluralMsg(res.items.length, res.total, 'booking') + ` on ${inst.name}`, data: Object.assign({ instrument: instrumentRow(inst) }, asked, res) };
     }
   });
 
@@ -467,10 +470,13 @@
       const bk = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM meetings WHERE project_id=?' + bq.w + ' ORDER BY date, id', bq.prm));
       const se = sum(DB.rows('SELECT is_cancelled, billing_retained, total_cost FROM service_entries WHERE project_id=?' + sq.w + ' ORDER BY date, id', sq.prm));
       const cost = { bookings: bk, serviceEntries: se, total: UI.round2(bk.total + se.total) };
-      cost.range = { from: input.from || null, to: input.to || null };
-      cost.covers = (input.from || input.to)
-        ? `Only bookings and service entries dated ${input.from ? 'from ' + input.from : ''}${input.from && input.to ? ' ' : ''}${input.to ? 'to ' + input.to : ''}.`
-        : 'All bookings and service entries of the project, whatever their date.';
+      // Not repeated to an assistant whose contacts are hidden (see instruments.schedule): the days it asked for are its own.
+      if (!h.ctx.contactsHidden) {
+        cost.range = { from: input.from || null, to: input.to || null };
+        cost.covers = (input.from || input.to)
+          ? `Only bookings and service entries dated ${input.from ? 'from ' + input.from : ''}${input.from && input.to ? ' ' : ''}${input.to ? 'to ' + input.to : ''}.`
+          : 'All bookings and service entries of the project, whatever their date.';
+      }
 
       const project = {
         id: p.id, code: p.code, title: p.title, status: p.status || '', priority: p.priority || '', funding: p.funding || '',

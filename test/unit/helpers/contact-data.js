@@ -11,6 +11,8 @@ const BEN = { email: 'ben.carmel@core-example.org', mobile: '+972 52 765 4321', 
 const RINA = { email: 'rina.shalev@old-example.org', mobile: '0539998877', workId: 'EMP-00042', orcid: '', otherId: '' };
 // An ordinary word used as an ID (the price of hiding by value, see the manual): it blanks that word everywhere.
 const WORDY = { email: '', mobile: '', workId: 'rainbow', orcid: '', otherId: '' };
+// A value Alice used to have (kept in former_contacts, as people.update does): hidden like the ones she has.
+const FORMER = { person: 1, kind: 'email', value: 'alice.old@lab-example.org' };
 
 /* A right guess and a wrong one of each kind, the same length and the same shape, so that nothing but the value itself
    tells them apart. `right` is stored (on Alice, Ben or Wordy), `wrong` is stored nowhere. */
@@ -20,11 +22,12 @@ const GUESSES = [
   { kind: 'workId', right: ALICE.workId, wrong: 'EMP-55009' },
   { kind: 'orcid', right: ALICE.orcid, wrong: '0000-0005-5555-1239' },
   { kind: 'otherId', right: ALICE.otherId, wrong: 'VISA-1234Y' },
-  { kind: 'word', right: WORDY.workId, wrong: 'sunrise' }
+  { kind: 'word', right: WORDY.workId, wrong: 'sunrise' },
+  { kind: 'former', right: FORMER.value, wrong: 'bobby.old@lab-example.org' }
 ];
 
 const FORMS = [
-  ...Object.values(ALICE), ...Object.values(BEN), ...Object.values(RINA), WORDY.workId,
+  ...Object.values(ALICE), ...Object.values(BEN), ...Object.values(RINA), WORDY.workId, FORMER.value,
   'ALICE.LEVI@LAB-EXAMPLE.ORG', 'visa-9981x', 'emp-77123',
   '0501234567', '972527654321', '527654321', '0539998877', '0000000218250097', '0000000345671239', '000000021825', '18250097',
   '+972 50 123 4567', '052.765.4321', '052-765-4321'
@@ -43,6 +46,7 @@ function seedContacts(DB) {
   person(DB, 3, 'Rina Shalev', 'Old Lab', RINA, { retired: true });
   person(DB, 4, 'Eli Empty', 'Levi Lab', { email: '', mobile: '', workId: '', orcid: '', otherId: '' });
   person(DB, 5, 'Wordy Wendy', 'Levi Lab', WORDY);
+  DB.run('INSERT INTO former_contacts (person_id, kind, value, at) VALUES (?,?,?,?)', [FORMER.person, FORMER.kind, FORMER.value, '2026-05-01T08:00:00.000Z']);
   DB.run("INSERT INTO instruments (id,name,kind,status,location,cost,cost_unit,note) VALUES (1,'Scope','Confocal','Available','Room 1, ask 050 123 4567',200,'time','Keys: call 050 123 4567')");
   DB.run("INSERT INTO grants (id,name,number,note) VALUES (1,'NIH R01','R01-1','Ask EMP-77123 for the invoice')");
   DB.run("INSERT INTO projects (id,title,code,status,priority,pi_id,grant_id,start_date,end_date,notes) VALUES (1,'Live','P-1','Active','High',1,1,'2026-01-01','2026-12-31',?)",
@@ -79,4 +83,4 @@ function reseedContacts(DB) {
   seedContacts(DB);
 }
 
-module.exports = { reseedContacts, ALICE, BEN, RINA, WORDY, GUESSES, FORMS, person, seedContacts };
+module.exports = { reseedContacts, ALICE, BEN, RINA, WORDY, FORMER, GUESSES, FORMS, person, seedContacts };
