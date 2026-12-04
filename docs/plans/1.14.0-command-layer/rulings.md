@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -318,6 +318,63 @@ H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attem
         about records itself.
         for a PERSON at the app: flag only. There is nobody to lock out; the flags are what a later
         user-management feature will act on.
+
+D1 (OWNER, 1.15.0). People's contact details are hidden from the assistant unless the person switches
+    that on. OWNER: the assistant's lookups, and everything else that goes back to the assistant, hide
+    people's contact details; default HIDDEN. Background: lookups need no approval, and whatever the
+    assistant reads goes to the company that runs the assistant, so personal identifiers must not leave
+    the computer by default. Everything below that is not that is DEFAULT, listed so the owner can reverse it.
+      What: a person's email, mobile, Work ID, ORCID iD and Other ID (the five identifiers of P10).
+      Where: ONE place, the block "Contact details stay on the computer" in js/commands.js. Commands.runExternal
+        takes the decision from `trusted.contacts === true` (the app's own setting, never the request; anything
+        else hides) and what it RETURNS is already minimised, for every result shape (data at any depth, message,
+        errors, confirm and choice text, wouldAsk, hiddenCharacters, dry runs, refusals). bridge.js adds no rule:
+        it keeps the setting and passes it. Commands.run (a person at the app) is never minimised.
+      The person still reads everything (DESIGN): the approval dialog needs the full question ("Possible
+        Duplicate" quotes an email), so runExternal keeps the full result in a private WeakMap behind
+        Commands.forPerson(result) and returns a plain minimised object that has no property, getter or
+        symbol leading to it; only the dialog and the toast read it, and trusted.approve is handed the full
+        question. test/unit/commands-data-minimisation.test.js reads bridge.js to check forPerson is never
+        posted.
+      By key (DEFAULT): a field named email, mobile, phone, workId (work_id), orcid or otherId (other_id), in any
+        case, wherever it appears, reads "[hidden]" when it holds something and is left as it is when it is
+        empty, so the assistant can tell that a person has an email without being told it.
+      By value (DEFAULT): any occurrence of a stored contact detail of any person (retired too) inside ANY string
+        of the result reads "[hidden]": an email, Work ID, Other ID or mobile as written, compared with
+        Commands.fold (case, accents, hidden characters) and standing on its own as whole words; a mobile by
+        its digits however it is spaced, with or without the leading 0, and with up to three digits of
+        country code in front; an ORCID iD with or without dashes, spaces, its label or the orcid.org address;
+        a stored value shorter than 4 characters is ignored (it would blank "12"); a stored value made only of
+        digits is not taken out of a longer number, a date or a time; only strings are searched, never numbers.
+        A stored address followed by more text with no space ("...org.Thanks", "...org.uk") is hidden too: a
+        leak is worse than a damaged word. A stored value that is also an ordinary word hides that word
+        everywhere (the price of not guessing which words are private). A booking note written by a person is
+        scrubbed like any other string. The change history's summary is scrubbed by value, and its typed input
+        (left out unless includeInput is true, as before) by key and by value.
+      No oracle (DEFAULT): while hidden, people.find does not match on the five fields (the name and lab only),
+        so a search by an email, phone number, ID or ORCID iD finds nobody, and the optional filters on them
+        do not exist. A question that exists only because a contact detail matched (duplicate-contact; a
+        duplicate-name asked only because the namesake shares a contact) is left out of the assistant's
+        wouldAsk, the sentence "the email address is the same too" is left out of a namesake question, and a
+        "no" to one is reported as "a question about this change". A match and a miss look the same to the
+        assistant. Not closable: an assistant that asks a person to approve a change that WRITES a guess (a
+        booking titled with an email) and reads it back sees "[hidden]" when the guess was right; that needs
+        the person's yes to a request that shows the guess. The people commands need Admin Mode and are refused
+        for the assistant first anyway; no command open without it takes a contact detail as input
+        (tested), and none returns one except through a note, a custom field or a title, which the value rule
+        covers.
+      The setting (DEFAULT): "Let the Assistant See Contact Details" on the Assistant Connection card, off by
+        default, held in this browser's storage (assistant-bridge-contacts; the demo sandbox has its own, like
+        every key). Turning it ON needs Admin Mode (requireAdmin, ADMIN_ACTS, disabled with the usual hint) and a
+        confirmation naming the consequence whose red button is Cancel; turning it OFF is open to everyone.
+        It applies to the next request without reconnecting. The helper says in one sentence, in its
+        instructions and in connector_status, that contact details are hidden unless the person allows
+        them in Settings.
+      Still visible to the assistant (reported to the owner, NOT hidden): names, labs, departments, positions,
+        campus, staff hourly rates, notes (a person's research focus, a project's, a booking's, a milestone's,
+        a training record's, a grant's, an instrument's), project details and team, bookings with their
+        costs and totals, grants, service entries, custom fields, research outputs with their authors and
+        DOIs, the change history's summaries.
 
 ## 2. Bookings
 

@@ -317,7 +317,7 @@ own dialogs build it, so it must never be handed anything that came from outside
 is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
-a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`. A `confirm` is
+a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`, and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). A `confirm` is
 **never handed back as a code to send again** (the caller could simply send it): `runExternal`
 awaits `trusted.approve(confirm, …)`, which asks the person in the app, and only their yes
 continues — with no `approve` the command is refused (`approval-unavailable`), and a no is
@@ -532,6 +532,11 @@ only reader is the `changes.list` lookup.
 - A helper two domains need goes into `js/commands.js`, added by whoever owns it; never copy it
   into two domain files, and never call one domain's file from another.
 - Every refusal comes before any question, and one yes answers one question (see the helpers).
+- A lookup (or a command's `data`) that returns a person must be covered by
+  `test/unit/commands-data-minimisation.test.js`: give it a sample input in `SAMPLES` there (the test fails
+  for a lookup without one), and if it matches on a person's email, mobile, Work ID, ORCID iD or Other ID, make
+  it skip them while `h.ctx.contactsHidden` is true. A question that exists only because one of them matched
+  needs `assistant: { drop: true }` in `h.confirm` (ruling D1).
 - A rule compares with the **stored** value (previous section), never "was it sent".
 - `null` means *none* for an optional id, date or time, exactly as blank does, so declare such a
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
@@ -574,6 +579,39 @@ Pairing Code. **There is no lockout** (it was removed: any web page could set it
 tab's answer was refused); a valid session token is never refused because of anyone else's requests,
 and challenges are recognised by a mark only the helper can make, so flooding `/hello` cannot evict the
 tab's (see "Challenges" in `connector/README.md`).
+
+**Contact details stay on the computer (owner's ruling D1).** What the assistant reads goes to the company that
+runs it, and a lookup needs no approval, so a person's email, mobile, Work ID, ORCID iD and Other ID are
+**hidden from it by default**, in ONE place: `Commands.runExternal` (the block "Contact details stay on the
+computer" in `js/commands.js`). It takes the decision from `trusted.contacts === true` (anything else hides; a
+request cannot say it, and `contacts` / `trusted` are refused as unknown fields) and what it RETURNS is already
+minimised: the five fields by key read `"[hidden]"` (an empty one stays empty) at any depth, and every stored
+contact value of every person on record (retired too) inside ANY string of the result (`message`, `errors`,
+`confirm`, `wouldAsk`, `data`, a note, a change summary) reads `"[hidden]"`; the matching rules (4-character
+minimum, a mobile by its digits with or without country code, an ORCID iD in any spelling, a number inside a
+date left alone, whole words only) are the comment there. The person's own reading of a result (a "Possible
+Duplicate" that quotes an email) is `Commands.forPerson(result)`, kept in a private `WeakMap` and NOT a property
+of the returned object, so a spread, a copy or `JSON.stringify` of what is posted holds none of it; only the
+approval dialog and the toast in `bridge.js` call it, and `trusted.approve` is handed the full question.
+**No oracle:** a lookup reads `h.ctx.contactsHidden` and does not match on the five fields (`people.find`
+searches the name and lab only), and a question that exists only because a contact detail matched is marked in
+`h.confirm` with `assistant: { drop: true }` (or `assistant: { message }`, the same question worded without the
+reason): it is left out of the assistant's `wouldAsk` and a "no" to it is reported as "a question about this
+change". `run` (a person at the app) is never minimised. `bridge.js` holds no rule: it keeps the Settings choice
+(`UI.storage` `assistant-bridge-contacts`, namespaced in the demo sandbox like every key) and passes it as
+`trusted.contacts` with each request, so a change applies to the next one with no reconnecting. The control is
+"Let the Assistant See Contact Details" on the Assistant Connection card: turning it ON is `assistant-contacts-on`
+(in `ADMIN_ACTS`, `requireAdmin`, the control disabled with the usual hint, and a danger confirmation whose button
+is "Show Contact Details"), turning it OFF is `assistant-contacts-off` and is open. The helper tells the assistant,
+in its `instructions` and in `connector_status`, what `[hidden]` means (`CONTACTS_SENTENCE` in
+`connector/server.js`); `people.find`, `people.get` and `changes.list` say it in their descriptions. Tests:
+`test/unit/commands-data-minimisation.test.js` (table-driven over `Commands.list({ assistant: true })`: every
+lookup needs a sample input there, every sample must succeed, and none may leak a stored value hidden, while
+the values are there when allowed; plus the matching rules, the no-oracle cases, the questions, the change
+history and a read of `bridge.js`) and the last block of `test/browser/assistant-connector.spec.js` (the stand-in
+helper is sent no contact detail for a lookup, a dry run or an approved change; the dialog still shows the
+person the question; the switch). Still visible to the assistant: names, labs, departments, positions, notes,
+projects, bookings, costs, staff rates and grants (the owner may decide to hide more).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
 selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`

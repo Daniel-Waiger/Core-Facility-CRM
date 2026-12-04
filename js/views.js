@@ -1875,6 +1875,7 @@
     if (!B) return '';
     const on = B.enabled();
     const status = B.status();
+    const contacts = B.contactsAllowed();
     const changes = global.DB.rows("SELECT at, summary FROM change_log WHERE actor = 'ai' ORDER BY id DESC LIMIT 10");
     const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
     return `
@@ -1912,6 +1913,19 @@
           <span class="ast-dot" aria-hidden="true"></span>
           <span class="assistant-status-text">${esc(B.describe(status))}</span>
         </div>
+        <div class="divider"></div>
+        <div class="row mb-8">
+          <div class="grow"><div style="font-weight:600">Let the Assistant See Contact Details</div></div>
+          <label class="row" style="cursor:pointer;gap:8px">
+            ${contacts
+    ? '<input type="checkbox" id="assistant-contacts" checked data-act="assistant-contacts-off" />'
+    : `<input type="checkbox" id="assistant-contacts" data-act="assistant-contacts-on"${gateField('let the assistant see contact details')} />`}
+            <span class="small font-medium">${contacts ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <div class="faint small" id="assistant-contacts-note">${contacts
+    ? 'On: the assistant can read and search every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID. Whatever the assistant sees goes to the company that runs it. Turn this off to hide them again.'
+    : 'Off: the assistant sees \u201C[hidden]\u201D in place of every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID, and cannot search by them. Whatever the assistant does see goes to the company that runs it. Turning this on needs Admin Mode.'}</div>
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Recent Assistant Changes</div>
         ${changes.length ? `

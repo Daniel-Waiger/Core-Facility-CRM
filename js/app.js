@@ -1422,7 +1422,9 @@
     'retire-tier': 'retire or delete a pricing tier', 'restore-tier': 'restore a pricing tier',
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
-    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list'
+    'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
+    // Turning the switch OFF (assistant-contacts-off) is open to everyone; only turning it on is gated.
+    'assistant-contacts-on': 'let the assistant see contact details'
   };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
@@ -1561,6 +1563,8 @@
       case 'assistant-code-toggle': return toggleAssistantCodeVisible(el);
       case 'assistant-code-generate': return generateAssistantCode();
       case 'assistant-code-copy': return copyAssistantCode();
+      case 'assistant-contacts-on': return allowAssistantContacts(el);
+      case 'assistant-contacts-off': return hideAssistantContacts();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -4694,6 +4698,32 @@
       Bridge.setEnabled(false);
       UI.toast('Assistant connection turned off');
     }
+    refresh();
+  }
+
+  /* "Let the Assistant See Contact Details" (owner's ruling D1). Off by default: what the assistant reads goes
+     to the company that runs it, so a person's email, mobile, Work ID, ORCID iD and Other ID are hidden from
+     it until a person with Admin Mode says otherwise. Not a command (it is a Settings choice held in this
+     browser's storage, like the connection switch), so Admin Mode is checked here as well as by the
+     dispatcher; the rule itself, what is hidden and how, lives in the command layer. Turning it OFF is open
+     to everyone. It applies to the next request, with no reconnecting. */
+  async function allowAssistantContacts(el) {
+    if (!requireAdmin('let the assistant see contact details')) { if (el) el.checked = false; return; }
+    const yes = await UI.confirmModal(
+      'Show Contact Details to the Assistant?',
+      'The assistant will be able to read and search every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID. Whatever it reads goes to the company that runs the assistant, and cannot be taken back. You can turn this off again at any time.',
+      { danger: true, confirmText: 'Show Contact Details' }
+    );
+    // The dialog can outlive the switch: check again before anything is stored.
+    if (!yes || !requireAdmin('let the assistant see contact details')) { refresh(); return; }
+    Bridge.setContactsAllowed(true);
+    UI.toast('The assistant can now see contact details');
+    refresh();
+  }
+
+  function hideAssistantContacts() {
+    Bridge.setContactsAllowed(false);
+    UI.toast('Contact details are hidden from the assistant again');
     refresh();
   }
 

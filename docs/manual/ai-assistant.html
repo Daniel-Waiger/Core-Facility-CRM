@@ -32,6 +32,7 @@
         <li>Install the connector in Claude Desktop and pair it with the app.</li>
         <li>Ask the assistant to look things up, and to make changes you approve one by one.</li>
         <li>Read an Assistant Request dialog and know what Allow, Deny and Deny and Turn Off do.</li>
+        <li>Know what the assistant can see about people, and how to let it see their contact details if you decide to.</li>
         <li>Know exactly what the assistant can never do, and what each status message means.</li>
         <li>Turn the connection off, and remove it.</li>
       </ul>
@@ -51,8 +52,28 @@
 
     <section>
       <h2 id="what-leaves">Where your information goes</h2>
-      <p>The app itself sends nothing anywhere, and the helper only talks to the app in your browser on this computer. But the assistant is not part of the app. When you ask it a question, it looks things up, and <strong>whatever it reads becomes part of your conversation with it, which goes to the company that runs the assistant</strong> (for Claude, that is Anthropic, under the terms of your Claude account). That can include names, email addresses, mobile numbers, notes, costs and bookings, because the assistant needs contact details to tell two people with the same name apart.</p>
+      <p>The app itself sends nothing anywhere, and the helper only talks to the app in your browser on this computer. But the assistant is not part of the app. When you ask it a question, it looks things up, and <strong>whatever it reads becomes part of your conversation with it, which goes to the company that runs the assistant</strong> (for Claude, that is Anthropic, under the terms of your Claude account). That can include names, labs, notes, costs and bookings. A person's email address, mobile number, Work ID, ORCID iD and Other ID are the exception: the app hides them from the assistant unless you allow them (see <a href="#what-it-sees">What the Assistant Can See</a>).</p>
       <div class="callout warn"><p><strong>⚠️ Careful.</strong> Treat a question to the assistant the way you would treat sending the same records to a colleague outside your facility. If a record should not leave your institution, do not ask the assistant about it. The assistant also does not see the typed details of earlier changes (the change history's input) unless it asks for them.</p></div>
+    </section>
+
+    <section>
+      <h2 id="what-it-sees">What the Assistant Can See</h2>
+      <p>Because whatever the assistant reads goes to the company that runs it, <strong>the assistant cannot see a person's email address, mobile number, Work ID, ORCID iD or Other ID unless you allow it.</strong> That is how the app starts, and it stays that way until you change it. Where one of those details would be, the assistant sees <code>[hidden]</code>. If the person has none on record, the field is simply empty, so the assistant can tell that someone has an email address without being told what it is.</p>
+      <ul>
+        <li><strong>It cannot search by them.</strong> Asking for the person with a given email address, phone number, ID or ORCID iD finds nobody, however the detail is written, so the assistant cannot use a search to check whether a guess is right. It can still find people by name and by lab.</li>
+        <li><strong>It cannot read them somewhere else, either.</strong> Wherever a booking's note, a project's notes, a message, a question or the change history quotes a detail the app has on record for someone, the assistant sees <code>[hidden]</code> in its place. That includes an email address in a different mix of capitals, a phone number written with spaces, dashes or a country code, and an ORCID iD written as a web address. Details shorter than four characters are not recognised (they would blank ordinary words and numbers), and a number that is part of a date is left alone.</li>
+        <li><strong>You still see everything.</strong> The Assistant Request dialog shows you the whole question, for example a possible duplicate that quotes an email address, because it is for you to read. Only what is sent to the assistant is hidden.</li>
+        <li><strong>The assistant is told what <code>[hidden]</code> means</strong> and where you can change it, so it should explain it to you rather than guess.</li>
+      </ul>
+      <p>Everything else is still visible to the assistant: names, labs, departments, positions, notes, projects, bookings, costs, staff hourly rates and grants. If a record should not leave your institution, do not ask the assistant about it.</p>
+      <h3>To let the assistant see contact details</h3>
+      <ol class="steps">
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> (the switch in the top bar). Without it the control below stays grey and says so.</li>
+        <li>In <strong>Settings</strong>, on the <strong>Assistant Connection</strong> card, turn on <strong>Let the Assistant See Contact Details</strong>. The line under it says what is hidden while it is off.</li>
+        <li>A question appears: <em>Show Contact Details to the Assistant?</em> It says that whatever the assistant reads goes to the company that runs it and cannot be taken back. The red button is <strong>Cancel</strong>, because that is the safe answer. Press <strong>Show Contact Details</strong> only if you mean it.</li>
+      </ol>
+      <p>It applies from the assistant's next question; you do not reconnect. Turning it <strong>off</strong> again needs no Admin Mode and no question, and also applies from the next question. The choice belongs to this browser only, and the demo sandbox has its own, so allowing it in the sandbox does not allow it for your real records.</p>
+      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Once the assistant has read a contact detail, it is part of your conversation and goes to the company that runs the assistant. Turning the switch off stops anything further; it cannot take back what was already read.</p></div>
     </section>
 
     <section>
@@ -62,7 +83,7 @@
         <li><strong>Chrome or Edge</strong> with Core Facility Tracker open in a tab on the same computer. See <a href="#not-tested">What has not been tested</a> for other browsers.</li>
         <li>The <strong>extension file</strong>, <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a>. If that link does not download from where you are reading this, the same file is in the <code>connector/dist</code> folder of the project's page on GitHub.</li>
       </ul>
-      <p>You do not need Admin Mode on to set this up or to use it.</p>
+      <p>You do not need Admin Mode on to set this up or to use it. (Letting the assistant see people's contact details is the one choice that does; see <a href="#what-it-sees">What the Assistant Can See</a>.)</p>
     </section>
 
     <section>
@@ -85,7 +106,7 @@
       <h2 id="what-it-can-do">What it can do without asking, and what always needs your Allow</h2>
       <h3>Without asking</h3>
       <ul>
-        <li><strong>Look things up:</strong> find people, instruments, projects and grants; open a booking, a person, an instrument or a project in full; list bookings and an instrument's schedule; check for booking conflicts; price a booking; list service entries; read the recent changes; read the lists of allowed values; and ask for today's date and time (so “next Thursday” turns into a real date).</li>
+        <li><strong>Look things up:</strong> find people (without their contact details unless you allowed them), instruments, projects and grants; open a booking, a person, an instrument or a project in full; list bookings and an instrument's schedule; check for booking conflicts; price a booking; list service entries; read the recent changes; read the lists of allowed values; and ask for today's date and time (so “next Thursday” turns into a real date).</li>
         <li><strong>Try a change without making it.</strong> The assistant can ask what a change <em>would</em> do. Nothing is saved, and no dialog appears.</li>
       </ul>
       <h3>Always needs your Allow</h3>
@@ -141,7 +162,7 @@
         <li><strong>create, archive, restore or duplicate a project</strong> (it can edit an existing one);</li>
         <li>make a <strong>billing decision</strong>: give a booking a manual discount, revoke or re-apply a lab's discount, waive a charge, or lower the charge of a booking that has started;</li>
         <li>change anything in <strong>Settings</strong>: rates and tax, pricing tiers, category billing, group discounts, the cancellation rules, lists of allowed terms, renaming a lab or a category;</li>
-        <li>read the <strong>Security Flags</strong> list in Settings, or turn its own connection back on after it was suspended;</li>
+        <li>read the <strong>Security Flags</strong> list in Settings, turn its own connection back on after it was suspended, or give itself a view of people's contact details;</li>
         <li>touch a project's <strong>files</strong>, make an <strong>export</strong>, take or restore a <strong>backup</strong>, clear all data, or reset the demo sandbox.</li>
       </ul>
       <p>If you ask for any of these, the assistant is told <em>Only Admin Mode can …</em> and should tell you to do it yourself in the app. These are the same things the app keeps behind Admin Mode for a person who has it switched off. The list matches <a href="settings-admin.html#admin-mode">the Admin Mode table</a>.</p>
@@ -178,6 +199,8 @@
         <li><strong>Your browser blocked the connection.</strong> Click the padlock (or settings) icon in the address bar, find the permission about your local network, set it to Allow, and turn the Assistant Connection off and on again.</li>
         <li><strong>The assistant says a request was not approved in time, or gave up waiting.</strong> It should not send the same request again straight away. Look at the app: if an Assistant Request dialog is waiting, answer it. Some versions of Claude Desktop may give up on a request after a minute or so; if you press Allow after the assistant has given up, the change may still be made, and it then appears under <strong>Recent Assistant Changes</strong>. (If the assistant withdrew its request first, the dialog closes by itself and nothing is changed.) Check that list before asking again, so nothing is done twice.</li>
         <li><strong>A message says the change was made, but the assistant could not be told.</strong> The app made the change, but the helper did not accept the answer (it may have been closed or restarted at that moment). Look under <strong>Recent Assistant Changes</strong> to see what was done, and tell the assistant yourself so it does not ask again.</li>
+        <li><strong>The assistant shows <code>[hidden]</code> where an email address, phone number or ID should be, or cannot find someone by their email.</strong> That is the app doing what it should: contact details are hidden from the assistant unless you allow them. See <a href="#what-it-sees">What the Assistant Can See</a> for how to allow them, and what that means for your people's privacy. Searching by name or lab always works.</li>
+        <li><strong>The switch for contact details is grey.</strong> Turning it on needs Admin Mode. Turn on the switch in the top bar first. Turning it off never does.</li>
         <li><strong>You have the app open in two tabs.</strong> Only one tab may write to your records, and only that one connects. Use the tab that is not read-only.</li>
         <li><strong>The assistant seems to be missing its tools.</strong> Start a new conversation. If they still do not appear, quit and reopen Claude Desktop.</li>
       </ul>
@@ -214,6 +237,10 @@
       <details class="quiz-q">
         <summary>An Assistant Request dialog is on screen and you go to another screen without answering. Is the change made?</summary>
         <p>No. Leaving the dialog, pressing Esc, clicking outside it or not answering for about five minutes all count as Deny.</p>
+      </details>
+      <details class="quiz-q">
+        <summary>The assistant says a colleague's email address is <code>[hidden]</code>. Is something wrong?</summary>
+        <p>No. The app hides people's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs from the assistant unless you allow them, because whatever it reads goes to the company that runs it. You can allow them in Settings with Admin Mode on, or look the detail up yourself in the app.</p>
       </details>
       <details class="quiz-q">
         <summary>Does the app send your records to the assistant's company?</summary>

@@ -12,6 +12,10 @@ Setup, in short:
 3. Paste that code into this extension's Pairing Code setting.
 4. Back in the app, press Save Connection Settings and turn the connection on.
 
+People's contact details (email, mobile number, Work ID, ORCID iD and Other ID) are hidden from
+Claude unless you allow them in the app's Settings, because whatever Claude reads goes to the company
+that runs it.
+
 The full guide, with what each message means and how to turn it off, is the chapter "Using an AI
 Assistant" in the Core Facility Tracker user manual.
 

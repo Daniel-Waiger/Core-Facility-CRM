@@ -179,19 +179,22 @@
   Commands.define({
     name: 'people.find',
     title: 'Find People',
-    description: 'Look up people by name, lab, email, mobile number, work ID, ORCID iD or other ID, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart; search by an identifier when you have it. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name, lab, email, work ID or other ID; an ORCID iD is found by its 16 characters, or by any part of them, with or without dashes or the https://orcid.org/ address. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
+    description: 'Look up people by name or lab, to turn a name someone said ("Dana", "the postdoc from the Levi lab") into an id. A name does not identify a person — two people can share one — so each result carries the lab and the identifiers (email, mobile, workId, orcid, otherId) that tell them apart. Contact details are private: unless the person has allowed the assistant to see them in the app\'s Settings, each of those five fields reads "[hidden]" when the person has one and is empty when they do not, and they cannot be searched, so searching by an email, phone number, ID or ORCID iD finds nobody; tell the person it is hidden rather than guessing it. When the person has allowed them, they are shown and a search by them works: it finds the text anywhere in the name, lab, email, work ID or other ID, a mobile number by its digits, and an ORCID iD by its 16 characters or any part of them, with or without dashes or the https://orcid.org/ address. Matching ignores upper/lower case and accents (so "emilie" finds "Émilie") and finds the text anywhere in the name or lab. An empty result means nobody matches that text: try a shorter piece of the name before concluding the person is not registered. Retired people are left out unless includeRetired is true. The id identifies the person in bookings.create, bookings.update, projects.create, projects.addMember, training.create and serviceEntries.create; only staff members (isStaff) can be billable staff on a booking, and their hourly rate is shown. If two results share a name, ask which one is meant.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
       properties: {
-        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name, lab, email, work ID or other ID, an ORCID iD, or digits of a mobile number. Leave out to list everyone.' },
+        query: { type: 'string', maxLength: 200, description: 'Text to look for in the name or lab. (Only when the person has allowed contact details: also the email, work ID, other ID, an ORCID iD, or digits of a mobile number.) Leave out to list everyone.' },
         organization: { type: 'string', maxLength: 200, description: 'Only people whose lab / group is exactly this (ignoring case and accents). Use lists.get with name "labs" to see the labs.' },
         staffOnly: { type: 'boolean', description: 'True to list only facility staff.' },
         includeRetired: { type: 'boolean', description: 'True to include retired people. Default false.' },
         limit: LIMIT, offset: OFFSET
       }
     },
-    run(input) {
+    run(input, h) {
+      // Contact details are matched only when the caller may see them: a search that found a person by
+      // an email would confirm the email even if the result then hid it (owner's ruling D1).
+      const contacts = !h.ctx.contactsHidden;
       const where = ['1=1'];
       if (input.staffOnly) where.push('p.is_staff = 1');
       if (!input.includeRetired) where.push('COALESCE(p.is_retired,0) = 0');
@@ -202,7 +205,7 @@
       const queryDigits = /[a-z@]/i.test(String(input.query || '')) ? '' : String(input.query || '').replace(/\D+/g, '');
       const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
-        .filter((p) => has(p.name, p.organization, p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))
+        .filter((p) => has(p.name, p.organization) || (contacts && (has(p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))))
         .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization));
       return listResult(pageJs(list, input, (p) => Object.assign(ref(p.id, p.name, p.is_retired), {
         type: p.type || '', organization: p.organization || '', department: p.department || '', email: p.email || '',
@@ -215,7 +218,7 @@
   Commands.define({
     name: 'people.get',
     title: 'Get Person',
-    description: 'Everything about one person, by the id from people.find: their details, the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
+    description: 'Everything about one person, by the id from people.find: their details (email, mobile, workId, orcid and otherId read "[hidden]" when the person has one, unless the person has allowed the assistant to see contact details in the app\'s Settings), the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
     readOnly: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id, from people.find.' } }, required: ['id'] },
     run(input, h) {
@@ -711,7 +714,7 @@
   Commands.define({
     name: 'changes.list',
     title: 'Recent Changes',
-    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true.' + PAGING,
+    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',

@@ -141,14 +141,21 @@
       if (namesakes.length) {
         const shared = namesakes.filter((p) => sameContact(p).length);
         const list = namesakes.slice(0, 3).map(describe).join('; ') + (namesakes.length > 3 ? `; and ${namesakes.length - 3} more` : '');
+        const sentence = (said) => (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
+          + said
+          // A retired namesake is usually the same person coming back: say what to do instead.
+          + (namesakes.some((p) => p.is_retired) ? ' If this is the retired person returning, restore them instead of adding a new record.' : '')
+          + ' Continue anyway?';
+        const sameToo = shared.length ? ` The ${sayList(sameContact(shared[0]))} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '';
         h.confirm('duplicate-name', {
           title: 'Duplicate Name',
-          message: (namesakes.length === 1 ? `There is already a person named ${list}.` : `There are already ${namesakes.length} people with this name: ${list}.`)
-            + (shared.length ? ` The ${sayList(sameContact(shared[0]))} ${sameContact(shared[0]).length > 1 ? 'are' : 'is'} the same too, so this looks like the same person.` : '')
-            // A retired namesake is usually the same person coming back: say what to do instead.
-            + (namesakes.some((p) => p.is_retired) ? ' If this is the retired person returning, restore them instead of adding a new record.' : '')
-            + ' Continue anyway?',
-          confirmText: 'Continue'
+          message: sentence(sameToo),
+          confirmText: 'Continue',
+          // What an assistant whose contact details are hidden may be told (owner's ruling D1). When only a
+          // shared contact detail made this a question (compare.name === 'shared'), its existence says that
+          // someone has it, so it is left out; when the name alone made it one, the sentence that says the
+          // email or mobile is the same too is left out.
+          assistant: compare.name === 'shared' ? { drop: true } : (shared.length ? { message: sentence('') } : undefined)
         });
       }
     }
@@ -159,7 +166,10 @@
         h.confirm('duplicate-contact', {
           title: 'Possible Duplicate',
           message: `${describe(match)} already has this ${sayList(why)}. Two records for one person split their history. Continue anyway?`,
-          confirmText: 'Continue'
+          confirmText: 'Continue',
+          // The question exists only because someone already has these details: not even that is told to
+          // an assistant whose contact details are hidden (owner's ruling D1). The person still reads it.
+          assistant: { drop: true }
         });
       }
     }

@@ -36,10 +36,25 @@ describe('the chapter quotes the app', () => {
 
   test('the Settings card labels the chapter names are the labels the card has', () => {
     const card = views.slice(views.indexOf('function assistantCard'), views.indexOf('function settings()'));
-    for (const label of ['Assistant Connection', 'Helper Port', 'Pairing Code', 'Generate Code', 'Copy', 'Save Connection Settings', 'Recent Assistant Changes', 'Show']) {
+    for (const label of ['Assistant Connection', 'Helper Port', 'Pairing Code', 'Generate Code', 'Copy', 'Save Connection Settings', 'Recent Assistant Changes', 'Show', 'Let the Assistant See Contact Details']) {
       assert.ok(card.includes(label), 'the card has no "' + label + '"');
       assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');
     }
+  });
+
+  test('the contact details control, its confirmation and what it hides are quoted as the app words them', () => {
+    const app = read('js/app.js');
+    for (const text of ['Show Contact Details to the Assistant?', 'Show Contact Details']) {
+      assert.ok(app.includes(text), 'the app has no "' + text + '"');
+      assert.ok(chapterText.includes(text), 'the chapter never mentions "' + text + '"');
+    }
+    assert.match(chapterText, /five|email address, mobile number, Work ID, ORCID iD or Other ID/);
+    assert.ok(chapterText.includes('[hidden]'), 'the chapter says what the assistant sees');
+    assert.ok(chapterText.includes('What the Assistant Can See'));
+    assert.ok(read('connector/server.js').includes('CONTACTS_SENTENCE'));
+    assert.ok(read('docs/manual/settings-admin.html').includes('Let the Assistant See Contact Details'));
+    assert.match(read('docs/manual/settings-admin.html'), /needs Admin Mode/);
+    assert.match(read('README.md'), /Let the Assistant See Contact Details/);
   });
 
   test('the approval dialog’s headings and buttons the chapter names are the dialog’s', () => {

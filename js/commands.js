@@ -967,6 +967,226 @@
     }
   }
 
+  /* ---------------- Contact details stay on the computer (owner's ruling D1) ----------------
+     A lookup needs no approval, and whatever the assistant reads goes to the company that runs the
+     assistant. So everything runExternal hands back to an outside caller is MINIMISED here, in one
+     place, unless the app says (`trusted.contacts === true`, from a Settings switch only a person with
+     Admin Mode can turn on) that the person has allowed it. "Contact details" are a person's email,
+     mobile, Work ID, ORCID iD and Other ID. Two rules, both applied to the whole result — `data` at any
+     depth, `message`, every error and question, `wouldAsk`, `hiddenCharacters`, a dry run, a refusal:
+
+       BY KEY    wherever an object has a key that names one of the five (email, mobile, phone, workId,
+                 orcid, otherId, in any case and spelling, snake_case included), a value that is there
+                 reads "[hidden]" and an empty one stays empty, so the assistant can still tell that a
+                 person has an email on record without being told what it is.
+       BY VALUE  every string is searched for the stored contact details of every person on record
+                 (retired ones too), and an occurrence reads "[hidden]". A message that quotes a namesake's
+                 email, a booking note that says "write to dana@x.org" and a change summary are all caught.
+                 What counts as an occurrence (DEFAULTS, the owner may reverse them):
+                   - a stored value shorter than 4 characters is ignored, so "12" does not blank every 12;
+                   - an email, Work ID, Other ID or mobile as written: the same text, whatever its case,
+                     accents or hidden characters (Commands.fold), standing on its own: it must begin and
+                     end at a letter or digit, so a Work ID "1234" is not found inside "A12345";
+                   - a mobile by its digits: any run of digits written with spaces, dashes, dots or
+                     brackets between them whose digits are the stored ones, with or without the leading 0
+                     and with up to three digits of country code in front (054-123 4567 is +972 54 123 4567);
+                   - an ORCID iD with or without dashes, spaces, the "ORCID:" label or the orcid.org address;
+                   - a stored value made only of digits is not taken for one when it sits inside a longer
+                     number, a date or a time ("2026" in 2026-12-04), because that would damage every date
+                     in a result for the sake of a coincidence.
+                 A value that is also an ordinary word hides that word everywhere; that is the price of
+                 not having to guess which words are private.
+       Only strings are searched, never numbers: a total or an id that happens to equal a stored Work ID is
+       not touched. The people table is read when the result is made (and again before a real change runs),
+       so what was stored a moment ago and what is stored now are both covered.
+
+     THE PERSON STILL READS EVERYTHING. A "Possible Duplicate" question that quotes an email is for the
+     person in the approval dialog. runExternal does NOT hand that to the caller: it hands the caller the
+     minimised result (the plain object everything else reads and posts), and keeps the full one in a
+     private WeakMap behind Commands.forPerson(result), which only the dialog calls. The caller's object
+     holds no unminimised text at all — not as a hidden property, not as a getter — so no spread, copy,
+     JSON.stringify or postMessage of it can carry any; a copy of it is not linked to the full one at all.
+     The question passed to `trusted.approve` is the full one, because approve is the person.
+
+     NO ORACLE. While contacts are hidden a lookup does not match on them (people.find reads
+     `h.ctx.contactsHidden` and searches the name and lab only), and a question that exists only because a
+     contact detail matched is not put in the result at all: a command marks such a question with
+     `assistant: { drop: true }` (or gives the wording that is safe, `assistant: { message }`) in h.confirm,
+     and the caller's wouldAsk and its "the person did not confirm" answer leave it out or word it without
+     the reason. The person still sees the real question. What cannot be closed: an assistant that asks a
+     person to approve a change that writes a guess (a booking titled with an email) and then reads it back
+     will see "[hidden]" if the guess was right. That needs the person's yes to a request that shows the guess. */
+  const HIDDEN_MARK = '[hidden]';
+  const CONTACT_KEY = /^(email|mobile|phone|workid|orcid|otherid)/;
+  const contactKey = (k) => CONTACT_KEY.test(String(k).toLowerCase().replace(/[\s_\-]+/g, ''));
+  const MIN_CONTACT_LENGTH = 4;
+  const MAX_CONTACT_WORDS = 8;     // a stored value of more words than this is looked for as a whole string
+  const WORD = /[\p{L}\p{N}]+/gu;
+  const DASHES = '\\-\\u2010-\\u2015\\u2212';
+  const ORCID_TEXT = new RegExp(`(?<![\\p{L}\\p{N}])\\d{4}[\\s${DASHES}]?\\d{4}[\\s${DASHES}]?\\d{4}[\\s${DASHES}]?\\d{3}[\\dXx](?![\\p{L}\\p{N}])`, 'gu');
+  const DIGIT_RUN = new RegExp('\\d+(?:[\\s().\\-\\u2010-\\u2015\\u2212]{1,2}\\d+)*', 'g');
+  const MAX_PHONE_GROUPS = 6;      // a number written in more groups than this is not one
+
+  const personalViews = new WeakMap();   // minimised result -> the full one (see forPerson)
+  const confirmNotes = new WeakMap();    // a question object -> what an assistant whose contacts are hidden may be told
+
+  // A number without its leading zeros, and with up to three digits (a country code) taken off the front,
+  // each at least 8 digits long: 0527654321 and +972 52 765 4321 meet at 527654321. Shorter numbers are
+  // compared whole only, so a 7-digit number is never taken for the tail of a stored one.
+  const phoneTails = (national) => {
+    const out = [];
+    for (let k = 0; k <= 3 && national.length - k >= 8; k++) out.push(national.slice(k));
+    return out;
+  };
+
+  function buildContactIndex(rows) {
+    const literals = new Set(); const numeric = new Set(); const whole = [];
+    const phones = new Set(); const tails = new Set(); const orcids = new Set();
+    const wordCounts = new Set(); let longest = 0;
+    const addLiteral = (v) => {
+      const core = String(v == null ? '' : v).trim().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+      const f = fold(core);
+      if ([...f].length < MIN_CONTACT_LENGTH) return;
+      const words = (f.match(WORD) || []).length;
+      if (!words) return;
+      if (words > MAX_CONTACT_WORDS) { whole.push(f); return; }
+      literals.add(f); wordCounts.add(words); longest = Math.max(longest, f.length);
+      if (/^\d+$/.test(f)) numeric.add(f);
+    };
+    rows.forEach((p) => {
+      addLiteral(p.email); addLiteral(p.work_id); addLiteral(p.other_id); addLiteral(p.mobile); addLiteral(p.orcid);
+      const d = String(p.mobile == null ? '' : p.mobile).replace(/\D+/g, '');
+      if (d.length >= MIN_CONTACT_LENGTH) {
+        const national = d.replace(/^0+/, '');
+        phones.add(d); phones.add(national);
+        phoneTails(national).forEach((x) => tails.add(x));
+      }
+      const o = String(p.orcid == null ? '' : p.orcid).trim();
+      if (o) { const n = normalizeOrcid(o); if (n) orcids.add(n); }
+    });
+    return { literals, numeric, whole, phones, tails, orcids, counts: [...wordCounts].sort((a, b) => b - a), longest,
+      empty: !literals.size && !whole.length && !phones.size && !orcids.size };
+  }
+
+  function contactRows() {
+    return global.DB.rows('SELECT email, mobile, work_id, orcid, other_id FROM people');
+  }
+
+  // Replaces every stored contact detail in one string. Ranges are collected first and merged, so
+  // overlapping finds (an ORCID that is also a digit run) become one mark.
+  function scrubString(s, idx, cache) {
+    if (s.length < MIN_CONTACT_LENGTH || idx.empty) return s;
+    if (cache.has(s)) return cache.get(s);
+    const ranges = [];
+    if (idx.orcids.size) {
+      ORCID_TEXT.lastIndex = 0;
+      let m;
+      while ((m = ORCID_TEXT.exec(s))) { const n = normalizeOrcid(m[0]); if (n && idx.orcids.has(n)) ranges.push([m.index, m.index + m[0].length]); }
+    }
+    if (idx.phones.size && /\d/.test(s)) {
+      DIGIT_RUN.lastIndex = 0;
+      let run;
+      while ((run = DIGIT_RUN.exec(s))) {
+        const groups = []; const g = /\d+/g; let x;
+        while ((x = g.exec(run[0]))) groups.push([run.index + x.index, run.index + x.index + x[0].length, x[0]]);
+        for (let i = 0; i < groups.length; i++) {
+          let digits = '';
+          for (let j = i; j < groups.length && j - i < MAX_PHONE_GROUPS; j++) {
+            digits += groups[j][2];
+            const all = i === 0 && j === groups.length - 1;
+            // A piece of a longer run (a part of a date, a decimal) must be long enough to be a number of its own.
+            if (!all && digits.length < 7) continue;
+            const national = digits.replace(/^0+/, '');
+            const hit = idx.phones.has(digits) || idx.phones.has(national) || phoneTails(national).some((x) => idx.tails.has(x));
+            // A "+" in front of the number belongs to it.
+            if (hit) ranges.push([i === 0 && s[groups[0][0] - 1] === '+' ? groups[0][0] - 1 : groups[i][0], groups[j][1]]);
+          }
+        }
+      }
+    }
+    if (idx.literals.size && idx.counts.length) {
+      const tokens = []; let t;
+      WORD.lastIndex = 0;
+      while ((t = WORD.exec(s))) tokens.push([t.index, t.index + t[0].length]);
+      const reach = idx.longest * 4 + 16;
+      for (let i = 0; i < tokens.length; i++) {
+        for (const n of idx.counts) {
+          const j = i + n - 1;
+          if (j >= tokens.length) continue;
+          const a = tokens[i][0]; const b = tokens[j][1];
+          if (b - a < MIN_CONTACT_LENGTH || b - a > reach) continue;
+          const f = fold(s.slice(a, b));
+          if (!idx.literals.has(f)) continue;
+          // "2026" in 2026-12-04 or 1234 in 1,234.50 is a number's part, not a Work ID.
+          if (idx.numeric.has(f) && (/\d[\-\/:.,]$/.test(s.slice(Math.max(0, a - 2), a)) || /^[\-\/:.,]\d/.test(s.slice(b, b + 2)))) continue;
+          ranges.push([a, b]);
+          i = j;
+          break;
+        }
+      }
+    }
+    let out = s;
+    if (ranges.length) {
+      ranges.sort((p, q) => p[0] - q[0] || q[1] - p[1]);
+      out = ''; let at = 0;
+      for (const [a, b] of ranges) {
+        if (b <= at) continue;
+        out += s.slice(at, Math.max(a, at)) + HIDDEN_MARK;
+        at = b;
+      }
+      out += s.slice(at);
+    }
+    if (idx.whole.length) {
+      const f = fold(s);
+      if (idx.whole.some((w) => f.includes(w))) out = HIDDEN_MARK;
+    }
+    cache.set(s, out);
+    return out;
+  }
+
+  // A copy of `value` with the five fields hidden by key and every stored contact detail hidden by value.
+  function scrubTree(value, idx, cache, depth) {
+    if (typeof value === 'string') return scrubString(value, idx, cache);
+    if (!value || typeof value !== 'object') return value;
+    if (depth > 64) return HIDDEN_MARK;
+    if (Array.isArray(value)) return value.map((v) => scrubTree(v, idx, cache, depth + 1));
+    const out = {};
+    Object.keys(value).forEach((k) => {
+      const v = value[k];
+      if (contactKey(k)) {
+        const empty = v === null || v === undefined || v === false || (typeof v === 'string' && v.trim() === '');
+        out[k] = empty ? v : HIDDEN_MARK;
+      } else {
+        out[k] = scrubTree(v, idx, cache, depth + 1);
+      }
+    });
+    return out;
+  }
+
+  // What an outside caller may be told when contacts are hidden: the result with each question that
+  // exists only because a contact detail matched left out (or reworded), then minimised.
+  function forAssistant(full, idx) {
+    let res = full;
+    if (Array.isArray(full.wouldAsk)) {
+      const asks = [];
+      full.wouldAsk.forEach((q) => {
+        const note = confirmNotes.get(q);
+        if (!note) { asks.push(q); return; }
+        if (note.drop) return;
+        asks.push(Object.assign({}, q, { message: note.message }));
+      });
+      res = Object.assign({}, full);
+      if (asks.length) res.wouldAsk = asks; else delete res.wouldAsk;
+    }
+    return scrubTree(res, idx, new Map(), 0);
+  }
+
+  // The question as the person was shown it, for the one place that is allowed to read it: the
+  // approval dialog. For a result that was never minimised it is the result itself.
+  function forPerson(res) {
+    return (res && typeof res === 'object' && personalViews.get(res)) || res;
+  }
+
   /* ---------------- run ---------------- */
 
   const MAX_TEXT_CHARS = 20000;
@@ -1024,6 +1244,9 @@
       actor: c.actor === 'ai' ? 'ai' : 'ui',
       admin: c.admin === true,
       dryRun: c.dryRun === true,
+      // Set only by runExternal, from the app's own setting (see "Contact details stay on the computer"):
+      // a lookup reads it to leave the contact fields out of what it matches.
+      contactsHidden: c.contactsHidden === true,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
       // Set only by runExternal: the exact questions (code + title + message) a person has said
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
@@ -1157,6 +1380,11 @@
         const c = { code, title: o.title || 'Please Confirm', message: o.message || '', confirmText: o.confirmText || 'Confirm' };
         if (o.cancelText) c.cancelText = o.cancelText;
         if (o.danger) c.danger = true;
+        // A question that exists, or says what it says, only because a contact detail matched: what an
+        // assistant whose contacts are hidden may be told instead is `assistant: { drop: true }` (the
+        // question is left out) or `assistant: { message }` (the same question, worded without the reason).
+        // Kept beside the question, not in it, so the shape every caller reads is unchanged.
+        if (o.assistant) confirmNotes.set(c, o.assistant);
         // For an outside caller (runExternal) a yes is bound to the exact question the person
         // read — code, title and message — not to the code alone. If the record changed while
         // they were deciding (the charge they agreed to waive is now larger), the question is no
@@ -1488,9 +1716,11 @@
      refuses a choice the caller is not allowed to make.
      The request is cleaned of hidden characters once, here, and a flag is recorded once for the
      whole request (a real run only), however many questions it took. */
-  async function runExternal(name, input, request, trusted) {
+  async function runExternalFull(name, input, request, trusted) {
     const dryRun = !!request && request.dryRun === true;
     const t = trusted || {};
+    // Whether the caller may see contact details. Only the app's own `trusted.contacts` can say yes.
+    const hide = t.contacts !== true;
     // One private copy, taken now. Whatever the caller does to its own object afterwards — while
     // a person is still reading the question — cannot change what is run once they answer.
     const copy = copyInput(name, input);
@@ -1505,7 +1735,10 @@
     // What was flagged, with whatever the handler's last run added (see h.cleanText).
     const report = () => (def && !def.readOnly ? summarize(found, shared.derived) : null);
     const now = new Date();
-    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown });
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide });
+    // How the caller is told which question was put to the person: a question that exists only because a
+    // contact detail matched is not named while contacts are hidden (see "Contact details stay on the computer").
+    const named = (q, capital) => (hide && confirmNotes.has(q) ? (capital ? 'A question' : 'a question') + ' about this change' : `"${q.title}"`);
     const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
     try {
@@ -1519,12 +1752,12 @@
           wouldAsk.push(res.confirm);
         } else {
           if (typeof t.approve !== 'function') {
-            return annotate({ ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `"${res.confirm.title}" needs a person's confirmation in the app, and nobody can be asked right now.` }] }, report());
+            return annotate({ ok: false, command: name, errors: [{ code: 'approval-unavailable', message: `${named(res.confirm, true)} needs a person's confirmation in the app, and nobody can be asked right now.` }] }, report());
           }
           // The approver gets its own copies: it can read what is being asked, not alter it.
           const yes = await t.approve(JSON.parse(JSON.stringify(res.confirm)), { command: name, input: JSON.parse(JSON.stringify(frozen)) });
           if (yes !== true) {
-            return annotate({ ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked "${res.confirm.title}" and did not confirm.` }] }, report());
+            return annotate({ ok: false, command: name, errors: [{ code: 'declined', message: `Not done: the person was asked ${named(res.confirm)} and did not confirm.` }] }, report());
           }
         }
         shown.push(shownKey(res.confirm));
@@ -1540,5 +1773,23 @@
     }
   }
 
-  global.Commands = { define, has, list, run, runExternal, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs };
+  /* The entry point for a caller OUTSIDE the app. Runs the request (runExternalFull, above) and, unless
+     the app says `trusted.contacts === true`, returns the MINIMISED result: see "Contact details stay on
+     the computer". The full result is kept behind forPerson() for the approval dialog and goes nowhere else.
+       trusted.contacts   true only when the person has allowed the assistant to see contact details */
+  async function runExternal(name, input, request, trusted) {
+    const t = trusted || {};
+    if (t.contacts === true) return runExternalFull(name, input, request, t);
+    const def = registry[name];
+    // A real change may rewrite the very values that should be hidden (a person's email), so what was
+    // stored before it ran is hidden too; a lookup and a dry run change nothing.
+    const mayChange = !!def && !def.readOnly && !(request && request.dryRun === true);
+    const before = mayChange ? contactRows() : [];
+    const full = await runExternalFull(name, input, request, t);
+    const out = forAssistant(full, buildContactIndex(before.concat(contactRows())));
+    personalViews.set(out, full);
+    return out;
+  }
+
+  global.Commands = { define, has, list, run, runExternal, forPerson, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, HIDDEN: HIDDEN_MARK };
 })(window);
