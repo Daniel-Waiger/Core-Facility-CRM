@@ -75,8 +75,8 @@ why it must be long and random.
 ## The tool list
 
 The tools are `tools.json`, a snapshot of `Commands.list({ assistant: true })`: every command except those
-defined with `internal: true`, a lookup only a person at the app can use (`security.flags` needs Admin Mode, which
-the assistant never has, so it is not offered, and would be refused if asked for). After adding or changing a command:
+defined with `internal: true`, a lookup only a person at the app can use (`security.flags` is only for a person at the app: it is not offered, and the app answers it as an unknown command
+if the helper asks for it by name, whatever Admin Mode the assistant is granted). After adding or changing a command:
 
 ```bash
 node connector/build-tools.js
@@ -86,6 +86,18 @@ node connector/build-tools.js
 an optional `dryRun`, which the helper takes out of the arguments and passes beside them.
 `connector_status` is the helper's own tool; it says whether a tab is connected and where the
 pairing code is shown, but never the code or the file's path. (With no usable pairing code it, like every tool, answers with the sentence about the extension's Pairing Code instead.)
+
+## Admin Mode changes are requested, never taken (owner's ruling A2)
+
+A tool whose description ends "Needs Admin Mode." is not closed to the assistant, but it works only while a person has switched
+on "Let the Assistant Request Admin Changes" in the app's Settings (off by default; turning it on needs Admin Mode and a
+confirmation) and Admin Mode is on in the app. The helper cannot know either, holds no rule and cannot grant anything: the tab
+decides `trusted.admin` for each request from its own storage and decides it again when the person presses Allow, and nothing a
+request carries can say otherwise. Without it a tool answers `admin-required` in one fixed sentence and no dialog opens. With it,
+every change still waits for the person's Allow in an Assistant Request dialog that says "This change needs Admin Mode."; there is
+no setting that lets a change through without that dialog. Settings, backups, clearing data, list terms, renames and files are not
+commands and stay out of reach, and the security flags stay unknown to the assistant. The helper only tells the assistant this, in its
+`instructions` and in `connector_status` (`adminRequests`, the sentence `ADMIN_SENTENCE` in `server.js`).
 
 ## Contact details are hidden from the assistant (owner's ruling D1)
 

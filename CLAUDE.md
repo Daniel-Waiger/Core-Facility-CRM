@@ -104,8 +104,10 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
 - `js/bridge.js` (`Bridge`) and `connector/server.js` — the assistant connector (off until the person
   turns it on in Settings). The helper is a dependency-free Node program an AI assistant talks to over
   MCP; the bridge is the tab's half. Neither holds a rule or a write: every request ends in
-  `Commands.runExternal` with `admin: false`, and every change waits for an Allow in the approval
-  dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
+  `Commands.runExternal`, with `admin` true only while the person has switched on "Let the Assistant
+  Request Admin Changes" AND Admin Mode is on in the tab (owner's ruling A2, decided per request by the
+  bridge from the app's own storage and again at Allow), and every change, with or without Admin Mode,
+  waits for an Allow in the approval dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
   `test/browser/assistant-connector.spec.js`): the helper must prove it knows the pairing code
   (HMAC challenge–response, `connector/README.md`) before the tab sends anything derived from it, and
   the code itself is never sent; the session token travels in a header and dies with its stream;
@@ -161,10 +163,12 @@ level the app will use when users are managed later. It is held in three places,
 
 1. **The command** — `h.admin('Only Admin Mode can <verb phrase>')` is the FIRST statement of the
    handler, before any other refusal, so a person without Admin Mode is told that and not asked to
-   fix a field. This is what binds an outside caller: the assistant bridge always runs with Admin
-   Mode off, so it gets exactly a normal user's reach (and `h.admin` would put even an Admin Mode
-   *on* to a person as an "Admin Mode Decision"). Each gated command's description ends "Needs
-   Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
+   fix a field. This is what binds an outside caller: the assistant bridge runs with Admin Mode off
+   unless the person has switched on "Let the Assistant Request Admin Changes" (ruling A2) and Admin
+   Mode is on, so by default it gets exactly a normal user's reach, and when it does have Admin Mode
+   `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
+   approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
+   ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
    `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
@@ -172,9 +176,10 @@ level the app will use when users are managed later. It is held in three places,
    forces the choice: it fails for any command in neither `ADMIN_COMMANDS`
    (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
    gated ones refuse `admin-required` first with nothing written, open ones still work. The one
-   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test (the
-   assistant never has Admin Mode, so it can never read the flags) and is defined `internal: true`, so
-   `Commands.list({ assistant: true })`, and with it `connector/tools.json`, leaves it out.
+   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test and is
+   defined `internal: true`: `Commands.list({ assistant: true })`, and with it `connector/tools.json`,
+   leaves it out, and `runExternal` answers it as an unknown command, by name too, whatever Admin Mode
+   the assistant is granted (ruling A2 keeps it closed).
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
    list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
@@ -277,7 +282,7 @@ refuses only an edit that REMOVES the last one of a person who had one, so a per
 editable. An ORCID iD is stored as `0000-0000-0000-000X` (`Commands.normalizeOrcid`, in the core because
 the people lookup searches by it too; it accepts dashes, spaces, an `ORCID:` label and the
 `https://orcid.org/` address with a trailing slash, and `people.find` also finds any part of it, as the
-People screen does) and is checked only when it changes. The same Work ID, ORCID iD or
+People screen does) and is checked only when it changes, for a person at the app. For the assistant while contact details are hidden it is checked whenever the request SENDS one (`validate` in `commands-people.js`): "only when changed" would answer a dry run, with no Allow, ok to a guess that equals a stored value of an older malformed shape and `invalid-orcid` to a wrong guess (review of 1.16.0). An edit that does not mention the ORCID iD leaves it alone for everyone. The same Work ID, ORCID iD or
 Other ID on another person asks `duplicate-contact` exactly as an email does (P9). A new place that shows
 or reads a person's email or mobile must decide about the other three (the exports decided: the full
 People sheet and the Activity Certificate carry them, a project report's team list does not).
@@ -317,7 +322,7 @@ own dialogs build it, so it must never be handed anything that came from outside
 is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
-a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`, and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). A `confirm` is
+a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin` (only the boolean `true` counts; the bridge computes it, see "Assistant connector", and a field named `admin` or `trusted` anywhere in a request grants nothing), and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). With `trusted.admin` true, `h.admin` marks the result `needsAdmin` (a non-enumerable key, read only through `Commands.forPerson(result).needsAdmin` by the approval dialog, in no copy or JSON text the caller gets). A `confirm` is
 **never handed back as a code to send again** (the caller could simply send it): `runExternal`
 awaits `trusted.approve(confirm, …)`, which asks the person in the app, and only their yes
 continues — with no `approve` the command is refused (`approval-unavailable`), and a no is
@@ -542,7 +547,9 @@ only reader is the `changes.list` lookup.
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
 - Under `runExternal`, a command that asks nothing runs with no person's yes at all. The bridge
   already puts every non-read-only command to a person (the Assistant Request dialog), so a new
-  write command needs nothing extra there; add it to `connector/tools.json` (see below).
+  write command needs nothing extra there; add it to `connector/tools.json` (see below), and give it a
+  row in the `REQUEST` table of `test/browser/assistant-admin-requests.spec.js` (its test fails until it has
+  one: that table proves, for every change, that nothing is written before Allow).
 
 ### Assistant connector (1.15.0): an AI assistant in Claude Desktop, through the open tab
 
@@ -555,9 +562,13 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
    optional `dryRun` the helper strips out), plus its own `connector_status`.
 2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
    the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
-   { admin: false, approve })`. **`admin` is always `false`**, whatever Admin Mode is in the tab, so
-   the assistant has a normal user's reach (see "Admin Mode is the permission level"). A lookup and a
-   dry run run at once; any other request waits until the person has no dialog open (the guided tour
+   { admin, contacts, approve })`. **`admin` (ruling A2) is true only while the person has switched on
+   "Let the Assistant Request Admin Changes" (`assistant-bridge-admin`) AND Admin Mode is on in this tab**
+   (`trustedNow()` reads both from `UI.storage`, per request, never from the request), so by default the
+   assistant has a normal user's reach (see "Admin Mode is the permission level"). It is read again for the dry
+   run that fills the dialog, for the dry run after Allow and for the real run: a change that needs Admin
+   Mode is then refused `admin-required` by the command layer if either was switched off while the dialog
+   was open, nothing is run, and the person gets a toast. A lookup and a dry run run at once; any other request waits until the person has no dialog open (the guided tour
    counts as one), does a dry run **at that moment** and builds the Assistant Request dialog from it,
    and after Allow does one more dry run: if anything the dialog showed (message, totals, Now values,
    questions) would now read differently, nothing is run and the dialog opens again with "This request
@@ -565,8 +576,14 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
    Deny, Esc, navigating away, the helper withdrawing the request and 290 seconds of silence are all
    Deny. One request at a time, a few allowed to wait. An answer the helper refuses is retried three
    times; if a change was made and the assistant still could not be told, the person gets a toast.
+   **There is no setting, flag or code path that lets a change run without the dialog**: the only real run of
+   a change in `bridge.js` comes after `askPerson` resolved true and a fresh dry run still read as the dialog
+   did; a dry run and a lookup run at once because they change nothing (a lookup runs inside `DB.preview`).
+   `test/browser/assistant-admin-requests.spec.js` proves it for every change in `connector/tools.json`: a
+   command with no row in its `REQUEST` table fails its own test, so a new command cannot go uncovered.
 3. **The Settings card** (`assistantCard` in `views.js`, the `assistant-*` cases in `app.js`): switch,
-   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, Recent Assistant Changes.
+   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, the two choices below (contact
+   details, admin requests) and Recent Assistant Changes.
 
 **The handshake, in three lines** (HMAC-SHA-256, details in `connector/README.md`): the tab sends a
 random nonce and the helper must answer with a proof of the pairing code bound to its port, plus a
@@ -693,6 +710,178 @@ rules, the questions, the change history, a read of `bridge.js`), the four files
 helper is sent no contact detail for a lookup, a dry run or an approved change; the dialog still shows the person the question; the
 switch, two tabs). Still visible to the assistant: names, labs, departments, positions, notes, projects, bookings, costs, staff rates
 and grants (the owner may decide to hide more).
+
+**The assistant may REQUEST Admin Mode changes (1.16.0, owner's ruling A2), and each takes effect only after a
+person approves it.** It replaces the earlier decision "the assistant never has Admin Mode". The rule is coded,
+not worded: nothing sent to the assistant makes it so, and the sentences the helper and the descriptions say
+are a courtesy to it.
+
+- **The setting**: "Let the Assistant Request Admin Changes" on the Assistant Connection card, `UI.storage` key
+  `assistant-bridge-admin` (namespaced in the demo sandbox like the others), off by default. Turning it ON is
+  `assistant-admin-on` (in `ADMIN_ACTS`, `requireAdmin`, the control disabled with the usual hint, a danger
+  confirmation whose button is "Allow Admin Requests", the box shows the STORED state until it is accepted);
+  turning it OFF is `assistant-admin-off` and is open. It is held with the same guarantees as the
+  contact-details control: a read-only tab cannot change it (`tabGate`, `assistantReadOnly`), a `storage` event
+  repaints the card in every tab (`Bridge.isSettingKey` also names `admin-mode`, so the control's disabled state
+  follows Admin Mode in another tab), and a refused click puts the box back (`handleAct`). With it on and Admin
+  Mode off the card says so and the assistant is still refused: the control shows the state it is in, not
+  whether it works.
+- **When the assistant has Admin Mode**: `trusted.admin = adminRequestsAllowed() && adminModeOn()`, computed
+  by `trustedNow()` in `js/bridge.js` from the app's own storage for each dry run and the real run (never from
+  anything in the request; `Commands.runExternal` believes only the boolean `true`). Without it a gated
+  command is refused `admin-required` at the first dry run, with no dialog, in one fixed sentence that says how a
+  person allows it (`SAYS['admin-required']`).
+- **What it can then request**: every command in `Commands.list({ assistant: true })`. The gated ones (`people.*`,
+  `instruments.*`, `training.*`, `grants.*`, `serviceEntries.*`, `projects.create|archive|restore|duplicate`) and
+  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount,
+  waiving a started booking's charge through `billing`, B17 moves, lowering a started booking's total). What
+  stays closed is everything that is not a command (Settings, Restore Backup, Clear All Data, list terms,
+  renames, files) and `security.flags`, which `runExternal` answers as an unknown command even by name.
+- **The dialog**: `h.admin` records that Admin Mode let a step through (`ctx.adminUsed`), and the successful
+  result carries a non-enumerable `needsAdmin`. `bridge.js` reads it through `Commands.forPerson`: the dialog
+  gets a red line, "This change needs Admin Mode.", is a danger dialog (the red button is Deny), and lists the
+  core's "Admin Mode Decision" and every other question under "Allowing This Also Answers Yes To", so the person
+  answers ONE dialog; Allow answers exactly those questions, each once, and anything the real run asks beyond them
+  is asked as before. It shows Now beside Will Be, the record it belongs to and a booking's old and new totals as
+  it does for any change; each billing decision reaches the person with its real consequence (the choice
+  question carries the charge and "The assistant chose: ..."). **A field that carries money or decides who pays
+  never reads "Current value not shown"** (review of 1.16.0): `EDITS` in `bridge.js` has an entry for every property
+  of every `*.update` / `*.setStatus` schema (`assistant-admin-guards.test.js` walks `tools.json` against it, and
+  `assistant-admin-requests.spec.js` reads the money fields in the dialog; a new property needs an entry), and the three that are not a
+  plain column are special: `instruments.update` `tierRates` is compared tier by tier (the stored override from
+  `instrument_tier_rates`, the tier named, `null` worded "No override (the instrument's normal cost applies)"),
+  a booking's `instruments` and `staff` lines show the stored amount and window whole (`lineList`), and
+  `groupDiscount` ("apply"/"revoke") shows the percent the booking was saved with; a service entry's saved
+  total is set beside the new one (`totalRows`). "Current value not shown" remains only for the case that the read
+  itself failed. `bridge.js` reads fixed tables with fixed SQL, as it already did: no rule and no write. A
+  command that registers a person as a step (`projects.create` with `newPi`) puts `data.person` in its result, and
+  the dialog says so in the person's copy only ("A new person is registered too: ..."); the assistant's copy drops
+  that text. The `people.retire` delete question adds, for the PERSON and only for the assistant's request while
+  contact details are hidden, that the person's contact details will no longer be hidden where they appear in other
+  text (after a delete they are in no table the hiding reads from).
+- **Allow-time check**: after Allow the bridge dry-runs again with a fresh `trustedNow()`; if Admin Mode or the
+  setting went off while the dialog was open, the command layer refuses `admin-required`, nothing runs, the
+  assistant is told in the fixed sentence and the person gets a toast (`notifyIfAdminLost`). If that fresh dry
+  run is not ok for any other reason (a booking slot was taken, a question became a choice), the dialog does not
+  close silently: the toast is "Nothing was changed: the request can no longer be carried out as shown." and the
+  assistant gets the command's own refusal. A change that needs
+  no Admin Mode is unaffected. If the dialog would read differently (for example a started booking's choice
+  vanishes with Admin Mode), the usual "This request changed while you were deciding." dialog opens again.
+- **Contact details (ruling D1) with admin on**: the people commands take contact values as input, and the
+  assistant's copy is still constructed (a fixed sentence per code, no echo; the namesake and duplicate
+  questions are marked `assistant: { drop: true }` where they exist only because a value matched). The
+  differential walks (`helpers/differential.js`: `modesFor` sends every command with `admin: true` as well as
+  without, `ADMIN_TRUST`; `steeredWalk({ admin: true })`) and `commands-data-minimisation-admin.test.js`
+  (duplicate-contact, namesake, `identifier-required`, `invalid-orcid`, "removes the last identifier", for
+  `people.create`, `people.update` and `projects.create` with `newPi`) hold with `trusted.admin === true`; the person's dialog
+  shows the full "Possible Duplicate". **A namesake question is the same sentence whether or not an identifier is shared too**
+  (second review of 1.16.0, B1): `askAboutLookAlikes` gives the assistant the fixed `duplicate-name` sentence for a name match and
+  drops the question only when it exists because a contact value matched (a namesake's description, or "the email is the same
+  too", would confirm a guess, and the interpolated sentence echoes the request's name). The walker's `namesake` option
+  (`D.withNamesake`) sends every command that takes a name and identifiers in one request with the name of a person on record.
+  **"[hidden]" is never sent back inside a change** (S1, third round): while contacts are hidden, `runExternalFull` in
+  `js/commands.js` (`markerPath`, `textHoldsMarker`) refuses, as `hidden-marker`, any non-read-only command whose request holds the
+  text `[hidden]` in ANY string at any depth, before any question, a dry run included, judged by the REQUEST ALONE as it arrived (never
+  by what is stored, which would be an oracle). Only the form the assistant is actually SHOWN is refused, and its trivial disguises
+  (fourth review, F6/F7): SQUARE brackets round `hidden` (their full-width forms through NFKC), any case, blanks inside the brackets,
+  and hidden and default-ignorable characters, U+2028/2029 and line breaks (a one-line field drops them) dropped. A note's tags are cut
+  out with a linear pattern (`TAG_RE`, which also handles a quoted attribute holding `>`) and its entities are DECODED (numeric ones, the
+  named ones for brackets and for the invisible characters `&shy; &ZeroWidthSpace; &zwj; &zwnj; &lrm; &rlm; &NoBreak; &nbsp;`): the
+  docs' older wording "entities are looked through" meant exactly that and no more. `(hidden)`, `{hidden}`, `<hidden>` and other
+  scripts' brackets are NOT refused (the assistant is never shown them: "layer 3 (hidden)" is ordinary text). Never write the tag pattern
+  as `/<[^>]*>/g`: it is quadratic on many `<` without `>` (3.4 s for a 5 MB request); `commands-hidden-marker.test.js` times it. The fixed sentence in `SAYS` tells
+  the assistant to leave the field out or ask the person to type the detail; the `field` is cut at a name the schema has. A lookup is not
+  refused, a person at the app (`run`) is not, and with contacts shown the marker never appears, so only the narrow contact-field check
+  in `execute` (the five fields and `newPi`) remains for that case. Test: `commands-hidden-marker.test.js` (every text place of every
+  change, every variant) and `assistant-admin-requests.spec.js`.
+  **The dialog states what the command resolved, never its own lookup (M1, third round):** `bookings.create` and `bookings.update`
+  return `data.groupOrg` (the lab `checkLab` resolved) and `data.groupPct` (the percent they write); `describeInput` in `js/bridge.js`
+  builds the `groupDiscount` row and the "typed -> resolved" `groupOrg` row from `Commands.forPerson(dry).data`. In the assistant's own
+  copy the percent is a number (kept) and the lab's name is stored text (dropped). Every other value `describeInput`, `EDITS`, `ABOUT`
+  and `chargeRows` derive is keyed on a record id (an integer the schema checked) or compared with the stored column, not on typed
+  names; a new row that resolves typed text (a lab, a tier name, a category) must read the dry run's answer the same way. The approval dialog also says what a
+  reinstated booking or service entry's charge does (`chargeRows` in `js/bridge.js`: reads only).
+  **"Will Be" is READ from the state the command produced, never from the request (fourth review).** The dialog used to build "Will Be"
+  from what the assistant typed, while a command normalises, resolves or ignores some of it (a blank project code becomes a generated
+  one, a line break is dropped from a one-line title, a lab in other capitals is the listed lab, an ORCID iD is stored in its own form,
+  an amount on a time-billed instrument is ignored, a repeat makes several bookings): four reviews in a row found another such case, so
+  the cause is fixed and not the cases. `Commands.runExternal` takes an app-supplied, read-only **`trusted.inspect(result)`**
+  (`inspectAfter` in `js/commands.js`). It is called for a DRY RUN only, INSIDE `DB.preview`, after the handler ran and before the
+  rollback; it is handed a private copy of the result (with the id a create made, which the dry run itself withholds); what it returns
+  is `Commands.forPerson(dry).after`, a non-enumerable property of the person's copy that is in no spread, copy or JSON text and that
+  `forAssistant` never reads. It is never called for a real run, a lookup, a refused command or a run that stopped to ask a question
+  (only the run that completes), a request or an input cannot supply one (the ctx key is a private symbol, `INSPECT`), any write it
+  attempts is rolled back with the preview, and an exception in it leaves the result exactly as it would have been, with no `after`.
+  Tests: `test/unit/commands-inspect.test.js` (each guarantee, the assistant's copy with contacts hidden and shown).
+  `js/bridge.js` runs the SAME fixed readers twice (`readState`: the `EDITS` columns, lists, `lineList`, `readTierRates`, `readNewPi`,
+  `COMMAND_FIELDS`, `readTotals`): on the current records for "Now" and, through `inspect` in `execute()`, on the after-state for
+  "Will Be". A field is folded into "N unchanged fields" only when the record is left as it is AND what was typed is what is stored; where
+  the stored value differs from the typed one the typed value gets a box of its own ("Typed", beside "Will Be" and "Now": three
+  boxes, a list one entry to a line, NEVER joined in one string, because typed text can hold any arrow or line break) with a note; for a create there is no "Now" and the stored
+  values of the new record (by the id the dry run made) are shown; a repeat labels each figure "per Booking" and adds "Total for All N
+  Bookings" (summed from the saved rows) and every date (also when a repeat field was sent and ONE booking results: `readRepeat` says
+  "No repeat: one booking is made (repeatUntil was not sent)." and the one date is listed). A field with no reader is shown as typed with
+  a visible note ("As typed"); none remains (`AS_TYPED` is gone), so the only fields without a reader are the `IDENTITY` ones (the `id`
+  and the pair of ids of a membership: they name the record, as it is now). **A command that gains a field must give it a reader or
+  name it in IDENTITY:** `test/unit/assistant-readers.test.js` fails otherwise (it reads `coverageOf`,
+  exposed under the test hooks, for every property of every change in `connector/tools.json`). If `inspect` fails or returns nothing the
+  dialog says "The stored result could not be previewed; the values below are as typed." and shows typed values beside "Now", never
+  silently. The readers are fixed SQL reads and write nothing (a unit test reads `bridge.js` for it), and `ABOUT` / `chargeRows` stay
+  context read from the current record (a deleted record has no after-state). Because the after-state is part of the dialog's text, the
+  re-check after Allow compares it too: a change in what would be stored reopens the dialog. Tests: `assistant-admin-requests.spec.js`
+  ("what the dialog says will be stored is what is stored": each case above, and a table of ~50 requests whose rows are compared after
+  Allow with the readers' output on the stored record).
+  **Everything the change writes is in the dialog (fifth review, "Also Changes").** The readers above show what the request NAMED; a change
+  also writes what it did not name (a new PI replaces the old one on the team and a member already there has a role replaced; a deleted
+  person's `grant_users` and `instrument_staff` rows go; a renamed person's name is rewritten in `meetings.attendees`; a new one-off tag).
+  The cause is fixed, not the cases: `hooksFor` in `js/bridge.js` gives the command layer TWO read-only hooks, `trusted.inspect` (inside the
+  dry run: the state it leaves) and `trusted.settle` (`settleAfter` in `js/commands.js`: called synchronously right after the rollback with
+  what `inspect` returned, when the database is as it was, so no write can come between them) and compares the database ROW BY ROW, by
+  primary key, column by column. **Every changed row is accounted for by one of three things, and nothing else may be ignored:** a field the
+  request named and a reader shows (`coverageRules`: the record itself and its own derived columns `OWN_COLUMNS`, the list tables of
+  `LIST_TABLES`, the tiers a `tierRates` names, `PRIMARY_LINK` for the four membership commands); a line of the new **Also Changes** section
+  (`TABLE_SPECS`: a label and a row describer per table, built from stored text; a table with no describer is said by the number of its
+  records, never silenced); or bookkeeping in `IGNORED_TABLES` (`change_log`, `security_flags`, `sqlite_sequence`, `former_contacts`, which
+  shows only the two fixed sentences and never a value) / `IGNORED_COLUMNS` (`updated_at`), each with its reason.
+  `test/unit/assistant-accounting.test.js` enumerates `sqlite_master` and fails for a table that is in none of those lists, so **a new table
+  needs a `TABLE_SPECS` entry (or an IGNORED entry with its reason) in the same change**. A removal in Also Changes (a team member, a grant's
+  user, an instrument's supervisor, an attendee, any deleted record; not `danger: false` bookkeeping such as a one-off tag) makes the dialog
+  a danger dialog (`removesSomething`). "Nothing will change." (with the small line that the change history still gets its entry) is shown
+  when the whole-database difference is empty apart from IGNORED. The dialog marks its body `data-ar-tables` (every table that changed) and
+  each Also Changes row `data-ar-table`, which the browser property test reads. An `after` that is not an object with `fields` (a Promise,
+  anything else) is ignored like none (`validAfter`), and an `after` with no usable `changes` says "The other records this request changes
+  could not be checked." and claims nothing. Also Changes is part of the HTML the Allow-time dry run compares. None of it reaches the
+  assistant (`after` is not enumerable; the unit test greps the answer).
+  **How the rows are found without reading the database** (a 5,000-booking one costs 300 ms a pass; the whole accounting now adds about
+  10 ms there and about 15 ms on the demo data): `DB.previewWrites()` (`js/db.js`, kept only during a preview) logs every statement a dry run
+  made with SQLite's own count of the rows it changed (`total_changes()`: includes foreign-key actions and triggers, NOT an OR REPLACE
+  conflict) and, where it can be certain, WHICH rows: an UPDATE or DELETE with a WHERE records the rowids that WHERE selects, read just
+  before it ran (`readWhere`, which follows quotes and parentheses); `exact` when their number is the number of changes; a plain one-row
+  INSERT records its rowid; no WHERE, an upsert or a REPLACE records nothing. `planTables` then reads only those rows; a statement it cannot
+  localise reads its whole table; a count higher than the rows matched means a foreign-key action ran, and the declared CASCADE / SET NULL /
+  SET DEFAULT edges are followed (`pragma_foreign_key_list`) to whole child tables. **Why it cannot miss a write:** a statement changes only
+  the rows it matches in the table it names, plus what that table's declared foreign-key actions reach (which show as a count above the
+  match); there are no triggers (if one is ever added, every table is read); the log is trusted only when the statements' counts add up to
+  SQLite's count for the whole dry run (a write that bypassed `run()`, or REPLACE, which is not counted, would make every table be read: the
+  statement text is also checked for REPLACE); and the row COUNT of every table that was not read is compared as a last net. The unit test
+  compares the narrowed result with an independent full snapshot of the whole database, and with reading every table, for ~115 requests,
+  and checks a mixed script of statements against full snapshots with rowids. **Any new write path must go through `DB.run` / `DB.rows`.**
+  Tests: `assistant-accounting.test.js` (unit) and "Also Changes" in `assistant-admin-requests.spec.js` (the three PI cases, the delete
+  links, the rename line, "Nothing will change.", the repeat, a malformed `after`, the Allow-time comparison and a property over ~70 requests
+  that diffs the whole database itself).
+  The Delete question of `people.retire`, `instruments.retire` and `grants.retire` (the command's own wording, for the person) names the
+  links that go with the record; the assistant's copy of a question is still its fixed sentence.
+- **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
+  the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
+  refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the
+  bridge must do the same (dry run first).
+- **Tests that guard it**: `commands-assistant-admin.test.js` (the core: the grant, `approve`,
+  `approval-unavailable`, a field named `admin` at any depth, every change writes nothing on a dry run and when
+  turned down), `commands-data-minimisation-admin.test.js` and the walks above, `connector-tools.test.js`
+  (internal commands are unknown by name), `assistant-docs.test.js`, and `test/browser/assistant-admin-requests.spec.js`
+  (the table over every change, the Allow-time check, the setting's control in one tab and two, the end-to-end
+  flows: `people.create` with contact details hidden, `instruments.update` of a cost, `serviceEntries.cancel` with
+  waive, `projects.archive` in both branches, a booking's manual discount).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
 selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`

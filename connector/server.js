@@ -38,7 +38,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 
-const HELPER_VERSION = '1.15.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
+const HELPER_VERSION = '1.16.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
 const APP_ID = 'core-facility-connector';
 const DEFAULT_PORT = 47821;
 const MAX_BODY = 2 * 1024 * 1024;
@@ -50,7 +50,11 @@ const STATUS_TOOL = 'connector_status';
 // Said to the assistant up front (owner's ruling D1): the helper cannot know whether the person has allowed
 // contact details in the app, so it says what is true by default and where the person changes it. The rule
 // itself is the app's (Commands.runExternal); the helper hides nothing and holds nothing.
-const CONTACTS_SENTENCE = 'People\u2019s contact details (email, mobile, work ID, ORCID iD and other ID) read \u201C[hidden]\u201D and cannot be searched unless the person allows them in the app\u2019s Settings, so if you see \u201C[hidden]\u201D, tell the person it is private instead of guessing it. While they are hidden the app\u2019s answers to you are short on purpose: it never repeats what you sent (except the dates, times and record numbers you sent, each in a field of its own), a refusal gives a code, the field and one fixed sentence, a change says only that it was done and returns its numbers, dates, times and ids, and a lookup starts with one fixed sentence (its title and \u201Chere is the answer\u201D) with the counts, totals and amounts as plain numbers in its data, so look a record up to read what was saved and read the numbers from the data. The person sees the full wording in the app, and gets full answers back by allowing contact details in Settings.';
+const CONTACTS_SENTENCE = 'People\u2019s contact details (email, mobile, work ID, ORCID iD and other ID) read \u201C[hidden]\u201D and cannot be searched unless the person allows them in the app\u2019s Settings, so if you see \u201C[hidden]\u201D, tell the person it is private instead of guessing it, and never send text containing \u201C[hidden]\u201D back in a change (it is refused, because it would overwrite the detail you cannot see: leave that field out to keep what is stored). While they are hidden the app\u2019s answers to you are short on purpose: it never repeats what you sent (except the dates, times and record numbers you sent, each in a field of its own), a refusal gives a code, the field and one fixed sentence, a change says only that it was done and returns its numbers, dates, times and ids, and a lookup starts with one fixed sentence (its title and \u201Chere is the answer\u201D) with the counts, totals and amounts as plain numbers in its data, so look a record up to read what was saved and read the numbers from the data. The person sees the full wording in the app, and gets full answers back by allowing contact details in Settings.';
+// Said to the assistant up front (owner's ruling A2): a tool whose description ends "Needs Admin Mode." is not closed to it, but
+// the helper cannot know whether the person has allowed admin requests, so it says what is true and where the person decides.
+// The rule is the app's (Commands.runExternal): the helper holds none, and the assistant cannot say it has Admin Mode.
+const ADMIN_SENTENCE = 'A tool whose description ends \u201CNeeds Admin Mode.\u201D works only if the person has allowed admin requests in the app\u2019s Settings and Admin Mode is switched on in the app; otherwise it is refused with the code admin-required and nothing is asked of the person. Even then, every change waits for the person\u2019s Allow in the app, so expect it to wait, and never try to switch Admin Mode on yourself: you cannot.';
 // What the assistant is told, in every tool answer, when the helper has no usable pairing code.
 const PAIRING_PROBLEM = 'The Pairing Code in the extension\'s settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension\'s settings, and restart the extension.';
 
@@ -178,7 +182,7 @@ function loadTools() {
   tools.push({
     name: STATUS_TOOL,
     title: 'Connection Status',
-    description: 'Says whether Core Facility Tracker is open in a browser and connected to this helper, and what the person must do if it is not. ' + CONTACTS_SENTENCE,
+    description: 'Says whether Core Facility Tracker is open in a browser and connected to this helper, and what the person must do if it is not. ' + ADMIN_SENTENCE + ' ' + CONTACTS_SENTENCE,
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     annotations: { title: 'Connection Status', readOnlyHint: true, destructiveHint: false }
   });
@@ -437,6 +441,7 @@ function main() {
         ? 'Core Facility Tracker is open and connected.'
         : (listenError || NOT_CONNECTED),
       pairingCode: 'Enter the same pairing code you gave this extension, in Settings, Assistant Connection, in Core Facility Tracker. Settings has a Generate Code button that makes one.',
+      adminRequests: ADMIN_SENTENCE,
       contactDetails: CONTACTS_SENTENCE
     });
   }
@@ -507,7 +512,7 @@ function main() {
           protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : KNOWN_PROTOCOLS[KNOWN_PROTOCOLS.length - 1],
           capabilities: { tools: {} },
           serverInfo: { name: 'core-facility-tracker', version: HELPER_VERSION },
-          instructions: 'These tools read and change a core facility’s records in the Core Facility Tracker app. Every change must be allowed by a person in the app before it happens, so expect a change to wait for them. ' + CONTACTS_SENTENCE + ' Use connector_status if a call says the app is not connected.'
+          instructions: 'These tools read and change a core facility’s records in the Core Facility Tracker app. Every change must be allowed by a person in the app before it happens, so expect a change to wait for them. ' + ADMIN_SENTENCE + ' ' + CONTACTS_SENTENCE + ' Use connector_status if a call says the app is not connected.'
         });
       }
       case 'ping': return reply(msg.id, {});
@@ -535,5 +540,5 @@ function main() {
   rl.on('close', () => { if (server) server.close(); process.exit(0); });
 }
 
-module.exports = { loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE };
+module.exports = { loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE, ADMIN_SENTENCE };
 if (require.main === module) main();

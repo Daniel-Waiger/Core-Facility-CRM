@@ -582,7 +582,7 @@ describe('instruments.retire: an instrument nothing refers to is deleted', () =>
   test('it first asks, as a danger confirmation, with the dialog\'s own text', () => {
     const res = run('instruments.retire', { id: lone });
     assert.deepEqual([res.confirm.code, res.confirm.title, res.confirm.confirmText, res.confirm.danger], ['delete', 'Delete Instrument', 'Delete', true]);
-    assert.equal(res.confirm.message, '"Lone" isn\'t assigned to any project, milestone, booking or training record, so there\'s no history to keep. Delete permanently?');
+    assert.equal(res.confirm.message, '"Lone" isn\'t assigned to any project, milestone, booking or training record, so there\'s no history to keep. Deleting it also removes its 1 supervisor and 1 per-tier rate. Delete permanently?');
     assert.ok(inst(lone));
   });
 

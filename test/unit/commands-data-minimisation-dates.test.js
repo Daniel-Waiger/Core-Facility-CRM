@@ -176,12 +176,12 @@ describe('M1(b): what the caller sent never sits inside a string that is hidden 
         if (def.name === 'bookings.conflicts' || def.name === 'bookings.price' || def.name === 'bookings.create') {
           inputs.push(Object.assign(D.put(base, def.inputSchema, spot, { value: probe }), { date: '2031-04-09', repeatUntil: '2031-04-23', repeatWeeks: 1 }));
         }
-        for (const input of inputs) {
-          const res = await ext(def.name, input, def.readOnly ? {} : dry, { admin: false, approve: async () => false });
+        for (const input of inputs) for (const admin of D.ADMIN_TRUST) {
+          const res = await ext(def.name, input, def.readOnly ? {} : dry, { admin, approve: async () => false });
           if (!def.readOnly && res.ok) reseed();
           strings(res, []).forEach((s) => {
             const t = String(probe);
-            if (s !== t && !/^\d{4}-\d{2}-\d{2}$/.test(s) && (s.includes(t) || s.includes('2031-04-'))) found.push(`${def.name} ${spot.trail.join('.')}: ${s.slice(0, 120)}`);
+            if (s !== t && !/^\d{4}-\d{2}-\d{2}$/.test(s) && (s.includes(t) || s.includes('2031-04-'))) found.push(`${def.name} ${spot.trail.join('.')}${admin ? ' with Admin Mode' : ''}: ${s.slice(0, 120)}`);
           });
         }
       }
@@ -201,10 +201,10 @@ describe('M1(b): what the caller sent never sits inside a string that is hidden 
             : Object.assign({ title: 't', instruments: [{ id: 1 }] }, base);
       };
       for (const name of ['bookings.conflicts', 'bookings.price', 'bookings.create']) {
-        for (const mode of name === 'bookings.conflicts' || name === 'bookings.price' ? [{}] : [dry, {}]) {
-          const a = await ext(name, make(name, d1, d2), mode, { admin: false, approve: async () => false });
-          const b = await ext(name, make(name, w1, w2), mode, { admin: false, approve: async () => false });
-          assert.equal(alike(a), alike(b), `${name} ${JSON.stringify(mode)} ${d1}..${d2}`);
+        for (const mode of name === 'bookings.conflicts' || name === 'bookings.price' ? [{}] : [dry, {}]) for (const admin of D.ADMIN_TRUST) {
+          const a = await ext(name, make(name, d1, d2), mode, { admin, approve: async () => false });
+          const b = await ext(name, make(name, w1, w2), mode, { admin, approve: async () => false });
+          assert.equal(alike(a), alike(b), `${name} ${JSON.stringify(mode)} ${d1}..${d2}${admin ? ' with Admin Mode' : ''}`);
           NUMBERS.concat(['20261220', '20261227', '2026122020261227']).forEach((n) => assert.ok(!JSON.stringify(a).includes(n), `${name} holds ${n}`));
         }
       }

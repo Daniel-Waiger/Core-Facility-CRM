@@ -131,6 +131,13 @@ describe('3. the walk: the request is fixed, the stored contact value varies, no
     assert.deepEqual(problems.slice(0, 5), [], `${problems.length} problem(s) in ${sent} requests`);
   });
 
+  test('owner\'s ruling A2: the same walk with Admin Mode granted to the caller (a lookup does not read it, and that is checked)', async () => {
+    D.plantSteered(DB);
+    const { problems, sent, compared } = await D.steeredWalk({ Commands, DB, admin: true });
+    assert.ok(compared > 250, `compared only ${compared} (sent ${sent})`);
+    assert.deepEqual(problems.slice(0, 5), [], `${problems.length} problem(s) in ${sent} requests`);
+  });
+
   test('the walk can see the problem: a lookup that writes its count into a text of its data is caught, one that gives it as a number is not', async () => {
     D.plantSteered(DB);
     const count = () => DB.row('SELECT COUNT(*) AS c FROM people').c;
@@ -172,17 +179,17 @@ describe('4. a probe at every place of every command, the stored value equal to 
             if (def.name === 'bookings.conflicts') series.instrumentIds = [1];
             variants.push(series);
           }
-          for (const inp of variants) {
+          for (const inp of variants) for (const admin of D.ADMIN_TRUST) {
             const mode = def.readOnly ? {} : { dryRun: true };
-            A(); const ra = JSON.stringify(await ext(def.name, inp, mode, { admin: false, approve: async () => false }));
-            B(); const rb = JSON.stringify(await ext(def.name, inp, mode, { admin: false, approve: async () => false }));
+            A(); const ra = JSON.stringify(await ext(def.name, inp, mode, { admin, approve: async () => false }));
+            B(); const rb = JSON.stringify(await ext(def.name, inp, mode, { admin, approve: async () => false }));
             sent += 2;
-            if (ra !== rb) diffs.push(`${def.name} ${spot.trail.join('.')} = ${JSON.stringify(probe)}\n  A=${ra.slice(0, 240)}\n  B=${rb.slice(0, 240)}`);
+            if (ra !== rb) diffs.push(`${def.name}${admin ? ' with Admin Mode' : ''} ${spot.trail.join('.')} = ${JSON.stringify(probe)}\n  A=${ra.slice(0, 240)}\n  B=${rb.slice(0, 240)}`);
           }
         }
       }
     }
-    assert.ok(sent > 4000, `sent only ${sent}`);
+    assert.ok(sent > 8000, `sent only ${sent}`);
     assert.deepEqual(diffs.slice(0, 5), [], `${diffs.length} difference(s) in ${sent} requests`);
   });
 });
@@ -256,12 +263,14 @@ describe('5. the scan: no number the request can steer sits inside a text of the
     for (const def of Commands.list({ assistant: true }).filter((d) => !d.readOnly)) {
       const base = D.sample(def.inputSchema);
       for (const input of [base, Object.assign({}, base, { id: 1220, amount: 1220, qty: 1220, rate: 1220, title: 'x' })]) {
-        const res = await ext(def.name, input, { dryRun: true }, { admin: false, approve: async () => false });
-        n += 1;
-        strangers(res, hay).forEach((f) => found.push(`${def.name} -> ${f}`));
+        for (const admin of D.ADMIN_TRUST) {
+          const res = await ext(def.name, input, { dryRun: true }, { admin, approve: async () => false });
+          n += 1;
+          strangers(res, hay).forEach((f) => found.push(`${def.name}${admin ? ' with Admin Mode' : ''} -> ${f}`));
+        }
       }
     }
-    assert.ok(n >= 80, `${n}`);
+    assert.ok(n >= 160, `${n}`);
     assert.deepEqual(found.slice(0, 8), []);
   });
 });

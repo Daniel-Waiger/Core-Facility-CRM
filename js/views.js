@@ -1881,13 +1881,14 @@
     const on = B.enabled();
     const status = B.status();
     const contacts = B.contactsAllowed();
+    const adminReq = B.adminRequestsAllowed();
     const changes = global.DB.rows("SELECT at, summary FROM change_log WHERE actor = 'ai' ORDER BY id DESC LIMIT 10");
     const when = (at) => { const d = new Date(at); return isNaN(d.getTime()) ? String(at) : d.toLocaleString(); };
     return `
     <div class="card mb-16" id="assistant-card">
       <div class="card-title">${ic('sparkles')} Assistant Connection</div>
       <div class="card-body">
-        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first, and it can never use Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings, whatever Admin Mode is set to here.</div>
+        <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first. Unless you turn on \u201CLet the Assistant Request Admin Changes\u201D below, it works like a person without Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings.</div>
         ${global.DB.isReadOnly ? `<div class="admin-hint" id="assistant-read-only" data-read-only-note>${esc(READ_ONLY_HINT)}</div>` : ''}
         <div class="row mb-8">
           <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
@@ -1932,6 +1933,19 @@
         <div class="faint small" id="assistant-contacts-note">${contacts
     ? 'On: the assistant can read and search every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID. Whatever the assistant sees goes to the company that runs it. Turn this off to hide them again.'
     : 'Off: the assistant sees \u201C[hidden]\u201D in place of every person\u2019s email, mobile number, Work ID, ORCID iD and Other ID, and cannot search by them. Whatever the assistant does see goes to the company that runs it. Turning this on needs Admin Mode.'}</div>
+        <div class="divider"></div>
+        <div class="row mb-8">
+          <div class="grow"><div style="font-weight:600">Let the Assistant Request Admin Changes</div></div>
+          <label class="row" style="cursor:pointer;gap:8px">
+            ${adminReq
+    ? `<input type="checkbox" id="assistant-admin" checked data-act="assistant-admin-off"${tabGate()} />`
+    : `<input type="checkbox" id="assistant-admin" data-act="assistant-admin-on"${tabGate() || gateField('let the assistant request admin changes')} />`}
+            <span class="small font-medium">${adminReq ? 'On' : 'Off'}</span>
+          </label>
+        </div>
+        <div class="faint small" id="assistant-admin-note">${adminReq
+    ? 'On: while Admin Mode is on, the assistant can ask for changes that need Admin Mode: people, instruments, training records, grants, service entries, new projects and billing decisions. Every one still waits for your Allow in a dialog, and Settings, backups and clearing data stay closed to it.' + (adminOn() ? '' : ' Admin Mode is off right now, so the assistant cannot ask for them.') + ' Turn this off to stop it.'
+    : 'Off: the assistant cannot ask for anything that needs Admin Mode, whatever Admin Mode is set to here. Turning this on needs Admin Mode, and each change the assistant then asks for still needs your Allow.'}</div>
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Recent Assistant Changes</div>
         ${changes.length ? `

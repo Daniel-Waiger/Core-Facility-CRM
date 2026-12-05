@@ -101,9 +101,10 @@
       const refs = DB.countGrantRefs(id);
 
       if (!refs.total) {
+        const allowed = (DB.row('SELECT COUNT(*) AS n FROM grant_users WHERE grant_id = ?', [id]) || {}).n || 0;
         h.confirm('delete', {
           title: 'Delete Grant',
-          message: `"${g.name}" isn't referenced by any project or booking, so there's no history to keep. Delete permanently?`,
+          message: `"${g.name}" isn't referenced by any project or booking, so there's no history to keep.${allowed ? ` Deleting it also removes its ${allowed} allowed user${allowed === 1 ? '' : 's'}.` : ''} Delete permanently?`,
           confirmText: 'Delete', danger: true
         });
         // Explicit cleanup even though refs.total === 0 already implies nothing points at this

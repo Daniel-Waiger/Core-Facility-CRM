@@ -322,9 +322,11 @@ describe('security.flags (a lookup that needs Admin Mode)', () => {
     assert.equal(Commands.run('security.flags', { actor: 'ui' }, ADMIN).data.total, 1);
   });
 
-  test('an outside caller can never use it: Admin Mode is never on for the assistant', async () => {
-    const res = await Commands.runExternal('security.flags', {}, {}, { admin: false });
-    assert.equal(res.errors[0].code, 'admin-required');
+  test('an outside caller can never use it: it is unknown to the assistant by name, whatever Admin Mode it is granted (ruling A2)', async () => {
+    for (const trusted of [{ admin: false }, { admin: true }]) {
+      const res = await Commands.runExternal('security.flags', {}, {}, trusted);
+      assert.equal(res.errors[0].code, 'unknown-command');
+    }
   });
 });
 

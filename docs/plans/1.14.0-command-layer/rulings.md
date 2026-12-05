@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) and 1.16.0 (A2) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -83,6 +83,90 @@ G18 (DESIGN, added after review). Parity tests that load the working-tree `js/ap
 G19 (DESIGN, added after review). `ctx` passed to Commands.run is trusted in-app input. An outside
     caller goes through Commands.runExternal and can supply nothing but the command's input and
     `dryRun`. No description may tell a caller it can pass admin, now, actor or confirmations.
+
+A1 (OWNER, 1.15.0). Admin Mode is the permission level. Without it a person can create, edit, cancel and
+    reinstate bookings and work inside an existing project; everything on the facility's side needs it
+    (CLAUDE.md, "Admin Mode is the permission level"). Where this file said an outside caller never has it, A2 replaces that.
+
+A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin Mode"). The assistant may work
+    with Admin Mode, but EVERY change takes effect only after a person approves it in a dialog. OWNER: that is the
+    whole ruling, and it is "coded, not a guardrail": enforced by the app's own code, never by wording sent to the
+    assistant. Everything below that is not that is DEFAULT, listed so the owner can reverse it.
+      Where: `trusted.admin` is decided in ONE place, `trustedNow()` in js/bridge.js, from the app's own storage, and is
+        believed by Commands.runExternal only as the boolean `true`. Nothing a request carries, at any depth, grants it.
+        The rule (what needs Admin Mode, what asks a person) stays in the commands (h.admin); bridge.js adds none.
+      Setting (DEFAULT): a Settings switch, "Let the Assistant Request Admin Changes", off by default, held like the
+        contact-details switch: turning it on needs Admin Mode and a danger confirmation ("Allow Admin Requests"), turning it
+        off is open, a read-only tab cannot change it, every tab repaints it. The assistant has Admin Mode for a request
+        ONLY while the switch AND Admin Mode (in this tab) are both on, read for each request.
+      Every change is approved (OWNER): nothing is written before Allow; Deny, Esc, navigating away, the timeout and a
+        withdrawn request write nothing; a dry run and a lookup still run at once because they change nothing. There is no
+        "always allow" and no lighter dialog for an admin request (DEFAULT: none was asked for).
+      Allow-time check (DEFAULT): Admin Mode and the switch are read again at Allow (the dry run after Allow and the real run);
+        if either went off, the command layer refuses `admin-required`, nothing runs and the person gets a toast. A change that
+        needs no Admin Mode is unaffected.
+      Dialog (DEFAULT): the same Assistant Request dialog, a danger dialog (red Deny), with the line "This change needs
+        Admin Mode." at the top, the Admin Mode Decision and every other question under "Allowing This Also Answers Yes To"
+        (ONE dialog for the person), Now beside Will Be and a booking's old and new totals. A billing decision inside an open
+        command reaches the person the same way, with its consequence (the charge kept or dropped, the totals).
+      Reach (DEFAULT): every command the assistant is offered becomes requestable; none was found unsafe to open. Everything that
+        is not a command stays closed (Settings, Restore Backup, Clear All Data, list terms, renames, files), and the
+        security flags, an `internal` lookup, are unknown to an outside caller by name, whatever it is granted.
+      Order (DEFAULT, kept from 1.15.0): `h.admin` is still the first statement of a gated handler, so with the grant the
+        Admin Mode question precedes the command's own refusals; the bridge only asks a person after a dry run that passed.
+      The refusal without the grant (DEFAULT): `admin-required`, one fixed sentence for every command, saying that it works only
+        if the person has allowed admin requests in the app's Settings and Admin Mode is on, and that each change is allowed.
+      A new booking tag stays a one-off tag for the assistant even with Admin Mode granted (B18 says "always for the assistant").
+      Dialog, money (DEFAULT, review of 1.16.0): every field that carries money or decides who pays shows what is stored beside what
+        would be (per-tier rates by tier, a booking's instrument amounts and staff windows, the group discount saved with a booking,
+        staff rate, a service entry's total); "Current value not shown" is left only for a failed read. A new PI is named in the
+        person's copy ("A new person is registered too"); the delete question for a person tells the PERSON that their contact
+        details stop being hidden in other text. A fresh dry run after Allow that is not ok for another reason than Admin Mode
+        shows a toast and leaves the assistant the command's own answer.
+      Second review (DEFAULT): the question about a person of the same name is the SAME fixed sentence for the assistant whether or
+        not an identifier is shared too (D1: the namesake's description told a right guess from a wrong one in a dry run); "[hidden]"
+        sent as a contact detail is refused `hidden-marker` before any question (an assistant echoing a whole record back would
+        otherwise store it); the dialog for a reinstated booking or service entry says whether its charge counts toward Project
+        Costs again or was kept; "apply" for a group discount shows the lab's current percent.
+      Third review (DEFAULT): "[hidden]" anywhere in any text of a change's request (not only a contact field) is refused
+        `hidden-marker` while contacts are hidden, a dry run included, before any question, judged by the request alone (variants:
+        case, blanks inside the brackets, wide brackets, hidden characters, a note's tags and entities); a lookup, a person at the
+        app and an assistant allowed to see contacts are not affected. The dialog states what the command RESOLVED: the lab it
+        matched ("other lab" -> "Other Lab") and the group discount percent it will save come from the dry run's own `data`
+        (`groupOrg`, `groupPct`; the percent is a number in the assistant's copy, the lab's name is left out of it), never from a
+        lookup keyed on the text as typed. The manual says plainly that the person's own Allow or Deny, after a "Possible
+        Duplicate", tells the assistant something about the detail it sent.
+      D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
+        a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
+        `admin: true`), and the person's dialog shows the whole "Possible Duplicate".
+      Fourth review (DEFAULT): the dialog's "Will Be" is READ from the state the command produced, not from the request. Four
+        reviews running found a case where the dialog said one thing and a command stored another (a per-tier rate without its
+        stored value; a lab in other capitals; a blank project code that becomes a generated one; a title with a line break; an
+        amount on a time-billed instrument; an ORCID iD sent as an address; a repeat's totals). The cause: the dialog built its
+        text from the request. So `trusted.inspect` (read-only, dry run only, inside the preview, before the rollback; its result
+        reaches the person's copy only, as `forPerson(dry).after`) lets the bridge read the saved records the dry run produced
+        with the very readers that produce "Now". Where stored differs from typed the row says so (since the fifth review: three boxes, "Typed", "Will Be", "Now"); a field
+        with no reader is shown as typed and says so (none remains); if the preview cannot
+        be read, one line says so. A value the command ignores or rewrites is shown even when nothing changes. A repeating booking
+        labels each figure "per Booking" and adds the total for all bookings, summed from the saved rows, and every date. The
+        marker rule (S1) now refuses only what the assistant is actually shown: SQUARE brackets round "hidden" (and their wide
+        forms) with the trivial disguises, and accepts "(hidden)", "{hidden}", "<hidden>" ("layer 3 (hidden)" is ordinary text).
+      Fifth review (DEFAULT): the dialog showed what was ASKED but not everything the change WRITES: `projects.update` with a new `piId`
+        also deletes the old PI's team row and adds the new one, an existing member's role becomes Principal Investigator, a cleared
+        PI leaves the team (an open command: the assistant could take a member off a team through a dialog that named only the PI);
+        deleting a person, an instrument or a grant also deletes their links. The cause is fixed, not the cases: the whole database is
+        compared row by row inside the dry run (`trusted.inspect` plus `trusted.settle`, right after the rollback) and every changed
+        row must be a field the dialog already shows, a line under the new "Also Changes" section (a label and a describer per table,
+        words made from stored text; no describer still says the number of records), or bookkeeping named in `IGNORED_TABLES` /
+        `IGNORED_COLUMNS` with its reason; a unit test fails for any table of the database that is none of these. A removal there
+        makes the dialog a danger dialog (not for one-off tag bookkeeping). "Nothing will change." is said when the difference is
+        empty. The Delete question of a person / instrument / grant names the links that go with it. The three values of a field whose
+        stored form is not what was typed ("Typed", "Will Be", "Now") are three boxes, never one string. A repeat field that makes one
+        booking says "No repeat: one booking is made (repeatUntil was not sent)." The marker rule also refuses \[hidden\].
+      F8 (pre-existing, documented, not changed): `groupDiscount: "apply"` on a booking whose STORED lab is a spelling the lab list
+        does not match exactly (a variant) writes 0 percent, because the stored lab is the one the command looks the discount up
+        for; the dialog says 0 percent, truthfully (it reads the stored result). The facility can correct the lab on the booking
+        first, or send the lab with the request.
 
 H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attempt is flagged.
     OWNER: "replace with underscore, and raise a flag in a safe way, so abusive users lose their
@@ -590,7 +674,8 @@ P10 (OWNER, 1.15.0; extends P9). A person must have at least one identifier.
       ORCID (DEFAULT shape): accepted with or without dashes (an en dash or a space between the groups
         too), with an "ORCID:" label in front, and with the https://orcid.org/ address in front and a
         slash after it (any case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
-        final digit or X is refused (`invalid-orcid`), and only when the value changes. No checksum.
+        final digit or X is refused (`invalid-orcid`), and only when the value changes (for the assistant while contact details are
+        hidden: whenever the request sends one, D1 and the review of 1.16.0). No checksum.
       Telling people apart: the same Work ID, ORCID iD or Other ID on another person asks exactly as
         the same email or mobile does (`duplicate-contact` under a different name; the namesake
         question says "so this looks like the same person" when one is shared), compared with

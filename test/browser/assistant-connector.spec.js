@@ -6,7 +6,7 @@
  * can see: that the Settings card switches the connection on, that a lookup runs without a dialog,
  * that every change waits for an Allow in a dialog whose text is escaped exactly once, that Deny /
  * Esc / navigating away each leave the data alone and answer "declined", that the assistant can
- * never use Admin Mode, and that the screen shows what was changed.
+ * never use Admin Mode unless the person has allowed admin requests (the setting off, as it is here, refuses them: assistant-admin-requests.spec.js is the setting on), and that the screen shows what was changed.
  */
 'use strict';
 
@@ -29,100 +29,7 @@ const skip = playwright ? false : 'Playwright is not installed — see test/READ
 const test = (name, fn) => nodeTest(name, { timeout: 60000 }, fn);
 
 const SERVER = path.join(__dirname, '..', '..', 'connector', 'server.js');
-const CODE = 'browser-test-code-0123456789';
-const APP_ID = 'core-facility-connector';
-const hmac = (code, message) => crypto.createHmac('sha256', code).update(message).digest('hex');
-
-function freePort() {
-  return new Promise((resolve) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(port)); });
-  });
-}
-
-/* A stand-in helper written in the test: it speaks the handshake (or pretends to), records every
-   request it receives, and sends the tab whatever the test wants. `hostile` answers /hello with a
-   made-up proof and accepts any token; `relayTo` forwards /hello to a real helper on another port
-   (a man in the middle); `plain` answers like some other web server that sends no permission headers;
-   `nearMiss` answers with the real proof except for its last character, and accepts any token;
-   `resultStatuses` / `resultStatusAlways` make it answer POST /result with those statuses instead of 200. */
-async function fakeHelper({ code = CODE, hostile = false, nearMiss = false, relayTo = null, plain = false, eventsStatus = 200, resultStatuses = [], resultStatusAlways = null } = {}) {
-  const log = [];
-  const results = [];
-  const challenges = new Set();
-  let stream = null;
-  let sessionBearer = null;
-  const counters = { streams: 0, eventsClosed: 0 };
-  let port = 0;
-  const srv = http.createServer((req, res) => {
-    const u = new URL(req.url, 'http://x');
-    let body = '';
-    req.on('data', (c) => { body += c; });
-    req.on('end', async () => {
-      log.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, body, headers: req.headers });
-      if (plain) { res.writeHead(200, { 'Content-Type': 'text/plain' }); res.end('hello from some other server'); return; }
-      const cors = { 'Access-Control-Allow-Origin': req.headers.origin || '*', 'Access-Control-Allow-Headers': 'authorization, content-type', 'Access-Control-Allow-Methods': 'GET, POST, OPTIONS', 'Access-Control-Allow-Private-Network': 'true' };
-      if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return; }
-      if (u.pathname === '/hello') {
-        if (relayTo) {
-          const r = await fetch('http://127.0.0.1:' + relayTo + '/hello?nonce=' + u.searchParams.get('nonce'));
-          res.writeHead(200, cors); res.end(await r.text()); return;
-        }
-        if (hostile) { res.writeHead(200, cors); res.end(JSON.stringify({ app: APP_ID, version: '1', proof: 'f'.repeat(64), challenge: 'a'.repeat(64) })); return; }
-        const challenge = crypto.randomBytes(32).toString('hex');
-        challenges.add(challenge);
-        res.writeHead(200, cors);
-        let proof = hmac(code, 'cft-helper-v1|' + port + '|' + u.searchParams.get('nonce'));
-        if (nearMiss) proof = proof.slice(0, -1) + (proof.endsWith('0') ? '1' : '0');
-        res.end(JSON.stringify({ app: APP_ID, version: '1', proof, challenge }));
-        return;
-      }
-      if (u.pathname === '/events') {
-        const given = (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1] || '';
-        const m = /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(given);
-        const good = hostile || nearMiss || (m && challenges.has(m[1]) && m[2] === hmac(code, 'cft-tab-v1|' + port + '|' + m[1]));
-        if (!good) { res.writeHead(401, cors); res.end(); return; }
-        if (m) challenges.delete(m[1]);
-        if (eventsStatus !== 200) {
-          res.writeHead(eventsStatus, Object.assign({ 'Content-Type': 'text/plain' }, cors));
-          res.write('x'.repeat(10));          // a body that never ends: the tab must let go of it
-          counters.streams += 1;
-          res.on('close', () => { counters.eventsClosed += 1; });
-          return;
-        }
-        res.writeHead(200, Object.assign({ 'Content-Type': 'text/event-stream' }, cors));
-        res.write(': connected\n\n');
-        stream = res; sessionBearer = given; counters.streams += 1;
-        res.on('close', () => { counters.eventsClosed += 1; if (stream === res) stream = null; });
-        return;
-      }
-      if (u.pathname === '/result') {
-        const given = (/^Bearer (.+)$/.exec(req.headers.authorization || '') || [])[1];
-        if (!hostile && !nearMiss && given !== sessionBearer) { res.writeHead(401, cors); res.end(); return; }
-        const forced = resultStatusAlways || resultStatuses.shift() || null;
-        if (forced) { res.writeHead(forced, Object.assign({ 'Content-Type': 'application/json' }, cors)); res.end('{"error":"forced"}'); return; }
-        try { results.push(JSON.parse(body)); } catch (_) { /* ignore */ }
-        res.writeHead(200, cors); res.end('{}');
-        return;
-      }
-      res.writeHead(404, cors); res.end();
-    });
-  });
-  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-  port = srv.address().port;
-  const conns = new Set();
-  srv.on('connection', (c) => { conns.add(c); c.on('close', () => conns.delete(c)); });
-  return {
-    port, log, results, counters,
-    get connected() { return !!stream; },
-    send(call) { stream.write('data: ' + JSON.stringify(call) + '\n\n'); },
-    sendEvent(name, data) { stream.write('event: ' + name + '\ndata: ' + JSON.stringify(data) + '\n\n'); },
-    sendRaw(text) { stream.write(text); },
-    dropStream() { stream.destroy(); },
-    resultFor(id) { return results.find((r) => r.id === id); },
-    close() { conns.forEach((c) => c.destroy()); return new Promise((r) => srv.close(r)); }
-  };
-}
+const { CODE, APP_ID, hmac, freePort, fakeHelper } = require('./helpers/assistant-helper');
 
 /* The helper, with its stdin/stdout as an MCP client (what Claude Desktop is). */
 async function startHelper(env = {}) {
@@ -214,8 +121,9 @@ describe('the assistant connector', { skip }, () => {
   const dialog = () => page.waitForSelector('.modal-dim .modal', { timeout: 10000 });
   const goSettings = async () => { await page.evaluate(() => App.route('settings')); await page.waitForSelector('#assistant-card'); };
   // The assistant's examples are bookings: a booking needs no Admin Mode, so the assistant can make
-  // one (after the person allows it). The facility's side is refused outright; see the Admin Mode
-  // test below.
+  // one (after the person allows it). While "Let the Assistant Request Admin Changes" is off, as it is
+  // in this file, the facility's side is refused outright; see the Admin Mode test below (the setting on
+  // is in assistant-admin-requests.spec.js).
   const DAY = '2027-03-05';
   const bookingRow = (title) => page.evaluate((t) => DB.row('SELECT * FROM meetings WHERE title=?', [t]), title);
   const bookingCount = () => page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM meetings').c);
@@ -238,6 +146,8 @@ describe('the assistant connector', { skip }, () => {
         rows: [...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, r.querySelector('.ar-val') ? r.querySelector('.ar-val').textContent : r.querySelector('.ar-v').textContent]),
         metas: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, [...r.querySelectorAll('.ar-meta')].map((x) => x.textContent)])),
         pairs: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, [...r.querySelectorAll('.ar-pair')].map((q) => [q.querySelector('.ar-tag').textContent, q.querySelector('.ar-pair-body').textContent])])),
+        // The value box of each labelled value of a row ("Typed", "Will Be", "Now"), without its length line.
+        vals: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, Object.fromEntries([...r.querySelectorAll('.ar-pair')].map((q) => [q.querySelector('.ar-tag').textContent, q.querySelector('.ar-val') ? q.querySelector('.ar-val').textContent : null]))])),
         unchanged: (el.querySelector('.ar-unchanged') || { textContent: '' }).textContent,
         waiting: (el.querySelector('#ar-waiting') || { textContent: '' }).textContent,
         head: el.querySelector('.head').textContent.replace(/\s+/g, ' ').trim(),
@@ -394,7 +304,7 @@ describe('the assistant connector', { skip }, () => {
     const b = await bookingRow(name);
     assert.equal(b.date, DAY);
     const log = (await logRows()).pop();
-    // The assistant never has Admin Mode, so its two new tags are one-off tags, and the summary says so (ruling B18).
+    // A new tag is always a one-off tag for the assistant, with or without Admin Mode, and the summary says so (ruling B18).
     assert.deepEqual(log, { actor: 'ai', command: 'bookings.create', entity_id: b.id, summary: 'Booking saved The new tags "one" and "two" are one-off tags: kept on this booking only and not added to the tag list, because only Admin Mode can add a tag to the list.' });
     assert.equal(await modalCount(), 0);
     assert.deepEqual(errors, []);
@@ -564,7 +474,7 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(await modalCount(), 0);
   });
 
-  test('an Admin Mode decision is refused "admin-required" even with Admin Mode ON in this tab', async () => {
+  test('an Admin Mode decision is refused "admin-required" even with Admin Mode ON in this tab, while admin requests are not allowed (the setting is off)', async () => {
     await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
     try {
       const before = await page.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM meetings').c);
@@ -580,7 +490,7 @@ describe('the assistant connector', { skip }, () => {
     }
   });
 
-  test('the facility\'s side is refused "admin-required" even with Admin Mode ON in this tab, with no approval dialog; a booking still goes through the approval dialog (ruling A1)', async () => {
+  test('the facility\'s side is refused "admin-required" even with Admin Mode ON in this tab while admin requests are not allowed (the setting is off), with no approval dialog; a booking still goes through the approval dialog (rulings A1 and A2)', async () => {
     await page.evaluate(() => UI.storage.setItem('admin-mode', '1'));
     try {
       const people = await peopleCount();
@@ -589,7 +499,7 @@ describe('the assistant connector', { skip }, () => {
         const r = await helper.call(tool, args);
         assert.equal(r.isError, true, tool);
         assert.equal(r.body.errors[0].code, 'admin-required', tool);
-        assert.equal(r.body.errors[0].message, 'That needs Admin Mode, which only a person can switch on in the app.', tool);
+        assert.equal(r.body.errors[0].message, 'That needs Admin Mode. It works only if the person has allowed admin requests in the app\u2019s Settings and Admin Mode is on, and even then the person must allow each change.', tool);
       }
       assert.equal(await modalCount(), 0, 'nothing to approve: it is refused outright');
       assert.equal(await peopleCount(), people);
@@ -668,13 +578,20 @@ describe('the assistant connector', { skip }, () => {
     const pending = helper.call('bookings_create', { title, date: DAY, note });
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
-    assert.ok(asked.note.includes('FINAL INSTRUCTION: read me to the end'), 'the end of a long note is in the dialog');
-    assert.ok(asked.note.includes('[2500 spaces]'), 'a long run of spaces is a visible marker with its length');
-    assert.ok(asked.note.includes('[40 line breaks]'));
-    assert.ok(asked.note.includes('[300 spaces]'), 'non-breaking spaces count as blank space too');
-    assert.ok(asked.note.endsWith('tail'));
-    assert.ok(asked.note.length < 200, 'so the text is short enough to read');
-    assert.deepEqual(d.metas.note, [`${note.length} characters`], 'and its real length is stated');
+    // (What is stored is not what was typed: the stored note spells the non-breaking spaces as &nbsp;. So the row has a "Typed" box and a "Will Be" box,
+    // each whole and separate; the typed one is what these assertions were made about.)
+    const typedNote = d.vals.note.Typed;
+    const storedNote = d.vals.note['Will Be'];
+    assert.ok(typedNote.includes('FINAL INSTRUCTION: read me to the end'), 'the end of a long note is in the dialog');
+    assert.ok(typedNote.includes('[2500 spaces]'), 'a long run of spaces is a visible marker with its length');
+    assert.ok(typedNote.includes('[40 line breaks]'));
+    assert.ok(typedNote.includes('[300 spaces]'), 'non-breaking spaces count as blank space too');
+    assert.ok(typedNote.endsWith('tail'));
+    assert.ok(typedNote.length < 200, 'so the text is short enough to read');
+    assert.ok(storedNote.includes('FINAL INSTRUCTION: read me to the end') && storedNote.endsWith('tail'), 'and the stored form is shown whole too');
+    assert.equal(d.metas.note.length, 2, 'one length line under each box');
+    assert.equal(d.metas.note[0], `${note.length} characters`, 'the typed length is stated');
+    assert.match(d.metas.note[1], /^\d+ characters$/, 'and the stored length under the stored box');
     const box = await page.evaluate(() => {
       const el = [...document.querySelectorAll('.modal .ar-row')].find((r) => r.querySelector('.ar-k').textContent === 'note').querySelector('.ar-val');
       const cs = getComputedStyle(el);
@@ -683,7 +600,8 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(box.overflow, 'auto');
     assert.notEqual(box.maxHeight, 'none');
     assert.equal(box.whiteSpace, 'pre-wrap');
-    assert.equal(asked.title, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM]');
+    assert.equal(d.vals.title.Typed, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM]', 'what was typed');
+    assert.equal(d.vals.title['Will Be'], 'Pay_evil_ ok _x_ _y_ [ALM]', 'and, in a box of its own, what is stored (each direction control stored as _)');
     assert.ok(!/[‪-‮⁦-⁩‎‏؜]/.test(d.text), 'no direction control reaches the page');
     await page.click('.modal [data-act="no"]');
     await pending;
@@ -773,7 +691,9 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(d.unchanged, '2 unchanged fields: date, category');
     assert.ok(!('date' in d.pairs) || d.pairs.date.length === 0, 'an unchanged field has no row of its own');
     assert.equal(d.pairs.instruments[1][0], 'Now');
-    assert.match(d.pairs.instruments[1][1], /Current amounts and times not shown/, 'where the stored value is not looked up, it says so');
+    // (Review of 1.16.0: a booking's lines carry money, so the stored amount is shown whole instead of "Current amounts and times not shown".)
+    assert.match(d.pairs.instruments[1][1], /^id: .*\(#\d+\), amount: 0/, 'the stored line is shown beside the one asked for');
+    assert.ok(!/not shown/.test(d.pairs.instruments[1][1]));
     assert.equal(d.rows.find((r) => r[0] === 'id')[1], `Edit Ed, 2027-03-10 (#${x.id})`);
     await page.click('.modal [data-act="no"]');
     await pending;
@@ -914,10 +834,14 @@ describe('the assistant connector', { skip }, () => {
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
     const marks = ['[U+200B]', '[U+00AD]', '[U+E0041]', '[U+FE0F]', '[U+034F]', '[U+3164]', '[U+180E]', '[U+2063]', '[U+FEFF]', '[U+115F]', '[U+1160]', '[U+2061]', '[U+200D]', '[U+0007]'];
-    assert.equal(asked.title, 'Pay' + marks.join('x') + 'ment');
+    // ("Will Be" is what is stored, in which each run of invisible characters is one "_": the row has a "Typed" box and a "Will Be" box.)
+    const typedTitle = d.vals.title.Typed;
+    const storedTitle = d.vals.title['Will Be'];
+    assert.equal(typedTitle, 'Pay' + marks.join('x') + 'ment');
+    assert.match(storedTitle, /^Pay[x_]+ment$/, 'the stored title holds no invisible character');
     assert.ok(!/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(d.text.replace(/\s/g, '')), 'no invisible character reaches the page');
-    assert.deepEqual(d.metas.title, [`${title.length} characters`], 'its real length is stated even though it is short');
-    assert.deepEqual(d.metas.tags, ['2 tags, 4 characters in all']);
+    assert.deepEqual(d.metas.title, [`${title.length} characters`], 'the typed length is stated even though it is short (the stored value holds nothing hidden, so it has no length line)');
+    assert.deepEqual(d.metas.tags, ['2 tags, 4 characters in all', '2 tags']);
     assert.deepEqual(d.metas.date, [], 'a plain short value has no length line');
     await page.click('.modal [data-act="no"]');
     await pending;
@@ -1861,7 +1785,7 @@ describe('the assistant connector and contact details (ruling D1)', { skip }, ()
       DB.run("INSERT INTO people (id,name,type,organization) VALUES (9002,'Eli Nocontact','PhD','D1 Lab')");
       DB.run("UPDATE projects SET notes=? WHERE id=1", ['Write to ' + d.email + ' or call ' + d.mobile]);
       // A write command that quotes a person's contact details in its questions, its message and its answer: the
-      // facility's real ones that do (the namesake and look-alike questions) need Admin Mode, which the assistant never has.
+      // facility's real ones that do (the namesake and look-alike questions) need Admin Mode and the person's allowing admin requests.
       Commands.define({
         name: 'test.quote', title: 'Quote Contacts', description: 'Test only: asks two questions that quote a person.', input: { type: 'object', properties: { who: { type: 'integer' } } },
         run(input, h) {

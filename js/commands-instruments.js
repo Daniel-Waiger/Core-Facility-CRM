@@ -222,9 +222,15 @@
       const refs = DB.countInstrumentRefs(id);
 
       if (!refs.total) {
+        const held = (sql) => (DB.row(sql, [id]) || {}).n || 0;
+        const supervisors = held('SELECT COUNT(*) AS n FROM instrument_staff WHERE instrument_id = ?');
+        const rates = held('SELECT COUNT(*) AS n FROM instrument_tier_rates WHERE instrument_id = ?');
+        const goes = [];
+        if (supervisors) goes.push(plural(supervisors, 'supervisor'));
+        if (rates) goes.push(plural(rates, 'per-tier rate'));
         h.confirm('delete', {
           title: 'Delete Instrument',
-          message: `"${i.name}" isn't assigned to any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
+          message: `"${i.name}" isn't assigned to any project, milestone, booking or training record, so there's no history to keep.${goes.length ? ' Deleting it also removes its ' + goes.join(' and ') + '.' : ''} Delete permanently?`,
           confirmText: 'Delete', danger: true
         });
         // moved from app.js retireInstrument

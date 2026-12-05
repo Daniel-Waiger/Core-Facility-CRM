@@ -200,6 +200,8 @@ function ownWords(Commands) {
     if (schema.items) walk(schema.items);
   };
   Commands.list().forEach((c) => { out.add(squash(c.name)); walk(c.inputSchema); });
+  // The marker is the app's own word: a request that holds it is refused with a fixed sentence that names it (`hidden-marker`).
+  out.add(squash(Commands.HIDDEN));
   return out;
 }
 
@@ -230,13 +232,17 @@ async function send(Commands, reseed, def, name, input, mode) {
   return res;
 }
 
-const ADMIN_DOMAINS = /^(people|instruments|training|grants|serviceEntries|projects)\./;
-const modesFor = (def) => (def.readOnly ? [{ dry: false, admin: false }]
-  : [{ dry: true, admin: false }, { dry: false, admin: false }].concat(ADMIN_DOMAINS.test(def.name) ? [{ dry: true, admin: true }, { dry: false, admin: true }] : []));
+/* Owner's ruling A2: the assistant may be granted Admin Mode (`trusted.admin`, by the app's own two switches) and the rule is the same: a right guess
+   and a wrong guess get the same answer. So EVERY request is sent with and without it, for every command, a lookup included (a lookup does not
+   read it, and that is checked, not assumed). `ADMIN_TRUST` is the one list of the two. */
+const ADMIN_TRUST = [false, true];
+const modesFor = (def) => (def.readOnly
+  ? ADMIN_TRUST.map((admin) => ({ dry: false, admin }))
+  : [].concat(...ADMIN_TRUST.map((admin) => [{ dry: true, admin }, { dry: false, admin }])));
 
 /* The walk. `shapes` are the shapes to use; `allKinds` the names of those that use all seven kinds of guess at every place (the others take
    one kind per place, in turn, so that each kind is used at about a seventh of the places). Returns { problems, sent }. */
-async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, forms }) {
+async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, forms, namesake }) {
   const GS = guesses || GUESSES;
   const problems = []; let sent = 0; let turn = 0;
   const own = ownWords(Commands);
@@ -267,7 +273,10 @@ async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, for
   };
   for (const def of Commands.list({ assistant: true })) {
     if (commands && !commands.includes(def.name)) continue;
-    const base = sample(def.inputSchema);
+    let base = sample(def.inputSchema);
+    // `namesake`: every command that takes a person's name and identifiers in one request is sent with the name of a person on record too,
+    // so the namesake question is asked whatever the guess is (review of 1.16.0, B1). Others are left out of that walk.
+    if (namesake) { base = namesake(def, base); if (!base) continue; }
     for (const spot of places(def.inputSchema, [], [])) {
       for (const shape of shapes) {
         turn += 1;
@@ -294,19 +303,33 @@ async function walkNames({ Commands, reseed, shapes }) {
       const made = shape.make(g, { trail: [], as: 'string' });
       if (!made) continue;
       const rn = `x.${made.right.value}`; const wn = `x.${made.wrong.value}`;
-      const a = await Commands.runExternal(rn, {}, {}, { admin: false });
-      const b = await Commands.runExternal(wn, {}, {}, { admin: false });
+      for (const admin of ADMIN_TRUST) {
+      const a = await Commands.runExternal(rn, {}, {}, { admin });
+      const b = await Commands.runExternal(wn, {}, {}, { admin });
       sent += 2;
-      const label = `a command named by a guess [${g.kind}, ${shape.name}]`;
+      const label = `a command named by a guess [${g.kind}, ${shape.name}]${admin ? ' with Admin Mode' : ''}`;
       if (JSON.stringify(a) !== JSON.stringify(b)) problems.push(`${label}: reads differently\n    right: ${JSON.stringify(a).slice(0, 200)}\n    wrong: ${JSON.stringify(b).slice(0, 200)}`);
       if (leaks(a, g.right).length) problems.push(`${label}: the answer holds a guess`);
       if (writtenBack(a, rn, {}, own).length) problems.push(`${label}: the answer repeats the name`);
       if (!(a.ok === false && a.errors && a.errors[0].code === 'unknown-command')) problems.push(`${label}: not refused as an unknown command`);
+      }
     }
   }
   return { problems, sent };
 }
 
+
+/* A request that names a person already on record (Alice Levi, who holds the guesses) in the same request that carries identifiers: people.create and people.update (a
+   rename onto the namesake) and projects.create with a new PI. Returns the input, or null for a command that has no such place. */
+const IDENTIFIERS = ['email', 'mobile', 'workId', 'orcid', 'otherId'];
+function withNamesake(def, base) {
+  const props = (def.inputSchema && def.inputSchema.properties) || {};
+  const hasIds = (o) => IDENTIFIERS.some((k) => o && o[k]);
+  if (props.name && hasIds(props)) return Object.assign(clone(base), { name: 'Alice Levi' }, props.id ? { id: 2 } : {});
+  const pi = props.newPi && props.newPi.properties;
+  if (pi && pi.firstName && hasIds(pi)) return Object.assign(clone(base), { newPi: Object.assign({}, base.newPi, { firstName: 'Alice', lastName: 'Levi' }) });
+  return null;
+}
 
 /* ---------------- steered numbers: a count, a total, an amount, a duration the request can produce ----------------
    The other walks send a guess and compare a right one with a wrong one. This one turns it round: the REQUEST is fixed and what is STORED
@@ -409,19 +432,20 @@ function setSteered(DB, value) {
 }
 const NEUTRAL = '7391';
 
-async function steeredWalk({ Commands, DB, requests, limit }) {
+async function steeredWalk({ Commands, DB, requests, limit, admin }) {
   const problems = []; let sent = 0; let compared = 0;
+  const granted = admin === true;      // owner's ruling A2: the same walk with Admin Mode granted to the caller
   for (const [name, input] of requests || STEERED_REQUESTS) {
     // The numbers this answer holds, read with contact values shown (a hidden answer would hide the very text they are in).
     setSteered(DB, NEUTRAL);
-    const shown = await Commands.runExternal(name, input, {}, { admin: false, contacts: true });
+    const shown = await Commands.runExternal(name, input, {}, { admin: granted, contacts: true });
     const numbers = [...numbersIn(shown, new Set())].filter((n) => n.replace(/\D/g, '').length >= 4 && n !== NEUTRAL && !/^0+$/.test(n)).sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-    const base = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: false }));
+    const base = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: granted }));
     sent += 2;
     if (!shown.ok) problems.push(`${name} ${JSON.stringify(input)}: the request is refused (${JSON.stringify(shown.errors)})`);
     for (const n of numbers.slice(0, limit || 60)) {
       setSteered(DB, n);
-      const got = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: false }));
+      const got = JSON.stringify(await Commands.runExternal(name, input, {}, { admin: granted }));
       sent += 1; compared += 1;
       if (got !== base) problems.push(`${name} ${JSON.stringify(input)} with a stored contact value of ${JSON.stringify(n)}:\n    stored a number elsewhere: ${base.slice(0, 220)}\n    stored this number:        ${got.slice(0, 220)}`);
     }
@@ -430,4 +454,4 @@ async function steeredWalk({ Commands, DB, requests, limit }) {
   return { problems, sent, compared };
 }
 
-module.exports = { plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
+module.exports = { withNamesake, ADMIN_TRUST, plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };

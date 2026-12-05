@@ -792,6 +792,10 @@
   }
 
   const totalsOf = (bom) => ({ subtotal: bom.subtotal, totalBeforeTax: bom.beforeTax, total: bom.total });
+  // The lab the command RESOLVED (checkLab: case, accents and spacing are not the lab's own) and the group discount percent it writes. The
+  // approval dialog states these, never a lookup of its own on the text that was typed. The percent is a number (kept in the assistant's
+  // copy); the lab's name is stored text, which the assistant's copy leaves out unless it already holds it.
+  const labOf = (lab, pct) => ({ groupOrg: lab || '', groupPct: Number(pct) || 0 });
 
   /* ================================================================================
      bookings.price (B16)
@@ -974,7 +978,7 @@
         id: ids[0],
         entity: 'meetings',
         message: (ids.length > 1 ? `${ids.length} bookings created` : 'Booking saved') + oneOffSentence(tagPlan, ids.length),
-        data: Object.assign({ ids, dates }, totalsOf(bom), oneOffData(tagPlan))
+        data: Object.assign({ ids, dates }, totalsOf(bom), labOf(v.groupOrg, bom.groupPct), oneOffData(tagPlan))
       };
     }
   });
@@ -1091,7 +1095,7 @@
       }
       applyTagPlan(tagPlan);
       const saved = changed ? totalsOf(bom) : { subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost };
-      return { id, entity: 'meetings', message: 'Booking updated' + oneOffSentence(tagPlan, 1), data: Object.assign({ repriced: changed }, saved, oneOffData(tagPlan)) };
+      return { id, entity: 'meetings', message: 'Booking updated' + oneOffSentence(tagPlan, 1), data: Object.assign({ repriced: changed }, saved, labOf(v.groupOrg, changed ? bom.groupPct : v.groupPct), oneOffData(tagPlan)) };
     }
   });
 
@@ -1146,7 +1150,10 @@
       let retained;
 
       if (started && adminOn && total > 0) {
-        // BK-60 / CT-05: a person in Admin Mode chooses; the Settings rules do not apply.
+        // BK-60 / CT-05: a person in Admin Mode chooses; the Settings rules do not apply. Whether the charge of a started booking is
+        // kept or waived is a use of Admin Mode like any other (owner's ruling A2: an outside caller granted it says so in the
+        // person's dialog, and its own `billing` answer is the one question, so the Admin Mode decision is not asked twice).
+        h.admin('Only Admin Mode can choose whether the charge of a booking that has already started is kept or waived', { coveredByChoice: 'billing' });
         const billing = h.choice('billing', {
           title: 'Cancel Booking',
           message: `"${mt.title}" has already passed its start time, so the facility held that slot. The booking stays on the record either way — does its ${money} charge still count toward Project Costs?`,
