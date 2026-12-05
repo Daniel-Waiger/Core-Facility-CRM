@@ -39,7 +39,7 @@ describe('connector/tools.json', () => {
     live.forEach((c) => assert.ok(names.includes(mcpName(c.name)), c.name));
   });
 
-  test('a command marked internal is a real command but is not offered to the assistant (security.flags: it needs Admin Mode, which the assistant never has)', async () => {
+  test('a command marked internal is a real command but is not offered to the assistant, and is unknown to it by name too, whatever Admin Mode is allowed (security.flags, owner\'s rulings H1 and A2)', async () => {
     const { freshCommands } = require('../unit/helpers/commands');
     const { Commands } = await freshCommands();
     const all = Commands.list().map((c) => c.name);
@@ -49,8 +49,15 @@ describe('connector/tools.json', () => {
     const snapshot = JSON.parse(fs.readFileSync(OUT, 'utf8')).map((c) => c.name);
     assert.ok(!snapshot.includes('security.flags'), 'tools.json must not carry it');
     assert.ok(!loadTools().tools.some((t) => t.name === mcpName('security.flags')), 'the helper must not serve it');
-    // ...and it stays refused for an outside caller even if the helper were asked for it by name.
-    const res = await Commands.runExternal('security.flags', {}, {}, { admin: false });
-    assert.equal(res.errors[0].code, 'admin-required');
+    // ...and it does not exist for an outside caller even if the helper were asked for it by name, with or without Admin Mode, with or
+    // without contact details, and with a person to ask: nothing is read, nobody is asked.
+    let asked = 0;
+    for (const trusted of [{ admin: false }, { admin: true }, { admin: true, contacts: true }, { admin: true, approve: async () => { asked++; return true; } }]) {
+      const res = await Commands.runExternal('security.flags', {}, {}, trusted);
+      assert.equal(res.ok, false);
+      assert.equal(res.errors[0].code, 'unknown-command', JSON.stringify(trusted));
+      assert.equal(res.data, undefined);
+    }
+    assert.equal(asked, 0);
   });
 });

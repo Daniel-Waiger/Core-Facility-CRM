@@ -1424,7 +1424,8 @@
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
     'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
     // Turning the switch OFF (assistant-contacts-off) is open to everyone; only turning it on is gated.
-    'assistant-contacts-on': 'let the assistant see contact details'
+    'assistant-contacts-on': 'let the assistant see contact details',
+    'assistant-admin-on': 'let the assistant request admin changes'
   };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
@@ -1571,6 +1572,8 @@
       case 'assistant-code-copy': return copyAssistantCode();
       case 'assistant-contacts-on': return allowAssistantContacts(el);
       case 'assistant-contacts-off': return hideAssistantContacts();
+      case 'assistant-admin-on': return allowAssistantAdmin(el);
+      case 'assistant-admin-off': return stopAssistantAdmin();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -4769,6 +4772,35 @@
     if (assistantReadOnly(document.getElementById('assistant-contacts'), true)) return;
     Bridge.setContactsAllowed(false);
     UI.toast('Contact details are hidden from the assistant again');
+    refresh();
+  }
+
+  /* "Let the Assistant Request Admin Changes" (owner's ruling A2). Off by default. Turning it on lets the assistant ASK for
+     the changes that need Admin Mode; it opens nothing by itself. A request has Admin Mode only while this is on AND Admin
+     Mode is on, and every change still waits for the person's Allow in the approval dialog (js/bridge.js). Not a command (a
+     Settings choice held in this browser's storage, like the two switches above), so Admin Mode is checked here as well as by the
+     dispatcher; turning it OFF is open to everyone. It applies to the next request, with no reconnecting. */
+  async function allowAssistantAdmin(el) {
+    // The box shows what is STORED (off) until the confirmation is accepted, also behind the dialog.
+    if (el) el.checked = false;
+    if (assistantReadOnly(el, false)) return;
+    if (!requireAdmin('let the assistant request admin changes')) return;
+    const yes = await UI.confirmModal(
+      'Let the Assistant Request Admin Changes?',
+      'The assistant will be able to ask for changes that need Admin Mode: adding, editing, retiring and deleting people, instruments, training records, grants and service entries; creating, archiving, restoring and duplicating projects; and billing decisions such as a manual discount or waiving a charge. Nothing happens until you press Allow in a dialog that shows that change, and it works only while Admin Mode is on. Settings, backups and clearing data stay closed to the assistant. You can turn this off again at any time.',
+      { danger: true, confirmText: 'Allow Admin Requests' }
+    );
+    // The dialog can outlive the switch: check again before anything is stored.
+    if (!yes || !requireAdmin('let the assistant request admin changes')) { refresh(); return; }
+    Bridge.setAdminRequestsAllowed(true);
+    UI.toast('The assistant can now request admin changes');
+    refresh();
+  }
+
+  function stopAssistantAdmin() {
+    if (assistantReadOnly(document.getElementById('assistant-admin'), true)) return;
+    Bridge.setAdminRequestsAllowed(false);
+    UI.toast('The assistant can no longer request admin changes');
     refresh();
   }
 

@@ -58,7 +58,7 @@ describe('no text of a request is written back, over 500 seeded requests', () =>
         input = D.put(input, def.inputSchema, spot, payload);
       }
       const name = next() < 0.04 ? `x.${text()}` : def.name;
-      const mode = { dry: next() < 0.5, admin: next() < 0.3 };
+      const mode = { dry: next() < 0.5, admin: next() < 0.5 };
       const res = await D.send(Commands, () => reseedContacts(DB), name === def.name ? def : null, name, input, mode);
       walked += 1;
       if (D.requestTokens(name, input).size) withText += 1;

@@ -181,6 +181,25 @@ describe('MCP over stdio', () => {
     assert.deepEqual((await h.send('ping')).result, {});
   });
 
+  test('owner\'s ruling A2: the instructions and connector_status say, in plain words, when a tool marked "Needs Admin Mode." works and that every change waits for the person; no tool description tells a caller it can pass admin', async () => {
+    const server = require('../../connector/server.js');
+    const r = await h.send('initialize', { protocolVersion: '2025-06-18' });
+    const ins = r.result.instructions;
+    assert.ok(ins.includes(server.ADMIN_SENTENCE), 'the instructions carry the sentence');
+    assert.match(server.ADMIN_SENTENCE, /Needs Admin Mode\./);
+    assert.match(server.ADMIN_SENTENCE, /the person has allowed admin requests in the app\u2019s Settings and Admin Mode is switched on in the app/);
+    assert.match(server.ADMIN_SENTENCE, /refused with the code admin-required/);
+    assert.match(server.ADMIN_SENTENCE, /every change waits for the person\u2019s Allow/);
+    const status = JSON.parse(toolText(await h.callTool('connector_status', {})));
+    assert.equal(status.adminRequests, server.ADMIN_SENTENCE);
+    const tools = (await h.send('tools/list')).result.tools;
+    assert.ok(tools.find((t) => t.name === 'connector_status').description.includes(server.ADMIN_SENTENCE));
+    for (const t of tools.filter((x) => x.name !== 'connector_status')) {
+      assert.ok(!/\b(pass|send|set|supply|provide)\b[^.]*\badmin\b/i.test(t.description), t.name + ' must not tell a caller it can pass admin');
+      assert.ok(!('admin' in (t.inputSchema.properties || {})), t.name + ' has no admin field');
+    }
+  });
+
   test('initialize answers the client’s protocol version only if it is a known one, otherwise the newest known', async () => {
     const h2 = await startHelper();
     for (const known of ['2024-11-05', '2025-03-26', '2025-06-18']) {

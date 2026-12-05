@@ -4,7 +4,7 @@ The four audit files in this folder describe what the code does TODAY (commit 8f
 says what the commands must do. Where the two differ, this file wins. Where this file is silent,
 the command reproduces today's dialog behaviour and wording exactly.
 
-Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
+Sources: the facility owner's decisions (marked OWNER) and the orchestrator's design (DESIGN). Rulings added in 1.15.0 (H1, D1, P10, B18) and 1.16.0 (A2) also mark DEFAULT: a choice the builder made where the owner's words left it open, listed so the owner can reverse it.
 
 ## 1. General
 
@@ -83,6 +83,43 @@ G18 (DESIGN, added after review). Parity tests that load the working-tree `js/ap
 G19 (DESIGN, added after review). `ctx` passed to Commands.run is trusted in-app input. An outside
     caller goes through Commands.runExternal and can supply nothing but the command's input and
     `dryRun`. No description may tell a caller it can pass admin, now, actor or confirmations.
+
+A1 (OWNER, 1.15.0). Admin Mode is the permission level. Without it a person can create, edit, cancel and
+    reinstate bookings and work inside an existing project; everything on the facility's side needs it
+    (CLAUDE.md, "Admin Mode is the permission level"). Where this file said an outside caller never has it, A2 replaces that.
+
+A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin Mode"). The assistant may work
+    with Admin Mode, but EVERY change takes effect only after a person approves it in a dialog. OWNER: that is the
+    whole ruling, and it is "coded, not a guardrail": enforced by the app's own code, never by wording sent to the
+    assistant. Everything below that is not that is DEFAULT, listed so the owner can reverse it.
+      Where: `trusted.admin` is decided in ONE place, `trustedNow()` in js/bridge.js, from the app's own storage, and is
+        believed by Commands.runExternal only as the boolean `true`. Nothing a request carries, at any depth, grants it.
+        The rule (what needs Admin Mode, what asks a person) stays in the commands (h.admin); bridge.js adds none.
+      Setting (DEFAULT): a Settings switch, "Let the Assistant Request Admin Changes", off by default, held like the
+        contact-details switch: turning it on needs Admin Mode and a danger confirmation ("Allow Admin Requests"), turning it
+        off is open, a read-only tab cannot change it, every tab repaints it. The assistant has Admin Mode for a request
+        ONLY while the switch AND Admin Mode (in this tab) are both on, read for each request.
+      Every change is approved (OWNER): nothing is written before Allow; Deny, Esc, navigating away, the timeout and a
+        withdrawn request write nothing; a dry run and a lookup still run at once because they change nothing. There is no
+        "always allow" and no lighter dialog for an admin request (DEFAULT: none was asked for).
+      Allow-time check (DEFAULT): Admin Mode and the switch are read again at Allow (the dry run after Allow and the real run);
+        if either went off, the command layer refuses `admin-required`, nothing runs and the person gets a toast. A change that
+        needs no Admin Mode is unaffected.
+      Dialog (DEFAULT): the same Assistant Request dialog, a danger dialog (red Deny), with the line "This change needs
+        Admin Mode." at the top, the Admin Mode Decision and every other question under "Allowing This Also Answers Yes To"
+        (ONE dialog for the person), Now beside Will Be and a booking's old and new totals. A billing decision inside an open
+        command reaches the person the same way, with its consequence (the charge kept or dropped, the totals).
+      Reach (DEFAULT): every command the assistant is offered becomes requestable; none was found unsafe to open. Everything that
+        is not a command stays closed (Settings, Restore Backup, Clear All Data, list terms, renames, files), and the
+        security flags, an `internal` lookup, are unknown to an outside caller by name, whatever it is granted.
+      Order (DEFAULT, kept from 1.15.0): `h.admin` is still the first statement of a gated handler, so with the grant the
+        Admin Mode question precedes the command's own refusals; the bridge only asks a person after a dry run that passed.
+      The refusal without the grant (DEFAULT): `admin-required`, one fixed sentence for every command, saying that it works only
+        if the person has allowed admin requests in the app's Settings and Admin Mode is on, and that each change is allowed.
+      A new booking tag stays a one-off tag for the assistant even with Admin Mode granted (B18 says "always for the assistant").
+      D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
+        a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
+        `admin: true`), and the person's dialog shows the whole "Possible Duplicate".
 
 H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attempt is flagged.
     OWNER: "replace with underscore, and raise a flag in a safe way, so abusive users lose their

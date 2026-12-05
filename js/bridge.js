@@ -21,8 +21,13 @@
  *   • A lookup runs at once. A dry run runs at once and writes nothing. Any other request is a
  *     change, and a change needs the person's yes: the approval dialog shows what was asked, in full,
  *     and what a dry run says would happen, and only Allow runs it for real.
- *   • trusted.admin is ALWAYS false, whatever Admin Mode is in this tab. A billing decision stays
- *     in the app.
+ *   • trusted.admin (owner's ruling A2): true for a request only while the person has switched on "Let the
+ *     Assistant Request Admin Changes" in Settings AND Admin Mode is on in this tab at that moment. The bridge
+ *     decides it per request from the app's own state (trustedNow), never from anything in the request, and
+ *     again when the person presses Allow, so a switch turned off while the dialog was open refuses the
+ *     request (admin-required). It makes nothing easier: every change, with or without Admin Mode, still waits
+ *     for an Allow in the approval dialog; there is no setting, flag or path that runs a change without one.
+ *     What needs Admin Mode is the command layer's rule (h.admin); the bridge only says whether it is on.
  *   • Contact details (email, mobile, Work ID, ORCID iD, Other ID) are hidden from the assistant unless a
  *     person with Admin Mode has switched that on in Settings (owner's ruling D1). The bridge holds no rule
  *     about it: it passes the choice as trusted.contacts, and what runExternal returns is already minimised,
@@ -78,6 +83,8 @@
   const KEY_FLAGGED = 'assistant-bridge-flagged';        // how many requests carried hidden characters
   const KEY_SUSPENDED = 'assistant-bridge-suspended';    // '1' once the limit was reached
   const KEY_CONTACTS = 'assistant-bridge-contacts';      // '1' once a person with Admin Mode has let the assistant see contact details
+  const KEY_ADMIN = 'assistant-bridge-admin';            // '1' once a person with Admin Mode has let the assistant REQUEST admin changes (ruling A2)
+  const KEY_ADMIN_MODE = 'admin-mode';                   // the app's own Admin Mode switch, read here and never written
   const FLAG_LIMIT = 3;
 
   const STATUS_TEXT = {
@@ -122,9 +129,17 @@
   // request, so a change in Settings applies to the next one without reconnecting.
   function contactsAllowed() { return UI().storage.getItem(KEY_CONTACTS) === '1'; }
   function setContactsAllowed(on) { UI().storage.setItem(KEY_CONTACTS, on ? '1' : '0'); }
-  const trustedNow = () => ({ admin: false, contacts: contactsAllowed() });
+  // "Let the Assistant Request Admin Changes" (owner's ruling A2): off by default. On its own it opens nothing: the assistant has
+  // Admin Mode for a request only while Admin Mode is ALSO on in this tab, and every change still waits for the person's Allow.
+  function adminRequestsAllowed() { return UI().storage.getItem(KEY_ADMIN) === '1'; }
+  function setAdminRequestsAllowed(on) { UI().storage.setItem(KEY_ADMIN, on ? '1' : '0'); }
+  const adminModeOn = () => UI().storage.getItem(KEY_ADMIN_MODE) === '1';
+  // What the command layer is told about this request, read afresh every time it is asked (each dry run, the real run): `admin`
+  // is the AND of the two switches, from this app's own storage, and nothing a request carries can say otherwise.
+  const trustedNow = () => ({ admin: adminRequestsAllowed() && adminModeOn(), contacts: contactsAllowed() });
   // Whether a localStorage key (a `storage` event from another tab) is one of this card's settings, so that the card can say what is stored.
-  const SETTING_KEYS = [KEY_ON, KEY_PORT, KEY_CODE, KEY_FLAGGED, KEY_SUSPENDED, KEY_CONTACTS];
+  // Admin Mode itself is one: the admin control is drawn disabled while it is off.
+  const SETTING_KEYS = [KEY_ON, KEY_PORT, KEY_CODE, KEY_FLAGGED, KEY_SUSPENDED, KEY_CONTACTS, KEY_ADMIN, KEY_ADMIN_MODE];
   // A storage event names the key as it is stored: the demo sandbox's own have the prefix js/ui.js gives them.
   const isSettingKey = (key) => key === null || SETTING_KEYS.map((k) => (global.IS_DEMO ? 'demo:' + k : k)).includes(key);
 
@@ -505,7 +520,8 @@
       return countHidden(state, looked, name, input) ? suspend(state, name) : looked;
     }
 
-    // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes.
+    // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes. (A change that needs Admin
+    // Mode is refused here, with no dialog, unless the person has allowed admin requests and Admin Mode is on: ruling A2.)
     const first = await Commands.runExternal(name, input, { dryRun: true }, trustedNow());
     if (countHidden(state, first, name, input)) return suspend(state, name);
     if (!first.ok) return first;
@@ -525,17 +541,19 @@
       if (!dry.ok) return dry;                                  // the request cannot be carried out any more
       const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
       const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
-      const danger = !!def.destructive || wouldAsk.some((q) => q && q.danger);
+      const danger = dialogIsDanger(def, mine, wouldAsk);
       const shown = approvalHtml(def, input, mine, wouldAsk, danger, '');
       const yes = await askPerson(state, notice ? approvalHtml(def, input, mine, wouldAsk, danger, notice) : shown);
       if (state.withdrawn) return declined(name);
       if (!yes || state.cancelled) return declined(name);
 
+      // Allow was pressed: Admin Mode and the setting are read again, right now (ruling A2). If either was switched off while the
+      // dialog was open, a change that needs Admin Mode is refused by the command layer itself (admin-required) and nothing is run.
       const fresh = await dryRunNow();
-      if (!fresh.ok) return fresh;
+      if (!fresh.ok) return notifyIfAdminLost(fresh);
       const freshMine = Commands.forPerson(fresh);
       const freshAsk = Array.isArray(freshMine.wouldAsk) ? freshMine.wouldAsk : [];
-      const freshDanger = !!def.destructive || freshAsk.some((q) => q && q.danger);
+      const freshDanger = dialogIsDanger(def, freshMine, freshAsk);
       if (approvalHtml(def, input, freshMine, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
 
       // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
@@ -552,9 +570,24 @@
         state.changed = true;
         UI().toast('Assistant: ' + (Commands.forPerson(result).message || def.title));
         if (global.App && typeof global.App.refresh === 'function') global.App.refresh();
+      } else {
+        notifyIfAdminLost(result);
       }
       return result;
     }
+  }
+
+  // The dialog is a danger dialog (the red button is Deny) for a removal, for a question that is itself dangerous, and for every
+  // change that needs Admin Mode (ruling A2: those are the changes the facility's side makes).
+  const dialogIsDanger = (def, mine, wouldAsk) => !!def.destructive || mine.needsAdmin === true || wouldAsk.some((q) => q && q.danger);
+
+  // Admin Mode (or the setting) went off between the dialog and Allow: nothing was run. The assistant is told admin-required, in
+  // its fixed sentence; the person is told here, in words.
+  function notifyIfAdminLost(res) {
+    if (res && res.ok === false && Array.isArray(res.errors) && res.errors.some((e) => e && e.code === 'admin-required')) {
+      UI().toast('Nothing was changed: the assistant\u2019s request needs Admin Mode, and Admin Mode or admin requests were switched off before you pressed Allow.', 'error', 7000);
+    }
+    return res;
   }
 
   const CHANGED_NOTICE = 'This request changed while you were deciding.';
@@ -965,6 +998,7 @@
     return `
       <div class="head"><span class="modal-title">${ic(danger ? 'alert' : 'sparkles')} Assistant Request</span>${demo}</div>
       <div class="body"><div class="stack">
+        ${dry.needsAdmin === true ? '<div class="ar-admin" role="alert">This change needs Admin Mode.</div>' : ''}
         ${notice ? `<div class="ar-changed" role="alert">${esc(notice)}</div>` : ''}
         ${dry.hiddenCharacters ? '<div class="ar-hidden" role="alert">This request contains hidden characters. They will be stored as _.</div>' : ''}
         <div class="ar-command">${esc(visible(def.title))}${def.destructive ? ' <span class="badge danger">Removes or cancels something</span>' : ''}</div>
@@ -1125,7 +1159,7 @@
     start, stop, setEnabled, saveSettings,
     status: () => status,
     enabled, port, code,
-    contactsAllowed, setContactsAllowed, isSettingKey,
+    contactsAllowed, setContactsAllowed, adminRequestsAllowed, setAdminRequestsAllowed, isSettingKey,
     suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,
     describe,
     onChange(fn) { listeners.push(fn); },

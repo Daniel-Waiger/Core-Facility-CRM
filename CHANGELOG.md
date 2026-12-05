@@ -3,6 +3,20 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.16.0] — 2026-12-05
+
+### Added
+- **The assistant can now ask for changes that need Admin Mode, and you allow each one.** A new switch on the Assistant Connection card, "Let the Assistant Request Admin Changes", is off by default. Turning it on needs Admin Mode and a confirmation (the red button is Cancel; the other reads "Allow Admin Requests"); turning it off is open to everyone and takes effect on the next request. While it is on and Admin Mode is on too, the assistant can ask for what a person with Admin Mode can do through the app's commands: adding, editing, retiring, deleting and restoring people, instruments, training records, grants and service entries; creating, archiving, restoring and duplicating projects; and the billing decisions inside bookings (a manual discount, a lab's group discount, waiving a started booking's charge, moving a started booking, lowering its total). It cannot reach Settings, Restore Backup, Clear All Data, list terms, renames or files, none of which are commands, and it still cannot read the security flags.
+- **The approval dialog says "This change needs Admin Mode." at the top** for such a request, is a danger dialog (the red button is Deny), shows what is stored beside what will be, names the record, and carries the Admin Mode Decision and every other question the change would ask, so you answer one dialog and not two.
+- **Admin Mode and the setting are checked again when you press Allow.** If either is switched off, here or in another tab, while the dialog is open, nothing is run, the assistant is told "admin-required", and a toast tells you so.
+- **The helper tells the assistant** that a tool marked "Needs Admin Mode." works only if you have allowed admin requests and Admin Mode is on, and that every change waits for your Allow.
+
+### Changed
+- **The assistant no longer always has a normal user's reach.** It still does by default (the new switch is off). With the switch on and Admin Mode on, it can ask for every command it is offered; what is not a command (Settings, backups, clearing data, list terms, renames, files) and the security flags stay out of its reach. Every change, with or without Admin Mode, still waits for your Allow: there is no setting that lets a change through without the dialog.
+- **The refusal the assistant gets for a request that needs Admin Mode now says how to allow it** (the switch in Settings and Admin Mode), in the same fixed sentence whatever was asked.
+- **A lookup only a person may use is unknown to the assistant by name,** not only absent from its tool list (the security flags).
+- **Contact details stay hidden from the assistant while admin requests are allowed,** and the tests that compare a right and a wrong guess of a contact value now run every command with Admin Mode granted as well as without it.
+
 ## [1.15.0] — 2026-12-02
 
 ### Added

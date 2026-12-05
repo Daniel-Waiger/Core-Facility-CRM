@@ -242,8 +242,8 @@
       description: def.description,
       readOnly: !!def.readOnly,
       destructive: !!def.destructive,
-      // `internal`: a lookup only a person at the app can use (it needs Admin Mode, which an
-      // outside caller never has). It is a real command, but the assistant is not offered it.
+      // `internal`: a lookup only a person at the app can use (it needs Admin Mode). It is a real command, but the assistant is
+      // not offered it, and runExternal answers it as an unknown command whatever Admin Mode the caller is granted (ruling A2).
       internal: !!def.internal,
       // `fromRequest`: a lookup that works its answer out from what it was sent (a price, a clash check) instead of
       // reading records. Its answer is built like a change's for an assistant whose contacts are hidden (see
@@ -1669,7 +1669,7 @@
      The person reads the full wording (Commands.forPerson); the assistant reads a lookup for what was stored. */
 
   const SAYS = {
-    'admin-required': 'That needs Admin Mode, which only a person can switch on in the app.',
+    'admin-required': 'That needs Admin Mode. It works only if the person has allowed admin requests in the app\u2019s Settings and Admin Mode is on, and even then the person must allow each change.',
     'already-archived': 'That is already archived.',
     'already-cancelled': 'That is already cancelled.',
     'already-linked': 'That is already assigned.',
@@ -1967,6 +1967,7 @@
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
       shown: Array.isArray(c.shown) ? c.shown.slice() : null,
       innerLogs: [],      // commands run as steps of this one through h.call, each logged as its own line
+      adminUsed: false,   // set by h.admin once Admin Mode let a step through: the person's dialog says "This change needs Admin Mode."
       asked: {},          // how many times each confirmation has been asked in this run
       now: c.now instanceof Date ? c.now : null
     };
@@ -2152,6 +2153,7 @@
       admin(message, opts) {
         const text = message || 'Only Admin Mode can do this';
         if (!ctx.admin) stop('admin-required', text);
+        ctx.adminUsed = true;
         // In the app, the person who switched Admin Mode on is the one pressing the button. An
         // outside caller is not that person: Admin Mode being on must not let an assistant give
         // a discount or lower a charge unseen, so each such decision is put to a person.
@@ -2387,6 +2389,10 @@
       const res = { ok: true, command: name, message: (out && out.message) || '' };
       if (out && out.id != null) res.id = out.id;
       if (out && out.data !== undefined) res.data = out.data;
+      // An outside caller got through a step that needs Admin Mode (owner's ruling A2): the person's approval dialog says so at
+      // the top (`Commands.forPerson(result).needsAdmin`). It is not an enumerable key, so it is in no copy, spread or JSON
+      // text of the result: the caller is told nothing by it.
+      if (c.actor === 'ai' && c.adminUsed) Object.defineProperty(res, 'needsAdmin', { value: true, enumerable: false });
       return res;
     };
 
@@ -2431,7 +2437,9 @@
                  cannot say a person already agreed, and cannot move the clock to get past a rule
                  that depends on whether a booking has started.
        trusted   comes from the app's own code, never from the caller:
-                   admin    whether Admin Mode is on in this browser
+                   admin    true only when the app says so: the person has allowed the assistant to request Admin Mode changes (a Settings
+                            switch) AND Admin Mode is on, decided by the bridge for each request (owner's ruling A2). Only the boolean true counts.
+                            Even then a gated command asks a person (the "Admin Mode Decision"), and the bridge puts every change to one
                    approve  async (confirm, { command, input }) → true | false. Asks the PERSON,
                             in the app, and resolves to their answer.
 
@@ -2506,6 +2514,14 @@
        trusted.contacts   true only when the person has allowed the assistant to see contact details */
   async function runExternal(name, input, request, trusted) {
     const t = trusted || {};
+    // A lookup only a person at the app may use (`internal`: security.flags) does not exist for an outside caller, by name
+    // either: it is refused as unknown, whatever Admin Mode is allowed (owner's ruling A2 keeps it closed).
+    const internal = !!registry[name] && registry[name].internal === true;
+    if (internal) {
+      const unknown = { ok: false, command: name, errors: [{ code: 'unknown-command', message: `There is no command named "${name}"` }] };
+      if (t.contacts === true) return unknown;
+      return forAssistant(unknown, name, null, { idx: buildContactIndex(contactRows()), cache: new Map() });
+    }
     if (t.contacts === true) return runExternalFull(name, input, request, t);
     const def = registry[name];
     // A real change may rewrite the very values that should be hidden (a person's email), so what was

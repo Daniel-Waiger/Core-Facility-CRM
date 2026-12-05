@@ -1262,6 +1262,7 @@ textarea.input { resize: vertical; min-height: 74px; }
    "Will Be" row) cannot pass for a part of the dialog itself. */
 .ar-val { max-height: 9.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; padding: 4px 8px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface-2); }
 .ar-changed { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--warning); background: var(--surface-2); font-size: 13px; font-weight: 600; }
+.ar-admin { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--danger); background: var(--surface-2); color: var(--danger); font-size: 13px; font-weight: 600; }
 .ar-hidden { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--danger); background: var(--surface-2); color: var(--danger); font-size: 13px; font-weight: 600; }
 .ar-meta { margin-top: 2px; font-size: 11.5px; color: var(--text-faint); }
 .ar-note { font-size: 12.5px; color: var(--text-muted); font-style: italic; }

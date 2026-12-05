@@ -1146,7 +1146,10 @@
       let retained;
 
       if (started && adminOn && total > 0) {
-        // BK-60 / CT-05: a person in Admin Mode chooses; the Settings rules do not apply.
+        // BK-60 / CT-05: a person in Admin Mode chooses; the Settings rules do not apply. Whether the charge of a started booking is
+        // kept or waived is a use of Admin Mode like any other (owner's ruling A2: an outside caller granted it says so in the
+        // person's dialog, and its own `billing` answer is the one question, so the Admin Mode decision is not asked twice).
+        h.admin('Only Admin Mode can choose whether the charge of a booking that has already started is kept or waived', { coveredByChoice: 'billing' });
         const billing = h.choice('billing', {
           title: 'Cancel Booking',
           message: `"${mt.title}" has already passed its start time, so the facility held that slot. The booking stays on the record either way — does its ${money} charge still count toward Project Costs?`,

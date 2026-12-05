@@ -57,6 +57,26 @@ describe('the chapter quotes the app', () => {
     assert.match(read('README.md'), /Let the Assistant See Contact Details/);
   });
 
+  test('the admin requests control, its confirmation and the dialog line are quoted as the app words them (owner\'s ruling A2)', () => {
+    const app = read('js/app.js');
+    const card = views.slice(views.indexOf('function assistantCard'), views.indexOf('function settings()'));
+    for (const text of ['Let the Assistant Request Admin Changes', 'Let the Assistant Request Admin Changes?', 'Allow Admin Requests']) {
+      assert.ok(app.includes(text) || card.includes(text), 'the app has no "' + text + '"');
+      assert.ok(chapterText.includes(text), 'the chapter never mentions "' + text + '"');
+    }
+    assert.ok(bridge.includes('This change needs Admin Mode.'), 'the dialog has the line');
+    assert.ok(chapterText.includes('This change needs Admin Mode.'), 'and the chapter quotes it');
+    assert.ok(chapterText.includes('Letting the assistant ask for Admin Mode changes'));
+    for (const page of ['docs/manual/settings-admin.html', 'docs/manual/glossary-faq.html', 'docs/manual/big-ideas.html']) assert.match(read(page), /Request Admin Changes|ask for changes that need Admin Mode|admin-requests/, page);
+    assert.match(read('README.md'), /Let the Assistant Request Admin Changes/);
+    assert.match(read('docs/index.html'), /Let the Assistant Request Admin Changes/);
+    assert.ok(!/(never|not) (gets|has|have) Admin Mode|always treated as if Admin Mode were off|is always `false`/i.test(chapterText + read('README.md') + read('docs/manual/settings-admin.html') + read('docs/manual/big-ideas.html')), 'no page still says the assistant never has Admin Mode');
+    // The chapter's list of what the setting opens is the commands that need Admin Mode.
+    const tools = JSON.parse(read('connector/tools.json'));
+    for (const name of ['people.create', 'instruments.update', 'training.create', 'grants.retire', 'serviceEntries.cancel', 'projects.archive']) assert.match(tools.find((t) => t.name === name).description, / Needs Admin Mode\.$/, name);
+    assert.ok(chapterText.includes('Allowing This Also Answers Yes To'));
+  });
+
   test('the approval dialog’s headings and buttons the chapter names are the dialog’s', () => {
     const dialog = bridge.slice(bridge.indexOf('function approvalHtml'), bridge.indexOf('// "N more requests waiting"'));
     const rows = bridge.slice(bridge.indexOf('function rowHtml'), bridge.indexOf('function approvalHtml'));

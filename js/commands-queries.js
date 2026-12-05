@@ -791,7 +791,7 @@
     title: 'Security Flags',
     description: 'The security flags the app has recorded, newest first: each time hidden characters (invisible or text-reordering characters) were found in what a person typed or the assistant sent, and were stored as an underscore instead. Each flag gives when it happened, who (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id, which fields (one flag for each save or request, naming its fields), and how many characters. A flag never holds a copy of the text. Filter by actor.' + PAGING + ' Needs Admin Mode.',
     readOnly: true,
-    internal: true,       // a person at the app reads it; the assistant never has Admin Mode, so it is not offered the tool
+    internal: true,       // a person at the app reads it; the assistant is not offered the tool, and runExternal answers it as unknown (ruling A2)
     input: {
       type: 'object',
       properties: {

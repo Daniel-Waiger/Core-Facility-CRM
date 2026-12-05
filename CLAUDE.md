@@ -104,8 +104,10 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
 - `js/bridge.js` (`Bridge`) and `connector/server.js` — the assistant connector (off until the person
   turns it on in Settings). The helper is a dependency-free Node program an AI assistant talks to over
   MCP; the bridge is the tab's half. Neither holds a rule or a write: every request ends in
-  `Commands.runExternal` with `admin: false`, and every change waits for an Allow in the approval
-  dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
+  `Commands.runExternal`, with `admin` true only while the person has switched on "Let the Assistant
+  Request Admin Changes" AND Admin Mode is on in the tab (owner's ruling A2, decided per request by the
+  bridge from the app's own storage and again at Allow), and every change, with or without Admin Mode,
+  waits for an Allow in the approval dialog. Rules that keep it safe, each with a test (`test/unit/connector-server.test.js`,
   `test/browser/assistant-connector.spec.js`): the helper must prove it knows the pairing code
   (HMAC challenge–response, `connector/README.md`) before the tab sends anything derived from it, and
   the code itself is never sent; the session token travels in a header and dies with its stream;
@@ -161,10 +163,12 @@ level the app will use when users are managed later. It is held in three places,
 
 1. **The command** — `h.admin('Only Admin Mode can <verb phrase>')` is the FIRST statement of the
    handler, before any other refusal, so a person without Admin Mode is told that and not asked to
-   fix a field. This is what binds an outside caller: the assistant bridge always runs with Admin
-   Mode off, so it gets exactly a normal user's reach (and `h.admin` would put even an Admin Mode
-   *on* to a person as an "Admin Mode Decision"). Each gated command's description ends "Needs
-   Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
+   fix a field. This is what binds an outside caller: the assistant bridge runs with Admin Mode off
+   unless the person has switched on "Let the Assistant Request Admin Changes" (ruling A2) and Admin
+   Mode is on, so by default it gets exactly a normal user's reach, and when it does have Admin Mode
+   `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
+   approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
+   ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
    `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
@@ -172,9 +176,10 @@ level the app will use when users are managed later. It is held in three places,
    forces the choice: it fails for any command in neither `ADMIN_COMMANDS`
    (`test/unit/helpers/commands.js`) nor `OPEN_COMMANDS` (that file), and checks both lists —
    gated ones refuse `admin-required` first with nothing written, open ones still work. The one
-   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test (the
-   assistant never has Admin Mode, so it can never read the flags) and is defined `internal: true`, so
-   `Commands.list({ assistant: true })`, and with it `connector/tools.json`, leaves it out.
+   read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test and is
+   defined `internal: true`: `Commands.list({ assistant: true })`, and with it `connector/tools.json`,
+   leaves it out, and `runExternal` answers it as an unknown command, by name too, whatever Admin Mode
+   the assistant is granted (ruling A2 keeps it closed).
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
    list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
@@ -317,7 +322,7 @@ own dialogs build it, so it must never be handed anything that came from outside
 is for a caller outside the app (the assistant bridge, `js/bridge.js`). It believes only the command's input and
 `dryRun`; whatever else the request says (`actor`, `admin`, `confirmed`, `now`) is ignored, so an
 assistant cannot declare itself an admin, claim a person already agreed, or move the clock past
-a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin`, and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). A `confirm` is
+a "has it started?" rule. Admin Mode comes from the app's own `trusted.admin` (only the boolean `true` counts; the bridge computes it, see "Assistant connector", and a field named `admin` or `trusted` anywhere in a request grants nothing), and whether contact details may be shown from `trusted.contacts` (ruling D1, see "Assistant connector"). With `trusted.admin` true, `h.admin` marks the result `needsAdmin` (a non-enumerable key, read only through `Commands.forPerson(result).needsAdmin` by the approval dialog, in no copy or JSON text the caller gets). A `confirm` is
 **never handed back as a code to send again** (the caller could simply send it): `runExternal`
 awaits `trusted.approve(confirm, …)`, which asks the person in the app, and only their yes
 continues — with no `approve` the command is refused (`approval-unavailable`), and a no is
@@ -542,7 +547,9 @@ only reader is the `changes.list` lookup.
   field `type: ['string', 'null']` (or `['integer', 'null']`) and treat both alike.
 - Under `runExternal`, a command that asks nothing runs with no person's yes at all. The bridge
   already puts every non-read-only command to a person (the Assistant Request dialog), so a new
-  write command needs nothing extra there; add it to `connector/tools.json` (see below).
+  write command needs nothing extra there; add it to `connector/tools.json` (see below), and give it a
+  row in the `REQUEST` table of `test/browser/assistant-admin-requests.spec.js` (its test fails until it has
+  one: that table proves, for every change, that nothing is written before Allow).
 
 ### Assistant connector (1.15.0): an AI assistant in Claude Desktop, through the open tab
 
@@ -555,9 +562,13 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
    optional `dryRun` the helper strips out), plus its own `connector_status`.
 2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
    the tab that may write; turns each request into `Commands.runExternal(name, input, ctx,
-   { admin: false, approve })`. **`admin` is always `false`**, whatever Admin Mode is in the tab, so
-   the assistant has a normal user's reach (see "Admin Mode is the permission level"). A lookup and a
-   dry run run at once; any other request waits until the person has no dialog open (the guided tour
+   { admin, contacts, approve })`. **`admin` (ruling A2) is true only while the person has switched on
+   "Let the Assistant Request Admin Changes" (`assistant-bridge-admin`) AND Admin Mode is on in this tab**
+   (`trustedNow()` reads both from `UI.storage`, per request, never from the request), so by default the
+   assistant has a normal user's reach (see "Admin Mode is the permission level"). It is read again for the dry
+   run that fills the dialog, for the dry run after Allow and for the real run: a change that needs Admin
+   Mode is then refused `admin-required` by the command layer if either was switched off while the dialog
+   was open, nothing is run, and the person gets a toast. A lookup and a dry run run at once; any other request waits until the person has no dialog open (the guided tour
    counts as one), does a dry run **at that moment** and builds the Assistant Request dialog from it,
    and after Allow does one more dry run: if anything the dialog showed (message, totals, Now values,
    questions) would now read differently, nothing is run and the dialog opens again with "This request
@@ -565,8 +576,14 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
    Deny, Esc, navigating away, the helper withdrawing the request and 290 seconds of silence are all
    Deny. One request at a time, a few allowed to wait. An answer the helper refuses is retried three
    times; if a change was made and the assistant still could not be told, the person gets a toast.
+   **There is no setting, flag or code path that lets a change run without the dialog**: the only real run of
+   a change in `bridge.js` comes after `askPerson` resolved true and a fresh dry run still read as the dialog
+   did; a dry run and a lookup run at once because they change nothing (a lookup runs inside `DB.preview`).
+   `test/browser/assistant-admin-requests.spec.js` proves it for every change in `connector/tools.json`: a
+   command with no row in its `REQUEST` table fails its own test, so a new command cannot go uncovered.
 3. **The Settings card** (`assistantCard` in `views.js`, the `assistant-*` cases in `app.js`): switch,
-   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, Recent Assistant Changes.
+   Helper Port, Pairing Code (Show, Generate Code, Copy), the status line, the two choices below (contact
+   details, admin requests) and Recent Assistant Changes.
 
 **The handshake, in three lines** (HMAC-SHA-256, details in `connector/README.md`): the tab sends a
 random nonce and the helper must answer with a proof of the pairing code bound to its port, plus a
@@ -693,6 +710,65 @@ rules, the questions, the change history, a read of `bridge.js`), the four files
 helper is sent no contact detail for a lookup, a dry run or an approved change; the dialog still shows the person the question; the
 switch, two tabs). Still visible to the assistant: names, labs, departments, positions, notes, projects, bookings, costs, staff rates
 and grants (the owner may decide to hide more).
+
+**The assistant may REQUEST Admin Mode changes (1.16.0, owner's ruling A2), and each takes effect only after a
+person approves it.** It replaces the earlier decision "the assistant never has Admin Mode". The rule is coded,
+not worded: nothing sent to the assistant makes it so, and the sentences the helper and the descriptions say
+are a courtesy to it.
+
+- **The setting**: "Let the Assistant Request Admin Changes" on the Assistant Connection card, `UI.storage` key
+  `assistant-bridge-admin` (namespaced in the demo sandbox like the others), off by default. Turning it ON is
+  `assistant-admin-on` (in `ADMIN_ACTS`, `requireAdmin`, the control disabled with the usual hint, a danger
+  confirmation whose button is "Allow Admin Requests", the box shows the STORED state until it is accepted);
+  turning it OFF is `assistant-admin-off` and is open. It is held with the same guarantees as the
+  contact-details control: a read-only tab cannot change it (`tabGate`, `assistantReadOnly`), a `storage` event
+  repaints the card in every tab (`Bridge.isSettingKey` also names `admin-mode`, so the control's disabled state
+  follows Admin Mode in another tab), and a refused click puts the box back (`handleAct`). With it on and Admin
+  Mode off the card says so and the assistant is still refused: the control shows the state it is in, not
+  whether it works.
+- **When the assistant has Admin Mode**: `trusted.admin = adminRequestsAllowed() && adminModeOn()`, computed
+  by `trustedNow()` in `js/bridge.js` from the app's own storage for each dry run and the real run (never from
+  anything in the request; `Commands.runExternal` believes only the boolean `true`). Without it a gated
+  command is refused `admin-required` at the first dry run, with no dialog, in one fixed sentence that says how a
+  person allows it (`SAYS['admin-required']`).
+- **What it can then request**: every command in `Commands.list({ assistant: true })`. The gated ones (`people.*`,
+  `instruments.*`, `training.*`, `grants.*`, `serviceEntries.*`, `projects.create|archive|restore|duplicate`) and
+  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount,
+  waiving a started booking's charge through `billing`, B17 moves, lowering a started booking's total). What
+  stays closed is everything that is not a command (Settings, Restore Backup, Clear All Data, list terms,
+  renames, files) and `security.flags`, which `runExternal` answers as an unknown command even by name.
+- **The dialog**: `h.admin` records that Admin Mode let a step through (`ctx.adminUsed`), and the successful
+  result carries a non-enumerable `needsAdmin`. `bridge.js` reads it through `Commands.forPerson`: the dialog
+  gets a red line, "This change needs Admin Mode.", is a danger dialog (the red button is Deny), and lists the
+  core's "Admin Mode Decision" and every other question under "Allowing This Also Answers Yes To", so the person
+  answers ONE dialog; Allow answers exactly those questions, each once, and anything the real run asks beyond them
+  is asked as before. It shows Now beside Will Be, the record it belongs to and a booking's old and new totals as
+  it does for any change; each billing decision reaches the person with its real consequence (the choice
+  question carries the charge and "The assistant chose: ...").
+- **Allow-time check**: after Allow the bridge dry-runs again with a fresh `trustedNow()`; if Admin Mode or the
+  setting went off while the dialog was open, the command layer refuses `admin-required`, nothing runs, the
+  assistant is told in the fixed sentence and the person gets a toast (`notifyIfAdminLost`). A change that needs
+  no Admin Mode is unaffected. If the dialog would read differently (for example a started booking's choice
+  vanishes with Admin Mode), the usual "This request changed while you were deciding." dialog opens again.
+- **Contact details (ruling D1) with admin on**: the people commands take contact values as input, and the
+  assistant's copy is still constructed (a fixed sentence per code, no echo; the namesake and duplicate
+  questions are marked `assistant: { drop: true }` where they exist only because a value matched). The
+  differential walks (`helpers/differential.js`: `modesFor` sends every command with `admin: true` as well as
+  without, `ADMIN_TRUST`; `steeredWalk({ admin: true })`) and `commands-data-minimisation-admin.test.js`
+  (duplicate-contact, namesake, `identifier-required`, `invalid-orcid`, "removes the last identifier", for
+  `people.create`, `people.update` and `projects.create` with `newPi`) hold with `trusted.admin === true`; the person's dialog
+  shows the full "Possible Duplicate".
+- **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
+  the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
+  refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the
+  bridge must do the same (dry run first).
+- **Tests that guard it**: `commands-assistant-admin.test.js` (the core: the grant, `approve`,
+  `approval-unavailable`, a field named `admin` at any depth, every change writes nothing on a dry run and when
+  turned down), `commands-data-minimisation-admin.test.js` and the walks above, `connector-tools.test.js`
+  (internal commands are unknown by name), `assistant-docs.test.js`, and `test/browser/assistant-admin-requests.spec.js`
+  (the table over every change, the Allow-time check, the setting's control in one tab and two, the end-to-end
+  flows: `people.create` with contact details hidden, `instruments.update` of a cost, `serviceEntries.cancel` with
+  waive, `projects.archive` in both branches, a booking's manual discount).
 
 **Anything from a request is untrusted text:** escaped before it reaches the page, never HTML, a
 selector or a `data-act`. **Hidden characters (H1):** the bridge only COUNTS the requests whose result carries `hiddenCharacters`

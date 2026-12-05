@@ -391,7 +391,7 @@ describe('no oracle: while hidden, a lookup does not match on contact details', 
 /* ================================================================ questions and refusals */
 
 describe('a question a write command asks quotes contact details: the person reads it whole, the assistant does not', () => {
-  // With Admin Mode on (only possible for a caller the app itself trusts: the bridge never has it) every
+  // With Admin Mode on (only for a caller the app itself trusts: the bridge, while the person allows admin requests and Admin Mode is on) every
   // gated decision is also put to a person, so the questions are picked out by their code.
   const ADMIN_HIDE = { admin: true };
   const ADMIN_SHOW = { admin: true, contacts: true };
