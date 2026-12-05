@@ -774,7 +774,15 @@ are a courtesy to it.
   without, `ADMIN_TRUST`; `steeredWalk({ admin: true })`) and `commands-data-minimisation-admin.test.js`
   (duplicate-contact, namesake, `identifier-required`, `invalid-orcid`, "removes the last identifier", for
   `people.create`, `people.update` and `projects.create` with `newPi`) hold with `trusted.admin === true`; the person's dialog
-  shows the full "Possible Duplicate".
+  shows the full "Possible Duplicate". **A namesake question is the same sentence whether or not an identifier is shared too**
+  (second review of 1.16.0, B1): `askAboutLookAlikes` gives the assistant the fixed `duplicate-name` sentence for a name match and
+  drops the question only when it exists because a contact value matched (a namesake's description, or "the email is the same
+  too", would confirm a guess, and the interpolated sentence echoes the request's name). The walker's `namesake` option
+  (`D.withNamesake`) sends every command that takes a name and identifiers in one request with the name of a person on record.
+  **"[hidden]" is never stored as a contact detail** (S1): for an outside caller, `execute` in `js/commands.js` refuses a contact
+  field (and a `newPi` field) whose trimmed, case-folded value is `[hidden]` with `hidden-marker` before any question, a dry run
+  included, by what the request holds alone. The approval dialog says what a reinstated booking or service entry's charge does
+  (`chargeRows` in `js/bridge.js`: reads only).
 - **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
   the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
   refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the

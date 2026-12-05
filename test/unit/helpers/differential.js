@@ -240,7 +240,7 @@ const modesFor = (def) => (def.readOnly
 
 /* The walk. `shapes` are the shapes to use; `allKinds` the names of those that use all seven kinds of guess at every place (the others take
    one kind per place, in turn, so that each kind is used at about a seventh of the places). Returns { problems, sent }. */
-async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, forms }) {
+async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, forms, namesake }) {
   const GS = guesses || GUESSES;
   const problems = []; let sent = 0; let turn = 0;
   const own = ownWords(Commands);
@@ -271,7 +271,10 @@ async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, for
   };
   for (const def of Commands.list({ assistant: true })) {
     if (commands && !commands.includes(def.name)) continue;
-    const base = sample(def.inputSchema);
+    let base = sample(def.inputSchema);
+    // `namesake`: every command that takes a person's name and identifiers in one request is sent with the name of a person on record too,
+    // so the namesake question is asked whatever the guess is (review of 1.16.0, B1). Others are left out of that walk.
+    if (namesake) { base = namesake(def, base); if (!base) continue; }
     for (const spot of places(def.inputSchema, [], [])) {
       for (const shape of shapes) {
         turn += 1;
@@ -313,6 +316,18 @@ async function walkNames({ Commands, reseed, shapes }) {
   return { problems, sent };
 }
 
+
+/* A request that names a person already on record (Alice Levi, who holds the guesses) in the same request that carries identifiers: people.create and people.update (a
+   rename onto the namesake) and projects.create with a new PI. Returns the input, or null for a command that has no such place. */
+const IDENTIFIERS = ['email', 'mobile', 'workId', 'orcid', 'otherId'];
+function withNamesake(def, base) {
+  const props = (def.inputSchema && def.inputSchema.properties) || {};
+  const hasIds = (o) => IDENTIFIERS.some((k) => o && o[k]);
+  if (props.name && hasIds(props)) return Object.assign(clone(base), { name: 'Alice Levi' }, props.id ? { id: 2 } : {});
+  const pi = props.newPi && props.newPi.properties;
+  if (pi && pi.firstName && hasIds(pi)) return Object.assign(clone(base), { newPi: Object.assign({}, base.newPi, { firstName: 'Alice', lastName: 'Levi' }) });
+  return null;
+}
 
 /* ---------------- steered numbers: a count, a total, an amount, a duration the request can produce ----------------
    The other walks send a guess and compare a right one with a wrong one. This one turns it round: the REQUEST is fixed and what is STORED
@@ -437,4 +452,4 @@ async function steeredWalk({ Commands, DB, requests, limit, admin }) {
   return { problems, sent, compared };
 }
 
-module.exports = { ADMIN_TRUST, plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
+module.exports = { withNamesake, ADMIN_TRUST, plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };

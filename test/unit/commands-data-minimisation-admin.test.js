@@ -228,6 +228,20 @@ describe('people.retire that deletes: what the person is told about the contact 
   });
 });
 
+describe('people.retire that deletes: a person whose only contact values are former ones (review of 1.16.0, nit b)', () => {
+  test('the person reads the sentence too, because the delete drops the former values as well', async () => {
+    reseed();
+    DB.run("INSERT INTO people (id,name,type) VALUES (11,'Former Fay','PhD')");
+    DB.run('INSERT INTO former_contacts (person_id,kind,value,at) VALUES (11,?,?,?)', ['email', 'fay.old@x-example.org', '2026-01-01T00:00:00Z']);
+    const dry = await Commands.runExternal('people.retire', { id: 11 }, { dryRun: true }, { admin: true });
+    const q = Commands.forPerson(dry).wouldAsk.find((x) => x.code === 'delete');
+    assert.match(q.message, /contact details will no longer be hidden from the assistant/);
+    DB.run("INSERT INTO people (id,name,type) VALUES (12,'Nothing Ned','PhD')");
+    const none = Commands.forPerson(await Commands.runExternal('people.retire', { id: 12 }, { dryRun: true }, { admin: true })).wouldAsk.find((x) => x.code === 'delete');
+    assert.doesNotMatch(none.message, /no longer be hidden/);
+  });
+});
+
 describe('projects.create with a new PI: the PI is registered in the same step, under the same rules', () => {
   const pi = (extra) => ({ firstName: 'Zed', lastName: 'Zeta' }, Object.assign({ firstName: 'Zed', lastName: 'Zeta' }, extra));
   for (const k of ['email', 'mobile', 'workId', 'orcid', 'otherId']) {
@@ -261,5 +275,135 @@ describe('the other facility-side changes: a guess in any text reads the same, w
       ['people.create', (v) => ({ name: 'Zed Zeta', email: 'zed@x-example.org', note: v })]
     ];
     for (const [name, make] of cases) for (const g of GUESSES) await alike(`${name} ${g.kind}`, name, make, g);
+  });
+});
+
+/* Review of 1.16.0, B1: the question about a person of the same name. Its wording used to depend on whether an identifier was shared too
+   (the description of the namesake, "(Seed Lab, [hidden], [hidden])", against the fixed sentence), so one silent dry run per guess told an assistant
+   whether a value it guessed was on record. The assistant's copy is now the fixed sentence in both cases and holds nothing of the namesake. */
+describe('a person of the same name: the question reads the same whether or not an identifier is shared (review of 1.16.0, B1)', () => {
+  const COL = { email: 'email', mobile: 'mobile', workId: 'work_id', orcid: 'orcid', otherId: 'other_id' };
+  // [field, as stored, right guesses (the same value written another way), a wrong guess of the same shape]
+  const SHAPES = [
+    ['email', 'dana.doe@x-example.org', ['dana.doe@x-example.org', 'DANA.DOE@X-EXAMPLE.ORG'], 'dana.dox@x-example.org'],
+    ['mobile', '052-026 1220', ['0520261220', '+972 52-026-1220'], '0520261221'],
+    ['workId', 'W-4471 ', ['W-4471', 'w-4471'], 'W-4472'],
+    ['orcid', '0000-0002-1825-0097', ['0000-0002-1825-0097', '0000000218250097', 'https://orcid.org/0000-0002-1825-0097/'], '0000-0001-5109-3700'],
+    ['orcid', '0000-0002-1825-009x', ['0000-0002-1825-009X'], '0000-0002-1825-008x'],
+    ['otherId', 'OX-9911', ['OX-9911', 'ox-9911'], 'OX-9912']
+  ];
+  const strip = (r) => JSON.stringify(r).replace(/"at":"[^"]*"/g, '');
+  const setup = (field, stored, holder) => {
+    reseed();
+    DB.run("INSERT INTO people (id,name,type,email,is_retired) VALUES (60,'Holder Hal','PhD','hal@x-example.org',?)", [holder === 'retired' ? 1 : 0]);
+    if (holder === 'former') DB.run('INSERT INTO former_contacts (person_id,kind,value,at) VALUES (60,?,?,?)', [COL[field], stored, '2026-01-01T00:00:00Z']);
+    else DB.run(`UPDATE people SET ${COL[field]}=? WHERE id=60`, [stored]);
+    DB.run("INSERT INTO people (id,name,type,email) VALUES (61,'Other Otto','PhD','otto@x-example.org')");
+  };
+  const SCENARIOS = {
+    'people.create (the namesake\'s name)': (f, v) => ['people.create', { name: 'Holder Hal', [f]: v }],
+    'people.update (a rename onto the namesake)': (f, v) => ['people.update', { id: 61, name: 'Holder Hal', [f]: v }],
+    'projects.create (a new PI with the namesake\'s name)': (f, v) => ['projects.create', { title: 'PP', newPi: { firstName: 'Holder', lastName: 'Hal', [f]: v } }]
+  };
+
+  test('current, retired and former holders; five identifiers written several ways; dry run, turned down, allowed: byte for byte the same', async () => {
+    let compared = 0;
+    for (const [field, stored, rights, wrong] of SHAPES) for (const holder of ['current', 'retired', 'former']) {
+      for (const [label, make] of Object.entries(SCENARIOS)) {
+        const run = async (value, mode) => {
+          setup(field, stored, holder);
+          const [name, input] = make(field, value);
+          return strip(await Commands.runExternal(name, input, mode === 'dry' ? { dryRun: true } : {}, { admin: true, approve: async () => mode === 'yes' }));
+        };
+        for (const mode of ['dry', 'no', 'yes']) {
+          const w = await run(wrong, mode);
+          for (const r of rights) {
+            compared += 1;
+            assert.equal(await run(r, mode), w, `${label} ${field} ${JSON.stringify(stored)} (${holder}) guess ${JSON.stringify(r)} (${mode}): a right guess reads differently`);
+          }
+        }
+      }
+    }
+    assert.ok(compared >= 300, `${compared}`);
+  });
+
+  test('the assistant is told the one fixed sentence, once, and neither the namesake nor the request\'s name; the person reads the whole question', async () => {
+    for (const [label, make] of Object.entries(SCENARIOS)) {
+      setup('workId', 'W-4471', 'current');
+      const [name, input] = make('workId', 'W-4471');
+      const dry = await Commands.runExternal(name, input, { dryRun: true }, { admin: true });
+      const asks = (dry.wouldAsk || []).filter((q) => q.code === 'duplicate-name');
+      assert.equal(asks.length, 1, label);
+      assert.equal(asks[0].message, 'Another record has the same name. A person has to confirm.', label);
+      assert.ok(!/Holder|Hal|hal@/i.test(JSON.stringify(dry)), `${label}: nothing of the namesake or of the request's name`);
+      const mine = Commands.forPerson(dry).wouldAsk.find((q) => q.code === 'duplicate-name');
+      assert.ok(mine && mine.message.includes('Holder Hal') && mine.message.includes('W-4471'), `${label}: the person reads the namesake with its identifiers`);
+      assert.match(mine.message, /is the same too/, label);
+    }
+  });
+
+  test('a person at the app, and an assistant allowed to see contact details, still read the namesake and what is shared', () => {
+    setup('workId', 'W-4471', 'current');
+    const ui = Commands.run('people.create', { name: 'Holder Hal', workId: 'W-4471' }, { actor: 'ui', admin: true, dryRun: true });
+    const q = ui.confirm || (ui.wouldAsk || []).find((x) => x.code === 'duplicate-name');
+    assert.ok(q && /W-4471/.test(q.message) && /is the same too/.test(q.message));
+  });
+
+  test('the walk: every command that takes a name and identifiers in one request, with the name of a person on record, at every place', async () => {
+    const { problems, sent } = await D.walk({
+      Commands, reseed, shapes: D.SHAPES.filter((s) => s.cheap), allKinds: ['plain'], namesake: D.withNamesake
+    });
+    assert.ok(sent > 500, `walked only ${sent} requests`);
+    assert.deepEqual(problems.slice(0, 5), [], `${problems.length} problem(s) in ${sent} requests`);
+  });
+});
+
+/* Review of 1.16.0, S1: "[hidden]" is what an assistant is shown in place of a contact detail. Sent back (a whole people.get record into
+   people.update) it would be stored as someone's email, Work ID or Other ID after the person's Allow. */
+describe('the text [hidden] is never stored as a contact detail (review of 1.16.0, S1)', () => {
+  const FIELDS = ['email', 'mobile', 'workId', 'orcid', 'otherId'];
+  const strip2 = (r) => JSON.stringify(r);
+
+  test('people.update and people.create refuse it in each of the five fields, before any question, in a dry run too, whatever is stored', async () => {
+    for (const f of FIELDS) for (const v of ['[hidden]', ' [HIDDEN] ', '[Hidden]']) {
+      for (const [name, input] of [['people.update', { id: 1, [f]: v }], ['people.create', { name: 'Zed Zeta', email: 'zed@x-example.org', [f]: v }]]) {
+        const out = [];
+        for (const stored of ['', 'something', '[hidden]']) {
+          reseed();
+          if (name === 'people.update') DB.run(`UPDATE people SET ${{ email: 'email', mobile: 'mobile', workId: 'work_id', orcid: 'orcid', otherId: 'other_id' }[f]}=? WHERE id=1`, [stored]);
+          let asked = 0;
+          const dry = await Commands.runExternal(name, input, { dryRun: true }, { admin: true });
+          const real = await Commands.runExternal(name, input, {}, { admin: true, approve: async () => { asked += 1; return true; } });
+          assert.equal(asked, 0, `${name} ${f}: no question is put to anyone`);
+          for (const r of [dry, real]) {
+            assert.equal(r.ok, false);
+            assert.deepEqual(r.errors.map((e) => [e.code, e.field]), [['hidden-marker', f]], `${name} ${f} ${JSON.stringify(v)}`);
+            assert.equal(r.errors[0].message, Commands.ASSISTANT_SAYS.errors['hidden-marker']);
+          }
+          out.push(strip2(dry));
+        }
+        assert.equal(new Set(out).size, 1, `${name} ${f}: the answer does not depend on what is stored`);
+      }
+    }
+    assert.equal(DB.rows("SELECT id FROM people WHERE email LIKE '%hidden%' OR mobile LIKE '%hidden%' OR work_id LIKE '%hidden%' OR other_id LIKE '%hidden%'").length, 0, 'nothing was stored');
+  });
+
+  test('a new PI is refused the same way; with contact details shown the marker is just as refused; a person at the app is not affected', async () => {
+    for (const f of FIELDS) {
+      reseed();
+      const r = await Commands.runExternal('projects.create', { title: 'Fresh', newPi: { firstName: 'Zed', lastName: 'Zeta', email: 'z@x-example.org', [f]: '[hidden]' } }, { dryRun: true }, { admin: true });
+      assert.deepEqual(r.errors.map((e) => [e.code, e.field]), [['hidden-marker', `newPi.${f}`]]);
+    }
+    reseed();
+    const shown = await Commands.runExternal('people.update', { id: 1, email: '[hidden]' }, { dryRun: true }, { admin: true, contacts: true });
+    assert.equal(shown.errors[0].code, 'hidden-marker');
+    const ui = Commands.run('people.update', { id: 1, email: '[hidden]' }, { actor: 'ui', admin: true });
+    assert.equal(ui.ok, true, 'a person typing it is not refused');
+  });
+
+  test('leaving the field out, or sending a real value, still works', async () => {
+    reseed();
+    const ok = await Commands.runExternal('people.update', { id: 1, note: 'x', email: 'alice.new@lab-example.org' }, { dryRun: true }, { admin: true });
+    assert.equal(ok.ok, true);
   });
 });

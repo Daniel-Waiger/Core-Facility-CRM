@@ -538,7 +538,9 @@
     for (;;) {
       if (!(await untilDialogMayOpen(state))) return declined(name);
       const dry = await dryRunNow();
-      if (!dry.ok) return dry;                                  // the request cannot be carried out any more
+      // The request cannot be carried out any more. After a reopen ("changed while you were deciding") the person had pressed Allow, so they
+      // are told, as for any refusal after Allow, that nothing was changed.
+      if (!dry.ok) return notice ? notifyIfAdminLost(dry) : dry;
       const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
       const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
       const danger = dialogIsDanger(def, mine, wouldAsk);
@@ -929,6 +931,13 @@
       if (key === 'id') kind = KIND_BY_DOMAIN.get(domain) || null;
       if (KIND_BY_LIST.has(key)) listKind = KIND_BY_LIST.get(key);
       const row = { key, will: view(value, key, kind, listKind) };
+      // "apply" is an instruction: the person reads what it comes to, the lab's standing percent today (a read; the command decides).
+      if (domain === 'bookings' && key === 'groupDiscount' && value === 'apply') {
+        const lab = typeof input.groupOrg === 'string' ? input.groupOrg.trim() : (stored && stored.group_org ? String(stored.group_org).trim() : '');
+        let pct = null;
+        try { if (lab) pct = Number(global.DB.getGroupDiscount(lab)); } catch (_) { pct = null; }
+        if (pct !== null && isFinite(pct)) row.will = { text: 'apply the lab\u2019s ' + pct + ' percent group discount', meta: '' };
+      }
       if (isEdit && stored && key !== 'id') {
         const list = spec.lists[key];
         const column = spec.cols[key];
@@ -1014,10 +1023,28 @@
     'training.delete': [['Belongs to Person', "SELECT COALESCE(pe.name, '(none)') AS v FROM person_instrument_training t LEFT JOIN people pe ON pe.id = t.person_id WHERE t.id = ?"]]
   };
 
+  // A reinstated booking or service entry takes its charge back into Project Costs unless the charge was kept when it was cancelled:
+  // the dialog says which, with the stored total, in words. Reads the stored row only (the table names are this fixed list).
+  const CHARGE_TABLE = { 'bookings.reinstate': 'meetings', 'serviceEntries.reinstate': 'service_entries' };
+  function chargeRows(def, input) {
+    const table = CHARGE_TABLE[def.name];
+    if (!table || !Number.isInteger(input.id)) return [];
+    let row = null;
+    try { row = global.DB.row('SELECT total_cost, is_cancelled, billing_retained FROM ' + table + ' WHERE id = ?', [input.id]); } catch (_) { row = null; }
+    const total = row ? Number(row.total_cost) : NaN;
+    if (!row || !row.is_cancelled || !isFinite(total) || total <= 0) return [];
+    const money = UI().fmtMoney(total);
+    const text = row.billing_retained
+      ? 'Its charge of ' + money + ' was kept and stays.'
+      : 'This charge of ' + money + ' will count toward Project Costs again.';
+    return [{ key: 'Charge', will: { text, meta: '' } }];
+  }
+
   function aboutRows(def, input) {
     const list = ABOUT[def.name];
-    if (!list || !Number.isInteger(input.id)) return [];
-    const rows = [];
+    if (!Number.isInteger(input.id)) return [];
+    const rows = chargeRows(def, input);
+    if (!list) return rows;
     list.forEach(([key, sql]) => {
       let row = null;
       try { row = global.DB.row(sql, [input.id]); } catch (_) { row = null; }

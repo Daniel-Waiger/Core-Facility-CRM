@@ -158,9 +158,11 @@
           confirmText: 'Continue',
           // What an assistant whose contact details are hidden may be told (owner's ruling D1). When only a
           // shared contact detail made this a question (compare.name === 'shared'), its existence says that
-          // someone has it, so it is left out; when the name alone made it one, the sentence that says the
-          // email or mobile is the same too is left out.
-          assistant: compare.name === 'shared' ? { drop: true } : (shared.length ? { message: sentence('') } : undefined)
+          // someone has it, so it is left out. When the name made it one, the assistant gets the fixed
+          // sentence for the code whether or not a contact detail is shared too: any wording that differed
+          // (the namesake's description, "the email is the same too") would confirm a guessed value, and
+          // would echo the request's own name.
+          assistant: compare.name === 'shared' ? { drop: true } : undefined
         });
       }
     }
@@ -275,7 +277,9 @@
       if (!refs.total) {
         // Only the person reads this (the assistant is told a fixed sentence): while contact details are hidden from the assistant, a person
         // on record is hidden by their values wherever they are quoted in other text; once deleted for good, they no longer are.
-        const hasContact = IDENTIFIER_COLUMNS.some((c) => String(p[c] == null ? '' : p[c]).trim() !== '');
+        // Values the person had before an edit count too (former_contacts): the delete drops them as well.
+        const hasContact = IDENTIFIER_COLUMNS.some((c) => String(p[c] == null ? '' : p[c]).trim() !== '')
+          || (DB.row('SELECT COUNT(*) AS n FROM former_contacts WHERE person_id = ?', [id]) || {}).n > 0;
         const deleteForgets = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && hasContact
           ? ' This person\'s contact details will no longer be hidden from the assistant where they appear in other text, such as a note or a title.'
           : '';

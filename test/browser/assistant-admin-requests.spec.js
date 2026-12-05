@@ -646,6 +646,185 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
     });
   });
 
+  describe('what the person reads (second review of 1.16.0)', () => {
+    const seedMore2 = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
+
+    // S2: reinstating says what the charge does, in words, with the stored total.
+    test('serviceEntries.reinstate: a dropped charge says it will count toward Project Costs again; a kept one says it stays', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      let id = send(f, 'serviceEntries.reinstate', { id: 2 });
+      await dialog();
+      let d = await view();
+      assert.equal(d.rows.Charge, 'This charge of $45.00 will count toward Project Costs again.');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+      await seedMore2('UPDATE service_entries SET billing_retained=1 WHERE id=2');
+      id = send(f, 'serviceEntries.reinstate', { id: 2 });
+      await dialog();
+      d = await view();
+      assert.equal(d.rows.Charge, 'Its charge of $45.00 was kept and stays.');
+      await no();
+      await answer(f, id);
+      // Nothing to say about an entry with no charge.
+      await seedMore2('UPDATE service_entries SET total_cost=0 WHERE id=2');
+      id = send(f, 'serviceEntries.reinstate', { id: 2 });
+      await dialog();
+      assert.ok(!('Charge' in (await view()).rows));
+      await no();
+      await answer(f, id);
+    });
+
+    test('bookings.reinstate: the same two sentences, with the booking\'s stored total', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore2('UPDATE meetings SET total_cost=100, billing_retained=0 WHERE id=2');
+      let id = send(f, 'bookings.reinstate', { id: 2 });
+      await dialog();
+      let d = await view();
+      assert.equal(d.rows.Charge, 'This charge of $100.00 will count toward Project Costs again.');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+      await seedMore2('UPDATE meetings SET billing_retained=1 WHERE id=2');
+      id = send(f, 'bookings.reinstate', { id: 2 });
+      await dialog();
+      d = await view();
+      assert.equal(d.rows.Charge, 'Its charge of $100.00 was kept and stays.');
+      await no();
+      await answer(f, id);
+    });
+
+    // Nit a.
+    test('bookings.update with groupDiscount "apply": Will Be shows the lab\'s current percent', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore2("UPDATE meetings SET group_org='Seed Lab', group_discount_pct=0 WHERE id=1; INSERT INTO group_discounts (org, percent) VALUES ('Seed Lab', 10)");
+      const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'apply the lab’s 10 percent group discount'], ['Now', '0 percent group discount, as saved with this booking']]);
+      await no();
+      await answer(f, id);
+    });
+
+    // Nit e: 0, no override and null are three different things and are never folded into each other.
+    test('tierRates: a rate of 0 is not "no override", and neither folds into the other', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore2("INSERT INTO pricing_tiers (id,name,is_retired) VALUES (1,'Academic',0),(2,'Industry',0); INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,0)");
+      // A stored override of 0, asked to become "no override" (null): a change.
+      let id = send(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: null }] });
+      await dialog();
+      let d = await view();
+      assert.ok(d.pairs.tierRates, 'shown as a change, not folded into "unchanged"');
+      assert.match(d.pairs.tierRates[0][1], /No override/);
+      assert.equal(d.pairs.tierRates[1][1], 'Academic (#1): 0');
+      await no();
+      await answer(f, id);
+      // No override stored, asked to become 0: a change.
+      id = send(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 2, rate: 0 }] });
+      await dialog();
+      d = await view();
+      assert.ok(d.pairs.tierRates);
+      assert.equal(d.pairs.tierRates[1][1], 'Industry (#2): No override');
+      assert.match(d.pairs.tierRates[0][1], /^Industry \(#2\): 0/);
+      await no();
+      await answer(f, id);
+      // 0 asked where 0 is stored: folded (nothing to approve).
+      id = send(f, 'instruments.update', { id: 1, cost: 130, tierRates: [{ tierId: 1, rate: 0 }] });
+      await dialog();
+      d = await view();
+      assert.ok(!d.pairs.tierRates);
+      assert.match(d.text, /unchanged field(s)?: tierRates/);
+      await no();
+      await answer(f, id);
+    });
+
+    test('a plain number field: 0 where nothing is stored, and nothing where 0 is stored, are changes; 0 where 0 is stored is not', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore2('UPDATE people SET rate=NULL WHERE id=2');
+      let id = send(f, 'people.update', { id: 2, rate: 0 });
+      await dialog();
+      let d = await view();
+      assert.ok(d.pairs.rate, 'stored nothing, asked 0: a change');
+      assert.equal(d.pairs.rate[1][1], '(none)');
+      await no();
+      await answer(f, id);
+      await seedMore2('UPDATE people SET rate=0 WHERE id=2');
+      id = send(f, 'people.update', { id: 2, rate: 0, note: 'n' });
+      await dialog();
+      d = await view();
+      assert.ok(!d.pairs.rate, 'stored 0, asked 0: folded');
+      await no();
+      await answer(f, id);
+    });
+
+    // Nit c.
+    test('the dry run that follows a "changed while you were deciding" reopen fails: the person is told nothing was changed', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const input = { title: 'Reopened Rex', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }] };
+      // The fourth dry run (the first after the reopen) finds the slot taken.
+      await page.evaluate((day) => {
+        const real = Commands.runExternal.bind(Commands);
+        let dry = 0;
+        window.__restoreRun = () => { Commands.runExternal = real; };
+        Commands.runExternal = (n, i, r, t) => {
+          if (n === 'bookings.create' && r && r.dryRun && ++dry === 4) {
+            DB.run("INSERT INTO meetings (id,title,date,start_time,end_time,is_cancelled) VALUES (91,'Taken Late',?, '09:00','10:00',0)", [day]);
+            DB.run('INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (91,1,0,0)');
+          }
+          return real(n, i, r, t);
+        };
+      }, DAY);
+      try {
+        const id = send(f, 'bookings.create', input);
+        await dialog();
+        await page.evaluate(() => DB.run('UPDATE instruments SET cost=300 WHERE id=1'));
+        await yes();
+        const res = await answer(f, id);
+        assert.equal(res.ok, false, JSON.stringify(res));
+        assert.equal(await lastToast(), 'Nothing was changed: the request can no longer be carried out as shown.');
+        assert.equal(await modalCount(), 0);
+        assert.equal((await rowOf("SELECT COUNT(*) AS c FROM meetings WHERE title='Reopened Rex'")).c, 0);
+      } finally {
+        await page.evaluate(() => window.__restoreRun && window.__restoreRun());
+      }
+    });
+
+    // S1.
+    test('a contact detail sent as [hidden] (a whole record echoed back) is refused with no dialog, in a dry run too, and nothing is stored', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const before = await dump();
+      for (const field of ['email', 'mobile', 'workId', 'otherId', 'orcid']) {
+        const dry = await ask(f, 'people.update', { id: 1, [field]: '[hidden]' }, true);
+        assert.equal(dry.ok, false);
+        assert.deepEqual(dry.errors.map((e) => [e.code, e.field]), [['hidden-marker', field]]);
+        const real = await ask(f, 'people.update', { id: 1, [field]: '[hidden]' });
+        assert.deepEqual(real.errors.map((e) => e.code), ['hidden-marker']);
+        assert.equal(real.errors[0].message, 'A contact detail was sent as [hidden]. Leave that detail out to keep what is stored.');
+        assert.equal(await modalCount(), 0, 'no dialog opened');
+      }
+      assert.equal(await dump(), before, 'nothing was stored');
+    });
+  });
+
   /* ---------------------------------------------------------------- the Allow-time check */
 
   describe('Admin Mode and the setting are read again when the person presses Allow', () => {

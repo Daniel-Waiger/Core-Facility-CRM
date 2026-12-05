@@ -398,7 +398,7 @@ describe('a question a write command asks quotes contact details: the person rea
   const asks = (res, code) => (res.wouldAsk || []).filter((q) => q.code === code);
   const codes = (res) => (res.wouldAsk || []).map((q) => q.code);
 
-  test('a namesake question (a dry run): the namesake\'s lab is told, the email and mobile are "[hidden]", and the person\'s view is whole', async () => {
+  test('a namesake question (a dry run): the assistant is told one fixed sentence (nothing of the namesake), and the person\'s view is whole', async () => {
     const dry = await ext('people.create', { name: 'Ben Carmel', email: BEN.email }, { dryRun: true }, ADMIN_HIDE);
     assert.equal(dry.ok, true);
     assert.equal(dry.dryRun, true);
@@ -406,7 +406,9 @@ describe('a question a write command asks quotes contact details: the person rea
     const name = asks(dry, 'duplicate-name')[0];
     assert.ok(name, 'a namesake is still a question: it says nothing about a contact detail');
     assert.deepEqual(leaks(dry), []);
-    assert.match(name.message, /Core, \[hidden\], \[hidden\], work ID \[hidden\]/);
+    // Second review of 1.16.0, B1: the namesake's description (its lab, "[hidden]") appeared only when an identifier was shared too, which told a
+    // right guess from a wrong one. The assistant gets the fixed sentence for the code in both cases.
+    assert.equal(name.message, 'Another record has the same name. A person has to confirm.');
     assert.ok(!/is the same too/.test(name.message), 'it does not say the email matched');
     const mine = Commands.forPerson(dry);
     assert.notEqual(mine, dry);

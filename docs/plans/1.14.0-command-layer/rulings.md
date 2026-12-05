@@ -123,6 +123,11 @@ A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin M
         person's copy ("A new person is registered too"); the delete question for a person tells the PERSON that their contact
         details stop being hidden in other text. A fresh dry run after Allow that is not ok for another reason than Admin Mode
         shows a toast and leaves the assistant the command's own answer.
+      Second review (DEFAULT): the question about a person of the same name is the SAME fixed sentence for the assistant whether or
+        not an identifier is shared too (D1: the namesake's description told a right guess from a wrong one in a dry run); "[hidden]"
+        sent as a contact detail is refused `hidden-marker` before any question (an assistant echoing a whole record back would
+        otherwise store it); the dialog for a reinstated booking or service entry says whether its charge counts toward Project
+        Costs again or was kept; "apply" for a group discount shows the lab's current percent.
       D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
         a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
         `admin: true`), and the person's dialog shows the whole "Possible Duplicate".

@@ -115,9 +115,10 @@ describe('the approval dialog shows what is stored for every field a change can 
       if (!m) continue;
       const at = block.indexOf(`\n    ${m[1]}: {`);
       assert.ok(at >= 0, `${t.name}: no entry in EDITS`);
-      const segment = block.slice(at, block.indexOf('\n    },', at));
+      // Comments are cut out and the name must stand as a KEY ("name:"), so a mention in a comment or in a column's name does not count.
+      const segment = block.slice(at, block.indexOf('\n    },', at)).replace(/\/\/[^\n]*/g, '');
       Object.keys(t.inputSchema.properties).filter((k) => k !== 'id').forEach((k) => {
-        if (!new RegExp(`\\b${k}\\b`).test(segment)) missing.push(`${t.name}.${k}`);
+        if (!new RegExp(`(^|[\\s{,])${k}\\s*:`).test(segment)) missing.push(`${t.name}.${k}`);
       });
     }
     assert.deepEqual(missing, [], 'these properties would read "Current value not shown": give them an entry in EDITS in js/bridge.js');

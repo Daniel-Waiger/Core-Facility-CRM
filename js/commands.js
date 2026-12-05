@@ -1687,6 +1687,7 @@
     'invalid-date': 'A date is not a real calendar day written YYYY-MM-DD.',
     'invalid-doi': 'That is not a valid DOI.',
     'invalid-input': 'The input must be plain data and may be nested at most 32 levels deep.',
+    'hidden-marker': 'A contact detail was sent as [hidden]. Leave that detail out to keep what is stored.',
     'invalid-orcid': 'That is not a valid ORCID iD.',
     'invalid-range': 'The start of the range is after its end.',
     'invalid-repeat': 'The repeat settings are not valid.',
@@ -2368,6 +2369,16 @@
     }
   }
 
+  // The first contact field (at the top, or in a new PI) whose value is the text "[hidden]" that stands in for one, as the schema names it.
+  const CONTACT_KEYS = ['email', 'mobile', 'workId', 'orcid', 'otherId'];
+  function hiddenMarkerField(data) {
+    const isMark = (v) => typeof v === 'string' && v.trim().toLowerCase() === HIDDEN_MARK;
+    if (!data || typeof data !== 'object') return '';
+    for (const k of CONTACT_KEYS) if (isMark(data[k])) return k;
+    if (data.newPi && typeof data.newPi === 'object') for (const k of CONTACT_KEYS) if (isMark(data.newPi[k])) return `newPi.${k}`;
+    return '';
+  }
+
   function execute(def, name, data, c, now, where) {
     const schemaErrors = checkInput(data, def.input);
     if (schemaErrors.length) return { ok: false, command: name, errors: schemaErrors };
@@ -2376,6 +2387,14 @@
     if (c.actor === 'ai') {
       const big = tooLarge(data, '');
       if (big) return { ok: false, command: name, errors: [big] };
+    }
+
+    // The text an assistant is shown in place of a contact detail is not a contact detail (review of 1.16.0, S1): an assistant sending a whole
+    // record back (people.get, then people.update) would store "[hidden]" as someone's email. Refused for an outside caller before any
+    // question, a dry run included, and by what the REQUEST holds alone, so it tells nothing about what is stored.
+    if (c.actor === 'ai' && !def.readOnly) {
+      const marked = hiddenMarkerField(data);
+      if (marked) return { ok: false, command: name, errors: [{ code: 'hidden-marker', field: marked, message: SAYS['hidden-marker'] }] };
     }
 
     // A second tab on the same database may look things up but not change them. Said as a plain
