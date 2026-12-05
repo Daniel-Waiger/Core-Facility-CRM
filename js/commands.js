@@ -1951,6 +1951,9 @@
 
   const shownKey = (c) => [c.code, c.title, c.message].join('\u0000');
 
+  // The key under which runExternal hands the app's `trusted.inspect` to the run. A symbol nobody else holds: a ctx given to run() (the
+  // app's own dialogs) cannot carry one, and neither can anything an outside caller sends.
+  const INSPECT = Symbol('inspect');
   function normalizeCtx(ctx) {
     const c = ctx || {};
     return {
@@ -1963,6 +1966,9 @@
       // Set only by runExternal while contacts are hidden: what a text would read like to the assistant (the contact
       // values in it replaced). A lookup compares THAT, never the stored text (see "NO ORACLE").
       scrub: typeof c.scrub === 'function' ? c.scrub : null,
+      // Set only by runExternal, from the app's own `trusted.inspect`, and believed only for an outside caller's DRY RUN (see execute): a
+      // reader that is handed the result while the dry run's changes are still in place, before they are rolled back.
+      inspect: c.actor === 'ai' && c.dryRun === true && typeof c[INSPECT] === 'function' ? c[INSPECT] : null,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
       // Set only by runExternal: the exact questions (code + title + message) a person has said
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
@@ -2373,13 +2379,22 @@
   /* The text an assistant is shown in place of a contact detail ("[hidden]") is not a detail: sent back inside a change it would be STORED, and the
      real value lost (review of 1.16.0, S1). While contacts are hidden, an outside caller's change whose request holds that text in ANY string is
      refused `hidden-marker`, a dry run included, before any question. It is judged by the REQUEST ALONE, as it arrived (never by what is stored, which
-     would tell a caller whether a guess is right), after the characters that cost nothing to hide it behind are dropped (every \p{Cf}, default-ignorable,
-     control and private-use character), width and compatibility forms are folded (NFKC: fullwidth brackets), case is folded, blanks inside the brackets are
-     allowed, and a note's tags and entities are looked through (a note is HTML: `[hid<b></b>den]` reads "[hidden]" once sanitised). A lookup is not
-     refused: a query that names the marker already matches nothing. With contacts shown the marker never appears, so nothing is refused for it here. */
-  const MARK_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}]/gu;
-  const MARK_RE = /[[({<\u3010\u3014\u3016\u3018\u301a\u300c\u300e\u300a\u3008\u27e6\u2308\u230a]\s*hidden\s*[\])}>\u3011\u3015\u3017\u3019\u301b\u300d\u300f\u300b\u3009\u27e7\u2309\u230b]/u;
-  const ENTITY = { lbrack: '[', lsqb: '[', rbrack: ']', rsqb: ']', nbsp: ' ', lpar: '(', rpar: ')', lcub: '{', rcub: '}', lt: '<', gt: '>', quot: '"', amp: '&' };
+     would tell a caller whether a guess is right). What is refused is the form the assistant is actually shown, SQUARE brackets round the word, and
+     its trivial disguises: any capitals; blanks inside the brackets; every invisible character (\p{Cf}, default-ignorable, control and private-use
+     characters, the line and paragraph separators, line breaks: a one-line field drops them) and, in a note, a tag or an entity put between the
+     letters; width and compatibility forms folded (NFKC: full-width brackets and letters). A note's entities are decoded (numeric ones, the named
+     ones for the brackets and for the invisible characters &shy; &ZeroWidthSpace; &zwj; &zwnj; &lrm; &rlm; &NoBreak; &nbsp;) and its tags are cut
+     out (a tag whose quoted attribute holds ">" too), so `[hid<b></b>den]` reads "[hidden]" once sanitised. Round, curly and angle brackets, and other
+     scripts' brackets, are NOT refused: the assistant is never shown them, "layer 3 (hidden)" is ordinary text. A lookup is not refused: a query that
+     names the marker already matches nothing. With contacts shown the marker never appears, so nothing is refused for it here. The tag pattern has no
+     choice between two ways to match the same text, so it is linear in the text (a request is bounded, but 500 texts of 20,000 characters is a lot). */
+  const MARK_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}\u2028\u2029]/gu;
+  const MARK_RE = /\[\s*hidden\s*\]/u;
+  const TAG_RE = /<(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
+  const ENTITY = {
+    lbrack: '[', lsqb: '[', rbrack: ']', rsqb: ']', nbsp: ' ', lpar: '(', rpar: ')', lcub: '{', rcub: '}', lt: '<', gt: '>', quot: '"', amp: '&',
+    shy: '\u00ad', zerowidthspace: '\u200b', zwj: '\u200d', zwnj: '\u200c', lrm: '\u200e', rlm: '\u200f', nobreak: '\u2060'
+  };
   const decodeEntities = (t) => t
     .replace(/&#x([0-9a-f]{1,6});?/gi, (m, h) => { const n = parseInt(h, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : m; })
     .replace(/&#(\d{1,7});?/g, (m, d) => { const n = Number(d); return n <= 0x10ffff ? String.fromCodePoint(n) : m; })
@@ -2388,8 +2403,8 @@
     const looks = (t) => MARK_RE.test(t.replace(MARK_DROP, '').normalize('NFKC').toLowerCase());
     if (looks(text)) return true;
     if (!/[<&]/.test(text)) return false;
-    const bare = text.replace(/<[^>]*>/g, '');
-    return looks(bare) || looks(decodeEntities(bare)) || looks(decodeEntities(text)) || looks(decodeEntities(text).replace(/<[^>]*>/g, ''));
+    const bare = text.replace(TAG_RE, '');
+    return looks(bare) || looks(decodeEntities(bare)) || looks(decodeEntities(text)) || looks(decodeEntities(text).replace(TAG_RE, ''));
   }
   // The path of the first string in `value` that holds the marker, or ''. The depth is bounded before this runs (copyInput).
   function markerPath(value, path) {
@@ -2412,6 +2427,21 @@
     for (const k of CONTACT_KEYS) if (isMark(data[k])) return k;
     if (data.newPi && typeof data.newPi === 'object') for (const k of CONTACT_KEYS) if (isMark(data.newPi[k])) return `newPi.${k}`;
     return '';
+  }
+
+  /* `trusted.inspect` (the approval dialog's way to read what a change WOULD leave behind). Called for an outside caller's DRY RUN only, from inside
+     the preview, after the handler has finished and before the rollback, so a read sees the records as the command left them and anything the
+     reader tries to write is rolled back with the rest. Never for a real run, a lookup, a refused command (the handler threw before this line) or a
+     person's own run; and only when the APP supplied the function (`trusted.inspect`; nothing in a request can). It is handed a private copy of the
+     result, so it cannot alter the answer; if it throws, the command's result is exactly what it was without it and there is no `after`. What it
+     returns goes to the person's copy alone (a non-enumerable `after`, reached through Commands.forPerson) and never into the assistant's. */
+  function inspectAfter(c, result) {
+    if (!c.inspect) return undefined;
+    try {
+      return c.inspect(JSON.parse(JSON.stringify(result)));
+    } catch (_) {
+      return undefined;
+    }
   }
 
   function execute(def, name, data, c, now, where) {
@@ -2461,9 +2491,16 @@
         // A dry run is the real thing, undone: every check ran, every write was attempted, and
         // DB.preview rolled all of it back. The id is withheld because nothing has it — the next
         // real insert will be handed that same number for a different record.
-        global.DB.preview(() => { result = finish(def.run(data, h) || {}); });
+        let after;
+        global.DB.preview(() => {
+          result = finish(def.run(data, h) || {});
+          after = inspectAfter(c, result);
+        });
         delete result.id;
         result.dryRun = true;
+        // The state the command produced, as the app's own reader saw it (see inspectAfter). Not enumerable, so it is in no copy, spread or JSON
+        // text of the result; `Commands.forPerson(result).after` is the one way to it.
+        if (after !== undefined) Object.defineProperty(result, 'after', { value: after, enumerable: false });
         return result;
       }
       global.DB.transaction(() => {
@@ -2496,6 +2533,9 @@
                             Even then a gated command asks a person (the "Admin Mode Decision"), and the bridge puts every change to one
                    approve  async (confirm, { command, input }) → true | false. Asks the PERSON,
                             in the app, and resolves to their answer.
+                   inspect  (result) → anything. Read-only, for a DRY RUN only: called inside the preview after the
+                            handler ran and before the rollback (see inspectAfter); what it returns is
+                            `Commands.forPerson(dry).after`, in the person's copy and never the assistant's.
 
      When a command needs a confirmation, the outside caller is not handed a code to send back —
      it could simply send it. Instead `approve` is awaited, and only a person's yes continues.
@@ -2532,7 +2572,7 @@
     // What was flagged, with whatever the handler's last run added (see h.cleanText).
     const report = () => (def && !def.readOnly ? summarize(found, shared.derived) : null);
     const now = new Date();
-    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide, scrub: hiding ? hiding.scrub : null });
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide, scrub: hiding ? hiding.scrub : null, [INSPECT]: dryRun && typeof t.inspect === 'function' ? t.inspect : null });
     const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
     try {

@@ -1098,6 +1098,27 @@ describe('the Bookings commands on their own', () => {
       assert.equal(run('bookings.update', { id, end: '12:00', attendeeIds: [] }, { dryRun: true }).dryRun, true);
       assert.deepEqual({ m: strip(meeting(id)), l: lines(id) }, before);
     });
+
+    // F3 (fourth review of 1.16.0): `data.groupPct` is what the booking will hold. For an edit that does not re-price it is the percent the booking was SAVED
+    // with, not the lab's current one. A mutation that reported (and wrote) the lab's current percent passed every test before this one.
+    test('an edit that does not re-price keeps, reports and stores the percent the booking was saved with, not the lab\'s current one', () => {
+      const id = run('bookings.create', basic({ instruments: [{ id: ids.scope }], groupOrg: 'Bio Lab' })).id;
+      assert.equal(meeting(id).group_discount_pct, 10, 'saved with the lab\'s percent of the time');
+      DB.setGroupDiscount('Bio Lab', 30);                       // the lab's standing discount moves afterwards
+      const saved = meeting(id);
+      const dry = run('bookings.update', { id, title: 'Renamed' }, { dryRun: true });
+      assert.equal(dry.ok, true, JSON.stringify(dry));
+      assert.equal(dry.data.repriced, false);
+      assert.equal(dry.data.groupPct, 10, 'the dry run reports the stored percent');
+      const real = run('bookings.update', { id, title: 'Renamed' });
+      assert.equal(real.data.groupPct, 10);
+      assert.equal(meeting(id).group_discount_pct, 10, 'and that is what stays stored');
+      assert.equal(meeting(id).total_cost, saved.total_cost, 'the saved total is untouched');
+      // The lab named again is the lab the booking already has: still not a re-price of the percent.
+      const same = run('bookings.update', { id, groupOrg: 'Bio Lab', title: 'Again' });
+      assert.equal(same.ok, true, JSON.stringify(same));
+      assert.equal(same.data.groupPct, meeting(id).group_discount_pct, 'what is reported is what is stored');
+    });
   });
 
   describe('bookings.cancel', () => {

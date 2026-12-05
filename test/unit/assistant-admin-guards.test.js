@@ -64,6 +64,19 @@ describe('nothing a change does runs before the person\'s Allow', () => {
     assert.match(exec, /const looked = await Commands\.runExternal\(name, input, \{ dryRun: true \}/);
   });
 
+  test('the dialog\'s reader (trusted.inspect) is handed to the dry runs that fill the dialog and to nothing else, never to the real run', () => {
+    const exec = bridge.slice(bridge.indexOf('async function execute('), bridge.indexOf('const CHANGED_NOTICE'));
+    const lines = exec.split('\n').filter((l) => /\binspect\b/.test(l) && !/^\s*\/\//.test(l));
+    // defined once, and given to the one function that makes the dialog's dry run (the first dry run and the lookups get none)
+    assert.equal(lines.filter((l) => /const inspect = /.test(l)).length, 1);
+    const handed = lines.filter((l) => /\{ inspect \}/.test(l));
+    assert.equal(handed.length, 1, handed.join('\n'));
+    assert.match(handed[0], /const dryRunNow = \(\) => Commands\.runExternal\(name, input, \{ dryRun: true \}, Object\.assign\(trustedNow\(\), \{ inspect \}\)\);/);
+    const real = exec.split('\n').filter((l) => /approve/.test(l) && /Commands\.runExternal\(/.test(l));
+    assert.equal(real.length, 1);
+    assert.ok(!/inspect/.test(real[0]), 'the real run is given no reader');
+  });
+
   test('there is no setting, flag or key in the bridge that skips the dialog', () => {
     // every storage key the bridge knows, and none of them is about approving
     const keys = [...bridge.matchAll(/const KEY_[A-Z_]+ = '([^']+)'/g)].map((m) => m[1]);

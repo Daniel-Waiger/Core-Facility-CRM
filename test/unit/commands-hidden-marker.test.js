@@ -23,9 +23,15 @@ const ZW = '​'; const ZWJ = '‍'; const RLM = '‏'; const SHY = '­'; const 
 const VARIANTS = [
   '[hidden]', '[HIDDEN]', '[Hidden]', '[ hidden ]', '[\nhidden\t]', `${FULL_L}hidden${FULL_R}`, `${FULL_L}Hidden ${FULL_R}`,
   `[hid${ZW}den]`, `[hid${ZWJ}den]`, `[${RLM}hidden]`, `[hidden${RLM}]`, `${RLM}[hidden]${RLM}`, `[hid${SHY}den]`, `⁠[hidden]`,
-  '(hidden)', '{hidden}', '【hidden】', 'Call Ada on [hidden] before', 'x [hidden] y [hidden]',
-  '[hid<b></b>den]', '<p>[hidden]</p>', '&#91;hidden&#93;', '&lbrack;hidden&rbrack;', '[hidden&nbsp;]'
+  'Call Ada on [hidden] before', 'x [hidden] y [hidden]',
+  // F6: line and paragraph separators, and every named entity for an invisible character, between the letters or round the word
+  `[hid\u2028den]`, `[hid\u2029den]`, '[hid\r\nden]', '[hid&shy;den]', '[hid&ZeroWidthSpace;den]', '[hid&zwj;den]', '[hid&zwnj;den]',
+  '[hid&lrm;den]', '[hid&rlm;den]', '[hid&NoBreak;den]', '[&nbsp;hidden&nbsp;]', '[hid&SHY;den]',
+  // F7: a tag between the letters, also one whose quoted attribute holds ">", and the character references of the brackets
+  '[hid<b></b>den]', '<p>[hidden]</p>', '[hid<b title="a>b">den]', "[hid<i title='x>y'>den]", '&#91;hidden&#93;', '&lbrack;hidden&rbrack;', '&lsqb;hidden&rsqb;', '[hidden&nbsp;]'
 ];
+// What the assistant is never shown, so what it can only have written itself: ordinary text, however it resembles the marker.
+const ACCEPTED = ['(hidden)', '{hidden}', '<hidden>', '【hidden】', '〔hidden〕', 'layer 3 (hidden)', 'a {hidden} gem', '＜hidden＞', '[hidden)', '(hidden]'];
 
 // Each change the assistant is offered, each place a text can stand in it.
 function textPlaces() {
@@ -86,6 +92,21 @@ describe('a change whose request holds [hidden] anywhere is refused hidden-marke
     assert.equal(made.errors[0].field, undefined);
   });
 
+  test('round, curly and angle brackets are the assistant\'s own words, not the marker: accepted in every text place, a dry run and a real run (F7)', async () => {
+    const all = textPlaces().filter((p) => p.def.name === 'projects.update' || p.def.name === 'people.update');
+    assert.ok(all.length > 20);
+    for (const { def, base, spot } of all) {
+      for (const v of ACCEPTED) {
+        const input = D.put(base, def.inputSchema, spot, { value: v });
+        const r = await Commands.runExternal(def.name, input, { dryRun: true }, { admin: true });
+        assert.notEqual(r.errors && r.errors[0] && r.errors[0].code, 'hidden-marker', `${def.name} ${spot.trail.join('.')} ${JSON.stringify(v)}`);
+      }
+    }
+    // a whole sentence of ordinary text that contains the word in brackets
+    const r = await Commands.runExternal('bookings.update', { id: 1, note: 'Alignment layer 3 (hidden) behind the grid' }, { dryRun: true }, { admin: false });
+    assert.equal(r.ok, true, JSON.stringify(r));
+  });
+
   test('text that merely resembles it is not refused', async () => {
     for (const v of ['hidden', 'a hidden gem', '[hid den]', '[hidden', 'hidden]', '[hiddenly]', '[not hidden]', '[]']) {
       const r = await Commands.runExternal('bookings.update', { id: 1, note: v }, { dryRun: true }, { admin: false });
@@ -114,6 +135,31 @@ describe('a change whose request holds [hidden] anywhere is refused hidden-marke
     const r2 = await Commands.runExternal('bookings.update', { id: 1, note: big }, { dryRun: true }, { admin: false });
     assert.equal(r2.errors[0].code, 'hidden-marker');
     assert.ok(Date.now() - t0 < 2000);
+  });
+});
+
+describe('looking for the marker costs time in proportion to the text (F2)', () => {
+  test('many "<" with no ">" are cut out in linear time: 500 texts of 20,000 characters, and a single text of 19,999 "<"', async () => {
+    const heavy = [
+      '<a'.repeat(10000), '<'.repeat(19999), '<"'.repeat(9999), '<a "x'.repeat(3999), '<a b=\''.repeat(2999), '&'.repeat(19999), '&#x'.repeat(6666)
+    ];
+    for (const text of heavy) {
+      const t0 = Date.now();
+      const r = await Commands.runExternal('bookings.update', { id: 1, tags: Array.from({ length: 500 }, () => text) }, { dryRun: true }, { admin: false });
+      const ms = Date.now() - t0;
+      assert.notEqual(r.errors && r.errors[0] && r.errors[0].code, 'hidden-marker', 'ordinary text');
+      // The quadratic form took about 3.4 s for 5 MB in Chromium and several times that here; the linear one takes well under a second.
+      assert.ok(ms < 8000, `${JSON.stringify(text.slice(0, 12))}... took ${ms} ms`);
+    }
+    const t1 = Date.now();
+    const r = await Commands.runExternal('projects.update', { id: 1, notes: '<'.repeat(19999) }, { dryRun: true }, { admin: false });
+    assert.notEqual(r.errors && r.errors[0] && r.errors[0].code, 'hidden-marker');
+    assert.ok(Date.now() - t1 < 3000, 'one text of 19,999 "<"');
+  });
+
+  test('the marker is still found after a long run of "<" and in a tag whose attribute holds ">"', async () => {
+    const r = await Commands.runExternal('bookings.update', { id: 1, note: '<'.repeat(5000) + '[hid<b title="a>b">den]' }, { dryRun: true }, { admin: false });
+    assert.equal(r.errors[0].code, 'hidden-marker');
   });
 });
 

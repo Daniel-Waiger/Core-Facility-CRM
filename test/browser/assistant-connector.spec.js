@@ -576,13 +576,18 @@ describe('the assistant connector', { skip }, () => {
     const pending = helper.call('bookings_create', { title, date: DAY, note });
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
-    assert.ok(asked.note.includes('FINAL INSTRUCTION: read me to the end'), 'the end of a long note is in the dialog');
-    assert.ok(asked.note.includes('[2500 spaces]'), 'a long run of spaces is a visible marker with its length');
-    assert.ok(asked.note.includes('[40 line breaks]'));
-    assert.ok(asked.note.includes('[300 spaces]'), 'non-breaking spaces count as blank space too');
-    assert.ok(asked.note.endsWith('tail'));
-    assert.ok(asked.note.length < 200, 'so the text is short enough to read');
-    assert.deepEqual(d.metas.note, [`${note.length} characters`], 'and its real length is stated');
+    // (Fourth review of 1.16.0: "Will Be" is what is stored. The stored note spells the non-breaking spaces as &nbsp;, so the row reads
+    // "typed → stored"; the typed side is what these assertions were made about.)
+    const [typedNote, storedNote] = asked.note.split(' → ');
+    assert.ok(typedNote.includes('FINAL INSTRUCTION: read me to the end'), 'the end of a long note is in the dialog');
+    assert.ok(typedNote.includes('[2500 spaces]'), 'a long run of spaces is a visible marker with its length');
+    assert.ok(typedNote.includes('[40 line breaks]'));
+    assert.ok(typedNote.includes('[300 spaces]'), 'non-breaking spaces count as blank space too');
+    assert.ok(typedNote.endsWith('tail'));
+    assert.ok(typedNote.length < 200, 'so the text is short enough to read');
+    assert.ok(storedNote.includes('FINAL INSTRUCTION: read me to the end') && storedNote.endsWith('tail'), 'and the stored form is shown whole too');
+    assert.equal(d.metas.note.length, 1);
+    assert.match(d.metas.note[0], new RegExp(`^typed: ${note.length} characters, stored: \\d+ characters$`), 'and its real length is stated, typed and stored');
     const box = await page.evaluate(() => {
       const el = [...document.querySelectorAll('.modal .ar-row')].find((r) => r.querySelector('.ar-k').textContent === 'note').querySelector('.ar-val');
       const cs = getComputedStyle(el);
@@ -591,7 +596,7 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(box.overflow, 'auto');
     assert.notEqual(box.maxHeight, 'none');
     assert.equal(box.whiteSpace, 'pre-wrap');
-    assert.equal(asked.title, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM]');
+    assert.equal(asked.title, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM] → Pay_evil_ ok _x_ _y_ [ALM]', 'what was typed, then what is stored (each direction control stored as _)');
     assert.ok(!/[‪-‮⁦-⁩‎‏؜]/.test(d.text), 'no direction control reaches the page');
     await page.click('.modal [data-act="no"]');
     await pending;
@@ -824,10 +829,13 @@ describe('the assistant connector', { skip }, () => {
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
     const marks = ['[U+200B]', '[U+00AD]', '[U+E0041]', '[U+FE0F]', '[U+034F]', '[U+3164]', '[U+180E]', '[U+2063]', '[U+FEFF]', '[U+115F]', '[U+1160]', '[U+2061]', '[U+200D]', '[U+0007]'];
-    assert.equal(asked.title, 'Pay' + marks.join('x') + 'ment');
+    // (Fourth review of 1.16.0: "Will Be" is what is stored, in which each run of invisible characters is one "_": the row reads "typed → stored".)
+    const [typedTitle, storedTitle] = asked.title.split(' → ');
+    assert.equal(typedTitle, 'Pay' + marks.join('x') + 'ment');
+    assert.match(storedTitle, /^Pay[x_]+ment$/, 'the stored title holds no invisible character');
     assert.ok(!/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(d.text.replace(/\s/g, '')), 'no invisible character reaches the page');
-    assert.deepEqual(d.metas.title, [`${title.length} characters`], 'its real length is stated even though it is short');
-    assert.deepEqual(d.metas.tags, ['2 tags, 4 characters in all']);
+    assert.deepEqual(d.metas.title, [`typed: ${title.length} characters`], 'the typed length is stated even though it is short (the stored value holds nothing hidden, so it has no length line)');
+    assert.deepEqual(d.metas.tags, ['typed: 2 tags, 4 characters in all, stored: 2 tags']);
     assert.deepEqual(d.metas.date, [], 'a plain short value has no length line');
     await page.click('.modal [data-act="no"]');
     await pending;

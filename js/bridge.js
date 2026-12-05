@@ -34,6 +34,10 @@
  *     so that is what it posts. The approval dialog (and the toast) read Commands.forPerson(result), the
  *     full text, because a question that quotes an email is for the person. forPerson is never an argument
  *     of postResult: test/unit/commands-data-minimisation.test.js reads this file to check it.
+ *   • What the dialog says WILL BE stored is read from the records a dry run leaves behind, never taken from what the assistant typed
+ *     (a command normalises, resolves or ignores some of it). execute() hands the command layer a read-only reader (the `inspect` the app
+ *     supplies); it runs inside the dry run, after the command and before the rollback, and its answer reaches the person's copy only
+ *     (Commands.forPerson(dry).after). The same fixed readers (readState) also give "Now", so the two sides are built by one function.
  *   • Requests are handled strictly one at a time, and only a few may wait.
  *   • Hidden characters (owner's ruling H1): the command layer stores them as "_" and reports it in
  *     the result's `hiddenCharacters`. The bridge only COUNTS the requests that carried any (a real
@@ -527,7 +531,11 @@
     if (!first.ok) return first;
 
     state.timer = setTimeout(cancelActive, TIMING.askTimeoutMs);
-    const dryRunNow = () => Commands.runExternal(name, input, { dryRun: true }, trustedNow());
+    // "Will Be" in the dialog is read from what the dry run LEFT BEHIND: the app hands the command layer this reader, which it runs inside the dry
+    // run after the command ran and before its changes are rolled back (`trusted.inspect`). It only reads, and what it returns reaches the
+    // person's copy of the answer alone.
+    const inspect = (res) => readState(def, input, /\.create$/.test(name) ? res.id : input.id, res);
+    const dryRunNow = () => Commands.runExternal(name, input, { dryRun: true }, Object.assign(trustedNow(), { inspect }));
 
     // What the person is shown must be what is true when they read it, and what is true when they
     // press Allow. So the dry run that fills the dialog is made at the moment the dialog opens (the
@@ -753,14 +761,18 @@
     return { text, meta: length ? value.length + ' characters' : '' };
   }
 
-  /* ---------------- What is stored now, for an edit ---------------- */
+  /* ---------------- What is stored, read twice ---------------- */
 
-  // For a command that changes one record (it sends the record's `id`), each sent field is set beside
-  // what is stored now. The tables and columns are this fixed list, never anything from a request;
-  // a field with no entry here is shown as "Current value not shown". Reading is all this does.
+  // The dialog's "Will Be" is READ from the records the command leaves behind, never taken from what the assistant typed: the command normalises,
+  // resolves or ignores some of it (a blank project code becomes a generated one, a line break is dropped from a one-line title, a lab typed in
+  // other capitals is the listed lab, an ORCID iD is stored in its own form, an amount on an instrument billed by time is ignored, a repeat makes
+  // several bookings). So the same fixed readers below run twice: on the records as they are now ("Now"), and, through `trusted.inspect`, inside
+  // the dry run, after the command ran and before its changes were rolled back ("Will Be"). A reader is one fixed SQL read; this writes nothing
+  // (and anything it tried to write would be rolled back with the dry run). The tables, columns and SQL are these lists, never anything from a
+  // request: only ids are bound. A field with no reader here is shown as typed, with a note that says so (see AS_TYPED and the guard test).
   const col = (name, type, kind) => ({ col: name, type: type || 'text', kind: kind || null });
   const idList = (sql, kind) => ({ sql, kind });
-  // A list whose entries are lines (an id and an amount or a time window): `line` turns a stored row into the shape a request sends.
+  // A list whose entries are lines (an id and an amount or a time window): `line` turns a stored row, and a typed entry alike, into one comparable shape.
   const lineList = (sql, kind, line) => ({ sql, kind, line });
   const EDITS = {
     bookings: {
@@ -789,7 +801,9 @@
         startDate: col('start_date'), endDate: col('end_date'), tags: col('tags', 'csv'), notes: col('notes'),
         code: col('code'), piId: col('pi_id', 'id', 'people')
       },
-      lists: {}
+      lists: {},
+      // A person registered in the same step is read back from the project's PI.
+      special: { newPi: (id, value) => readNewPi(id, value) }
     },
     people: {
       table: 'people',
@@ -808,8 +822,8 @@
         maxDurationMins: col('max_duration_mins', 'num'), minGapMins: col('min_gap_mins', 'num'), minNoticeHours: col('min_notice_hours', 'num')
       },
       lists: { supervisorIds: idList('SELECT person_id AS id FROM instrument_staff WHERE instrument_id = ?', 'people') },
-      // Per-tier price overrides live in their own table and are compared tier by tier (see tierRatesRow).
-      special: { tierRates: (id, value, row) => tierRatesRow(id, value, row) }
+      // Per-tier price overrides live in their own table and are read tier by tier (see readTierRates).
+      special: { tierRates: (id, value) => readTierRates(id, value) }
     },
     grants: {
       table: 'grants',
@@ -818,7 +832,7 @@
     },
     milestones: {
       table: 'milestones',
-      cols: { name: col('name'), dueDate: col('due_date'), status: col('status'), note: col('note') },
+      cols: { projectId: col('project_id', 'id', 'projects'), name: col('name'), dueDate: col('due_date'), status: col('status'), note: col('note') },
       lists: {
         ownerIds: idList('SELECT person_id AS id FROM milestone_owners WHERE milestone_id = ?', 'people'),
         instrumentIds: idList('SELECT instrument_id AS id FROM milestone_instruments WHERE milestone_id = ?', 'instruments')
@@ -836,7 +850,7 @@
     training: {
       table: 'person_instrument_training',
       cols: {
-        instrumentId: col('instrument_id', 'id', 'instruments'), level: col('level'), trainedOn: col('trained_on'),
+        personId: col('person_id', 'id', 'people'), instrumentId: col('instrument_id', 'id', 'instruments'), level: col('level'), trainedOn: col('trained_on'),
         trainerId: col('trainer_id', 'id', 'people'), expiresOn: col('expires_on'), note: col('note')
       },
       lists: {}
@@ -844,7 +858,7 @@
     outputs: {
       table: 'project_outputs',
       cols: {
-        type: col('type'), title: col('title'), reference: col('reference'), doi: col('doi'), url: col('url'),
+        projectId: col('project_id', 'id', 'projects'), type: col('type'), title: col('title'), reference: col('reference'), doi: col('doi'), url: col('url'),
         authors: col('authors'), acknowledgesFacility: col('acknowledges_facility', 'bool'), date: col('date'),
         note: col('note'), fileId: col('file_id', 'id', 'files')
       },
@@ -852,7 +866,7 @@
     },
     customFields: {
       table: 'kv',
-      cols: { key: col('key'), value: col('value') },
+      cols: { projectId: col('project_id', 'id', 'projects'), key: col('key'), value: col('value') },
       lists: {}
     }
   };
@@ -861,8 +875,45 @@
     .map((x) => String(x).trim()).filter(Boolean);
   const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
-  function sameStored(sent, stored, spec) {
-    if (spec.type === 'groupPct') return false;       // "apply" / "revoke" is an instruction: the stored percent is always shown beside it
+  // Fields that are read some other way than a column of the edited record, by command: the pair of records a membership is about, or the
+  // charge a cancellation leaves.
+  const CANCELLED_TABLE = { 'bookings.cancel': 'meetings', 'serviceEntries.cancel': 'service_entries' };
+  const COMMAND_FIELDS = {
+    'projects.addMember': { role: (input, value) => readRole(input, value) },
+    'bookings.cancel': { billing: (input, value) => readCharge('bookings.cancel', input, value) },
+    'serviceEntries.cancel': { billing: (input, value) => readCharge('serviceEntries.cancel', input, value) }
+  };
+  // Fields that only NAME what the command acts on (the record, or the two records of a membership): they are shown by the name of what they
+  // point at, as it is now, and the command cannot change what they say.
+  const IDENTITY = {
+    '*': ['id'],
+    'projects.addMember': ['projectId', 'personId'], 'projects.removeMember': ['projectId', 'personId'],
+    'projects.addInstrument': ['projectId', 'instrumentId'], 'projects.removeInstrument': ['projectId', 'instrumentId']
+  };
+  // Fields with no reader, shown as typed and said to be, each with why. An entry here is a decision; the guard test fails for a field with neither
+  // a reader nor an entry in IDENTITY or here.
+  const AS_TYPED = {
+    'bookings.create': {
+      repeatWeeks: 'The bookings it makes are listed below, read from the saved bookings.',
+      repeatUntil: 'The bookings it makes are listed below, read from the saved bookings.'
+    }
+  };
+  const isIdentity = (name, key) => IDENTITY['*'].includes(key) || (IDENTITY[name] || []).includes(key);
+  const asTypedReason = (name, key) => (AS_TYPED[name] && Object.prototype.hasOwnProperty.call(AS_TYPED[name], key) ? AS_TYPED[name][key] : null);
+  // How a field of a command is shown: 'read' (a reader), 'identity', 'typed' or 'none' (nothing: the guard test fails).
+  function coverageOf(name, key) {
+    const spec = EDITS[String(name).split('.')[0]];
+    if (COMMAND_FIELDS[name] && COMMAND_FIELDS[name][key]) return 'read';
+    if (spec && (spec.cols[key] || spec.lists[key] || (spec.special && spec.special[key]))) return 'read';
+    if (isIdentity(name, key)) return 'identity';
+    if (asTypedReason(name, key) !== null) return 'typed';
+    return 'none';
+  }
+
+  // Does what was typed amount to what is stored? A text must match exactly (a dropped line break or another capital is a difference); an
+  // empty value and nothing are the same.
+  function typedEquals(sent, stored, spec) {
+    if (spec.type === 'groupPct') return false;       // "apply" / "revoke" is an instruction: it never equals the percent it leaves
     if (spec.type === 'csv') return sameSet(splitCsv(sent), splitCsv(stored));
     if (spec.type === 'bool') return !!sent === !!stored;
     const a = sent === null || sent === undefined ? '' : sent;
@@ -871,7 +922,7 @@
       if (a === '' || b === '') return a === b;
       return Number(a) === Number(b);
     }
-    return String(a).trim() === String(b).trim();
+    return String(a) === String(b);
   }
 
   function storedView(stored, spec, key) {
@@ -883,132 +934,221 @@
     return view(typeof stored === 'number' ? stored : String(stored), key, spec.kind, null);
   }
 
-  const NOT_SHOWN = 'Current value not shown';
+  const NO_RECORD = '(record not found)';
+  const sigOf = (text, meta) => text + '\u0001' + meta;
 
-  // Per-tier price overrides of an instrument (`instruments.update` with `tierRates`). Each entry is set beside the override that is stored
-  // for that tier now, by the tier's name; a rate of null is worded as what it does. Returns 'unchanged' when every entry is already so.
-  const NO_OVERRIDE_WILL = 'No override (the instrument\u2019s normal cost applies)';
-  function tierRatesRow(instrumentId, value, row) {
-    let held = null;
-    try { held = global.DB.rows('SELECT tier_id, cost FROM instrument_tier_rates WHERE instrument_id = ?', [instrumentId]); } catch (_) { held = null; }
-    if (held === null) { row.nowNote = NOT_SHOWN; return null; }
-    const stored = new Map(held.map((r) => [Number(r.tier_id), Number(r.cost) || 0]));
-    const will = [];
-    const was = [];
-    let same = value.length > 0;
-    value.forEach((t) => {
-      if (!t || typeof t !== 'object') { same = false; will.push(show(t, null, null)); was.push(NOT_SHOWN); return; }
-      const name = nameOf('pricing_tiers', t.tierId);
-      const old = stored.has(Number(t.tierId)) ? stored.get(Number(t.tierId)) : null;
-      will.push(name + ': ' + (t.rate === null || t.rate === undefined ? NO_OVERRIDE_WILL : show(Number(t.rate), null, null)));
-      was.push(name + ': ' + (old === null ? 'No override' : show(old, null, null)));
-      const sameRate = (t.rate === null || t.rate === undefined) ? old === null : old !== null && Number(t.rate) === old;
-      if (!sameRate) same = false;
-    });
-    if (same) return 'unchanged';
-    const meta = noun('tierRates', null, value.length);
-    row.will = { text: will.join('\n'), meta };
-    row.now = { text: was.join('\n'), meta: '' };
-    return null;
+  // A reading is plain data: { text, meta, sig, differs, ids?, labels? }. `sig` is what two readings are compared by; `differs` says the stored
+  // value is not what was typed (judged where it is read, with the typed value in hand).
+  function readCol(column, key, stored, sent) {
+    const v = storedView(stored, column, key);
+    const sig = column.type === 'csv' ? 'set|' + splitCsv(stored).slice().sort().join('\u0000') : sigOf(v.text, v.meta);
+    return { text: v.text, meta: v.meta, sig, differs: !typedEquals(sent, stored, column) };
   }
 
-  // The rows of "What Was Asked": [{ key, will, now?, nowNote?, added?, removed? }] and the names of
-  // the fields that are already as asked ("N unchanged fields").
-  function describeInput(def, input, data) {
+  function readList(list, key, sent, id) {
+    const found = global.DB.rows(list.sql, [id]);
+    const ids = found.map((r) => r.id);
+    const labels = ids.map((i) => nameOf(list.kind, i));
+    const sentIds = sent.map((v) => (v && typeof v === 'object' ? v.id : v));
+    if (list.line) {
+      const lines = found.map(list.line);
+      const v = view(lines, key, null, list.kind);
+      const typedLines = sent.map((x) => (x && typeof x === 'object' ? list.line(x) : x));
+      return { text: v.text, meta: v.meta, sig: 'lines|' + JSON.stringify(lines), differs: JSON.stringify(typedLines) !== JSON.stringify(lines), ids, labels, lines: true };
+    }
+    const v = view(ids, key, list.kind, null);
+    return { text: v.text, meta: v.meta, sig: 'ids|' + ids.map(String).sort().join(','), differs: !sameSet(sentIds.map(String), ids.map(String)), ids, labels };
+  }
+
+  // Per-tier price overrides of an instrument (`instruments.update` with `tierRates`): the overrides stored for the tiers the request names, by the
+  // tier's name. No override is worded as that, and a stored 0 is a rate, not "no override".
+  function readTierRates(instrumentId, value) {
+    if (!Array.isArray(value)) return null;
+    const held = new Map(global.DB.rows('SELECT tier_id, cost FROM instrument_tier_rates WHERE instrument_id = ?', [instrumentId]).map((r) => [Number(r.tier_id), Number(r.cost) || 0]));
+    const lines = [];
+    const stored = [];
+    const typedVals = [];
+    value.forEach((t) => {
+      if (!t || typeof t !== 'object') return;
+      const rate = held.has(Number(t.tierId)) ? held.get(Number(t.tierId)) : null;
+      lines.push(nameOf('pricing_tiers', t.tierId) + ': ' + (rate === null ? 'No override' : show(rate, null, null)));
+      stored.push(rate);
+      typedVals.push(t.rate === undefined ? 'not sent' : t.rate === null ? null : Number(t.rate));
+    });
+    const text = lines.length ? lines.join('\n') : '(none)';
+    return { text, meta: '', willMeta: noun('tierRates', null, lines.length), sig: sigOf(text, ''), differs: JSON.stringify(stored) !== JSON.stringify(typedVals) };
+  }
+
+  // The person a new project was registered with (`projects.create` with `newPi`): the stored person, by the fields the request filled in.
+  const NEW_PI_COLUMNS = { organization: 'organization', email: 'email', mobile: 'mobile', workId: 'work_id', orcid: 'orcid', otherId: 'other_id' };
+  function readNewPi(projectId, value) {
+    if (!value || typeof value !== 'object') return null;
+    const p = global.DB.row('SELECT p.* FROM projects pr JOIN people p ON p.id = pr.pi_id WHERE pr.id = ?', [projectId]);
+    if (!p) return { text: '(none)', meta: '', sig: 'none', differs: true };
+    const o = { name: p.name, type: p.type };
+    Object.keys(NEW_PI_COLUMNS).forEach((k) => { if (Object.prototype.hasOwnProperty.call(value, k)) o[k] = p[NEW_PI_COLUMNS[k]]; });
+    const v = view(o, 'newPi', null, null);
+    return { text: v.text, meta: v.meta, sig: sigOf(v.text, v.meta), differs: true };
+  }
+
+  // The role a person holds on a project's team.
+  function readRole(input, sent) {
+    const r = global.DB.row('SELECT role FROM project_people WHERE project_id = ? AND person_id = ?', [input.projectId, input.personId]);
+    const v = r ? storedView(r.role, { type: 'text', kind: null }, 'role') : { text: '(not on the team)', meta: '' };
+    return { text: v.text, meta: v.meta, sig: sigOf(v.text, v.meta), differs: !r || !typedEquals(sent, r.role, { type: 'text' }) };
+  }
+
+  // What a cancellation leaves of the charge: kept, no longer counted, or (an empty booking) deleted with nothing to keep.
+  function readCharge(name, input, sent) {
+    const r = global.DB.row('SELECT is_cancelled, billing_retained FROM ' + CANCELLED_TABLE[name] + ' WHERE id = ?', [input.id]);
+    let text = '(deleted: there was nothing to keep)';
+    let matches = false;
+    if (r) {
+      text = !r.is_cancelled ? 'Not cancelled' : (r.billing_retained ? 'Cancelled; the charge is kept' : 'Cancelled; the charge no longer counts');
+      matches = !!r.is_cancelled && (sent === 'keep') === !!r.billing_retained;
+    }
+    return { text, meta: '', sig: sigOf(text, ''), differs: !matches };
+  }
+
+  // The money of the records a booking or service entry command leaves (or holds now): one record's figures and, for a repeat, the figures of the
+  // whole series, summed from the saved bookings themselves (`result.data.ids` names them; the shape of the SQL depends only on how many).
+  const TOTALS = {
+    bookings: { table: 'meetings', cols: [['Subtotal', 'subtotal'], ['Total Before Tax', 'total_before_tax'], ['Total', 'total_cost']] },
+    serviceEntries: { table: 'service_entries', cols: [['Total', 'total_cost']] }
+  };
+  function readTotals(def, id, result) {
+    const domain = String(def.name).split('.')[0];
+    const spec = TOTALS[domain];
+    if (!spec || !/\.(create|update)$/.test(def.name) || !Number.isInteger(id)) return null;
+    const row = global.DB.row('SELECT ' + spec.cols.map((c) => c[1]).join(', ') + ' FROM ' + spec.table + ' WHERE id = ?', [id]);
+    if (!row) return null;
+    const out = { rows: spec.cols.map(([label, column]) => [label, Number(row[column]) || 0]) };
+    const ids = result && result.data && Array.isArray(result.data.ids) ? result.data.ids.filter(Number.isInteger) : [];
+    if (spec.table === 'meetings' && ids.length > 1) {
+      const marks = ids.map(() => '?').join(', ');
+      const all = global.DB.row('SELECT COUNT(*) AS n, SUM(total_cost) AS t FROM meetings WHERE id IN (' + marks + ')', ids);
+      const dates = global.DB.rows('SELECT date FROM meetings WHERE id IN (' + marks + ') ORDER BY date, id', ids).map((r) => r.date);
+      out.series = { count: Number(all.n) || 0, total: Number(all.t) || 0, dates };
+    }
+    return out;
+  }
+
+  // Every reader, once, on the records as they are RIGHT NOW. `id` is the record the command edits (read before and after) or the one a create
+  // made (read after). Never throws: a field that cannot be read is null, which the dialog shows as typed, with a note.
+  function readState(def, input, id, result) {
     const domain = String(def.name).split('.')[0];
     const spec = EDITS[domain];
-    const isEdit = !!spec && /\.(update|setStatus)$/.test(def.name) && Number.isInteger(input.id);
+    const known = !!spec && Number.isInteger(id);
     let stored = null;
-    if (isEdit) {
-      try { stored = global.DB.row('SELECT * FROM ' + spec.table + ' WHERE id = ?', [input.id]); } catch (_) { stored = null; }
-    }
+    if (known) { try { stored = global.DB.row('SELECT * FROM ' + spec.table + ' WHERE id = ?', [id]); } catch (_) { stored = null; } }
+    const fields = {};
+    Object.keys(input).forEach((key) => {
+      if (key === 'id') return;
+      const sent = input[key];
+      let reading = null;
+      try {
+        const own = COMMAND_FIELDS[def.name] && COMMAND_FIELDS[def.name][key];
+        if (own) reading = own(input, sent);
+        else if (known && spec.special && spec.special[key]) reading = stored ? spec.special[key](id, sent) : null;
+        else if (known && spec.lists[key] && Array.isArray(sent)) reading = stored ? readList(spec.lists[key], key, sent, id) : null;
+        else if (known && spec.cols[key]) reading = stored ? readCol(spec.cols[key], key, stored[spec.cols[key].col], sent) : null;
+        if (known && !stored && (spec.cols[key] || spec.lists[key] || (spec.special && spec.special[key]))) reading = { text: NO_RECORD, meta: '', sig: 'none', differs: true };
+      } catch (_) { reading = null; }
+      fields[key] = reading;
+    });
+    let totals = null;
+    try { totals = readTotals(def, id, result); } catch (_) { totals = null; }
+    return { fields, totals };
+  }
+
+  const PREVIEW_FAILED = 'The stored result could not be previewed; the values below are as typed.';
+  const NOTE_DIFFERS = 'What is stored is not what was typed. The stored value is the one that will be saved.';
+  const NOTE_NO_READER = 'As typed: the app cannot read this back from the saved record.';
+  const NOT_SHOWN = 'Current value not shown';
+
+  // The rows of "What Was Asked": [{ key, will, now?, nowNote?, added?, removed?, note? }] and the names of the fields that are already as asked
+  // ("N unchanged fields"). `before` is the readers on the records now (null for a create: there is no "now"), `after` what the dry run left
+  // behind (null when it could not be read: every field is then shown as typed, beside what is stored now).
+  function describeInput(def, input, before, after) {
+    const domain = String(def.name).split('.')[0];
+    const create = /\.create$/.test(def.name);
     const rows = [];
     const unchanged = [];
-    let resolvedLab = null;    // the lab the command resolved when it is not spelled as typed (see below)
     Object.keys(input).forEach((key) => {
       const value = input[key];
       let kind = KIND_BY_KEY.get(key) || null;
       let listKind = null;
       if (key === 'id') kind = KIND_BY_DOMAIN.get(domain) || null;
       if (KIND_BY_LIST.has(key)) listKind = KIND_BY_LIST.get(key);
-      const row = { key, will: view(value, key, kind, listKind) };
-      // The lab and its group discount are what the COMMAND resolved (it matches a lab regardless of capitals, accents and spacing), read from
-      // the dry run's own answer and never looked up here from the text that was typed. A lab typed differently from the one it resolved to
-      // is shown with that lab; "apply" is an instruction, so the person reads what it comes to: the percent the command will write.
-      const done = data && typeof data === 'object' ? data : null;
-      if (domain === 'bookings' && key === 'groupOrg' && done && typeof value === 'string' && typeof done.groupOrg === 'string' && done.groupOrg !== '' && done.groupOrg !== value) {
-        const typed = value;
-        resolvedLab = done.groupOrg;
-        row.will = { text: show(typed, null, null) + ' \u2192 ' + show(done.groupOrg, null, null), meta: row.will.meta };
+      const typed = view(value, key, kind, listKind);
+      const row = { key, will: typed };
+      const was = before && before.fields ? before.fields[key] : null;
+      if (isIdentity(def.name, key)) { rows.push(row); return; }
+      const reason = asTypedReason(def.name, key);
+      if (reason !== null) { row.note = NOTE_NO_READER + ' ' + reason; rows.push(row); return; }
+      if (!after) {
+        // The stored result could not be previewed: what was typed, with what is stored now beside it.
+        if (was) row.now = { text: was.text, meta: was.meta };
+        rows.push(row);
+        return;
       }
-      if (domain === 'bookings' && key === 'groupDiscount' && value === 'apply' && done && typeof done.groupPct === 'number' && isFinite(done.groupPct)) {
-        row.will = { text: 'apply the lab\u2019s ' + done.groupPct + ' percent group discount', meta: '' };
-      }
-      if (isEdit && stored && key !== 'id') {
-        const list = spec.lists[key];
-        const column = spec.cols[key];
-        if (spec.special && spec.special[key] && Array.isArray(value)) {
-          if (spec.special[key](input.id, value, row) === 'unchanged') { unchanged.push(key); return; }
-        } else if (list && Array.isArray(value)) {
-          let now = null;
-          let nowLines = null;
-          try {
-            const found = global.DB.rows(list.sql, [input.id]);
-            now = found.map((r) => r.id);
-            if (list.line) nowLines = found.map(list.line);
-          } catch (_) { now = null; }
-          if (now === null) row.nowNote = NOT_SHOWN;
-          else {
-            const sent = value.map((v) => (v && typeof v === 'object' ? v.id : v));
-            const added = sent.filter((id, i) => !now.includes(id) && sent.indexOf(id) === i);
-            const removed = now.filter((id) => !sent.includes(id));
-            row.added = added.map((id) => nameOf(list.kind, id));
-            row.removed = removed.map((id) => nameOf(list.kind, id));
-            if (nowLines && value.some((v) => v && typeof v === 'object')) {
-              // Lines with an amount or a time window: what is stored is shown whole, beside what would be, so a change of money reads as one.
-              row.now = view(nowLines, key, null, list.kind);
-            } else if (!added.length && !removed.length) {
-              unchanged.push(key);
-              return;
-            }
-          }
-        } else if (column) {
-          if (sameStored(key === 'groupOrg' && resolvedLab !== null ? resolvedLab : value, stored[column.col], column)) { unchanged.push(key); return; }
-          row.now = storedView(stored[column.col], column, key);
-        } else {
-          row.nowNote = NOT_SHOWN;
+      const aft = after.fields ? after.fields[key] : null;
+      if (!aft) { row.note = NOTE_NO_READER; rows.push(row); return; }
+      if (!create) {
+        // Folded only when the record is left as it is AND what was typed is what is stored: a value the command ignores or rewrites is shown
+        // even where nothing changes (an amount on an instrument billed by time, a code in other capitals).
+        // The lines of a booking (an amount, a time window) carry money and are always shown, beside what is stored.
+        if (was && was.sig === aft.sig && !aft.differs && !aft.lines) { unchanged.push(key); return; }
+        // A plain list of people or instruments says who is Added and who is Removed instead of repeating the whole list; a list of lines (an
+        // amount, a time window) and every other detail shows what is stored beside what will be.
+        const plainList = Array.isArray(aft.ids) && !aft.lines;
+        if (was && !plainList) row.now = { text: was.text, meta: was.meta };
+        else if (!was) row.nowNote = NOT_SHOWN;
+        if (was && Array.isArray(aft.ids) && Array.isArray(was.ids)) {
+          row.added = aft.ids.map((id, i) => (was.ids.includes(id) ? null : aft.labels[i])).filter((x) => x !== null);
+          row.removed = was.ids.map((id, i) => (aft.ids.includes(id) ? null : was.labels[i])).filter((x) => x !== null);
         }
       }
+      // What will be stored. Where it is not what was typed, both are shown: "typed → stored".
+      const aftMeta = aft.meta || aft.willMeta || '';
+      if (!aft.differs) row.will = { text: aft.text, meta: aftMeta };
+      else {
+        const same = !typed.meta || typed.meta === aftMeta;
+        row.will = { text: typed.text + ' \u2192 ' + aft.text, meta: same ? aftMeta : [typed.meta ? 'typed: ' + typed.meta : '', aftMeta ? 'stored: ' + aftMeta : ''].filter(Boolean).join(', ') };
+      }
+      if (aft.differs) row.note = NOTE_DIFFERS;
       rows.push(row);
     });
-    return { rows, unchanged, isEdit };
+    return { rows, unchanged, create };
   }
 
-  // The totals a dry run reports. For an edit of a booking the stored total is set beside the new one
-  // (Will Be / Now), so a change of price is read as a change.
-  function totalRows(def, input, data) {
-    if (!data || typeof data !== 'object') return [];
-    const rows = [];
+  // The money the command leaves. For an edit the stored figures are set beside the new ones (Will Be / Now), so a change of price reads as one.
+  // For a repeating booking every figure is ONE booking's and says so, beside the sum of the saved bookings and their dates.
+  function totalRows(before, after, data) {
     const money = (v) => (typeof v === 'number' && isFinite(v) ? UI().fmtMoney(v) : null);
-    let stored = null;
-    if (def.name === 'bookings.update' && Number.isInteger(input.id)) {
-      try { stored = global.DB.row('SELECT subtotal, total_before_tax, total_cost FROM meetings WHERE id = ?', [input.id]); } catch (_) { stored = null; }
-    } else if (def.name === 'serviceEntries.update' && Number.isInteger(input.id)) {
-      // A service entry's saved total is set beside the one its quantity and rate now give.
-      try { stored = global.DB.row('SELECT total_cost FROM service_entries WHERE id = ?', [input.id]); } catch (_) { stored = null; }
+    let source = after && after.totals ? after.totals : null;
+    if (!source && !after && data && typeof data === 'object') {
+      // Not read back: the figures the command reported, each for one booking.
+      const rows = [['Subtotal', data.subtotal], ['Total Before Tax', data.totalBeforeTax], ['Total', data.total]].filter(([, v]) => money(v) !== null);
+      const dates = Array.isArray(data.dates) && data.dates.length > 1 ? data.dates : null;
+      source = { rows, series: dates ? { count: dates.length, total: null, dates } : null };
     }
-    [['subtotal', 'Subtotal', 'subtotal'], ['totalBeforeTax', 'Total Before Tax', 'total_before_tax'], ['total', 'Total', 'total_cost']].forEach(([k, label, column]) => {
-      const m = money(data[k]);
+    if (!source) return [];
+    const series = source.series;
+    const out = [];
+    source.rows.forEach(([label, v], i) => {
+      const m = money(v);
       if (m === null) return;
-      const row = { key: label, will: { text: m, meta: '' } };
-      if (stored && column in stored) {
-        const was = money(Number(stored[column]));
-        row.now = { text: was === null ? '(none)' : was, meta: '' };
-      }
-      rows.push(row);
+      const r = { key: series ? label + ' per Booking' : label, will: { text: m, meta: '' } };
+      const was = before && before.totals && before.totals.rows[i] ? money(before.totals.rows[i][1]) : null;
+      if (was !== null) r.now = { text: was, meta: '' };
+      out.push(r);
     });
-    if (Array.isArray(data.dates) && data.dates.length > 1) rows.push({ key: 'Bookings Created', will: { text: String(data.dates.length), meta: '' } });
-    return rows;
+    if (series) {
+      if (series.total !== null) out.push({ key: 'Total for All ' + series.count + ' Bookings', will: { text: money(series.total), meta: '' } });
+      out.push({ key: 'Bookings Created', will: { text: series.dates.join('\n'), meta: series.count + ' bookings' } });
+    }
+    return out;
   }
 
   // What a removal belongs to. A request that removes or cancels something names the record (the id
@@ -1068,20 +1208,25 @@
 
   function rowHtml(r) {
     const key = `<div class="ar-k">${esc(visible(r.key))}</div>`;
-    const compared = r.now || r.nowNote || r.added || r.removed;
-    if (!compared) return `<div class="ar-row">${key}<div class="ar-v">${valueHtml(r.will)}</div></div>`;
+    const note = r.note ? `<div class="ar-note" data-ar="note">${esc(r.note)}</div>` : '';
+    const compared = r.now || r.nowNote || (r.added && r.added.length) || (r.removed && r.removed.length);
+    if (!compared) return `<div class="ar-row">${key}<div class="ar-v">${valueHtml(r.will)}${note}</div></div>`;
     const parts = [pairHtml('Will Be', valueHtml(r.will))];
     if (r.now) parts.push(pairHtml('Now', valueHtml(r.now)));
     if (r.added && r.added.length) parts.push(pairHtml('Added', valueHtml({ text: r.added.join('\n'), meta: '' })));
     if (r.removed && r.removed.length) parts.push(pairHtml('Removed', valueHtml({ text: r.removed.join('\n'), meta: '' }), 'removed'));
     if (r.nowNote) parts.push(pairHtml('Now', `<div class="ar-note">${esc(r.nowNote)}</div>`));
-    return `<div class="ar-row">${key}<div class="ar-v">${parts.join('')}</div></div>`;
+    return `<div class="ar-row">${key}<div class="ar-v">${parts.join('')}${note}</div></div>`;
   }
 
   function approvalHtml(def, input, dry, wouldAsk, danger, notice) {
     const ic = global.UI.icon;
-    const asked = describeInput(def, input, dry.data);
-    const totals = totalRows(def, input, dry.data);
+    // "Now" is read from the records as they are; "Will Be" from what the dry run left behind (`dry.after`, made by `inspect` in execute()). When
+    // that could not be read, the dialog says so in one line and shows what was typed.
+    const after = dry.after && typeof dry.after === 'object' ? dry.after : null;
+    const before = /\.create$/.test(def.name) ? null : readState(def, input, Number.isInteger(input.id) ? input.id : null, null);
+    const asked = describeInput(def, input, before, after);
+    const totals = totalRows(before, after, dry.data);
     const about = aboutRows(def, input);
     // A command that registers a person as a step of its own (a new project with a new PI) says so, in the person's copy only: the
     // result names the person in `data.person`, and the assistant's copy never holds that text.
@@ -1099,6 +1244,7 @@
         <div class="ar-command">${esc(visible(def.title))}${def.destructive ? ' <span class="badge danger">Removes or cancels something</span>' : ''}</div>
         <div>
           <div class="ar-heading">What Was Asked</div>
+          ${after ? '' : `<div class="ar-fallback" role="status" data-ar="fallback">${esc(PREVIEW_FAILED)}</div>`}
           ${asked.rows.length ? `<div class="ar-list">${asked.rows.map(rowHtml).join('')}</div>` : '<div class="faint small">Nothing else was specified.</div>'}
           ${asked.unchanged.length ? `<div class="faint small ar-unchanged">${asked.unchanged.length} unchanged field${asked.unchanged.length === 1 ? '' : 's'}: ${esc(asked.unchanged.map(visible).join(', '))}</div>` : ''}
         </div>
@@ -1262,6 +1408,12 @@
     get timing() { return Object.freeze(Object.assign({}, TIMING, { resultRetryMs: Object.freeze(TIMING.resultRetryMs.slice()) })); },
     DEFAULT_PORT
   };
-  if (global.__CFT_TEST_HOOKS__ === true) api.setTiming = (patch) => { Object.assign(TIMING, patch); };
+  if (global.__CFT_TEST_HOOKS__ === true) {
+    api.setTiming = (patch) => { Object.assign(TIMING, patch); };
+    // For the tests: how the dialog shows a field of a command ('read', 'identity', 'typed' or 'none'), and the readers themselves.
+    api.coverageOf = coverageOf;
+    api.readState = readState;
+    api.describeInput = describeInput;
+  }
   global.Bridge = Object.freeze(api);
 })(window);

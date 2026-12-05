@@ -782,8 +782,14 @@ are a courtesy to it.
   **"[hidden]" is never sent back inside a change** (S1, third round): while contacts are hidden, `runExternalFull` in
   `js/commands.js` (`markerPath`, `textHoldsMarker`) refuses, as `hidden-marker`, any non-read-only command whose request holds the
   text `[hidden]` in ANY string at any depth, before any question, a dry run included, judged by the REQUEST ALONE as it arrived (never
-  by what is stored, which would be an oracle). Hidden and default-ignorable characters are dropped, NFKC folds width forms, case is
-  folded, blanks inside the brackets are allowed, and a note's tags and entities are looked through. The fixed sentence in `SAYS` tells
+  by what is stored, which would be an oracle). Only the form the assistant is actually SHOWN is refused, and its trivial disguises
+  (fourth review, F6/F7): SQUARE brackets round `hidden` (their full-width forms through NFKC), any case, blanks inside the brackets,
+  and hidden and default-ignorable characters, U+2028/2029 and line breaks (a one-line field drops them) dropped. A note's tags are cut
+  out with a linear pattern (`TAG_RE`, which also handles a quoted attribute holding `>`) and its entities are DECODED (numeric ones, the
+  named ones for brackets and for the invisible characters `&shy; &ZeroWidthSpace; &zwj; &zwnj; &lrm; &rlm; &NoBreak; &nbsp;`): the
+  docs' older wording "entities are looked through" meant exactly that and no more. `(hidden)`, `{hidden}`, `<hidden>` and other
+  scripts' brackets are NOT refused (the assistant is never shown them: "layer 3 (hidden)" is ordinary text). Never write the tag pattern
+  as `/<[^>]*>/g`: it is quadratic on many `<` without `>` (3.4 s for a 5 MB request); `commands-hidden-marker.test.js` times it. The fixed sentence in `SAYS` tells
   the assistant to leave the field out or ask the person to type the detail; the `field` is cut at a name the schema has. A lookup is not
   refused, a person at the app (`run`) is not, and with contacts shown the marker never appears, so only the narrow contact-field check
   in `execute` (the five fields and `newPi`) remains for that case. Test: `commands-hidden-marker.test.js` (every text place of every
@@ -795,6 +801,34 @@ are a courtesy to it.
   and `chargeRows` derive is keyed on a record id (an integer the schema checked) or compared with the stored column, not on typed
   names; a new row that resolves typed text (a lab, a tier name, a category) must read the dry run's answer the same way. The approval dialog also says what a
   reinstated booking or service entry's charge does (`chargeRows` in `js/bridge.js`: reads only).
+  **"Will Be" is READ from the state the command produced, never from the request (fourth review).** The dialog used to build "Will Be"
+  from what the assistant typed, while a command normalises, resolves or ignores some of it (a blank project code becomes a generated
+  one, a line break is dropped from a one-line title, a lab in other capitals is the listed lab, an ORCID iD is stored in its own form,
+  an amount on a time-billed instrument is ignored, a repeat makes several bookings): four reviews in a row found another such case, so
+  the cause is fixed and not the cases. `Commands.runExternal` takes an app-supplied, read-only **`trusted.inspect(result)`**
+  (`inspectAfter` in `js/commands.js`). It is called for a DRY RUN only, INSIDE `DB.preview`, after the handler ran and before the
+  rollback; it is handed a private copy of the result (with the id a create made, which the dry run itself withholds); what it returns
+  is `Commands.forPerson(dry).after`, a non-enumerable property of the person's copy that is in no spread, copy or JSON text and that
+  `forAssistant` never reads. It is never called for a real run, a lookup, a refused command or a run that stopped to ask a question
+  (only the run that completes), a request or an input cannot supply one (the ctx key is a private symbol, `INSPECT`), any write it
+  attempts is rolled back with the preview, and an exception in it leaves the result exactly as it would have been, with no `after`.
+  Tests: `test/unit/commands-inspect.test.js` (each guarantee, the assistant's copy with contacts hidden and shown).
+  `js/bridge.js` runs the SAME fixed readers twice (`readState`: the `EDITS` columns, lists, `lineList`, `readTierRates`, `readNewPi`,
+  `COMMAND_FIELDS`, `readTotals`): on the current records for "Now" and, through `inspect` in `execute()`, on the after-state for
+  "Will Be". A field is folded into "N unchanged fields" only when the record is left as it is AND what was typed is what is stored; where
+  the stored value differs from the typed one the row reads "typed -> stored" with a note; for a create there is no "Now" and the stored
+  values of the new record (by the id the dry run made) are shown; a repeat labels each figure "per Booking" and adds "Total for All N
+  Bookings" (summed from the saved rows) and every date. A field with no reader is shown as typed with a visible note ("As typed"): the
+  explicit list is `AS_TYPED` (only `bookings.create`'s `repeatWeeks` and `repeatUntil`, whose result is the list of created dates) plus
+  `IDENTITY` (the `id` and the pair of ids of a membership: they name the record, as it is now). **A command that gains a field must
+  give it a reader or name it in one of those lists:** `test/unit/assistant-readers.test.js` fails otherwise (it reads `coverageOf`,
+  exposed under the test hooks, for every property of every change in `connector/tools.json`). If `inspect` fails or returns nothing the
+  dialog says "The stored result could not be previewed; the values below are as typed." and shows typed values beside "Now", never
+  silently. The readers are fixed SQL reads and write nothing (a unit test reads `bridge.js` for it), and `ABOUT` / `chargeRows` stay
+  context read from the current record (a deleted record has no after-state). Because the after-state is part of the dialog's text, the
+  re-check after Allow compares it too: a change in what would be stored reopens the dialog. Tests: `assistant-admin-requests.spec.js`
+  ("what the dialog says will be stored is what is stored": each case above, and a table of ~50 requests whose rows are compared after
+  Allow with the readers' output on the stored record).
 - **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
   the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
   refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the

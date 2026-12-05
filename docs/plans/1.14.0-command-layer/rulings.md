@@ -139,6 +139,22 @@ A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin M
       D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
         a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
         `admin: true`), and the person's dialog shows the whole "Possible Duplicate".
+      Fourth review (DEFAULT): the dialog's "Will Be" is READ from the state the command produced, not from the request. Four
+        reviews running found a case where the dialog said one thing and a command stored another (a per-tier rate without its
+        stored value; a lab in other capitals; a blank project code that becomes a generated one; a title with a line break; an
+        amount on a time-billed instrument; an ORCID iD sent as an address; a repeat's totals). The cause: the dialog built its
+        text from the request. So `trusted.inspect` (read-only, dry run only, inside the preview, before the rollback; its result
+        reaches the person's copy only, as `forPerson(dry).after`) lets the bridge read the saved records the dry run produced
+        with the very readers that produce "Now". Where stored differs from typed the row says "typed -> stored"; a field with
+        no reader is shown as typed and says so (`AS_TYPED`: only the two repeat fields of a new booking); if the preview cannot
+        be read, one line says so. A value the command ignores or rewrites is shown even when nothing changes. A repeating booking
+        labels each figure "per Booking" and adds the total for all bookings, summed from the saved rows, and every date. The
+        marker rule (S1) now refuses only what the assistant is actually shown: SQUARE brackets round "hidden" (and their wide
+        forms) with the trivial disguises, and accepts "(hidden)", "{hidden}", "<hidden>" ("layer 3 (hidden)" is ordinary text).
+      F8 (pre-existing, documented, not changed): `groupDiscount: "apply"` on a booking whose STORED lab is a spelling the lab list
+        does not match exactly (a variant) writes 0 percent, because the stored lab is the one the command looks the discount up
+        for; the dialog says 0 percent, truthfully (it reads the stored result). The facility can correct the lab on the booking
+        first, or send the lab with the request.
 
 H1 (OWNER, 1.15.0). Hidden characters are stored as an underscore, and the attempt is flagged.
     OWNER: "replace with underscore, and raise a flag in a safe way, so abusive users lose their

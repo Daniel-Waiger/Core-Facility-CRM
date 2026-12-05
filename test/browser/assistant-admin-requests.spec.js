@@ -383,7 +383,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       id = send(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: null }] });
       await dialog();
       d = await view();
-      assert.deepEqual(d.pairs.tierRates, [['Will Be', 'Academic (#1): No override (the instrument’s normal cost applies)1 tier rate'], ['Now', 'Academic (#1): 80']], 'the override that would be removed is shown');
+      assert.deepEqual(d.pairs.tierRates, [['Will Be', 'Academic (#1): No override1 tier rate'], ['Now', 'Academic (#1): 80']], 'the override that would be removed is shown');
       await yes();
       assert.equal((await answer(f, id)).ok, true);
       assert.equal(await page.evaluate(() => DB.rows('SELECT * FROM instrument_tier_rates').length), 0);
@@ -406,7 +406,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'revoke' });
       await dialog();
       const d = await view();
-      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'revoke'], ['Now', '10 percent group discount, as saved with this booking']]);
+      // The percent the command leaves is read from the saved booking: "revoke" is what was typed, 0 is what is stored.
+      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'revoke → 0 percent group discount, as saved with this booking'], ['Now', '10 percent group discount, as saved with this booking']]);
       assert.ok(!/Current value not shown/.test(d.text));
       await no();
       await answer(f, id);
@@ -421,7 +422,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'bookings.update', { id: 1, instruments: [{ id: 1, amount: 9 }], staff: [{ id: 2, start: '09:00', end: '09:30' }] });
       await dialog();
       const d = await view();
-      assert.deepEqual(d.pairs.instruments, [['Will Be', 'id: Seed Scope (#1), amount: 91 item'], ['Now', 'id: Seed Scope (#1), amount: 21 item']]);
+      assert.deepEqual(d.pairs.instruments, [['Will Be', 'id: Seed Scope (#1), amount: 9 → id: Seed Scope (#1), amount: 01 item'], ['Now', 'id: Seed Scope (#1), amount: 21 item']]);
       assert.deepEqual(d.pairs.staff, [['Will Be', 'id: Stan Staff (#2), start: 09:00, end: 09:301 staff member'], ['Now', 'id: Stan Staff (#2), start: 09:00, end: 10:001 staff member']]);
       assert.ok(!/Current amounts and times not shown|Current value not shown/.test(d.text));
       await no();
@@ -708,7 +709,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
       await dialog();
       const d = await view();
-      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'apply the lab’s 10 percent group discount'], ['Now', '0 percent group discount, as saved with this booking']]);
+      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'apply → 10 percent group discount, as saved with this booking'], ['Now', '0 percent group discount, as saved with this booking']]);
       await no();
       await answer(f, id);
     });
@@ -732,7 +733,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.deepEqual(d.pairs.groupDiscount[0], ['Will Be', 'apply the lab’s 25 percent group discount']);
+        assert.deepEqual(d.pairs.groupDiscount[0], ['Will Be', 'apply → 25 percent group discount, as saved with this booking']);
         assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
@@ -744,7 +745,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const id = send(f, 'bookings.create', { title: 'Lab Run', date: DAY, groupOrg: 'other lab', groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.equal(d.rows.groupDiscount, 'apply the lab’s 25 percent group discount');
+        assert.equal(d.rows.groupDiscount, 'apply → 25 percent group discount, as saved with this booking');
         assert.equal(d.rows.groupOrg, 'other lab → Other Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
@@ -754,10 +755,11 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
 
       test('revoke names the resolved lab and stores 0; a lab with no discount says 0 percent and stores 0', async () => {
         const f = await setup();
+        await seedMore2('UPDATE meetings SET group_discount_pct=10 WHERE id=1');
         let id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'revoke' });
         await dialog();
         let d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'revoke');
+        assert.equal(d.pairs.groupDiscount[0][1], 'revoke → 0 percent group discount, as saved with this booking');
         assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
@@ -765,7 +767,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         id = send(f, 'bookings.update', { id: 1, groupOrg: 'plain lab', groupDiscount: 'apply' });
         await dialog();
         d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'apply the lab’s 0 percent group discount');
+        assert.equal(d.pairs.groupDiscount[0][1], 'apply → 0 percent group discount, as saved with this booking');
         assert.equal(d.pairs.groupOrg[0][1], 'plain lab → Plain Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
@@ -778,7 +780,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'apply the lab’s 25 percent group discount');
+        assert.equal(d.pairs.groupDiscount[0][1], 'apply → 25 percent group discount, as saved with this booking');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 25 });
@@ -928,6 +930,334 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       }
       assert.equal(await dump(), before, 'nothing was stored');
       assert.equal((await rowOf('SELECT note FROM meetings WHERE id=1')).note, 'Call Ada on 050-111 2233 before');
+    });
+  });
+
+  /* ---------------------------------------------------------------- what is shown is what is stored (fourth review) */
+
+  // The dialog's "Will Be" is READ from the records the command leaves behind (the app's reader runs inside the dry run, before the rollback), not
+  // taken from what the assistant typed. Each test below asserts the dialog's text against what the database holds after Allow.
+  describe('what the dialog says will be stored is what is stored (fourth review of 1.16.0)', () => {
+    const more = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
+    const EXTRAS = "INSERT INTO pricing_tiers (id,name,is_retired) VALUES (1,'Academic',0),(2,'Industry',0); INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,80);"
+      + " INSERT INTO group_discounts (org,percent) VALUES ('Seed Lab',10),('Other Lab',25); UPDATE people SET organization='Other Lab' WHERE id=4";
+    const setup = async () => { const f = await make({}); await connect(f); await grant(); await reseed(); await more(EXTRAS); return f; };
+
+    // The rows of the dialog that carry a field of the request: its key, the "Will Be" text, whether a note stands under it, and "Now" if shown.
+    const shown = () => page.evaluate(() => {
+      const el = document.querySelector('.modal-dim:last-of-type .modal');
+      const sections = [...el.querySelectorAll('.ar-heading')].map((h) => ({ title: h.textContent, list: h.parentElement.querySelector('.ar-list') }));
+      const rowsOf = (title) => { const s = sections.find((x) => x.title === title); return s && s.list ? [...s.list.querySelectorAll('.ar-row')] : []; };
+      const read = (r) => {
+        const pairs = [...r.querySelectorAll('.ar-pair')];
+        const will = pairs.find((p) => p.querySelector('.ar-tag').textContent === 'Will Be');
+        const now = pairs.find((p) => p.querySelector('.ar-tag').textContent === 'Now');
+        const val = (p) => (p && p.querySelector('.ar-val') ? p.querySelector('.ar-val').textContent : null);
+        return { key: r.querySelector('.ar-k').textContent, will: will ? val(will) : (r.querySelector('.ar-val') ? r.querySelector('.ar-val').textContent : null), now: val(now), note: (r.querySelector('[data-ar="note"]') || { textContent: null }).textContent };
+      };
+      const un = el.querySelector('.ar-unchanged');
+      return {
+        asked: rowsOf('What Was Asked').map(read), happen: rowsOf('What Will Happen').map(read),
+        unchanged: un ? un.textContent.replace(/^\d+ unchanged fields?: /, '').split(', ') : [],
+        fallback: (el.querySelector('[data-ar="fallback"]') || { textContent: null }).textContent
+      };
+    });
+    // The readers' own output on the records as they are now, for the keys of `input`.
+    const readNow = (name, input, id, result) => page.evaluate(({ name, input, id, result }) => Bridge.readState({ name }, input, id, result), { name, input, id, result });
+    const money = (v) => page.evaluate((x) => UI.fmtMoney(x), v);
+    const ARROW = ' → ';
+
+    // Sends `input`, opens the dialog, allows it, and checks every row against what the database holds. Returns what the dialog showed.
+    async function proves(f, name, input, label) {
+      const isCreate = /\.create$/.test(name);
+      const before = isCreate ? null : await readNow(name, input, input.id, null);
+      const id = send(f, name, input);
+      await dialog();
+      const d = await shown();
+      assert.equal(d.fallback, null, `${label}: the stored result was previewed`);
+      await yes();
+      const res = await answer(f, id, 10000, label);
+      assert.equal(res.ok, true, `${label}: ${JSON.stringify(res)}`);
+      const recordId = isCreate ? res.id : input.id;
+      const after = await readNow(name, input, recordId, res);
+      let checked = 0;
+      for (const r of d.asked) {
+        if (r.key === 'id' || !(r.key in input)) continue;
+        // A field that only names the record (or the pair a membership is about) is shown by the name it points at, as it is now.
+        if ((await page.evaluate(([n, k]) => Bridge.coverageOf(n, k), [name, r.key])) === 'identity') continue;
+        const reading = after.fields[r.key];
+        if (!reading) { assert.ok(r.note, `${label}: ${r.key} has no reader and says it is as typed`); continue; }
+        if (reading.differs) {
+          assert.ok(r.will.includes(ARROW), `${label}: ${r.key} shows typed → stored: ${JSON.stringify(r.will)}`);
+          assert.ok(r.will.endsWith(ARROW + reading.text), `${label}: ${r.key}: ${JSON.stringify(r.will)} ends with the stored ${JSON.stringify(reading.text)}`);
+          assert.ok(r.note, `${label}: ${r.key} says it is not what was typed`);
+        } else {
+          assert.equal(r.will, reading.text, `${label}: ${r.key} is what is stored`);
+        }
+        if (before && before.fields[r.key] && r.now !== null) assert.equal(r.now, before.fields[r.key].text, `${label}: ${r.key}: Now is what was stored`);
+        checked += 1;
+      }
+      // Every field the dialog folded into "unchanged" is, in fact, as it was and as typed.
+      for (const key of d.unchanged) {
+        assert.ok(before && before.fields[key] && after.fields[key], `${label}: ${key} unchanged`);
+        assert.equal(after.fields[key].sig, before.fields[key].sig, `${label}: ${key} really is unchanged`);
+        assert.equal(after.fields[key].differs, false, `${label}: ${key} is what was typed`);
+      }
+      // The money rows are the stored figures.
+      const table = { bookings: ['meetings', [['Subtotal', 'subtotal'], ['Total Before Tax', 'total_before_tax'], ['Total', 'total_cost']]], serviceEntries: ['service_entries', [['Total', 'total_cost']]] }[name.split('.')[0]];
+      if (table && /\.(create|update)$/.test(name)) {
+        const row = await rowOf(`SELECT * FROM ${table[0]} WHERE id=?`, [recordId]);
+        const series = res.data && Array.isArray(res.data.ids) && res.data.ids.length > 1;
+        for (const [key, column] of table[1]) {
+          const r = d.happen.find((x) => x.key === (series ? key + ' per Booking' : key));
+          assert.ok(r, `${label}: a "${key}" row`);
+          assert.equal(r.will, await money(row[column]), `${label}: ${key} is what is stored`);
+        }
+      }
+      return { d, res, checked, after };
+    }
+
+    test('projects.update with a blank code: the dialog shows the generated code, the stored one, beside the blank that was typed (F4)', async () => {
+      const f = await setup();
+      const id = send(f, 'projects.update', { id: 1, code: '' });
+      await dialog();
+      const d = await view();
+      const will = d.pairs.code[0][1];
+      assert.match(will, /^\(blank\) → PRJ-\d{4}-\d{3}$/, 'the typed blank and the generated code');
+      assert.equal(d.pairs.code[1][1], 'P-1', 'Now is the code the project holds');
+      assert.ok(!/\(blank\)\s*$/.test(will), 'it no longer says only "(blank)"');
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      const stored = (await rowOf('SELECT code FROM projects WHERE id=1')).code;
+      assert.equal(will, '(blank) → ' + stored, 'the dialog said exactly what was stored');
+      assert.match(stored, /^PRJ-\d{4}-\d{3}$/);
+    });
+
+    test('a title with a line break: the one-line title that is stored is shown after "typed → stored", for a project and for a booking', async () => {
+      const f = await setup();
+      for (const [name, table, input] of [['projects.update', 'projects', { id: 1, title: 'Future\nRun 2' }], ['bookings.update', 'meetings', { id: 1, title: 'Future\nRun 2' }]]) {
+        await reseed(); await more(EXTRAS);
+        const id = send(f, name, input);
+        await dialog();
+        const d = await view();
+        assert.equal(d.pairs.title[0][1], 'Future\nRun 2 → FutureRun 2', name);
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.equal((await rowOf(`SELECT title FROM ${table} WHERE id=1`)).title, 'FutureRun 2', `${name}: that is what is stored`);
+      }
+    });
+
+    test('an amount on an instrument billed by time is ignored: the dialog shows the 0 that is stored, with a note, even though nothing changes', async () => {
+      const f = await setup();
+      const id = send(f, 'bookings.update', { id: 1, instruments: [{ id: 1, amount: 7 }] });
+      await dialog();
+      const d = await shown();
+      const row = d.asked.find((r) => r.key === 'instruments');
+      assert.ok(row, 'the row is shown and not folded away');
+      assert.equal(row.will, 'id: Seed Scope (#1), amount: 7 → id: Seed Scope (#1), amount: 0');
+      assert.match(row.note, /not what was typed/);
+      assert.ok(!d.unchanged.includes('instruments'));
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.equal((await rowOf('SELECT amount FROM meeting_instruments WHERE meeting_id=1 AND instrument_id=1')).amount, 0, 'stored 0, as shown');
+    });
+
+    test('an ORCID iD sent as an address: the person\'s dialog shows the form that is stored; nothing of it, and no `after`, is in what the assistant is sent', async () => {
+      const f = await setup();
+      const url = 'https://orcid.org/0000-0002-1825-0097/';
+      const dry = await ask(f, 'people.update', { id: 4, orcid: url }, true);
+      assert.equal(dry.ok, true, JSON.stringify(dry));
+      const id = send(f, 'people.update', { id: 4, orcid: url });
+      await dialog();
+      const d = await view();
+      assert.equal(d.pairs.orcid[0][1], url + ' → 0000-0002-1825-0097');
+      await yes();
+      const res = await answer(f, id);
+      assert.equal(res.ok, true);
+      assert.equal((await rowOf('SELECT orcid FROM people WHERE id=4')).orcid, '0000-0002-1825-0097');
+      for (const text of [JSON.stringify(dry), JSON.stringify(res)]) {
+        assert.ok(!/0000-0002-1825-0097|orcid\.org|"after"/i.test(text), 'neither answer to the assistant holds the detail or the person\'s preview');
+      }
+      const sent = f.log.filter((l) => l.method === 'POST' && /\/result/.test(l.url)).map((l) => l.body).join('\n');
+      assert.ok(!/0000-0002-1825-0097|orcid\.org|"after"/i.test(sent), 'and nothing the helper was sent does');
+    });
+
+    test('a lab typed in other capitals: the dialog shows the lab and percent that are stored', async () => {
+      const f = await setup();
+      const r = await proves(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' }, 'lab case');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupOrg').will, 'other lab → Other Lab');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupDiscount').will, 'apply → 25 percent group discount, as saved with this booking');
+      assert.deepEqual(await rowOf('SELECT group_org, group_discount_pct FROM meetings WHERE id=1'), { group_org: 'Other Lab', group_discount_pct: 25 });
+    });
+
+    test('per-tier rates: the stored override of each tier is what Will Be says, and a tier with none says so', async () => {
+      const f = await setup();
+      const r = await proves(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: 10 }, { tierId: 2, rate: 5 }] }, 'tier rates');
+      const row = r.d.asked.find((x) => x.key === 'tierRates');
+      assert.equal(row.will, 'Academic (#1): 10\nIndustry (#2): 5');
+      assert.equal(row.now, 'Academic (#1): 80\nIndustry (#2): No override');
+      assert.deepEqual(await page.evaluate(() => DB.rows('SELECT tier_id, cost FROM instrument_tier_rates ORDER BY tier_id')), [{ tier_id: 1, cost: 10 }, { tier_id: 2, cost: 5 }]);
+    });
+
+    test('a tag typed in other capitals than a listed tag: what is shown is what is stored on the booking', async () => {
+      const f = await setup();
+      await page.evaluate(() => DB.addVocab('BOOKING_TAG', 'Urgent'));
+      const r = await proves(f, 'bookings.update', { id: 1, tags: ['urgent', 'Brand New'] }, 'tag case');
+      const row = r.d.asked.find((x) => x.key === 'tags');
+      assert.ok(row, 'the tags row is shown');
+      assert.equal(row.will.split(ARROW).pop(), (await rowOf('SELECT tags FROM meetings WHERE id=1')).tags.split(',').map((t) => t.trim()).filter(Boolean).join('\n'));
+    });
+
+    test('a repeating booking: every figure is labelled "per Booking", beside the total of all of them and every date; the sum is the stored sum (F1)', async () => {
+      const f = await setup();
+      const input = { title: 'Weekly Run', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }], groupOrg: 'Seed Lab', repeatUntil: '2027-03-26' };
+      const id = send(f, 'bookings.create', input);
+      await dialog();
+      const d = await shown();
+      const keys = d.happen.map((r) => r.key);
+      assert.deepEqual(keys, ['Subtotal per Booking', 'Total Before Tax per Booking', 'Total per Booking', 'Total for All 4 Bookings', 'Bookings Created']);
+      assert.ok(!keys.includes('Total'), 'no unlabelled "Total"');
+      assert.equal(d.happen.find((r) => r.key === 'Bookings Created').will, '2027-03-05\n2027-03-12\n2027-03-19\n2027-03-26', 'every date, one per line');
+      const per = d.happen.find((r) => r.key === 'Total per Booking').will;
+      const all = d.happen.find((r) => r.key === 'Total for All 4 Bookings').will;
+      await yes();
+      const res = await answer(f, id);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      const made = await page.evaluate(() => DB.rows("SELECT id, date, total_cost FROM meetings WHERE title='Weekly Run' ORDER BY date"));
+      assert.equal(made.length, 4);
+      assert.deepEqual(made.map((m) => m.date), ['2027-03-05', '2027-03-12', '2027-03-19', '2027-03-26']);
+      assert.equal(per, await money(made[0].total_cost), 'one booking\'s total');
+      const sum = await page.evaluate(() => DB.row("SELECT SUM(total_cost) AS t FROM meetings WHERE title='Weekly Run'").t);
+      assert.equal(all, await money(sum), 'the total for all four is the sum of what was stored');
+      assert.ok(sum > made[0].total_cost * 3.9 && sum > 0, 'and it is not one booking\'s');
+    });
+
+    test('a single booking keeps its plain labels', async () => {
+      const f = await setup();
+      const id = send(f, 'bookings.create', { title: 'One Run', date: DAY });
+      await dialog();
+      const d = await shown();
+      assert.deepEqual(d.happen.map((r) => r.key), ['Subtotal', 'Total Before Tax', 'Total']);
+      await no();
+      await answer(f, id);
+    });
+
+    test('when the stored result could not be previewed the dialog says so in one line and shows what was typed; Allow still works', async () => {
+      for (const how of ['missing', 'throws']) {
+        const f = await setup();
+        await page.evaluate((how) => {
+          const real = Commands.runExternal.bind(Commands);
+          window.__restoreRun = () => { Commands.runExternal = real; };
+          Commands.runExternal = (n, i, r, t) => real(n, i, r, Object.assign({}, t, { inspect: how === 'missing' ? undefined : () => { throw new Error('no preview'); } }));
+        }, how);
+        try {
+          const id = send(f, 'projects.update', { id: 1, code: '', title: 'Seed Live Edited' });
+          await dialog();
+          const d = await shown();
+          assert.equal(d.fallback, 'The stored result could not be previewed; the values below are as typed.', how);
+          assert.equal(d.asked.find((r) => r.key === 'code').will, '(blank)', 'what was typed, said to be');
+          assert.equal(d.asked.find((r) => r.key === 'title').will, 'Seed Live Edited');
+          assert.equal(d.asked.find((r) => r.key === 'title').now, 'Seed Live', 'with what is stored now beside it');
+          await yes();
+          assert.equal((await answer(f, id)).ok, true);
+          assert.equal((await rowOf('SELECT title FROM projects WHERE id=1')).title, 'Seed Live Edited');
+        } finally {
+          await page.evaluate(() => window.__restoreRun && window.__restoreRun());
+        }
+      }
+    });
+
+    test('the readers write nothing: a dialog opened and denied for every kind of change leaves the database as it was', async () => {
+      const f = await setup();
+      const before = await dump();
+      for (const [name, input] of [['bookings.create', { title: 'W', date: DAY, start: '09:00', end: '10:00', repeatUntil: '2027-03-19', instruments: [{ id: 1 }] }], ['projects.update', { id: 1, code: '' }], ['people.create', { name: 'Zed', email: 'zed@seed-example.org' }], ['instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: 3 }] }]]) {
+        const id = send(f, name, input);
+        await dialog();
+        await no();
+        assert.equal((await answer(f, id)).errors[0].code, 'declined', name);
+      }
+      assert.equal(await dump(), before);
+    });
+
+    /* ------------------------------------------------ the property: dialog = stored, across the editable commands */
+
+    // ~50 varied requests. For each: the dialog opens, Allow is pressed, and every row the dialog showed is compared with what the SAME readers
+    // report on the stored record (and every folded field with what it was before). A dialog that says anything the record then does not hold fails.
+    const TABLE = [
+      ['bookings.update', { id: 1, title: 'Renamed Run' }],
+      ['bookings.update', { id: 1, title: 'Future\nRun 2' }],
+      ['bookings.update', { id: 1, title: '  padded  ' }],
+      ['bookings.update', { id: 1, date: '2027-06-12' }],
+      ['bookings.update', { id: 1, start: '09:30', end: '10:30' }],
+      ['bookings.update', { id: 1, tags: ['Alpha', 'beta'] }],
+      ['bookings.update', { id: 1, note: 'plain note' }],
+      ['bookings.update', { id: 1, actions: 'do things' }],
+      ['bookings.update', { id: 1, attendeeIds: [1, 4] }],
+      ['bookings.update', { id: 1, instruments: [{ id: 1, amount: 7 }] }],
+      ['bookings.update', { id: 1, instruments: [{ id: 1 }, { id: 3, amount: 2 }] }],
+      ['bookings.update', { id: 1, staff: [{ id: 2, start: '09:00', end: '09:30' }] }],
+      ['bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' }],
+      ['bookings.update', { id: 1, groupOrg: 'Seed Lab' }],
+      ['bookings.update', { id: 1, manualDiscountPct: 5 }],
+      ['bookings.update', { id: 1, projectId: 3 }],
+      ['bookings.create', { title: 'Plain Create', date: DAY }],
+      ['bookings.create', { title: 'Weekly', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }], groupOrg: 'seed lab', groupDiscount: 'apply', repeatUntil: '2027-03-26' }],
+      ['bookings.create', { title: 'With Tags\nMore', date: DAY, tags: ['x1', 'X1'] }],
+      ['bookings.create', { title: 'Staffed', date: DAY, start: '09:00', end: '11:00', staff: [{ id: 2 }], instruments: [{ id: 3, amount: 3 }], attendeeIds: [1, 4] }],
+      ['projects.update', { id: 1, code: '' }],
+      ['projects.update', { id: 1, code: 'p-9' }],
+      ['projects.update', { id: 1, title: 'Seed Live\nEdited' }],
+      ['projects.update', { id: 1, tags: 'a,A, b' }],
+      ['projects.update', { id: 1, priority: 'Low' }],
+      ['projects.update', { id: 1, piId: 4 }],
+      ['projects.update', { id: 1, startDate: '2027-01-01', endDate: '2027-02-01', notes: 'n\nm' }],
+      ['projects.create', { title: '  Spaced Title  ' }],
+      ['projects.create', { title: 'With PI', piId: 1 }],
+      ['projects.create', { title: 'With New PI', newPi: { firstName: 'Nia', lastName: 'New', email: 'nia@seed-example.org', orcid: 'https://orcid.org/0000-0002-1825-0097' } }],
+      ['projects.setStatus', { id: 1, status: 'On-hold' }],
+      ['projects.addMember', { projectId: 1, personId: 4, role: 'Postdoc' }],
+      ['people.update', { id: 4, orcid: 'https://orcid.org/0000-0002-1825-0097/' }],
+      ['people.update', { id: 4, name: 'Pat\nPlain' }],
+      ['people.update', { id: 2, rate: 80, isStaff: false }],
+      ['people.update', { id: 4, email: ' PAT@Seed-Example.org ', note: 'hello' }],
+      ['people.create', { name: 'Zed Zeta', email: 'zed@seed-example.org', orcid: '0000-0002-1825-0097' }],
+      ['instruments.update', { id: 1, cost: 150, minDurationMins: 30 }],
+      ['instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: 10 }, { tierId: 2, rate: 5 }] }],
+      ['instruments.update', { id: 1, supervisorIds: [2] }],
+      ['instruments.create', { name: ' Fresh Scope ', cost: 12, supervisorIds: [2] }],
+      ['grants.update', { id: 1, name: 'Seed Grant 2', userIds: [1, 4] }],
+      ['grants.create', { name: 'Brand Grant', number: ' G-9 ', userIds: [4, 1] }],
+      ['milestones.update', { id: 1, dueDate: '2027-02-02', ownerIds: [1, 4], instrumentIds: [1, 3] }],
+      ['milestones.create', { projectId: 1, name: 'Third Data', ownerIds: [2] }],
+      ['milestones.setStatus', { id: 1, status: 'in-progress' }],
+      ['serviceEntries.update', { id: 1, qty: 3, rate: 60 }],
+      ['serviceEntries.create', { description: 'New prep', qty: 2, rate: 10.5 }],
+      ['training.update', { id: 1, level: 'Super User', trainedOn: '2026-02-01' }],
+      ['training.create', { personId: 4, instrumentId: 3, level: 'Regular' }],
+      ['outputs.update', { id: 1, doi: ' 10.1000/xyz ', acknowledgesFacility: false }],
+      ['outputs.create', { projectId: 1, type: 'publication', title: 'Another\nPaper' }],
+      ['customFields.update', { id: 1, value: 'C-flat' }],
+      ['customFields.create', { projectId: 1, key: 'Stain', value: 'DAPI' }],
+      ['serviceEntries.cancel', { id: 1, billing: 'waive' }]
+    ];
+
+    test(`${TABLE.length} varied requests: after Allow, every row the dialog showed equals what the readers report on the stored record, and nothing the dialog folded had changed`, async () => {
+      const f = await setup();
+      let rows = 0; const problems = [];
+      for (const [name, input] of TABLE) {
+        await reseed(); await more(EXTRAS);
+        const label = `${name} ${JSON.stringify(input)}`;
+        try {
+          const r = await proves(f, name, input, label);
+          rows += r.checked;
+        } catch (e) {
+          problems.push(`${label}: ${e.message.split('\n')[0]}`);
+          await page.evaluate(() => UI.closeAllModals());
+        }
+        assert.equal(await modalCount(), 0);
+      }
+      assert.deepEqual(problems, []);
+      assert.ok(rows >= 60, `only ${rows} rows were compared`);
     });
   });
 
