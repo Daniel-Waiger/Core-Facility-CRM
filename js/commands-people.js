@@ -51,7 +51,7 @@
   const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
 
   // The checks both add and edit make. Returns the values ready to store.
-  function validate(v, h, current) {
+  function validate(v, h, current, patch) {
     // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
     // loses any line break a caller put in it (a box like that cannot hold one). The core's own
     // h.line does it, so what it removes can never join into a hidden character unnoticed.
@@ -64,8 +64,13 @@
 
     // The ORCID iD is stored in its dashed form. It is checked only when it CHANGES: a value the
     // record already holds comes back untouched, whatever shape it has.
+    // One exception (owner's ruling D1): for an outside caller whose contact details are hidden, a value that is SENT is checked
+    // whether or not it equals the stored one. "Only when it changes" would answer ok to a guess that matches a stored value of an
+    // older, malformed shape and refuse a wrong guess of the same shape: a dry run, with no Allow, would confirm the guess.
     let orcid = clean(v.orcid);
-    if (orcid && !(current && orcidKey(orcid) === orcidKey(current.orcid))) {
+    // (`patch` is what the caller sent: an edit that does not mention the ORCID iD leaves the stored one alone, as always.)
+    const checkEverySent = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && !!patch && Object.prototype.hasOwnProperty.call(patch, 'orcid');
+    if (orcid && (checkEverySent || !(current && orcidKey(orcid) === orcidKey(current.orcid)))) {
       orcid = Commands.normalizeOrcid(orcid);
       if (!orcid) h.fail('invalid-orcid', 'ORCID iD must be 16 characters: 15 digits and a final digit or X, for example 0000-0002-1825-0097.', 'orcid');
     } else if (orcid) orcid = current.orcid;
@@ -193,14 +198,14 @@
   Commands.define({
     name: 'people.update',
     title: 'Edit Person',
-    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name or any identifier (email, mobile, workId, orcid, otherId) asks for confirmation first when another person already has the same name (it shows that person\'s lab and identifiers) or the same identifier under a different name; editing anything else never asks, even if an older record already shares a name or identifiers. A person needs at least one identifier: an edit that would remove the last one is refused, but a person saved with none (an older record) can still be edited in every other field. An ORCID iD that is not 16 characters (15 digits and a final digit or X) is refused when it is changed. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.',
+    description: 'Change details of an existing person. Send the id and only the fields that change; everything else is left as it is. Renaming a person updates their name on every booking they attended. Changing the name or any identifier (email, mobile, workId, orcid, otherId) asks for confirmation first when another person already has the same name (it shows that person\'s lab and identifiers) or the same identifier under a different name; editing anything else never asks, even if an older record already shares a name or identifiers. A person needs at least one identifier: an edit that would remove the last one is refused, but a person saved with none (an older record) can still be edited in every other field. An ORCID iD that is not 16 characters (15 digits and a final digit or X) is refused whenever you send one, so leave orcid out of an edit that does not mean to set it. A negative hourly rate is refused, but an older record that already holds one can still be edited until its rate is changed. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The person\'s id.' } }, FIELDS), required: ['id'] },
     run(input, h) {
       h.admin('Only Admin Mode can edit a person');
       const before = h.need('people', input.id, 'Person');
       const patch = Object.assign({}, input);
       delete patch.id;
-      const v = validate(Object.assign(fromRow(before), patch), h, before);
+      const v = validate(Object.assign(fromRow(before), patch), h, before, patch);
       // Only a change can create a look-alike: an edit of anything else must not start asking,
       // even when an older record already shares this person's name or contact details.
       // A rename is compared with every namesake. A change of email or mobile alone is compared
@@ -268,9 +273,16 @@
       const refs = DB.countPersonRefs(id);
 
       if (!refs.total) {
+        // Only the person reads this (the assistant is told a fixed sentence): while contact details are hidden from the assistant, a person
+        // on record is hidden by their values wherever they are quoted in other text; once deleted for good, they no longer are.
+        const hasContact = IDENTIFIER_COLUMNS.some((c) => String(p[c] == null ? '' : p[c]).trim() !== '');
+        const deleteForgets = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && hasContact
+          ? ' This person\'s contact details will no longer be hidden from the assistant where they appear in other text, such as a note or a title.'
+          : '';
         h.confirm('delete', {
           title: 'Delete Person',
-          message: `"${p.name}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep. Delete permanently?`,
+          message: `"${p.name}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep.${deleteForgets}`
+            + ' Delete permanently?',
           confirmText: 'Delete', danger: true
         });
         // Supervising an instrument or being an allowed user on a grant is a current assignment,

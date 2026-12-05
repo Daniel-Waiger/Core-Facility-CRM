@@ -146,6 +146,88 @@ describe('people.update: an edit that takes, or drops, an identifier', () => {
   });
 });
 
+describe('people.update: "unchanged" and "changed" must not read differently (review of 1.16.0, finding 1)', () => {
+  const LEGACY = '0000-0002-1825-009';        // 15 characters: a shape an older version stored
+  const WRONG_LEGACY = '0000-0005-5555-123';  // the same shape, stored nowhere
+  const seedLegacy = () => DB.run("INSERT INTO people (id,name,type,orcid,email) VALUES (8,'Legacy Orc','PhD',?,'legacy.orc@x-example.org')", [LEGACY]);
+
+  test('a guess at a malformed stored ORCID iD is refused like any other malformed one: dry run, turned down, allowed', async () => {
+    const out = {};
+    for (const side of ['right', 'wrong']) {
+      const input = { id: 8, orcid: side === 'right' ? LEGACY : WRONG_LEGACY };
+      reseed(); seedLegacy();
+      out[side] = {
+        dry: await Commands.runExternal('people.update', input, { dryRun: true }, { admin: true }),
+        no: await Commands.runExternal('people.update', input, {}, { admin: true, approve: async () => false }),
+        yes: await Commands.runExternal('people.update', input, {}, { admin: true, approve: async () => true })
+      };
+    }
+    for (const mode of ['dry', 'no', 'yes']) {
+      // A run the person turns down ends at the first question (Admin Mode's), before the refusal is reached: the same for both.
+      assert.deepEqual(out.right[mode].errors.map((e) => e.code), [mode === 'no' ? 'declined' : 'invalid-orcid'], mode);
+      assert.equal(JSON.stringify(out.right[mode]), JSON.stringify(out.wrong[mode]), `${mode}: the right guess reads differently`);
+    }
+    assert.equal(DB.row('SELECT orcid FROM people WHERE id=8').orcid, LEGACY, 'nothing was written');
+  });
+
+  test('the same row stays editable for the assistant in every other field, and for a person at the app in every field', async () => {
+    reseed(); seedLegacy();
+    const note = await Commands.runExternal('people.update', { id: 8, note: 'edited' }, { dryRun: true }, { admin: true });
+    assert.equal(note.ok, true, 'an edit that does not send the ORCID iD leaves it alone');
+    const ui = Commands.run('people.update', { id: 8, orcid: LEGACY, note: 'edited' }, { actor: 'ui', admin: true });
+    assert.equal(ui.ok, true, 'a person at the app resending the stored value is not refused');
+    assert.equal(DB.row('SELECT orcid FROM people WHERE id=8').orcid, LEGACY);
+    reseed(); seedLegacy();
+    const allowed = await Commands.runExternal('people.update', { id: 8, orcid: LEGACY }, { dryRun: true }, { admin: true, contacts: true });
+    assert.equal(allowed.ok, true, 'with contact details shown, nothing changes for the assistant either');
+  });
+
+  for (const k of ['email', 'mobile', 'workId', 'orcid', 'otherId']) {
+    test(`${k}: resending what Alice holds reads the same as sending a value she does not hold (dry run, turned down, allowed)`, async () => {
+      const g = kind(k);
+      const r = await alike(`people.update own ${k}`, 'people.update', (v) => ({ id: 1, [k]: v }), g);
+      assert.deepEqual((r.answers.right.dry.wouldAsk || []).map((q) => q.code), ['admin-decision'], 'no question that depends on the guess is told');
+      assert.equal(r.answers.right.dry.ok, true);
+      assert.equal(JSON.stringify(r.answers.right.dry.hiddenCharacters), JSON.stringify(r.answers.wrong.dry.hiddenCharacters));
+    });
+  }
+
+  test('a name or a note that is a guess does not change which question is asked, on an edit of a person who has a legacy ORCID iD', async () => {
+    for (const g of GUESSES) {
+      const out = {};
+      for (const side of ['right', 'wrong']) {
+        reseed(); seedLegacy();
+        out[side] = await Commands.runExternal('people.update', { id: 8, note: g[side] }, { dryRun: true }, { admin: true });
+      }
+      assert.equal(JSON.stringify(out.right), JSON.stringify(out.wrong), g.kind);
+    }
+  });
+});
+
+describe('people.retire that deletes: what the person is told about the contact details that stop being hidden', () => {
+  const SENTENCE = /contact details will no longer be hidden from the assistant where they appear in other text/;
+  const seedPlain = () => DB.run("INSERT INTO people (id,name,type,email) VALUES (9,'Plain Pat','PhD','pat.plain@x-example.org')");
+
+  test('only the person reads it, only for the assistant\'s request, and only while contact details are hidden', async () => {
+    reseed(); seedPlain();
+    const dry = await Commands.runExternal('people.retire', { id: 9 }, { dryRun: true }, { admin: true });
+    assert.equal(dry.ok, true);
+    assert.ok(!SENTENCE.test(JSON.stringify(dry)), 'the assistant is told one fixed sentence');
+    const mine = Commands.forPerson(dry).wouldAsk.find((q) => q.code === 'delete');
+    assert.ok(mine && SENTENCE.test(mine.message), 'the person reads it');
+    assert.match(mine.message, /Delete permanently\?$/, 'and the question still ends as it did');
+    const shown = Commands.forPerson(await Commands.runExternal('people.retire', { id: 9 }, { dryRun: true }, { admin: true, contacts: true })).wouldAsk.find((q) => q.code === 'delete');
+    assert.ok(!SENTENCE.test(shown.message), 'with contact details shown nothing is hidden, so nothing is said');
+    // A person at the app is asked what they always were.
+    const ui = Commands.run('people.retire', { id: 9 }, { actor: 'ui', admin: true, dryRun: true });
+    assert.ok(ui.confirm && !SENTENCE.test(ui.confirm.message));
+    // A person with no contact detail has nothing to stop hiding.
+    DB.run("INSERT INTO people (id,name,type) VALUES (10,'No Contact','PhD')");
+    const none = Commands.forPerson(await Commands.runExternal('people.retire', { id: 10 }, { dryRun: true }, { admin: true })).wouldAsk.find((q) => q.code === 'delete');
+    assert.ok(none && !SENTENCE.test(none.message));
+  });
+});
+
 describe('projects.create with a new PI: the PI is registered in the same step, under the same rules', () => {
   const pi = (extra) => ({ firstName: 'Zed', lastName: 'Zeta' }, Object.assign({ firstName: 'Zed', lastName: 'Zeta' }, extra));
   for (const k of ['email', 'mobile', 'workId', 'orcid', 'otherId']) {

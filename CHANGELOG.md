@@ -11,6 +11,12 @@ This project uses [Semantic Versioning](https://semver.org/).
 - **Admin Mode and the setting are checked again when you press Allow.** If either is switched off, here or in another tab, while the dialog is open, nothing is run, the assistant is told "admin-required", and a toast tells you so.
 - **The helper tells the assistant** that a tool marked "Needs Admin Mode." works only if you have allowed admin requests and Admin Mode is on, and that every change waits for your Allow.
 
+### Fixed
+- **A dry run could confirm a guessed ORCID iD.** An edit of a person whose stored ORCID iD is in an older, malformed shape answered "ok" to the right guess and "invalid ORCID iD" to a wrong one, with no Allow. For the assistant, while contact details are hidden, an ORCID iD that is sent is now always checked; a person at the app, and an edit that does not send one, are as before.
+- **The approval dialog understated a change of price.** A change to an instrument's per-tier rates showed "Current value not shown" beside the new rate (the stored override could be 80), and "no override" read the same whether or not one existed. Each tier is now named with the stored override beside the new rate, and removing one says that the instrument's normal cost applies. The same for a booking's instrument amounts and staff windows, the group discount a booking was saved with, and a service entry's total.
+- **The dialog could close without a word** when the request could no longer be carried out after you pressed Allow (for example the slot had been taken); a message now says nothing was changed.
+- **A new project with a new PI says so** in the dialog ("A new person is registered too"), and the question for deleting a person tells you that their contact details will no longer be hidden from the assistant where they appear in other text.
+
 ### Changed
 - **The assistant no longer always has a normal user's reach.** It still does by default (the new switch is off). With the switch on and Admin Mode on, it can ask for every command it is offered; what is not a command (Settings, backups, clearing data, list terms, renames, files) and the security flags stay out of its reach. Every change, with or without Admin Mode, still waits for your Allow: there is no setting that lets a change through without the dialog.
 - **The refusal the assistant gets for a request that needs Admin Mode now says how to allow it** (the switch in Settings and Admin Mode), in the same fixed sentence whatever was asked.

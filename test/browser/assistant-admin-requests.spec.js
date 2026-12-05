@@ -360,6 +360,153 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.equal((await rowOf('SELECT cost FROM instruments WHERE id=1')).cost, 150);
     });
 
+    /* Review of 1.16.0, finding 2: a change of money shows what is stored beside what would be, for every field that carries money or decides
+       who pays. */
+    const TIERS = "INSERT INTO pricing_tiers (id,name,is_retired) VALUES (1,'Academic',0),(2,'Industry',0); INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,80);";
+    const seedMore = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
+
+    test('instruments.update with tierRates: each tier is named, Now is the stored override, and a rate of null says what it does', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore(TIERS);
+      // A cut from 80 to 10, a new override on a tier with none, and the removal of one that exists.
+      let id = send(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: 10 }, { tierId: 2, rate: 5 }] });
+      await dialog();
+      let d = await view();
+      assert.deepEqual(d.pairs.tierRates, [['Will Be', 'Academic (#1): 10\nIndustry (#2): 52 tier rates'], ['Now', 'Academic (#1): 80\nIndustry (#2): No override']]);
+      assert.ok(!/Current value not shown/.test(d.text), 'nothing about money reads "not shown"');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+      assert.equal((await rowOf('SELECT cost FROM instrument_tier_rates WHERE instrument_id=1 AND tier_id=1')).cost, 80);
+      id = send(f, 'instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: null }] });
+      await dialog();
+      d = await view();
+      assert.deepEqual(d.pairs.tierRates, [['Will Be', 'Academic (#1): No override (the instrument’s normal cost applies)1 tier rate'], ['Now', 'Academic (#1): 80']], 'the override that would be removed is shown');
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.equal(await page.evaluate(() => DB.rows('SELECT * FROM instrument_tier_rates').length), 0);
+      // Removing an override that does not exist says so, and a request that changes nothing folds.
+      id = send(f, 'instruments.update', { id: 1, cost: 120, tierRates: [{ tierId: 2, rate: null }] });
+      await dialog();
+      d = await view();
+      assert.match(d.text, /\d+ unchanged field(s)?: tierRates/);
+      assert.ok(!('tierRates' in d.pairs));
+      await no();
+      await answer(f, id);
+    });
+
+    test('bookings.update with groupDiscount: the percent the booking was saved with is shown beside the instruction', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore("UPDATE meetings SET group_org='Seed Lab', group_discount_pct=10 WHERE id=1");
+      const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'revoke' });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'revoke'], ['Now', '10 percent group discount, as saved with this booking']]);
+      assert.ok(!/Current value not shown/.test(d.text));
+      await no();
+      await answer(f, id);
+    });
+
+    test('bookings.update lines: the stored amount of each instrument and the stored window of each staff member are shown whole', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await seedMore("UPDATE meeting_instruments SET amount=2 WHERE meeting_id=1; INSERT INTO meeting_staff (meeting_id,person_id,start_time,end_time,line_cost) VALUES (1,2,'09:00','10:00',50)");
+      const id = send(f, 'bookings.update', { id: 1, instruments: [{ id: 1, amount: 9 }], staff: [{ id: 2, start: '09:00', end: '09:30' }] });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs.instruments, [['Will Be', 'id: Seed Scope (#1), amount: 91 item'], ['Now', 'id: Seed Scope (#1), amount: 21 item']]);
+      assert.deepEqual(d.pairs.staff, [['Will Be', 'id: Stan Staff (#2), start: 09:00, end: 09:301 staff member'], ['Now', 'id: Stan Staff (#2), start: 09:00, end: 10:001 staff member']]);
+      assert.ok(!/Current amounts and times not shown|Current value not shown/.test(d.text));
+      await no();
+      await answer(f, id);
+    });
+
+    test('serviceEntries.update: quantity, rate and the total are each shown beside what is stored', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const id = send(f, 'serviceEntries.update', { id: 1, qty: 3, rate: 60 });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs.qty, [['Will Be', '3'], ['Now', '2']]);
+      assert.deepEqual(d.pairs.rate, [['Will Be', '60'], ['Now', '45']]);
+      assert.match(d.pairs.Total[0][1], /180\.00/);
+      assert.match(d.pairs.Total[1][1], /90\.00/, 'the stored total is beside the new one');
+      await no();
+      await answer(f, id);
+    });
+
+    test('people.update of a staff rate and isStaff: Will Be beside Now', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const id = send(f, 'people.update', { id: 2, rate: 80, isStaff: false });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs.rate, [['Will Be', '80'], ['Now', '50']]);
+      assert.deepEqual(d.pairs.isStaff, [['Will Be', 'No'], ['Now', 'Yes']]);
+      await no();
+      await answer(f, id);
+    });
+
+    test('projects.create with a new PI: the person is told a new person is registered too, by name; the assistant is told nothing of it', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const id = send(f, 'projects.create', { title: 'Newcomer Project', newPi: { firstName: 'Nia', lastName: 'Newcomer', email: 'nia@seed-example.org' } });
+      await dialog();
+      const d = await view();
+      assert.equal(d.happen, 'Project created successfully');
+      const line = await page.evaluate(() => { const el = document.querySelector('.modal [data-ar="registers"]'); return el ? el.textContent : null; });
+      assert.equal(line, 'A new person is registered too: Nia Newcomer (PI).');
+      await yes();
+      const done = await answer(f, id);
+      assert.equal(done.ok, true, JSON.stringify(done));
+      assert.ok(!/Nia|Newcomer|registered too/.test(JSON.stringify(done)), 'the assistant is told neither the name nor that a person was registered: ' + JSON.stringify(done));
+      assert.equal((await rowOf("SELECT COUNT(*) AS c FROM people WHERE name='Nia Newcomer'")).c, 1);
+      // A project with an existing PI has no such line.
+      const id2 = send(f, 'projects.create', { title: 'Plain Project', piId: 1 });
+      await dialog();
+      assert.equal(await page.evaluate(() => document.querySelector('.modal [data-ar="registers"]')), null);
+      await no();
+      await answer(f, id2);
+    });
+
+    test('people.retire that would delete: while contact details are hidden, the person is told they will no longer be hidden where they appear in other text', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const SENTENCE = /contact details will no longer be hidden from the assistant where they appear in other text/;
+      const dry = await ask(f, 'people.retire', { id: 4 }, true);
+      assert.ok(!SENTENCE.test(JSON.stringify(dry)), 'the assistant is told a fixed sentence only');
+      let id = send(f, 'people.retire', { id: 4 });
+      await dialog();
+      let d = await view();
+      const del = d.questions.find((q) => /Delete/.test(q.title));
+      assert.ok(del && SENTENCE.test(del.text), JSON.stringify(d.questions));
+      await no();
+      await answer(f, id);
+      // With contact details shown nothing is hidden, so nothing is said.
+      await page.evaluate(() => UI.storage.setItem('assistant-bridge-contacts', '1'));
+      id = send(f, 'people.retire', { id: 4 });
+      await dialog();
+      d = await view();
+      assert.ok(!SENTENCE.test(d.questions.map((q) => q.text).join(' ')));
+      await no();
+      await answer(f, id);
+    });
+
     test('serviceEntries.cancel with waive: the person reads the charge and what was chosen, and Allow waives it; without a choice the assistant is handed the choice, with no dialog', async () => {
       const f = await make({});
       await connect(f);
@@ -584,6 +731,49 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.equal((await answer(f, id)).ok, true);
       assert.equal((await rowOf('SELECT cost FROM instruments WHERE id=1')).cost, 160);
     });
+
+    test('the dry run after Allow is a real check: a price that moved while the dialog was open opens the dialog again, and nothing is written', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const id = send(f, 'bookings.create', { title: 'Repriced Rae', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }] });
+      await dialog();
+      const before = (await view()).rows.Total;
+      // The total comes from the dry run, not from anything the request says: only a fresh dry run can notice that the rate moved.
+      await page.evaluate(() => DB.run('UPDATE instruments SET cost=200 WHERE id=1'));
+      await yes();
+      await page.waitForSelector('.modal .ar-changed');
+      const d = await view();
+      assert.match(d.text, /This request changed while you were deciding\./);
+      assert.notEqual(d.rows.Total, before, 'the dialog now shows the new total');
+      assert.equal((await rowOf("SELECT COUNT(*) AS c FROM meetings WHERE title='Repriced Rae'")).c, 0, 'the first Allow wrote nothing');
+      assert.equal(f.resultFor(id), undefined, 'the assistant has no answer yet');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+    });
+
+    test('the dry run after Allow no longer passes for a reason other than Admin Mode: the dialog does not close silently, the person is told, and nothing is written', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      const input = { title: 'Clash Candidate', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }] };
+      const id = send(f, 'bookings.create', input);
+      await dialog();
+      // While the dialog is open, someone books the same instrument at the same time.
+      await page.evaluate((day) => {
+        DB.run("INSERT INTO meetings (id,title,date,start_time,end_time,is_cancelled) VALUES (90,'Taken Slot',?, '09:00','10:00',0)", [day]);
+        DB.run('INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (90,1,0,0)');
+      }, DAY);
+      await yes();
+      const res = await answer(f, id);
+      assert.equal(res.ok, false, JSON.stringify(res));
+      assert.notEqual(res.errors && res.errors[0].code, 'admin-required');
+      assert.equal(await lastToast(), 'Nothing was changed: the request can no longer be carried out as shown.');
+      assert.equal(await modalCount(), 0);
+      assert.equal((await rowOf("SELECT COUNT(*) AS c FROM meetings WHERE title='Clash Candidate'")).c, 0);
+    });
   });
 
   /* ---------------------------------------------------------------- the setting's control */
@@ -603,6 +793,19 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.equal(await page.getAttribute('#assistant-admin', 'data-act'), 'assistant-admin-on');
       assert.equal(await stored(), '0');
       assert.equal(await page.evaluate(() => Bridge.adminRequestsAllowed()), false);
+    });
+
+    test('Clear All Data and Restore Backup leave the assistant switches as they are: they belong to this browser, not to the data', async () => {
+      await page.evaluate(() => { UI.storage.setItem('assistant-bridge-admin', '1'); UI.storage.setItem('assistant-bridge-contacts', '1'); UI.storage.setItem('assistant-bridge-flagged', '2'); });
+      const keys = () => page.evaluate(() => ['assistant-bridge', 'assistant-bridge-admin', 'assistant-bridge-contacts', 'assistant-bridge-flagged', 'assistant-bridge-port', 'assistant-bridge-code'].map((k) => UI.storage.getItem(k)));
+      const before = await keys();
+      await reseed();
+      await page.evaluate(async () => { const backup = await DB.buildBackup(); await DB.restoreBackup(JSON.parse(JSON.stringify(backup))); });
+      assert.deepEqual(await keys(), before, 'a restore leaves them');
+      await page.evaluate(async () => { await DB.clearAllData(); });
+      assert.deepEqual(await keys(), before, 'clearing all data leaves them');
+      assert.equal(await page.evaluate(() => Bridge.adminRequestsAllowed()), true);
+      await reseed();
     });
 
     test('turning it on is refused without Admin Mode, also when the control is switched back on from the page or a button carries the data-act, and opens no dialog', async () => {

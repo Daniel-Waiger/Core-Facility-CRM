@@ -282,7 +282,7 @@ refuses only an edit that REMOVES the last one of a person who had one, so a per
 editable. An ORCID iD is stored as `0000-0000-0000-000X` (`Commands.normalizeOrcid`, in the core because
 the people lookup searches by it too; it accepts dashes, spaces, an `ORCID:` label and the
 `https://orcid.org/` address with a trailing slash, and `people.find` also finds any part of it, as the
-People screen does) and is checked only when it changes. The same Work ID, ORCID iD or
+People screen does) and is checked only when it changes, for a person at the app. For the assistant while contact details are hidden it is checked whenever the request SENDS one (`validate` in `commands-people.js`): "only when changed" would answer a dry run, with no Allow, ok to a guess that equals a stored value of an older malformed shape and `invalid-orcid` to a wrong guess (review of 1.16.0). An edit that does not mention the ORCID iD leaves it alone for everyone. The same Work ID, ORCID iD or
 Other ID on another person asks `duplicate-contact` exactly as an email does (P9). A new place that shows
 or reads a person's email or mobile must decide about the other three (the exports decided: the full
 People sheet and the Activity Certificate carry them, a project report's team list does not).
@@ -744,10 +744,27 @@ are a courtesy to it.
   answers ONE dialog; Allow answers exactly those questions, each once, and anything the real run asks beyond them
   is asked as before. It shows Now beside Will Be, the record it belongs to and a booking's old and new totals as
   it does for any change; each billing decision reaches the person with its real consequence (the choice
-  question carries the charge and "The assistant chose: ...").
+  question carries the charge and "The assistant chose: ..."). **A field that carries money or decides who pays
+  never reads "Current value not shown"** (review of 1.16.0): `EDITS` in `bridge.js` has an entry for every property
+  of every `*.update` / `*.setStatus` schema (`assistant-admin-guards.test.js` walks `tools.json` against it, and
+  `assistant-admin-requests.spec.js` reads the money fields in the dialog; a new property needs an entry), and the three that are not a
+  plain column are special: `instruments.update` `tierRates` is compared tier by tier (the stored override from
+  `instrument_tier_rates`, the tier named, `null` worded "No override (the instrument's normal cost applies)"),
+  a booking's `instruments` and `staff` lines show the stored amount and window whole (`lineList`), and
+  `groupDiscount` ("apply"/"revoke") shows the percent the booking was saved with; a service entry's saved
+  total is set beside the new one (`totalRows`). "Current value not shown" remains only for the case that the read
+  itself failed. `bridge.js` reads fixed tables with fixed SQL, as it already did: no rule and no write. A
+  command that registers a person as a step (`projects.create` with `newPi`) puts `data.person` in its result, and
+  the dialog says so in the person's copy only ("A new person is registered too: ..."); the assistant's copy drops
+  that text. The `people.retire` delete question adds, for the PERSON and only for the assistant's request while
+  contact details are hidden, that the person's contact details will no longer be hidden where they appear in other
+  text (after a delete they are in no table the hiding reads from).
 - **Allow-time check**: after Allow the bridge dry-runs again with a fresh `trustedNow()`; if Admin Mode or the
   setting went off while the dialog was open, the command layer refuses `admin-required`, nothing runs, the
-  assistant is told in the fixed sentence and the person gets a toast (`notifyIfAdminLost`). A change that needs
+  assistant is told in the fixed sentence and the person gets a toast (`notifyIfAdminLost`). If that fresh dry
+  run is not ok for any other reason (a booking slot was taken, a question became a choice), the dialog does not
+  close silently: the toast is "Nothing was changed: the request can no longer be carried out as shown." and the
+  assistant gets the command's own refusal. A change that needs
   no Admin Mode is unaffected. If the dialog would read differently (for example a started booking's choice
   vanishes with Admin Mode), the usual "This request changed while you were deciding." dialog opens again.
 - **Contact details (ruling D1) with admin on**: the people commands take contact values as input, and the

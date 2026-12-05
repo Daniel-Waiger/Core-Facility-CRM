@@ -117,6 +117,12 @@ A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin M
       The refusal without the grant (DEFAULT): `admin-required`, one fixed sentence for every command, saying that it works only
         if the person has allowed admin requests in the app's Settings and Admin Mode is on, and that each change is allowed.
       A new booking tag stays a one-off tag for the assistant even with Admin Mode granted (B18 says "always for the assistant").
+      Dialog, money (DEFAULT, review of 1.16.0): every field that carries money or decides who pays shows what is stored beside what
+        would be (per-tier rates by tier, a booking's instrument amounts and staff windows, the group discount saved with a booking,
+        staff rate, a service entry's total); "Current value not shown" is left only for a failed read. A new PI is named in the
+        person's copy ("A new person is registered too"); the delete question for a person tells the PERSON that their contact
+        details stop being hidden in other text. A fresh dry run after Allow that is not ok for another reason than Admin Mode
+        shows a toast and leaves the assistant the command's own answer.
       D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
         a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
         `admin: true`), and the person's dialog shows the whole "Possible Duplicate".
@@ -627,7 +633,8 @@ P10 (OWNER, 1.15.0; extends P9). A person must have at least one identifier.
       ORCID (DEFAULT shape): accepted with or without dashes (an en dash or a space between the groups
         too), with an "ORCID:" label in front, and with the https://orcid.org/ address in front and a
         slash after it (any case, lower-case x too), stored as 0000-0000-0000-000X. Anything that is not 15 digits and a
-        final digit or X is refused (`invalid-orcid`), and only when the value changes. No checksum.
+        final digit or X is refused (`invalid-orcid`), and only when the value changes (for the assistant while contact details are
+        hidden: whenever the request sends one, D1 and the review of 1.16.0). No checksum.
       Telling people apart: the same Work ID, ORCID iD or Other ID on another person asks exactly as
         the same email or mobile does (`duplicate-contact` under a different name; the namesake
         question says "so this looks like the same person" when one is shared), compared with

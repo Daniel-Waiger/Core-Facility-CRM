@@ -102,3 +102,24 @@ describe('the setting can be turned on only by a person with Admin Mode who has 
     assert.match(card, /data-act="assistant-admin-on"\$\{tabGate\(\) \|\| gateField\('let the assistant request admin changes'\)\}/);
   });
 });
+
+describe('the approval dialog shows what is stored for every field a change can set (review of 1.16.0)', () => {
+  test('every property of every edit the assistant is offered has an entry in EDITS, so none reads "Current value not shown"', () => {
+    const tools = JSON.parse(read('connector/tools.json'));
+    const start = bridge.indexOf('const EDITS = {');
+    const block = bridge.slice(start, bridge.indexOf('const splitCsv', start));
+    assert.ok(start > 0);
+    const missing = [];
+    for (const t of tools) {
+      const m = /^(\w+)\.(update|setStatus)$/.exec(t.name);
+      if (!m) continue;
+      const at = block.indexOf(`\n    ${m[1]}: {`);
+      assert.ok(at >= 0, `${t.name}: no entry in EDITS`);
+      const segment = block.slice(at, block.indexOf('\n    },', at));
+      Object.keys(t.inputSchema.properties).filter((k) => k !== 'id').forEach((k) => {
+        if (!new RegExp(`\\b${k}\\b`).test(segment)) missing.push(`${t.name}.${k}`);
+      });
+    }
+    assert.deepEqual(missing, [], 'these properties would read "Current value not shown": give them an entry in EDITS in js/bridge.js');
+  });
+});

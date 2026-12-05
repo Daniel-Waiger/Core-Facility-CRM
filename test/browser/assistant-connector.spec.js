@@ -681,7 +681,9 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(d.unchanged, '2 unchanged fields: date, category');
     assert.ok(!('date' in d.pairs) || d.pairs.date.length === 0, 'an unchanged field has no row of its own');
     assert.equal(d.pairs.instruments[1][0], 'Now');
-    assert.match(d.pairs.instruments[1][1], /Current amounts and times not shown/, 'where the stored value is not looked up, it says so');
+    // (Review of 1.16.0: a booking's lines carry money, so the stored amount is shown whole instead of "Current amounts and times not shown".)
+    assert.match(d.pairs.instruments[1][1], /^id: .*\(#\d+\), amount: 0/, 'the stored line is shown beside the one asked for');
+    assert.ok(!/not shown/.test(d.pairs.instruments[1][1]));
     assert.equal(d.rows.find((r) => r[0] === 'id')[1], `Edit Ed, 2027-03-10 (#${x.id})`);
     await page.click('.modal [data-act="no"]');
     await pending;

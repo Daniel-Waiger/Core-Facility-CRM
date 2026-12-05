@@ -583,9 +583,17 @@
 
   // Admin Mode (or the setting) went off between the dialog and Allow: nothing was run. The assistant is told admin-required, in
   // its fixed sentence; the person is told here, in words.
+  const isAdminLost = (res) => !!res && res.ok === false && Array.isArray(res.errors) && res.errors.some((e) => e && e.code === 'admin-required');
+  const isDeclined = (res) => !!res && res.ok === false && Array.isArray(res.errors) && res.errors.some((e) => e && e.code === 'declined');
+  const NO_LONGER_CARRIED_OUT = 'Nothing was changed: the request can no longer be carried out as shown.';
+  // Not ok after the person pressed Allow (the fresh dry run, or the real run): the dialog is gone, so the person is told in a sentence why
+  // nothing happened. Admin Mode off has its own words; the person's own No to a further question needs none; anything else (the slot
+  // was taken, a question became a choice) gets the general one. The assistant gets the command's own answer in every case.
   function notifyIfAdminLost(res) {
-    if (res && res.ok === false && Array.isArray(res.errors) && res.errors.some((e) => e && e.code === 'admin-required')) {
+    if (isAdminLost(res)) {
       UI().toast('Nothing was changed: the assistant\u2019s request needs Admin Mode, and Admin Mode or admin requests were switched off before you pressed Allow.', 'error', 7000);
+    } else if (res && res.ok === false && !isDeclined(res)) {
+      UI().toast(NO_LONGER_CARRIED_OUT, 'error', 7000);
     }
     return res;
   }
@@ -750,6 +758,8 @@
   // a field with no entry here is shown as "Current value not shown". Reading is all this does.
   const col = (name, type, kind) => ({ col: name, type: type || 'text', kind: kind || null });
   const idList = (sql, kind) => ({ sql, kind });
+  // A list whose entries are lines (an id and an amount or a time window): `line` turns a stored row into the shape a request sends.
+  const lineList = (sql, kind, line) => ({ sql, kind, line });
   const EDITS = {
     bookings: {
       table: 'meetings',
@@ -757,12 +767,16 @@
         title: col('title'), date: col('date'), start: col('start_time'), end: col('end_time'),
         projectId: col('project_id', 'id', 'projects'), grantId: col('grant_id', 'id', 'grants'),
         groupOrg: col('group_org'), category: col('category'), note: col('note'), actions: col('actions'),
-        tags: col('tags', 'csv'), manualDiscountPct: col('discount_pct', 'num')
+        tags: col('tags', 'csv'), manualDiscountPct: col('discount_pct', 'num'),
+        // "apply" or "revoke" is not a number: what is stored beside it is the percent this booking was saved with.
+        groupDiscount: col('group_discount_pct', 'groupPct')
       },
       lists: {
         attendeeIds: idList('SELECT person_id AS id FROM meeting_people WHERE meeting_id = ?', 'people'),
-        instruments: idList('SELECT instrument_id AS id FROM meeting_instruments WHERE meeting_id = ?', 'instruments'),
-        staff: idList('SELECT person_id AS id FROM meeting_staff WHERE meeting_id = ?', 'people')
+        // The lines carry money (an amount per unit, a staff member's billed window), so the stored ones are shown whole.
+        instruments: lineList('SELECT instrument_id AS id, amount FROM meeting_instruments WHERE meeting_id = ? ORDER BY rowid', 'instruments', (r) => ({ id: r.id, amount: Number(r.amount) || 0 })),
+        staff: lineList('SELECT person_id AS id, start_time AS start, end_time AS end FROM meeting_staff WHERE meeting_id = ? ORDER BY rowid', 'people',
+          (r) => ({ id: r.id, start: r.start ? r.start : null, end: r.end ? r.end : null }))
       }
     },
     projects: {
@@ -791,7 +805,9 @@
         cost: col('cost', 'num'), costUnit: col('cost_unit'), minDurationMins: col('min_duration_mins', 'num'),
         maxDurationMins: col('max_duration_mins', 'num'), minGapMins: col('min_gap_mins', 'num'), minNoticeHours: col('min_notice_hours', 'num')
       },
-      lists: { supervisorIds: idList('SELECT person_id AS id FROM instrument_staff WHERE instrument_id = ?', 'people') }
+      lists: { supervisorIds: idList('SELECT person_id AS id FROM instrument_staff WHERE instrument_id = ?', 'people') },
+      // Per-tier price overrides live in their own table and are compared tier by tier (see tierRatesRow).
+      special: { tierRates: (id, value, row) => tierRatesRow(id, value, row) }
     },
     grants: {
       table: 'grants',
@@ -844,6 +860,7 @@
   const sameSet = (a, b) => a.length === b.length && a.every((x) => b.includes(x));
 
   function sameStored(sent, stored, spec) {
+    if (spec.type === 'groupPct') return false;       // "apply" / "revoke" is an instruction: the stored percent is always shown beside it
     if (spec.type === 'csv') return sameSet(splitCsv(sent), splitCsv(stored));
     if (spec.type === 'bool') return !!sent === !!stored;
     const a = sent === null || sent === undefined ? '' : sent;
@@ -856,6 +873,7 @@
   }
 
   function storedView(stored, spec, key) {
+    if (spec.type === 'groupPct') return { text: (Number(stored) || 0) + ' percent group discount, as saved with this booking', meta: '' };
     if (spec.type === 'bool') return { text: stored ? 'Yes' : 'No', meta: '' };
     if (spec.type === 'csv') return view(splitCsv(stored), key, null, null);
     if (stored === null || stored === undefined || stored === '') return { text: '(none)', meta: '' };
@@ -864,6 +882,33 @@
   }
 
   const NOT_SHOWN = 'Current value not shown';
+
+  // Per-tier price overrides of an instrument (`instruments.update` with `tierRates`). Each entry is set beside the override that is stored
+  // for that tier now, by the tier's name; a rate of null is worded as what it does. Returns 'unchanged' when every entry is already so.
+  const NO_OVERRIDE_WILL = 'No override (the instrument\u2019s normal cost applies)';
+  function tierRatesRow(instrumentId, value, row) {
+    let held = null;
+    try { held = global.DB.rows('SELECT tier_id, cost FROM instrument_tier_rates WHERE instrument_id = ?', [instrumentId]); } catch (_) { held = null; }
+    if (held === null) { row.nowNote = NOT_SHOWN; return null; }
+    const stored = new Map(held.map((r) => [Number(r.tier_id), Number(r.cost) || 0]));
+    const will = [];
+    const was = [];
+    let same = value.length > 0;
+    value.forEach((t) => {
+      if (!t || typeof t !== 'object') { same = false; will.push(show(t, null, null)); was.push(NOT_SHOWN); return; }
+      const name = nameOf('pricing_tiers', t.tierId);
+      const old = stored.has(Number(t.tierId)) ? stored.get(Number(t.tierId)) : null;
+      will.push(name + ': ' + (t.rate === null || t.rate === undefined ? NO_OVERRIDE_WILL : show(Number(t.rate), null, null)));
+      was.push(name + ': ' + (old === null ? 'No override' : show(old, null, null)));
+      const sameRate = (t.rate === null || t.rate === undefined) ? old === null : old !== null && Number(t.rate) === old;
+      if (!sameRate) same = false;
+    });
+    if (same) return 'unchanged';
+    const meta = noun('tierRates', null, value.length);
+    row.will = { text: will.join('\n'), meta };
+    row.now = { text: was.join('\n'), meta: '' };
+    return null;
+  }
 
   // The rows of "What Was Asked": [{ key, will, now?, nowNote?, added?, removed? }] and the names of
   // the fields that are already as asked ("N unchanged fields").
@@ -887,9 +932,16 @@
       if (isEdit && stored && key !== 'id') {
         const list = spec.lists[key];
         const column = spec.cols[key];
-        if (list && Array.isArray(value)) {
+        if (spec.special && spec.special[key] && Array.isArray(value)) {
+          if (spec.special[key](input.id, value, row) === 'unchanged') { unchanged.push(key); return; }
+        } else if (list && Array.isArray(value)) {
           let now = null;
-          try { now = global.DB.rows(list.sql, [input.id]).map((r) => r.id); } catch (_) { now = null; }
+          let nowLines = null;
+          try {
+            const found = global.DB.rows(list.sql, [input.id]);
+            now = found.map((r) => r.id);
+            if (list.line) nowLines = found.map(list.line);
+          } catch (_) { now = null; }
           if (now === null) row.nowNote = NOT_SHOWN;
           else {
             const sent = value.map((v) => (v && typeof v === 'object' ? v.id : v));
@@ -897,11 +949,12 @@
             const removed = now.filter((id) => !sent.includes(id));
             row.added = added.map((id) => nameOf(list.kind, id));
             row.removed = removed.map((id) => nameOf(list.kind, id));
-            if (!added.length && !removed.length) {
-              // The same people or instruments. For plain ids nothing differs; for lines that also
-              // carry an amount or a time, the stored ones are not looked up.
-              if (value.some((v) => v && typeof v === 'object')) row.nowNote = 'Same ' + (list.kind === 'people' ? 'people' : 'instruments') + '. Current amounts and times not shown';
-              else { unchanged.push(key); return; }
+            if (nowLines && value.some((v) => v && typeof v === 'object')) {
+              // Lines with an amount or a time window: what is stored is shown whole, beside what would be, so a change of money reads as one.
+              row.now = view(nowLines, key, null, list.kind);
+            } else if (!added.length && !removed.length) {
+              unchanged.push(key);
+              return;
             }
           }
         } else if (column) {
@@ -925,12 +978,15 @@
     let stored = null;
     if (def.name === 'bookings.update' && Number.isInteger(input.id)) {
       try { stored = global.DB.row('SELECT subtotal, total_before_tax, total_cost FROM meetings WHERE id = ?', [input.id]); } catch (_) { stored = null; }
+    } else if (def.name === 'serviceEntries.update' && Number.isInteger(input.id)) {
+      // A service entry's saved total is set beside the one its quantity and rate now give.
+      try { stored = global.DB.row('SELECT total_cost FROM service_entries WHERE id = ?', [input.id]); } catch (_) { stored = null; }
     }
     [['subtotal', 'Subtotal', 'subtotal'], ['totalBeforeTax', 'Total Before Tax', 'total_before_tax'], ['total', 'Total', 'total_cost']].forEach(([k, label, column]) => {
       const m = money(data[k]);
       if (m === null) return;
       const row = { key: label, will: { text: m, meta: '' } };
-      if (stored) {
+      if (stored && column in stored) {
         const was = money(Number(stored[column]));
         row.now = { text: was === null ? '(none)' : was, meta: '' };
       }
@@ -994,6 +1050,12 @@
     const asked = describeInput(def, input);
     const totals = totalRows(def, input, dry.data);
     const about = aboutRows(def, input);
+    // A command that registers a person as a step of its own (a new project with a new PI) says so, in the person's copy only: the
+    // result names the person in `data.person`, and the assistant's copy never holds that text.
+    const np = dry.data && dry.data.person;
+    const registered = np && typeof np === 'object' && typeof np.name === 'string' && np.name
+      ? 'A new person is registered too: ' + visible(np.name) + (np.type ? ' (' + visible(np.type) + ')' : '') + '.'
+      : '';
     const demo = global.IS_DEMO ? '<span class="badge warning ar-demo">Demo Sandbox</span>' : '';
     return `
       <div class="head"><span class="modal-title">${ic(danger ? 'alert' : 'sparkles')} Assistant Request</span>${demo}</div>
@@ -1010,6 +1072,7 @@
         <div>
           <div class="ar-heading">What Will Happen</div>
           <div class="ar-happen">${esc(visible(dry.message || def.title))}</div>
+          ${registered ? `<div class="ar-happen" data-ar="registers">${esc(registered)}</div>` : ''}
           ${totals.length ? `<div class="ar-list">${totals.map(rowHtml).join('')}</div>` : ''}
         </div>
         ${about.length ? `
