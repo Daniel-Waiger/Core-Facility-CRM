@@ -134,7 +134,7 @@ describe('what the assistant is told while contact details are hidden: a fixed s
     const dryRes = await ext('bookings.create', { title: 'zz nobody', date: '2027-03-01', note: 'zz note', actions: 'zz', tags: ['zz-tag'] }, dry);
     assert.equal(dryRes.ok, true);
     assert.equal(dryRes.message, 'New Booking: this would be done.');
-    assert.deepEqual(Object.keys(dryRes.data).sort(), ['dates', 'ids', 'subtotal', 'total', 'totalBeforeTax']);
+    assert.deepEqual(Object.keys(dryRes.data).sort(), ['dates', 'groupPct', 'ids', 'subtotal', 'total', 'totalBeforeTax']);   // the lab's name is stored text and is left out; its percent is a number
     assert.ok(!/zz/.test(JSON.stringify(dryRes)));
     const real = await ext('bookings.create', { title: 'zz nobody', date: '2027-03-02' }, {}, { admin: false, approve: async () => true });
     assert.equal(real.message, 'New Booking: done.');

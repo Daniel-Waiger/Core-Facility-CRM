@@ -473,7 +473,7 @@ describe('the Bookings commands on their own', () => {
         inst: [{ instrument_id: ids.scope, amount: 0, line_cost: 450 }, { instrument_id: ids.prep, amount: 4, line_cost: 60 }],
         staff: [{ person_id: ids.sam, start_time: '', end_time: '', line_cost: 135 }, { person_id: ids.dana, start_time: '09:30', end_time: '10:30', line_cost: 30 }]
       });
-      assert.deepEqual(res.data, { ids: [1], dates: [FUTURE], subtotal: 675, totalBeforeTax: 724.5, total: 782.46 });
+      assert.deepEqual(res.data, { ids: [1], dates: [FUTURE], subtotal: 675, totalBeforeTax: 724.5, total: 782.46, groupOrg: 'Bio Lab', groupPct: 10 });
       assert.deepEqual(DB.vocabList('BOOKING_TAG'), ['Confocal', 'live']);
     });
 

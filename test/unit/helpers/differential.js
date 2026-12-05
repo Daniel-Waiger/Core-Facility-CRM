@@ -200,6 +200,8 @@ function ownWords(Commands) {
     if (schema.items) walk(schema.items);
   };
   Commands.list().forEach((c) => { out.add(squash(c.name)); walk(c.inputSchema); });
+  // The marker is the app's own word: a request that holds it is refused with a fixed sentence that names it (`hidden-marker`).
+  out.add(squash(Commands.HIDDEN));
   return out;
 }
 

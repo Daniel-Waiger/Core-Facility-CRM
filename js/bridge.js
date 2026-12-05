@@ -914,7 +914,7 @@
 
   // The rows of "What Was Asked": [{ key, will, now?, nowNote?, added?, removed? }] and the names of
   // the fields that are already as asked ("N unchanged fields").
-  function describeInput(def, input) {
+  function describeInput(def, input, data) {
     const domain = String(def.name).split('.')[0];
     const spec = EDITS[domain];
     const isEdit = !!spec && /\.(update|setStatus)$/.test(def.name) && Number.isInteger(input.id);
@@ -924,6 +924,7 @@
     }
     const rows = [];
     const unchanged = [];
+    let resolvedLab = null;    // the lab the command resolved when it is not spelled as typed (see below)
     Object.keys(input).forEach((key) => {
       const value = input[key];
       let kind = KIND_BY_KEY.get(key) || null;
@@ -931,12 +932,17 @@
       if (key === 'id') kind = KIND_BY_DOMAIN.get(domain) || null;
       if (KIND_BY_LIST.has(key)) listKind = KIND_BY_LIST.get(key);
       const row = { key, will: view(value, key, kind, listKind) };
-      // "apply" is an instruction: the person reads what it comes to, the lab's standing percent today (a read; the command decides).
-      if (domain === 'bookings' && key === 'groupDiscount' && value === 'apply') {
-        const lab = typeof input.groupOrg === 'string' ? input.groupOrg.trim() : (stored && stored.group_org ? String(stored.group_org).trim() : '');
-        let pct = null;
-        try { if (lab) pct = Number(global.DB.getGroupDiscount(lab)); } catch (_) { pct = null; }
-        if (pct !== null && isFinite(pct)) row.will = { text: 'apply the lab\u2019s ' + pct + ' percent group discount', meta: '' };
+      // The lab and its group discount are what the COMMAND resolved (it matches a lab regardless of capitals, accents and spacing), read from
+      // the dry run's own answer and never looked up here from the text that was typed. A lab typed differently from the one it resolved to
+      // is shown with that lab; "apply" is an instruction, so the person reads what it comes to: the percent the command will write.
+      const done = data && typeof data === 'object' ? data : null;
+      if (domain === 'bookings' && key === 'groupOrg' && done && typeof value === 'string' && typeof done.groupOrg === 'string' && done.groupOrg !== '' && done.groupOrg !== value) {
+        const typed = value;
+        resolvedLab = done.groupOrg;
+        row.will = { text: show(typed, null, null) + ' \u2192 ' + show(done.groupOrg, null, null), meta: row.will.meta };
+      }
+      if (domain === 'bookings' && key === 'groupDiscount' && value === 'apply' && done && typeof done.groupPct === 'number' && isFinite(done.groupPct)) {
+        row.will = { text: 'apply the lab\u2019s ' + done.groupPct + ' percent group discount', meta: '' };
       }
       if (isEdit && stored && key !== 'id') {
         const list = spec.lists[key];
@@ -967,7 +973,7 @@
             }
           }
         } else if (column) {
-          if (sameStored(value, stored[column.col], column)) { unchanged.push(key); return; }
+          if (sameStored(key === 'groupOrg' && resolvedLab !== null ? resolvedLab : value, stored[column.col], column)) { unchanged.push(key); return; }
           row.now = storedView(stored[column.col], column, key);
         } else {
           row.nowNote = NOT_SHOWN;
@@ -1074,7 +1080,7 @@
 
   function approvalHtml(def, input, dry, wouldAsk, danger, notice) {
     const ic = global.UI.icon;
-    const asked = describeInput(def, input);
+    const asked = describeInput(def, input, dry.data);
     const totals = totalRows(def, input, dry.data);
     const about = aboutRows(def, input);
     // A command that registers a person as a step of its own (a new project with a new PI) says so, in the person's copy only: the

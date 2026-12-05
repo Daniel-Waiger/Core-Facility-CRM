@@ -713,6 +713,92 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await answer(f, id);
     });
 
+    // Review of 1.16.0, M1 (third round): the dialog states what the COMMAND resolved. The command matches a lab regardless of capitals, accents and
+    // spacing; the dialog used to look the percent up by the text as typed ("other lab" has no discount, "Other Lab" has 25) and said 0.
+    describe('the lab and its group discount are what the command resolved (M1)', () => {
+      const LABS = "INSERT INTO group_discounts (org,percent) VALUES ('Seed Lab',10),('Other Lab',25); UPDATE people SET organization='Other Lab' WHERE id=4; INSERT INTO people (id,name,type,organization,email,is_staff,rate,is_retired) VALUES (5,'Pia Plain','PhD','Plain Lab','pia@seed-example.org',0,0,0)";
+      const booking = (id) => rowOf('SELECT group_org, group_discount_pct FROM meetings WHERE id=?', [id]);
+      const setup = async () => {
+        const f = await make({});
+        await connect(f);
+        await grant();
+        await reseed();
+        await seedMore2(LABS);
+        return f;
+      };
+
+      test('bookings.update "other lab" with apply: the row says 25 percent and Other Lab, and Allow stores exactly that', async () => {
+        const f = await setup();
+        const id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' });
+        await dialog();
+        const d = await view();
+        assert.deepEqual(d.pairs.groupDiscount[0], ['Will Be', 'apply the lab’s 25 percent group discount']);
+        assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 25 });
+      });
+
+      test('bookings.create "other lab" with apply: the row says 25 percent and Other Lab, and Allow stores exactly that', async () => {
+        const f = await setup();
+        const id = send(f, 'bookings.create', { title: 'Lab Run', date: DAY, groupOrg: 'other lab', groupDiscount: 'apply' });
+        await dialog();
+        const d = await view();
+        assert.equal(d.rows.groupDiscount, 'apply the lab’s 25 percent group discount');
+        assert.equal(d.rows.groupOrg, 'other lab → Other Lab');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        const made = await rowOf("SELECT group_org, group_discount_pct FROM meetings WHERE title='Lab Run'");
+        assert.deepEqual(made, { group_org: 'Other Lab', group_discount_pct: 25 });
+      });
+
+      test('revoke names the resolved lab and stores 0; a lab with no discount says 0 percent and stores 0', async () => {
+        const f = await setup();
+        let id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'revoke' });
+        await dialog();
+        let d = await view();
+        assert.equal(d.pairs.groupDiscount[0][1], 'revoke');
+        assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 0 });
+        id = send(f, 'bookings.update', { id: 1, groupOrg: 'plain lab', groupDiscount: 'apply' });
+        await dialog();
+        d = await view();
+        assert.equal(d.pairs.groupDiscount[0][1], 'apply the lab’s 0 percent group discount');
+        assert.equal(d.pairs.groupOrg[0][1], 'plain lab → Plain Lab');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.deepEqual(await booking(1), { group_org: 'Plain Lab', group_discount_pct: 0 });
+      });
+
+      test('a lab sent exactly as listed shows no arrow, and apply without a lab uses the one the booking holds', async () => {
+        const f = await setup();
+        await seedMore2("UPDATE meetings SET group_org='Other Lab', group_discount_pct=0 WHERE id=1");
+        const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
+        await dialog();
+        const d = await view();
+        assert.equal(d.pairs.groupDiscount[0][1], 'apply the lab’s 25 percent group discount');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 25 });
+        const id2 = send(f, 'bookings.update', { id: 1, groupOrg: 'Other Lab', title: 'Renamed' });
+        await dialog();
+        const d2 = await view();
+        assert.ok(!/→/.test(d2.text), 'no arrow for a lab spelled as listed');
+        await no();
+        await answer(f, id2);
+      });
+
+      test('the assistant\'s own copy of the answer holds the percent as a number and not the lab\'s name', async () => {
+        const f = await setup();
+        const dry = await ask(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' }, true);
+        assert.equal(dry.ok, true);
+        assert.equal(dry.data.groupPct, 25);
+        assert.ok(!('groupOrg' in dry.data), 'the lab\'s name is stored text, left out of the constructed copy');
+      });
+    });
+
     // Nit e: 0, no override and null are three different things and are never folded into each other.
     test('tierRates: a rate of 0 is not "no override", and neither folds into the other', async () => {
       const f = await make({});
@@ -818,10 +904,30 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         assert.deepEqual(dry.errors.map((e) => [e.code, e.field]), [['hidden-marker', field]]);
         const real = await ask(f, 'people.update', { id: 1, [field]: '[hidden]' });
         assert.deepEqual(real.errors.map((e) => e.code), ['hidden-marker']);
-        assert.equal(real.errors[0].message, 'A contact detail was sent as [hidden]. Leave that detail out to keep what is stored.');
+        assert.equal(real.errors[0].message, 'The text you sent contains [hidden]. Leave a field out to keep what is stored, or ask the person to type the detail.');
         assert.equal(await modalCount(), 0, 'no dialog opened');
       }
       assert.equal(await dump(), before, 'nothing was stored');
+    });
+  });
+
+  describe('text the assistant was shown in place of a detail is not taken back (S1)', () => {
+    test('a note that echoes [hidden] is refused with no dialog, in a dry run too, and the stored note keeps its number', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      await page.evaluate(() => DB.run("UPDATE meetings SET note='Call Ada on 050-111 2233 before' WHERE id=1"));
+      const before = await dump();
+      for (const dryRun of [true, false]) {
+        const res = await ask(f, 'bookings.update', { id: 1, note: 'Call Ada on [hidden] before' }, dryRun);
+        assert.equal(res.ok, false);
+        assert.deepEqual(res.errors.map((e) => [e.code, e.field]), [['hidden-marker', 'note']]);
+        assert.equal(res.errors[0].message, 'The text you sent contains [hidden]. Leave a field out to keep what is stored, or ask the person to type the detail.');
+        assert.equal(await modalCount(), 0, 'no dialog opened');
+      }
+      assert.equal(await dump(), before, 'nothing was stored');
+      assert.equal((await rowOf('SELECT note FROM meetings WHERE id=1')).note, 'Call Ada on 050-111 2233 before');
     });
   });
 

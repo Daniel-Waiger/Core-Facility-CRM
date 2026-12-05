@@ -128,6 +128,14 @@ A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin M
         sent as a contact detail is refused `hidden-marker` before any question (an assistant echoing a whole record back would
         otherwise store it); the dialog for a reinstated booking or service entry says whether its charge counts toward Project
         Costs again or was kept; "apply" for a group discount shows the lab's current percent.
+      Third review (DEFAULT): "[hidden]" anywhere in any text of a change's request (not only a contact field) is refused
+        `hidden-marker` while contacts are hidden, a dry run included, before any question, judged by the request alone (variants:
+        case, blanks inside the brackets, wide brackets, hidden characters, a note's tags and entities); a lookup, a person at the
+        app and an assistant allowed to see contacts are not affected. The dialog states what the command RESOLVED: the lab it
+        matched ("other lab" -> "Other Lab") and the group discount percent it will save come from the dry run's own `data`
+        (`groupOrg`, `groupPct`; the percent is a number in the assistant's copy, the lab's name is left out of it), never from a
+        lookup keyed on the text as typed. The manual says plainly that the person's own Allow or Deny, after a "Possible
+        Duplicate", tells the assistant something about the detail it sent.
       D1 holds with the grant: the people commands take contact details as input, the assistant's copy stays constructed,
         a right and a wrong guess read the same (tests: commands-data-minimisation-admin.test.js and the walks with
         `admin: true`), and the person's dialog shows the whole "Possible Duplicate".

@@ -1687,7 +1687,7 @@
     'invalid-date': 'A date is not a real calendar day written YYYY-MM-DD.',
     'invalid-doi': 'That is not a valid DOI.',
     'invalid-input': 'The input must be plain data and may be nested at most 32 levels deep.',
-    'hidden-marker': 'A contact detail was sent as [hidden]. Leave that detail out to keep what is stored.',
+    'hidden-marker': 'The text you sent contains [hidden]. Leave a field out to keep what is stored, or ask the person to type the detail.',
     'invalid-orcid': 'That is not a valid ORCID iD.',
     'invalid-range': 'The start of the range is after its end.',
     'invalid-repeat': 'The repeat settings are not valid.',
@@ -2369,6 +2369,41 @@
     }
   }
 
+
+  /* The text an assistant is shown in place of a contact detail ("[hidden]") is not a detail: sent back inside a change it would be STORED, and the
+     real value lost (review of 1.16.0, S1). While contacts are hidden, an outside caller's change whose request holds that text in ANY string is
+     refused `hidden-marker`, a dry run included, before any question. It is judged by the REQUEST ALONE, as it arrived (never by what is stored, which
+     would tell a caller whether a guess is right), after the characters that cost nothing to hide it behind are dropped (every \p{Cf}, default-ignorable,
+     control and private-use character), width and compatibility forms are folded (NFKC: fullwidth brackets), case is folded, blanks inside the brackets are
+     allowed, and a note's tags and entities are looked through (a note is HTML: `[hid<b></b>den]` reads "[hidden]" once sanitised). A lookup is not
+     refused: a query that names the marker already matches nothing. With contacts shown the marker never appears, so nothing is refused for it here. */
+  const MARK_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}]/gu;
+  const MARK_RE = /[[({<\u3010\u3014\u3016\u3018\u301a\u300c\u300e\u300a\u3008\u27e6\u2308\u230a]\s*hidden\s*[\])}>\u3011\u3015\u3017\u3019\u301b\u300d\u300f\u300b\u3009\u27e7\u2309\u230b]/u;
+  const ENTITY = { lbrack: '[', lsqb: '[', rbrack: ']', rsqb: ']', nbsp: ' ', lpar: '(', rpar: ')', lcub: '{', rcub: '}', lt: '<', gt: '>', quot: '"', amp: '&' };
+  const decodeEntities = (t) => t
+    .replace(/&#x([0-9a-f]{1,6});?/gi, (m, h) => { const n = parseInt(h, 16); return n <= 0x10ffff ? String.fromCodePoint(n) : m; })
+    .replace(/&#(\d{1,7});?/g, (m, d) => { const n = Number(d); return n <= 0x10ffff ? String.fromCodePoint(n) : m; })
+    .replace(/&([a-z]+);/gi, (m, n) => (hasOwn(ENTITY, n.toLowerCase()) ? ENTITY[n.toLowerCase()] : m));
+  function textHoldsMarker(text) {
+    const looks = (t) => MARK_RE.test(t.replace(MARK_DROP, '').normalize('NFKC').toLowerCase());
+    if (looks(text)) return true;
+    if (!/[<&]/.test(text)) return false;
+    const bare = text.replace(/<[^>]*>/g, '');
+    return looks(bare) || looks(decodeEntities(bare)) || looks(decodeEntities(text)) || looks(decodeEntities(text).replace(/<[^>]*>/g, ''));
+  }
+  // The path of the first string in `value` that holds the marker, or ''. The depth is bounded before this runs (copyInput).
+  function markerPath(value, path) {
+    if (typeof value === 'string') return textHoldsMarker(value) ? (path || 'input') : '';
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i++) { const r = markerPath(value[i], `${path}[${i}]`); if (r) return r; }
+      return '';
+    }
+    if (value && typeof value === 'object') {
+      for (const k of Object.keys(value)) { const r = markerPath(value[k], path ? `${path}.${k}` : k); if (r) return r; }
+    }
+    return '';
+  }
+
   // The first contact field (at the top, or in a new PI) whose value is the text "[hidden]" that stands in for one, as the schema names it.
   const CONTACT_KEYS = ['email', 'mobile', 'workId', 'orcid', 'otherId'];
   function hiddenMarkerField(data) {
@@ -2487,6 +2522,11 @@
     // The size bound first, so that no text over it is ever scanned (see runCore).
     const big = def ? tooLarge(frozen, '') : null;
     if (big) return { ok: false, command: name, errors: [big] };
+    // The text an assistant is shown in place of a contact detail must not come back inside a change (S1): see textHoldsMarker.
+    if (def && !def.readOnly && hide) {
+      const at = markerPath(frozen, '');
+      if (at) return { ok: false, command: name, errors: [{ code: 'hidden-marker', field: at, message: SAYS['hidden-marker'] }] };
+    }
     const found = def ? cleanInput(def, frozen, { actor: 'ai' }) : null;
     const shared = { found, where: { entity: '', id: null }, derived: null };
     // What was flagged, with whatever the handler's last run added (see h.cleanText).

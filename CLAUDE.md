@@ -779,10 +779,22 @@ are a courtesy to it.
   drops the question only when it exists because a contact value matched (a namesake's description, or "the email is the same
   too", would confirm a guess, and the interpolated sentence echoes the request's name). The walker's `namesake` option
   (`D.withNamesake`) sends every command that takes a name and identifiers in one request with the name of a person on record.
-  **"[hidden]" is never stored as a contact detail** (S1): for an outside caller, `execute` in `js/commands.js` refuses a contact
-  field (and a `newPi` field) whose trimmed, case-folded value is `[hidden]` with `hidden-marker` before any question, a dry run
-  included, by what the request holds alone. The approval dialog says what a reinstated booking or service entry's charge does
-  (`chargeRows` in `js/bridge.js`: reads only).
+  **"[hidden]" is never sent back inside a change** (S1, third round): while contacts are hidden, `runExternalFull` in
+  `js/commands.js` (`markerPath`, `textHoldsMarker`) refuses, as `hidden-marker`, any non-read-only command whose request holds the
+  text `[hidden]` in ANY string at any depth, before any question, a dry run included, judged by the REQUEST ALONE as it arrived (never
+  by what is stored, which would be an oracle). Hidden and default-ignorable characters are dropped, NFKC folds width forms, case is
+  folded, blanks inside the brackets are allowed, and a note's tags and entities are looked through. The fixed sentence in `SAYS` tells
+  the assistant to leave the field out or ask the person to type the detail; the `field` is cut at a name the schema has. A lookup is not
+  refused, a person at the app (`run`) is not, and with contacts shown the marker never appears, so only the narrow contact-field check
+  in `execute` (the five fields and `newPi`) remains for that case. Test: `commands-hidden-marker.test.js` (every text place of every
+  change, every variant) and `assistant-admin-requests.spec.js`.
+  **The dialog states what the command resolved, never its own lookup (M1, third round):** `bookings.create` and `bookings.update`
+  return `data.groupOrg` (the lab `checkLab` resolved) and `data.groupPct` (the percent they write); `describeInput` in `js/bridge.js`
+  builds the `groupDiscount` row and the "typed -> resolved" `groupOrg` row from `Commands.forPerson(dry).data`. In the assistant's own
+  copy the percent is a number (kept) and the lab's name is stored text (dropped). Every other value `describeInput`, `EDITS`, `ABOUT`
+  and `chargeRows` derive is keyed on a record id (an integer the schema checked) or compared with the stored column, not on typed
+  names; a new row that resolves typed text (a lab, a tier name, a category) must read the dry run's answer the same way. The approval dialog also says what a
+  reinstated booking or service entry's charge does (`chargeRows` in `js/bridge.js`: reads only).
 - **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
   the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
   refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the
