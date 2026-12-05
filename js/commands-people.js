@@ -283,9 +283,20 @@
         const deleteForgets = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && hasContact
           ? ' This person\'s contact details will no longer be hidden from the assistant where they appear in other text, such as a note or a title.'
           : '';
+        // What goes with them, said in the question itself: the dialog that follows would otherwise say only "Person deleted" (review of 1.16.0).
+        const count = (sql) => (DB.row(sql, [id]) || {}).n || 0;
+        const goes = [];
+        const users = count('SELECT COUNT(*) AS n FROM grant_users WHERE person_id = ?');
+        const supervises = count('SELECT COUNT(*) AS n FROM instrument_staff WHERE person_id = ?');
+        const trained = count('SELECT COUNT(*) AS n FROM person_instrument_training WHERE trainer_id = ?');
+        if (users) goes.push(`${users} ${users === 1 ? 'grant\'s' : 'grants\''} users`);
+        if (supervises) goes.push(`${supervises} ${supervises === 1 ? 'instrument\'s' : 'instruments\''} supervisors`);
+        const links = goes.length || trained
+          ? ` Deleting them also ${goes.length ? 'removes them from ' + goes.join(' and ') : ''}${goes.length && trained ? ', and ' : ''}${trained ? 'clears them as the trainer on ' + plural(trained, 'training record') + ' (the records are kept)' : ''}.`
+          : '';
         h.confirm('delete', {
           title: 'Delete Person',
-          message: `"${p.name}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep.${deleteForgets}`
+          message: `"${p.name}" isn't referenced by any project, milestone, booking or training record, so there's no history to keep.${links}${deleteForgets}`
             + ' Delete permanently?',
           confirmText: 'Delete', danger: true
         });

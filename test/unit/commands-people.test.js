@@ -448,6 +448,40 @@ describe('people.retire: a person nothing refers to is deleted', () => {
     assert.deepEqual(training, { person_id: ids.alice, trainer_id: null }, "Alice's training record survives with its trainer cleared");
   });
 
+  test('the Delete question names the links that go with the person (fifth review of 1.16.0), and says nothing of links there are none of', () => {
+    const plain = run('people.retire', { id: ids.sam }).confirm.message;
+    assert.equal(plain, '"Sam" isn\'t referenced by any project, milestone, booking or training record, so there\'s no history to keep. Delete permanently?');
+    DB.run('INSERT INTO instrument_staff (instrument_id, person_id) VALUES (?,?), (?,?)', [ids.scopeA, ids.sam, ids.prepB, ids.sam]);
+    DB.run("INSERT INTO grants (name) VALUES ('G')");
+    DB.run('INSERT INTO grant_users (grant_id, person_id) VALUES (1, ?)', [ids.sam]);
+    DB.run('INSERT INTO person_instrument_training (person_id, instrument_id, trainer_id) VALUES (?,?,?)', [ids.alice, ids.scopeA, ids.sam]);
+    const full = run('people.retire', { id: ids.sam });
+    assert.equal(full.confirm.code, 'delete');
+    assert.equal(full.confirm.message, '"Sam" isn\'t referenced by any project, milestone, booking or training record, so there\'s no history to keep. Deleting them also removes them from 1 grant\'s users and 2 instruments\' supervisors, and clears them as the trainer on 1 training record (the records are kept). Delete permanently?');
+    // only one kind of link
+    DB.run('DELETE FROM instrument_staff WHERE person_id=?', [ids.sam]);
+    DB.run('UPDATE person_instrument_training SET trainer_id=NULL');
+    assert.match(run('people.retire', { id: ids.sam }).confirm.message, /keep\. Deleting them also removes them from 1 grant's users\. Delete permanently\?$/);
+    DB.run('DELETE FROM grant_users');
+    DB.run('UPDATE person_instrument_training SET trainer_id=?', [ids.sam]);
+    assert.match(run('people.retire', { id: ids.sam }).confirm.message, /keep\. Deleting them also clears them as the trainer on 1 training record \(the records are kept\)\. Delete permanently\?$/);
+  });
+
+  test('the Delete question is still a fixed sentence for the assistant: the links are in the person\'s question only', async () => {
+    DB.run('INSERT INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [ids.scopeA, ids.sam]);
+    DB.run("INSERT INTO grants (name) VALUES ('G')");
+    DB.run('INSERT INTO grant_users (grant_id, person_id) VALUES (1, ?)', [ids.sam]);
+    const plainFirst = await Commands.runExternal('people.retire', { id: ids.alice }, { dryRun: true }, { admin: true });
+    void plainFirst;
+    const withLinks = await Commands.runExternal('people.retire', { id: ids.sam }, { dryRun: true }, { admin: true });
+    DB.run('DELETE FROM instrument_staff'); DB.run('DELETE FROM grant_users');
+    const without = await Commands.runExternal('people.retire', { id: ids.sam }, { dryRun: true }, { admin: true });
+    assert.deepEqual(withLinks.wouldAsk, without.wouldAsk, 'the assistant is told the same, with links and without');
+    assert.ok(!/grant|supervis/i.test(JSON.stringify(withLinks)), JSON.stringify(withLinks));
+    const mine = Commands.forPerson(withLinks).wouldAsk;
+    assert.ok(/Deleting them also removes them from 1 grant's users and 1 instrument's supervisors/.test(mine[mine.length - 1].message), JSON.stringify(mine));
+  });
+
   test('the explicit cleanup does the work itself — it still holds with cascading deletes switched off', () => {
     DB.run('INSERT INTO instrument_staff (instrument_id, person_id) VALUES (?,?)', [ids.scopeA, ids.sam]);
     DB.run("INSERT INTO grants (name) VALUES ('G')");

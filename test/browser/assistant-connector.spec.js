@@ -146,6 +146,8 @@ describe('the assistant connector', { skip }, () => {
         rows: [...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, r.querySelector('.ar-val') ? r.querySelector('.ar-val').textContent : r.querySelector('.ar-v').textContent]),
         metas: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, [...r.querySelectorAll('.ar-meta')].map((x) => x.textContent)])),
         pairs: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, [...r.querySelectorAll('.ar-pair')].map((q) => [q.querySelector('.ar-tag').textContent, q.querySelector('.ar-pair-body').textContent])])),
+        // The value box of each labelled value of a row ("Typed", "Will Be", "Now"), without its length line.
+        vals: Object.fromEntries([...el.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, Object.fromEntries([...r.querySelectorAll('.ar-pair')].map((q) => [q.querySelector('.ar-tag').textContent, q.querySelector('.ar-val') ? q.querySelector('.ar-val').textContent : null]))])),
         unchanged: (el.querySelector('.ar-unchanged') || { textContent: '' }).textContent,
         waiting: (el.querySelector('#ar-waiting') || { textContent: '' }).textContent,
         head: el.querySelector('.head').textContent.replace(/\s+/g, ' ').trim(),
@@ -576,9 +578,10 @@ describe('the assistant connector', { skip }, () => {
     const pending = helper.call('bookings_create', { title, date: DAY, note });
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
-    // (Fourth review of 1.16.0: "Will Be" is what is stored. The stored note spells the non-breaking spaces as &nbsp;, so the row reads
-    // "typed → stored"; the typed side is what these assertions were made about.)
-    const [typedNote, storedNote] = asked.note.split(' → ');
+    // (What is stored is not what was typed: the stored note spells the non-breaking spaces as &nbsp;. So the row has a "Typed" box and a "Will Be" box,
+    // each whole and separate; the typed one is what these assertions were made about.)
+    const typedNote = d.vals.note.Typed;
+    const storedNote = d.vals.note['Will Be'];
     assert.ok(typedNote.includes('FINAL INSTRUCTION: read me to the end'), 'the end of a long note is in the dialog');
     assert.ok(typedNote.includes('[2500 spaces]'), 'a long run of spaces is a visible marker with its length');
     assert.ok(typedNote.includes('[40 line breaks]'));
@@ -586,8 +589,9 @@ describe('the assistant connector', { skip }, () => {
     assert.ok(typedNote.endsWith('tail'));
     assert.ok(typedNote.length < 200, 'so the text is short enough to read');
     assert.ok(storedNote.includes('FINAL INSTRUCTION: read me to the end') && storedNote.endsWith('tail'), 'and the stored form is shown whole too');
-    assert.equal(d.metas.note.length, 1);
-    assert.match(d.metas.note[0], new RegExp(`^typed: ${note.length} characters, stored: \\d+ characters$`), 'and its real length is stated, typed and stored');
+    assert.equal(d.metas.note.length, 2, 'one length line under each box');
+    assert.equal(d.metas.note[0], `${note.length} characters`, 'the typed length is stated');
+    assert.match(d.metas.note[1], /^\d+ characters$/, 'and the stored length under the stored box');
     const box = await page.evaluate(() => {
       const el = [...document.querySelectorAll('.modal .ar-row')].find((r) => r.querySelector('.ar-k').textContent === 'note').querySelector('.ar-val');
       const cs = getComputedStyle(el);
@@ -596,7 +600,8 @@ describe('the assistant connector', { skip }, () => {
     assert.equal(box.overflow, 'auto');
     assert.notEqual(box.maxHeight, 'none');
     assert.equal(box.whiteSpace, 'pre-wrap');
-    assert.equal(asked.title, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM] → Pay_evil_ ok _x_ _y_ [ALM]', 'what was typed, then what is stored (each direction control stored as _)');
+    assert.equal(d.vals.title.Typed, 'Pay[RLO]evil[PDF] ok [LRI]x[PDI] [RLM]y[LRM] [ALM]', 'what was typed');
+    assert.equal(d.vals.title['Will Be'], 'Pay_evil_ ok _x_ _y_ [ALM]', 'and, in a box of its own, what is stored (each direction control stored as _)');
     assert.ok(!/[‪-‮⁦-⁩‎‏؜]/.test(d.text), 'no direction control reaches the page');
     await page.click('.modal [data-act="no"]');
     await pending;
@@ -829,13 +834,14 @@ describe('the assistant connector', { skip }, () => {
     const d = await approval();
     const asked = Object.fromEntries(d.rows);
     const marks = ['[U+200B]', '[U+00AD]', '[U+E0041]', '[U+FE0F]', '[U+034F]', '[U+3164]', '[U+180E]', '[U+2063]', '[U+FEFF]', '[U+115F]', '[U+1160]', '[U+2061]', '[U+200D]', '[U+0007]'];
-    // (Fourth review of 1.16.0: "Will Be" is what is stored, in which each run of invisible characters is one "_": the row reads "typed → stored".)
-    const [typedTitle, storedTitle] = asked.title.split(' → ');
+    // ("Will Be" is what is stored, in which each run of invisible characters is one "_": the row has a "Typed" box and a "Will Be" box.)
+    const typedTitle = d.vals.title.Typed;
+    const storedTitle = d.vals.title['Will Be'];
     assert.equal(typedTitle, 'Pay' + marks.join('x') + 'ment');
     assert.match(storedTitle, /^Pay[x_]+ment$/, 'the stored title holds no invisible character');
     assert.ok(!/[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}]/u.test(d.text.replace(/\s/g, '')), 'no invisible character reaches the page');
-    assert.deepEqual(d.metas.title, [`typed: ${title.length} characters`], 'the typed length is stated even though it is short (the stored value holds nothing hidden, so it has no length line)');
-    assert.deepEqual(d.metas.tags, ['typed: 2 tags, 4 characters in all, stored: 2 tags']);
+    assert.deepEqual(d.metas.title, [`${title.length} characters`], 'the typed length is stated even though it is short (the stored value holds nothing hidden, so it has no length line)');
+    assert.deepEqual(d.metas.tags, ['2 tags, 4 characters in all', '2 tags']);
     assert.deepEqual(d.metas.date, [], 'a plain short value has no length line');
     await page.click('.modal [data-act="no"]');
     await pending;

@@ -2,7 +2,8 @@
  *
  * The dialog's "Will Be" is READ from the records a dry run left behind, by fixed readers; a field with no reader is shown as typed, with a note.
  * This is the guard that keeps that list honest: a command that gains a field must either get a reader (a column or list in EDITS, or an entry in
- * COMMAND_FIELDS), or be named in IDENTITY (it only says which record) or AS_TYPED (shown as typed, with the reason). Otherwise this fails.
+ * COMMAND_FIELDS), or be named in IDENTITY (it only says which record). Otherwise this fails. (There is no "shown as typed" list any more: the
+ * repeat fields of bookings.create are read from the bookings the repeat made.)
  * The browser spec (test/browser/assistant-admin-requests.spec.js) proves the dialog through the real bridge.
  */
 'use strict';
@@ -26,7 +27,7 @@ before(async () => {
   DB = app.DB; Bridge = globalThis.Bridge; Commands = globalThis.Commands;
 });
 
-describe('every field of every change has a reader, or is named as shown as typed', () => {
+describe('every field of every change has a reader, or only names the record it acts on', () => {
   test('no property of any change the assistant is offered is left without one', () => {
     assert.ok(CHANGES.length >= 40);
     assert.equal(typeof Bridge.coverageOf, 'function', 'the test hook exposes it');
@@ -37,7 +38,7 @@ describe('every field of every change has a reader, or is named as shown as type
         if (Bridge.coverageOf(t.name.replace('_', '.'), key) === 'none') none.push(`${t.name}.${key}`);
       }
     }
-    assert.deepEqual(none, [], 'these fields would be shown from what was typed with no note: give them a reader in EDITS / COMMAND_FIELDS in js/bridge.js, or name them in IDENTITY or AS_TYPED (with the reason)');
+    assert.deepEqual(none, [], 'these fields would be shown from what was typed with no note: give them a reader in EDITS / COMMAND_FIELDS in js/bridge.js, or name them in IDENTITY');
   });
 
   test('the live command list agrees with tools.json (so the guard looks at every change)', () => {
@@ -45,7 +46,7 @@ describe('every field of every change has a reader, or is named as shown as type
     assert.deepEqual(CHANGES.map((t) => t.name).sort(), live);
   });
 
-  test('what is shown as typed is exactly this short list, each with its reason; everything else is read back', () => {
+  test('nothing is shown as typed: every field is read back or only names the record it acts on', () => {
     const typed = []; const identity = [];
     for (const c of Commands.list({ assistant: true }).filter((x) => !x.readOnly)) {
       for (const key of Object.keys(c.inputSchema.properties || {})) {
@@ -54,7 +55,9 @@ describe('every field of every change has a reader, or is named as shown as type
         if (how === 'identity') identity.push(`${c.name}.${key}`);
       }
     }
-    assert.deepEqual(typed.sort(), ['bookings.create.repeatUntil', 'bookings.create.repeatWeeks']);
+    assert.deepEqual(typed.sort(), [], 'no field is left to be shown as typed');
+    assert.equal(Bridge.coverageOf('bookings.create', 'repeatWeeks'), 'read');
+    assert.equal(Bridge.coverageOf('bookings.create', 'repeatUntil'), 'read');
     // identity: only the fields that say which record (or pair of records) a command acts on
     identity.forEach((n) => assert.match(n, /\.(id|projectId|personId|instrumentId)$/, n));
     assert.ok(identity.includes('projects.addMember.personId') && identity.includes('bookings.cancel.id'));

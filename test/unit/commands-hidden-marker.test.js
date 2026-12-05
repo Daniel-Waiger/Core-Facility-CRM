@@ -28,10 +28,12 @@ const VARIANTS = [
   `[hid\u2028den]`, `[hid\u2029den]`, '[hid\r\nden]', '[hid&shy;den]', '[hid&ZeroWidthSpace;den]', '[hid&zwj;den]', '[hid&zwnj;den]',
   '[hid&lrm;den]', '[hid&rlm;den]', '[hid&NoBreak;den]', '[&nbsp;hidden&nbsp;]', '[hid&SHY;den]',
   // F7: a tag between the letters, also one whose quoted attribute holds ">", and the character references of the brackets
+  // The Markdown-escaped form (a chat window that shows "[hidden]" writes it back as \[hidden\]): a backslash before a bracket is dropped
+  '\\[hidden\\]', '\\[ hidden \\]', '\\[HIDDEN\\]', 'x \\[hidden\\] y', '\\\\[hidden\\\\]', '\\[hidden]', '[hidden\\]', `\\[hid${ZW}den\\]`, '\\&#91;hidden\\&#93;', '\\[hid<b></b>den\\]',
   '[hid<b></b>den]', '<p>[hidden]</p>', '[hid<b title="a>b">den]', "[hid<i title='x>y'>den]", '&#91;hidden&#93;', '&lbrack;hidden&rbrack;', '&lsqb;hidden&rsqb;', '[hidden&nbsp;]'
 ];
 // What the assistant is never shown, so what it can only have written itself: ordinary text, however it resembles the marker.
-const ACCEPTED = ['(hidden)', '{hidden}', '<hidden>', '【hidden】', '〔hidden〕', 'layer 3 (hidden)', 'a {hidden} gem', '＜hidden＞', '[hidden)', '(hidden]'];
+const ACCEPTED = ['C:\\hidden', '\\(hidden\\)', 'a\\hidden', '\\{hidden\\}', '(hidden)', '{hidden}', '<hidden>', '【hidden】', '〔hidden〕', 'layer 3 (hidden)', 'a {hidden} gem', '＜hidden＞', '[hidden)', '(hidden]'];
 
 // Each change the assistant is offered, each place a text can stand in it.
 function textPlaces() {

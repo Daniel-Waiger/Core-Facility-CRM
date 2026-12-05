@@ -30,81 +30,9 @@ const TOOLS = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'conne
 const CHANGES = TOOLS.filter((t) => !t.readOnly).map((t) => t.name);
 const GATED = new Set(ADMIN_COMMANDS);
 
-/* A small facility, put in place before every request (the demo data is wiped): every change below is valid in it, so what is checked is the
-   bridge and not whether the request was good. */
-const SEED = `
-  INSERT INTO people (id,name,type,organization,email,mobile,is_staff,rate,is_retired) VALUES
-    (1,'Ada Adept','PI','Seed Lab','ada@seed-example.org','050-111 2233',0,0,0),
-    (2,'Stan Staff','Facility Staff','Core','stan@seed-example.org','',1,50,0),
-    (3,'Rita Retired','PhD','Seed Lab','rita@seed-example.org','',0,0,1),
-    (4,'Pat Plain','PhD','Seed Lab','pat@seed-example.org','',0,0,0);
-  INSERT INTO instruments (id,name,kind,status,cost,cost_unit,is_retired) VALUES
-    (1,'Seed Scope','Confocal','Available',100,'time',0),(2,'Old Scope','Confocal','Available',100,'time',1),(3,'Spare Scope','Confocal','Available',100,'time',0);
-  INSERT INTO grants (id,name,number,is_retired) VALUES (1,'Seed Grant','G-1',0),(2,'Old Grant','G-2',1);
-  INSERT INTO projects (id,title,code,status,priority,pi_id,is_archived) VALUES
-    (1,'Seed Live','P-1','Active','High',1,0),(2,'Seed Old','P-2','Completed','High',1,1),(3,'Seed Empty','P-3','Active','High',NULL,0);
-  INSERT INTO project_people (project_id,person_id,role) VALUES (1,1,'Principal Investigator'),(1,2,'PhD');
-  INSERT INTO project_instruments (project_id,instrument_id) VALUES (1,1);
-  INSERT INTO meetings (id,project_id,title,date,start_time,end_time,attendees,total_cost,subtotal,total_before_tax,category,is_cancelled) VALUES
-    (1,1,'Future Run','2027-06-10','09:00','10:00','Ada Adept',0,0,0,'consult',0),
-    (2,1,'Cancelled Run','2027-06-11','09:00','10:00','Ada Adept',0,0,0,'consult',1),
-    (3,1,'Past Paid Run','2026-01-10','09:00','10:00','Ada Adept',100,100,100,'consult',0);
-  INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (1,1,0,0),(2,1,0,0),(3,1,0,100);
-  INSERT INTO meeting_people (meeting_id,person_id) VALUES (1,1),(2,1),(3,1);
-  INSERT INTO milestones (id,project_id,name,due_date,status) VALUES (1,1,'First Data','2027-01-01','pending');
-  INSERT INTO kv (id,project_id,key,value) VALUES (1,1,'Grid','Quantifoil');
-  INSERT INTO project_outputs (id,project_id,type,title,acknowledges_facility) VALUES (1,1,'publication','A Paper',1);
-  INSERT INTO service_entries (id,project_id,person_id,instrument_id,grant_id,date,description,qty,unit,rate,total_cost,is_cancelled) VALUES
-    (1,1,2,1,1,'2026-06-10','Sample prep',2,'hour',45,90,0),(2,1,2,1,1,'2026-06-11','Old prep',1,'hour',45,45,1);
-  INSERT INTO person_instrument_training (id,person_id,instrument_id,level,trained_on) VALUES (1,1,1,'Regular','2026-01-01');
-`;
-
-// One valid request for each change. A command with no row fails its own test (see below): a new command must say what a good request looks like.
-const REQUEST = {
-  'bookings.cancel': { id: 1 },
-  'bookings.create': { title: 'New Run', date: '2027-03-05' },
-  'bookings.reinstate': { id: 2 },
-  'bookings.update': { id: 1, title: 'Future Run Edited' },
-  'customFields.create': { projectId: 1, key: 'Stain', value: 'DAPI' },
-  'customFields.delete': { id: 1 },
-  'customFields.update': { id: 1, value: 'C-flat' },
-  'grants.create': { name: 'New Grant' },
-  'grants.restore': { id: 2 },
-  'grants.retire': { id: 1 },
-  'grants.update': { id: 1, note: 'edited' },
-  'instruments.create': { name: 'New Scope' },
-  'instruments.restore': { id: 2 },
-  'instruments.retire': { id: 1 },
-  'instruments.update': { id: 1, cost: 150 },
-  'milestones.create': { projectId: 1, name: 'Second Data' },
-  'milestones.delete': { id: 1 },
-  'milestones.setStatus': { id: 1, status: 'in-progress' },
-  'milestones.update': { id: 1, name: 'First Data Edited' },
-  'outputs.create': { projectId: 1, type: 'publication', title: 'Another Paper' },
-  'outputs.delete': { id: 1 },
-  'outputs.update': { id: 1, title: 'A Better Paper' },
-  'people.create': { name: 'Zed Zeta', email: 'zed@seed-example.org' },
-  'people.restore': { id: 3 },
-  'people.retire': { id: 4 },
-  'people.update': { id: 1, note: 'edited' },
-  'projects.addInstrument': { projectId: 1, instrumentId: 3 },
-  'projects.addMember': { projectId: 1, personId: 4 },
-  'projects.archive': { id: 3 },
-  'projects.create': { title: 'Brand New Project' },
-  'projects.duplicate': { id: 1 },
-  'projects.removeInstrument': { projectId: 1, instrumentId: 1 },
-  'projects.removeMember': { projectId: 1, personId: 2 },
-  'projects.restore': { id: 2 },
-  'projects.setStatus': { id: 1, status: 'On-hold' },
-  'projects.update': { id: 1, title: 'Seed Live Edited' },
-  'serviceEntries.cancel': { id: 1, billing: 'keep' },
-  'serviceEntries.create': { description: 'New prep', qty: 1, rate: 10 },
-  'serviceEntries.reinstate': { id: 2 },
-  'serviceEntries.update': { id: 1, description: 'Sample prep edited' },
-  'training.create': { personId: 4, instrumentId: 1 },
-  'training.delete': { id: 1 },
-  'training.update': { id: 1, note: 'edited' }
-};
+/* The small facility put in place before every request, one valid request for each change, a wider table of varied edits and the cases whose point is
+   what a change does BESIDE what it names: test/unit/helpers/assistant-requests.js (the unit test of the accounting uses the same). */
+const { SEED, REQUEST, EXTRAS, TABLE, SIDE_SETUP, SIDE_EFFECTS } = require('../unit/helpers/assistant-requests');
 
 describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
   let browser; let srv; let ctx; let page;
@@ -188,6 +116,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       happen: (el.querySelector('.ar-happen') || { textContent: '' }).textContent
     };
   });
+  // One of the boxes of a row: "Typed" (only where what was typed is not what is stored), "Will Be", "Now". Never one string with an arrow in it.
+  const box = (d, key, tag) => { const p = (d.pairs[key] || []).find((x) => x[0] === tag); return p ? p[1] : null; };
   const yes = () => page.click('.modal [data-act="yes"]');
   const no = () => page.click('.modal [data-act="no"]');
   const grant = async () => { await allowAdminRequests(true); await admin(true); };
@@ -407,7 +337,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await dialog();
       const d = await view();
       // The percent the command leaves is read from the saved booking: "revoke" is what was typed, 0 is what is stored.
-      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'revoke → 0 percent group discount, as saved with this booking'], ['Now', '10 percent group discount, as saved with this booking']]);
+      assert.deepEqual(d.pairs.groupDiscount, [['Typed', 'revoke'], ['Will Be', '0 percent group discount, as saved with this booking'], ['Now', '10 percent group discount, as saved with this booking']]);
       assert.ok(!/Current value not shown/.test(d.text));
       await no();
       await answer(f, id);
@@ -422,7 +352,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'bookings.update', { id: 1, instruments: [{ id: 1, amount: 9 }], staff: [{ id: 2, start: '09:00', end: '09:30' }] });
       await dialog();
       const d = await view();
-      assert.deepEqual(d.pairs.instruments, [['Will Be', 'id: Seed Scope (#1), amount: 9 → id: Seed Scope (#1), amount: 01 item'], ['Now', 'id: Seed Scope (#1), amount: 21 item']]);
+      assert.deepEqual(d.pairs.instruments, [['Typed', 'id: Seed Scope (#1), amount: 91 item'], ['Will Be', 'id: Seed Scope (#1), amount: 01 item'], ['Now', 'id: Seed Scope (#1), amount: 21 item']]);
       assert.deepEqual(d.pairs.staff, [['Will Be', 'id: Stan Staff (#2), start: 09:00, end: 09:301 staff member'], ['Now', 'id: Stan Staff (#2), start: 09:00, end: 10:001 staff member']]);
       assert.ok(!/Current amounts and times not shown|Current value not shown/.test(d.text));
       await no();
@@ -709,7 +639,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
       await dialog();
       const d = await view();
-      assert.deepEqual(d.pairs.groupDiscount, [['Will Be', 'apply → 10 percent group discount, as saved with this booking'], ['Now', '0 percent group discount, as saved with this booking']]);
+      assert.deepEqual(d.pairs.groupDiscount, [['Typed', 'apply'], ['Will Be', '10 percent group discount, as saved with this booking'], ['Now', '0 percent group discount, as saved with this booking']]);
       await no();
       await answer(f, id);
     });
@@ -733,8 +663,10 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.deepEqual(d.pairs.groupDiscount[0], ['Will Be', 'apply → 25 percent group discount, as saved with this booking']);
-        assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
+        assert.equal(box(d, 'groupDiscount', 'Typed'), 'apply');
+        assert.equal(box(d, 'groupDiscount', 'Will Be'), '25 percent group discount, as saved with this booking');
+        assert.equal(box(d, 'groupOrg', 'Typed'), 'other lab');
+        assert.equal(box(d, 'groupOrg', 'Will Be'), 'Other Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 25 });
@@ -745,8 +677,11 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const id = send(f, 'bookings.create', { title: 'Lab Run', date: DAY, groupOrg: 'other lab', groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.equal(d.rows.groupDiscount, 'apply → 25 percent group discount, as saved with this booking');
-        assert.equal(d.rows.groupOrg, 'other lab → Other Lab');
+        assert.equal(box(d, 'groupDiscount', 'Typed'), 'apply');
+        assert.equal(box(d, 'groupDiscount', 'Will Be'), '25 percent group discount, as saved with this booking');
+        assert.equal(box(d, 'groupOrg', 'Typed'), 'other lab');
+        assert.equal(box(d, 'groupOrg', 'Will Be'), 'Other Lab');
+        assert.equal(box(d, 'groupOrg', 'Now'), null, 'a create has nothing stored yet');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         const made = await rowOf("SELECT group_org, group_discount_pct FROM meetings WHERE title='Lab Run'");
@@ -759,35 +694,39 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         let id = send(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'revoke' });
         await dialog();
         let d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'revoke → 0 percent group discount, as saved with this booking');
-        assert.equal(d.pairs.groupOrg[0][1], 'other lab → Other Lab');
+        assert.equal(box(d, 'groupDiscount', 'Typed'), 'revoke');
+        assert.equal(box(d, 'groupDiscount', 'Will Be'), '0 percent group discount, as saved with this booking');
+        assert.equal(box(d, 'groupOrg', 'Will Be'), 'Other Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 0 });
         id = send(f, 'bookings.update', { id: 1, groupOrg: 'plain lab', groupDiscount: 'apply' });
         await dialog();
         d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'apply → 0 percent group discount, as saved with this booking');
-        assert.equal(d.pairs.groupOrg[0][1], 'plain lab → Plain Lab');
+        assert.equal(box(d, 'groupDiscount', 'Will Be'), '0 percent group discount, as saved with this booking');
+        assert.equal(box(d, 'groupOrg', 'Typed'), 'plain lab');
+        assert.equal(box(d, 'groupOrg', 'Will Be'), 'Plain Lab');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.deepEqual(await booking(1), { group_org: 'Plain Lab', group_discount_pct: 0 });
       });
 
-      test('a lab sent exactly as listed shows no arrow, and apply without a lab uses the one the booking holds', async () => {
+      test('a lab sent exactly as listed has no Typed box, and apply without a lab uses the one the booking holds', async () => {
         const f = await setup();
         await seedMore2("UPDATE meetings SET group_org='Other Lab', group_discount_pct=0 WHERE id=1");
         const id = send(f, 'bookings.update', { id: 1, groupDiscount: 'apply' });
         await dialog();
         const d = await view();
-        assert.equal(d.pairs.groupDiscount[0][1], 'apply → 25 percent group discount, as saved with this booking');
+        assert.equal(box(d, 'groupDiscount', 'Typed'), 'apply');
+        assert.equal(box(d, 'groupDiscount', 'Will Be'), '25 percent group discount, as saved with this booking');
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.deepEqual(await booking(1), { group_org: 'Other Lab', group_discount_pct: 25 });
         const id2 = send(f, 'bookings.update', { id: 1, groupOrg: 'Other Lab', title: 'Renamed' });
         await dialog();
         const d2 = await view();
-        assert.ok(!/→/.test(d2.text), 'no arrow for a lab spelled as listed');
+        assert.equal(box(d2, 'groupOrg', 'Typed'), null, 'no Typed box for a lab spelled as listed');
+        assert.ok(!(d2.pairs.groupOrg || []).some((x) => x[0] === 'Typed'));
         await no();
         await answer(f, id2);
       });
@@ -939,8 +878,6 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
   // taken from what the assistant typed. Each test below asserts the dialog's text against what the database holds after Allow.
   describe('what the dialog says will be stored is what is stored (fourth review of 1.16.0)', () => {
     const more = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
-    const EXTRAS = "INSERT INTO pricing_tiers (id,name,is_retired) VALUES (1,'Academic',0),(2,'Industry',0); INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,80);"
-      + " INSERT INTO group_discounts (org,percent) VALUES ('Seed Lab',10),('Other Lab',25); UPDATE people SET organization='Other Lab' WHERE id=4";
     const setup = async () => { const f = await make({}); await connect(f); await grant(); await reseed(); await more(EXTRAS); return f; };
 
     // The rows of the dialog that carry a field of the request: its key, the "Will Be" text, whether a note stands under it, and "Now" if shown.
@@ -952,8 +889,9 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const pairs = [...r.querySelectorAll('.ar-pair')];
         const will = pairs.find((p) => p.querySelector('.ar-tag').textContent === 'Will Be');
         const now = pairs.find((p) => p.querySelector('.ar-tag').textContent === 'Now');
+        const typed = pairs.find((p) => p.querySelector('.ar-tag').textContent === 'Typed');
         const val = (p) => (p && p.querySelector('.ar-val') ? p.querySelector('.ar-val').textContent : null);
-        return { key: r.querySelector('.ar-k').textContent, will: will ? val(will) : (r.querySelector('.ar-val') ? r.querySelector('.ar-val').textContent : null), now: val(now), note: (r.querySelector('[data-ar="note"]') || { textContent: null }).textContent };
+        return { key: r.querySelector('.ar-k').textContent, will: will ? val(will) : (r.querySelector('.ar-val') ? r.querySelector('.ar-val').textContent : null), now: val(now), typed: val(typed), note: (r.querySelector('[data-ar="note"]') || { textContent: null }).textContent };
       };
       const un = el.querySelector('.ar-unchanged');
       return {
@@ -965,7 +903,6 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
     // The readers' own output on the records as they are now, for the keys of `input`.
     const readNow = (name, input, id, result) => page.evaluate(({ name, input, id, result }) => Bridge.readState({ name }, input, id, result), { name, input, id, result });
     const money = (v) => page.evaluate((x) => UI.fmtMoney(x), v);
-    const ARROW = ' → ';
 
     // Sends `input`, opens the dialog, allows it, and checks every row against what the database holds. Returns what the dialog showed.
     async function proves(f, name, input, label) {
@@ -988,10 +925,12 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         const reading = after.fields[r.key];
         if (!reading) { assert.ok(r.note, `${label}: ${r.key} has no reader and says it is as typed`); continue; }
         if (reading.differs) {
-          assert.ok(r.will.includes(ARROW), `${label}: ${r.key} shows typed → stored: ${JSON.stringify(r.will)}`);
-          assert.ok(r.will.endsWith(ARROW + reading.text), `${label}: ${r.key}: ${JSON.stringify(r.will)} ends with the stored ${JSON.stringify(reading.text)}`);
+          // What was typed is in a box of its own, beside the stored value; the two are never one string.
+          assert.notEqual(r.typed, null, `${label}: ${r.key} has a Typed box: ${JSON.stringify(r)}`);
+          assert.equal(r.will, reading.text, `${label}: ${r.key}: Will Be is the stored ${JSON.stringify(reading.text)}`);
           assert.ok(r.note, `${label}: ${r.key} says it is not what was typed`);
         } else {
+          assert.equal(r.typed, null, `${label}: ${r.key} was stored as typed, so there is no Typed box`);
           assert.equal(r.will, reading.text, `${label}: ${r.key} is what is stored`);
         }
         if (before && before.fields[r.key] && r.now !== null) assert.equal(r.now, before.fields[r.key].text, `${label}: ${r.key}: Now is what was stored`);
@@ -1022,25 +961,27 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'projects.update', { id: 1, code: '' });
       await dialog();
       const d = await view();
-      const will = d.pairs.code[0][1];
-      assert.match(will, /^\(blank\) → PRJ-\d{4}-\d{3}$/, 'the typed blank and the generated code');
-      assert.equal(d.pairs.code[1][1], 'P-1', 'Now is the code the project holds');
-      assert.ok(!/\(blank\)\s*$/.test(will), 'it no longer says only "(blank)"');
+      const will = box(d, 'code', 'Will Be');
+      assert.equal(box(d, 'code', 'Typed'), '(blank)', 'what was typed, in its own box');
+      assert.match(will, /^PRJ-\d{4}-\d{3}$/, 'the generated code');
+      assert.equal(box(d, 'code', 'Now'), 'P-1', 'Now is the code the project holds');
+      assert.deepEqual(d.pairs.code.map((x) => x[0]), ['Typed', 'Will Be', 'Now']);
       await yes();
       assert.equal((await answer(f, id)).ok, true);
       const stored = (await rowOf('SELECT code FROM projects WHERE id=1')).code;
-      assert.equal(will, '(blank) → ' + stored, 'the dialog said exactly what was stored');
+      assert.equal(will, stored, 'the dialog said exactly what was stored');
       assert.match(stored, /^PRJ-\d{4}-\d{3}$/);
     });
 
-    test('a title with a line break: the one-line title that is stored is shown after "typed → stored", for a project and for a booking', async () => {
+    test('a title with a line break: the one-line title that is stored is shown in its own box beside what was typed, for a project and for a booking', async () => {
       const f = await setup();
       for (const [name, table, input] of [['projects.update', 'projects', { id: 1, title: 'Future\nRun 2' }], ['bookings.update', 'meetings', { id: 1, title: 'Future\nRun 2' }]]) {
         await reseed(); await more(EXTRAS);
         const id = send(f, name, input);
         await dialog();
         const d = await view();
-        assert.equal(d.pairs.title[0][1], 'Future\nRun 2 → FutureRun 2', name);
+        assert.equal(box(d, 'title', 'Typed'), 'Future\nRun 2', name);
+        assert.equal(box(d, 'title', 'Will Be'), 'FutureRun 2', name);
         await yes();
         assert.equal((await answer(f, id)).ok, true);
         assert.equal((await rowOf(`SELECT title FROM ${table} WHERE id=1`)).title, 'FutureRun 2', `${name}: that is what is stored`);
@@ -1054,7 +995,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const d = await shown();
       const row = d.asked.find((r) => r.key === 'instruments');
       assert.ok(row, 'the row is shown and not folded away');
-      assert.equal(row.will, 'id: Seed Scope (#1), amount: 7 → id: Seed Scope (#1), amount: 0');
+      assert.equal(row.typed, 'id: Seed Scope (#1), amount: 7');
+      assert.equal(row.will, 'id: Seed Scope (#1), amount: 0');
       assert.match(row.note, /not what was typed/);
       assert.ok(!d.unchanged.includes('instruments'));
       await yes();
@@ -1070,7 +1012,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const id = send(f, 'people.update', { id: 4, orcid: url });
       await dialog();
       const d = await view();
-      assert.equal(d.pairs.orcid[0][1], url + ' → 0000-0002-1825-0097');
+      assert.equal(box(d, 'orcid', 'Typed'), url);
+      assert.equal(box(d, 'orcid', 'Will Be'), '0000-0002-1825-0097');
       await yes();
       const res = await answer(f, id);
       assert.equal(res.ok, true);
@@ -1085,8 +1028,10 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
     test('a lab typed in other capitals: the dialog shows the lab and percent that are stored', async () => {
       const f = await setup();
       const r = await proves(f, 'bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' }, 'lab case');
-      assert.equal(r.d.asked.find((x) => x.key === 'groupOrg').will, 'other lab → Other Lab');
-      assert.equal(r.d.asked.find((x) => x.key === 'groupDiscount').will, 'apply → 25 percent group discount, as saved with this booking');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupOrg').typed, 'other lab');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupOrg').will, 'Other Lab');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupDiscount').typed, 'apply');
+      assert.equal(r.d.asked.find((x) => x.key === 'groupDiscount').will, '25 percent group discount, as saved with this booking');
       assert.deepEqual(await rowOf('SELECT group_org, group_discount_pct FROM meetings WHERE id=1'), { group_org: 'Other Lab', group_discount_pct: 25 });
     });
 
@@ -1105,7 +1050,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       const r = await proves(f, 'bookings.update', { id: 1, tags: ['urgent', 'Brand New'] }, 'tag case');
       const row = r.d.asked.find((x) => x.key === 'tags');
       assert.ok(row, 'the tags row is shown');
-      assert.equal(row.will.split(ARROW).pop(), (await rowOf('SELECT tags FROM meetings WHERE id=1')).tags.split(',').map((t) => t.trim()).filter(Boolean).join('\n'));
+      assert.equal(row.will, (await rowOf('SELECT tags FROM meetings WHERE id=1')).tags.split(',').map((t) => t.trim()).filter(Boolean).join('\n'));
     });
 
     test('a repeating booking: every figure is labelled "per Booking", beside the total of all of them and every date; the sum is the stored sum (F1)', async () => {
@@ -1181,66 +1126,6 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
 
     /* ------------------------------------------------ the property: dialog = stored, across the editable commands */
 
-    // ~50 varied requests. For each: the dialog opens, Allow is pressed, and every row the dialog showed is compared with what the SAME readers
-    // report on the stored record (and every folded field with what it was before). A dialog that says anything the record then does not hold fails.
-    const TABLE = [
-      ['bookings.update', { id: 1, title: 'Renamed Run' }],
-      ['bookings.update', { id: 1, title: 'Future\nRun 2' }],
-      ['bookings.update', { id: 1, title: '  padded  ' }],
-      ['bookings.update', { id: 1, date: '2027-06-12' }],
-      ['bookings.update', { id: 1, start: '09:30', end: '10:30' }],
-      ['bookings.update', { id: 1, tags: ['Alpha', 'beta'] }],
-      ['bookings.update', { id: 1, note: 'plain note' }],
-      ['bookings.update', { id: 1, actions: 'do things' }],
-      ['bookings.update', { id: 1, attendeeIds: [1, 4] }],
-      ['bookings.update', { id: 1, instruments: [{ id: 1, amount: 7 }] }],
-      ['bookings.update', { id: 1, instruments: [{ id: 1 }, { id: 3, amount: 2 }] }],
-      ['bookings.update', { id: 1, staff: [{ id: 2, start: '09:00', end: '09:30' }] }],
-      ['bookings.update', { id: 1, groupOrg: 'other lab', groupDiscount: 'apply' }],
-      ['bookings.update', { id: 1, groupOrg: 'Seed Lab' }],
-      ['bookings.update', { id: 1, manualDiscountPct: 5 }],
-      ['bookings.update', { id: 1, projectId: 3 }],
-      ['bookings.create', { title: 'Plain Create', date: DAY }],
-      ['bookings.create', { title: 'Weekly', date: DAY, start: '09:00', end: '10:00', instruments: [{ id: 1 }], groupOrg: 'seed lab', groupDiscount: 'apply', repeatUntil: '2027-03-26' }],
-      ['bookings.create', { title: 'With Tags\nMore', date: DAY, tags: ['x1', 'X1'] }],
-      ['bookings.create', { title: 'Staffed', date: DAY, start: '09:00', end: '11:00', staff: [{ id: 2 }], instruments: [{ id: 3, amount: 3 }], attendeeIds: [1, 4] }],
-      ['projects.update', { id: 1, code: '' }],
-      ['projects.update', { id: 1, code: 'p-9' }],
-      ['projects.update', { id: 1, title: 'Seed Live\nEdited' }],
-      ['projects.update', { id: 1, tags: 'a,A, b' }],
-      ['projects.update', { id: 1, priority: 'Low' }],
-      ['projects.update', { id: 1, piId: 4 }],
-      ['projects.update', { id: 1, startDate: '2027-01-01', endDate: '2027-02-01', notes: 'n\nm' }],
-      ['projects.create', { title: '  Spaced Title  ' }],
-      ['projects.create', { title: 'With PI', piId: 1 }],
-      ['projects.create', { title: 'With New PI', newPi: { firstName: 'Nia', lastName: 'New', email: 'nia@seed-example.org', orcid: 'https://orcid.org/0000-0002-1825-0097' } }],
-      ['projects.setStatus', { id: 1, status: 'On-hold' }],
-      ['projects.addMember', { projectId: 1, personId: 4, role: 'Postdoc' }],
-      ['people.update', { id: 4, orcid: 'https://orcid.org/0000-0002-1825-0097/' }],
-      ['people.update', { id: 4, name: 'Pat\nPlain' }],
-      ['people.update', { id: 2, rate: 80, isStaff: false }],
-      ['people.update', { id: 4, email: ' PAT@Seed-Example.org ', note: 'hello' }],
-      ['people.create', { name: 'Zed Zeta', email: 'zed@seed-example.org', orcid: '0000-0002-1825-0097' }],
-      ['instruments.update', { id: 1, cost: 150, minDurationMins: 30 }],
-      ['instruments.update', { id: 1, tierRates: [{ tierId: 1, rate: 10 }, { tierId: 2, rate: 5 }] }],
-      ['instruments.update', { id: 1, supervisorIds: [2] }],
-      ['instruments.create', { name: ' Fresh Scope ', cost: 12, supervisorIds: [2] }],
-      ['grants.update', { id: 1, name: 'Seed Grant 2', userIds: [1, 4] }],
-      ['grants.create', { name: 'Brand Grant', number: ' G-9 ', userIds: [4, 1] }],
-      ['milestones.update', { id: 1, dueDate: '2027-02-02', ownerIds: [1, 4], instrumentIds: [1, 3] }],
-      ['milestones.create', { projectId: 1, name: 'Third Data', ownerIds: [2] }],
-      ['milestones.setStatus', { id: 1, status: 'in-progress' }],
-      ['serviceEntries.update', { id: 1, qty: 3, rate: 60 }],
-      ['serviceEntries.create', { description: 'New prep', qty: 2, rate: 10.5 }],
-      ['training.update', { id: 1, level: 'Super User', trainedOn: '2026-02-01' }],
-      ['training.create', { personId: 4, instrumentId: 3, level: 'Regular' }],
-      ['outputs.update', { id: 1, doi: ' 10.1000/xyz ', acknowledgesFacility: false }],
-      ['outputs.create', { projectId: 1, type: 'publication', title: 'Another\nPaper' }],
-      ['customFields.update', { id: 1, value: 'C-flat' }],
-      ['customFields.create', { projectId: 1, key: 'Stain', value: 'DAPI' }],
-      ['serviceEntries.cancel', { id: 1, billing: 'waive' }]
-    ];
-
     test(`${TABLE.length} varied requests: after Allow, every row the dialog showed equals what the readers report on the stored record, and nothing the dialog folded had changed`, async () => {
       const f = await setup();
       let rows = 0; const problems = [];
@@ -1258,6 +1143,351 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       }
       assert.deepEqual(problems, []);
       assert.ok(rows >= 60, `only ${rows} rows were compared`);
+    });
+  });
+
+  /* ---------------------------------------------------------------- everything the change writes (fifth review of 1.16.0) */
+
+  // The dialog used to show only what was ASKED. A change also writes what it did not name (a new PI replaces the old on the team, a deleted person's
+  // links go with them, a renamed person's name is rewritten on their bookings), and the person would approve only what the dialog showed. The whole
+  // database is compared row by row inside the dry run; what the request did not name is under "Also Changes", and a removal there is a danger dialog.
+  describe('Also Changes: everything the change writes is in the dialog (fifth review of 1.16.0)', () => {
+    const plus = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
+    const seeded = async () => { const f = await make({}); await connect(f); await grant(); await reseed(); await plus(EXTRAS + '; ' + SIDE_SETUP); return f; };
+    const alsoOf = () => page.evaluate(() => {
+      const el = document.querySelector('.modal-dim:last-of-type .modal');
+      const sec = el.querySelector('[data-ar="also"]');
+      const text = (sel) => (el.querySelector(sel) || { textContent: null }).textContent;
+      return {
+        present: !!sec,
+        heading: sec ? sec.querySelector('.ar-heading').textContent : null,
+        rows: sec ? [...sec.querySelectorAll('.ar-row')].map((r) => ({ table: r.getAttribute('data-ar-table'), label: r.querySelector('.ar-k').textContent, lines: r.querySelector('.ar-val').textContent.split('\n') })) : [],
+        tables: (el.querySelector('.body').getAttribute('data-ar-tables') || '').split(' ').filter(Boolean),
+        nothing: text('[data-ar="nothing"]'), nothingSmall: el.querySelector('[data-ar="nothing"]') ? el.querySelector('[data-ar="nothing"]').parentElement.textContent : null,
+        fallback: text('[data-ar="fallback"]'), alsoFailed: text('[data-ar="also-failed"]'),
+        deny: el.querySelector('[data-act="no"]').className, allow: el.querySelector('[data-act="yes"]').className,
+        questions: [...el.querySelectorAll('.ar-question-text')].map((q) => q.textContent)
+      };
+    });
+    const linesOf = (a, table) => a.rows.filter((r) => r.table === table).flatMap((r) => r.lines);
+    const team = () => page.evaluate(() => DB.rows('SELECT person_id, role FROM project_people WHERE project_id=1 ORDER BY person_id'));
+    const IGNORED = ['change_log', 'security_flags', 'former_contacts'];
+    // Every row of every table but the ignored ones, as sorted JSON texts, without the time stamp: the test's own comparison, not the app's.
+    const snapshot = () => page.evaluate((skip) => Object.fromEntries(DB.rows("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name).filter((t) => !skip.includes(t)).map((t) => [t, DB.rows('SELECT * FROM "' + t + '"').map((x) => { delete x.updated_at; return JSON.stringify(x); }).sort()])), IGNORED);
+    const changedTables = (a, b) => Object.keys(b).filter((t) => JSON.stringify(a[t]) !== JSON.stringify(b[t])).sort();
+
+    test('a new PI: the old PI leaves the team and the new one joins, named under Also Changes; it is a danger dialog although projects.update is not a removal', async () => {
+      const f = await seeded();
+      const id = send(f, 'projects.update', { id: 1, piId: 4 });
+      await dialog();
+      const a = await alsoOf();
+      assert.equal(a.heading, 'Also Changes');
+      assert.deepEqual(a.rows.map((r) => [r.table, r.label]), [['project_people', 'Team']]);
+      assert.deepEqual(linesOf(a, 'project_people'), ['Ada Adept (Principal Investigator) removed from Seed Live (P-1)', 'Pat Plain added to Seed Live (P-1) as Principal Investigator']);
+      assert.match(a.deny, /btn-danger/, 'the red button is Deny');
+      assert.doesNotMatch(a.allow, /btn-danger|btn-primary/);
+      assert.deepEqual(a.tables.sort(), ['project_people', 'projects']);
+      assert.deepEqual(await team(), [{ person_id: 1, role: 'Principal Investigator' }, { person_id: 2, role: 'PhD' }], 'nothing is written before Allow');
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.deepEqual(await team(), [{ person_id: 2, role: 'PhD' }, { person_id: 4, role: 'Principal Investigator' }], 'what the dialog said is what was stored');
+    });
+
+    test('a member already on the team becomes the PI: the role change is named', async () => {
+      const f = await seeded();
+      const id = send(f, 'projects.update', { id: 1, piId: 2 });
+      await dialog();
+      const a = await alsoOf();
+      assert.deepEqual(linesOf(a, 'project_people'), ['Ada Adept (Principal Investigator) removed from Seed Live (P-1)', 'Stan Staff on Seed Live (P-1): role changes from PhD to Principal Investigator']);
+      assert.match(a.deny, /btn-danger/);
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.deepEqual(await team(), [{ person_id: 2, role: 'Principal Investigator' }]);
+    });
+
+    test('a PI cleared: the old PI leaves the team, and it is named', async () => {
+      const f = await seeded();
+      const id = send(f, 'projects.update', { id: 1, piId: null });
+      await dialog();
+      const a = await alsoOf();
+      assert.deepEqual(linesOf(a, 'project_people'), ['Ada Adept (Principal Investigator) removed from Seed Live (P-1)']);
+      assert.match(a.deny, /btn-danger/);
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.deepEqual(await team(), [{ person_id: 2, role: 'PhD' }]);
+    });
+
+    test('a change that adds or keeps everything it touches is not a danger dialog: a new one-off tag, and a project edit that leaves the team alone', async () => {
+      const f = await seeded();
+      let id = send(f, 'bookings.update', { id: 1, tags: ['Brand New One'] });
+      await dialog();
+      let a = await alsoOf();
+      assert.deepEqual(a.rows.map((r) => [r.table, r.label, r.lines]), [['vocab', 'One-Off Tags', ['“Brand New One” added']]]);
+      assert.doesNotMatch(a.deny, /btn-danger/, 'a tag is no alarm');
+      await no();
+      await answer(f, id);
+      id = send(f, 'projects.update', { id: 1, title: 'Seed Live Edited' });
+      await dialog();
+      a = await alsoOf();
+      assert.equal(a.present, false, 'no Also Changes section when nothing else changes');
+      assert.doesNotMatch(a.deny, /btn-danger/);
+      await no();
+      await answer(f, id);
+    });
+
+    test('people.retire that deletes: the question names the links that go with the person, and Also Changes names each one; the assistant is told a fixed sentence', async () => {
+      const f = await seeded();
+      const dry = await ask(f, 'people.retire', { id: 4 }, true);
+      assert.ok(!/grant|supervisor|Pat Plain/i.test(JSON.stringify(dry).replace(/Delete Person/g, '')), 'the assistant is told nothing of the links: ' + JSON.stringify(dry));
+      const id = send(f, 'people.retire', { id: 4 });
+      await dialog();
+      const a = await alsoOf();
+      const del = a.questions.find((q) => /Deleting them also/.test(q));
+      assert.ok(del && /removes them from 2 grants' users and 2 instruments' supervisors, and clears them as the trainer on 1 training record \(the records are kept\)/.test(del), JSON.stringify(a.questions));
+      assert.deepEqual(linesOf(a, 'grant_users').sort(), ['Pat Plain removed from the users of Seed Grant', 'Pat Plain removed from the users of Spare Grant']);
+      assert.deepEqual(linesOf(a, 'instrument_staff').sort(), ['Pat Plain removed as a supervisor of Seed Scope', 'Pat Plain removed as a supervisor of Spare Scope']);
+      assert.deepEqual(linesOf(a, 'person_instrument_training'), ['Ada Adept on Seed Scope: Trainer changes from Pat Plain to (none)']);
+      assert.match(a.deny, /btn-danger/);
+      await yes();
+      const res = await answer(f, id);
+      assert.equal(res.ok, true);
+      assert.equal((await rowOf('SELECT COUNT(*) AS c FROM grant_users WHERE person_id=4')).c, 0);
+      assert.equal((await rowOf('SELECT COUNT(*) AS c FROM instrument_staff WHERE person_id=4')).c, 0);
+      assert.ok(!/Pat Plain|grant|supervisor/i.test(JSON.stringify(res).replace(/Person deleted|Retire or Delete Person/g, '')), JSON.stringify(res));
+    });
+
+    test('instruments.retire and grants.retire that delete: the question and Also Changes name the supervisors, per-tier rates and allowed users that go', async () => {
+      const f = await seeded();
+      let id = send(f, 'instruments.retire', { id: 3 });
+      await dialog();
+      let a = await alsoOf();
+      assert.ok(a.questions.some((q) => /Deleting it also removes its 2 supervisors and 2 per-tier rates\./.test(q)), JSON.stringify(a.questions));
+      assert.deepEqual(linesOf(a, 'instrument_staff').sort(), ['Pat Plain removed as a supervisor of Spare Scope', 'Stan Staff removed as a supervisor of Spare Scope']);
+      assert.deepEqual(linesOf(a, 'instrument_tier_rates').sort(), ['Academic rate of Spare Scope: 50 removed', 'Industry rate of Spare Scope: 60 removed']);
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.equal((await rowOf('SELECT COUNT(*) AS c FROM instrument_tier_rates WHERE instrument_id=3')).c, 0);
+      id = send(f, 'grants.retire', { id: 3 });
+      await dialog();
+      a = await alsoOf();
+      assert.ok(a.questions.some((q) => /Deleting it also removes its 2 allowed users\./.test(q)), JSON.stringify(a.questions));
+      assert.deepEqual(linesOf(a, 'grant_users').sort(), ['Ada Adept removed from the users of Spare Grant', 'Pat Plain removed from the users of Spare Grant']);
+      await no();
+      await answer(f, id);
+    });
+
+    test('a renamed person: the attendee text on every booking they attended follows, said once', async () => {
+      const f = await seeded();
+      const id = send(f, 'people.update', { id: 1, name: 'Ada Adept-Smith' });
+      await dialog();
+      const a = await alsoOf();
+      assert.deepEqual(a.rows.map((r) => [r.table, r.label, r.lines]), [['meetings', 'Bookings', ['Attendee names on 3 bookings follow the new name']]]);
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.equal((await rowOf('SELECT attendees FROM meetings WHERE id=1')).attendees, 'Ada Adept-Smith');
+    });
+
+    test('a changed contact detail: only the fixed sentence, never a value, in the dialog', async () => {
+      const f = await seeded();
+      const id = send(f, 'people.update', { id: 1, email: 'brand.new@seed-example.org' });
+      await dialog();
+      const a = await alsoOf();
+      assert.deepEqual(a.rows.map((r) => [r.label, r.lines]), [['Earlier Contact Details', ['This person’s earlier contact details are kept on this computer so they stay hidden.']]]);
+      // (The person's own dialog does show the address that is stored now, beside the new one: that is the request's own field. What this section
+      // must not do is carry any contact value of its own.)
+      const sec = await page.evaluate(() => document.querySelector('.modal-dim:last-of-type .modal [data-ar="also"]').textContent);
+      assert.ok(!sec.includes('ada@seed-example.org') && !sec.includes('brand.new@'), 'no contact value under Also Changes: ' + sec);
+      await no();
+      await answer(f, id);
+    });
+
+    test('a request that changes nothing says so at the top, and Allow is still possible; a change that does something does not say it', async () => {
+      const f = await seeded();
+      let id = send(f, 'projects.update', { id: 1, title: 'Seed Live' });
+      await dialog();
+      let a = await alsoOf();
+      assert.equal(a.nothing, 'Nothing will change.');
+      assert.match(a.nothingSmall, /One line is still added to the change history, as for every change\./);
+      assert.equal(a.present, false);
+      assert.deepEqual(a.tables, []);
+      const first = await page.evaluate(() => { const b = document.querySelector('.modal-dim:last-of-type .modal .body .stack'); return [...b.children].findIndex((c) => c.querySelector('[data-ar="nothing"]')); });
+      assert.ok(first >= 0 && first <= 2, 'near the top');
+      const untouched = await snapshot();
+      await yes();
+      assert.equal((await answer(f, id)).ok, true, 'Allow works');
+      assert.equal((await rowOf("SELECT COUNT(*) AS c FROM change_log WHERE command='projects.update' AND actor='ai'")).c, 1, 'the change history line is written');
+      assert.deepEqual(changedTables(untouched, await snapshot()), [], 'and nothing else is');
+      id = send(f, 'projects.update', { id: 1, title: 'Something Else' });
+      await dialog();
+      a = await alsoOf();
+      assert.equal(a.nothing, null);
+      await no();
+      await answer(f, id);
+    });
+
+    test('a repeat field that makes one booking says so, and the one date is listed; a real repeat says how often and how many', async () => {
+      const f = await seeded();
+      const base = { title: 'No Repeat', date: DAY, start: '09:00', end: '10:00' };
+      for (const [extra, why] of [[{ repeatWeeks: 52 }, 'repeatUntil was not sent'], [{ repeatWeeks: 2, repeatUntil: null }, 'repeatUntil was blank'], [{ repeatUntil: DAY }, 'repeatUntil is the booking’s own day']]) {
+        await reseed(); await plus(EXTRAS);
+        const input = Object.assign({}, base, extra);
+        const id = send(f, 'bookings.create', input);
+        await dialog();
+        const d = await view();
+        const key = Object.keys(extra)[0];
+        assert.equal(box(d, key, 'Typed'), String(extra[key]), `${key}: what was typed`);
+        assert.equal(box(d, key, 'Will Be'), `No repeat: one booking is made (${why}).`, key);
+        const happen = await page.evaluate(() => [...document.querySelectorAll('.modal-dim:last-of-type .modal .ar-heading')].filter((h) => h.textContent === 'What Will Happen').map((h) => [...h.parentElement.querySelectorAll('.ar-row')].map((r) => [r.querySelector('.ar-k').textContent, r.querySelector('.ar-v').textContent]))[0]);
+        assert.deepEqual(happen.map((r) => r[0]), ['Subtotal', 'Total Before Tax', 'Total', 'Bookings Created'], 'plain labels, and the dates list is there');
+        assert.equal(happen[3][1], DAY + '1 booking');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+        assert.equal((await rowOf("SELECT COUNT(*) AS c FROM meetings WHERE title='No Repeat'")).c, 1, 'one booking, as the dialog said');
+      }
+      await reseed(); await plus(EXTRAS);
+      const id = send(f, 'bookings.create', Object.assign({}, base, { repeatWeeks: 2, repeatUntil: '2027-04-02' }));
+      await dialog();
+      const d = await view();
+      assert.equal(d.rows.repeatWeeks, 'Every 2 weeks');
+      assert.equal(box(d, 'repeatWeeks', 'Typed'), null, 'as typed, so no Typed box');
+      assert.equal(d.rows.repeatUntil, '3 bookings, the last on 2027-04-02');
+      await no();
+      await answer(f, id);
+    });
+
+    test('an answer that is not the expected shape (a Promise, no fields, fields that are not an object) is ignored: the fallback line is shown, and Allow still works', async () => {
+      for (const how of ['promise', 'no-fields', 'bad-fields']) {
+        const f = await seeded();
+        await page.evaluate((how) => {
+          const real = Commands.runExternal.bind(Commands);
+          window.__restoreRun = () => { Commands.runExternal = real; };
+          const bogus = how === 'promise' ? () => Promise.resolve({ fields: {} }) : how === 'no-fields' ? () => ({ totals: null }) : () => ({ fields: 'nope', totals: null });
+          Commands.runExternal = (n, i, r, t) => real(n, i, r, Object.assign({}, t, { inspect: bogus }));
+        }, how);
+        try {
+          const id = send(f, 'projects.update', { id: 1, title: 'Seed Live Edited' });
+          await dialog();
+          const a = await alsoOf();
+          assert.equal(a.fallback, 'The stored result could not be previewed; the values below are as typed.', how);
+          assert.equal(a.nothing, null, 'no claim about what changes');
+          assert.equal(a.present, false);
+          await yes();
+          assert.equal((await answer(f, id)).ok, true);
+        } finally {
+          await page.evaluate(() => window.__restoreRun && window.__restoreRun());
+        }
+      }
+    });
+
+    test('when only the accounting of the other records fails, the dialog says so and claims nothing', async () => {
+      const f = await seeded();
+      await page.evaluate(() => {
+        const real = Commands.runExternal.bind(Commands);
+        window.__restoreRun = () => { Commands.runExternal = real; };
+        // A settle that finishes without `changes`: the answer is usable, the accounting is not.
+        Commands.runExternal = (n, i, r, t) => real(n, i, r, Object.assign({}, t, { settle: (p) => p }));
+      });
+      try {
+        const id = send(f, 'projects.update', { id: 1, piId: 4 });
+        await dialog();
+        const a = await alsoOf();
+        assert.equal(a.alsoFailed, 'The other records this request changes could not be checked.');
+        assert.equal(a.nothing, null);
+        assert.equal(a.fallback, null, 'the rest of the dialog is read back as usual');
+        await no();
+        await answer(f, id);
+      } finally {
+        await page.evaluate(() => window.__restoreRun && window.__restoreRun());
+      }
+    });
+
+    test('Also Changes is part of what Allow compares: a team that moved while the dialog was open opens it again with the new lines, and nothing was written', async () => {
+      const f = await seeded();
+      const id = send(f, 'projects.update', { id: 1, piId: 4 });
+      await dialog();
+      assert.deepEqual(linesOf(await alsoOf(), 'project_people'), ['Ada Adept (Principal Investigator) removed from Seed Live (P-1)', 'Pat Plain added to Seed Live (P-1) as Principal Investigator']);
+      // The only difference the person could see is a line under Also Changes (the request, its fields and its message read the same).
+      await page.evaluate(() => DB.run("INSERT INTO project_people (project_id, person_id, role) VALUES (1, 4, 'PhD')"));
+      await yes();
+      await page.waitForSelector('.modal .ar-changed');
+      const a = await alsoOf();
+      assert.deepEqual(linesOf(a, 'project_people'), ['Ada Adept (Principal Investigator) removed from Seed Live (P-1)', 'Pat Plain on Seed Live (P-1): role changes from PhD to Principal Investigator']);
+      assert.equal(f.resultFor(id), undefined, 'the first Allow did not run it');
+      assert.deepEqual(await team(), [{ person_id: 1, role: 'Principal Investigator' }, { person_id: 2, role: 'PhD' }, { person_id: 4, role: 'PhD' }], 'nothing was written');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+    });
+
+    test('a marker written the Markdown way, \\[hidden\\], is refused like [hidden]: no dialog, in a dry run too, and nothing is stored', async () => {
+      const f = await seeded();
+      await page.evaluate(() => UI.storage.setItem('assistant-bridge-contacts', '0'));
+      const before = await dump();
+      for (const title of ['\\[hidden\\]', 'x \\\\[ hidden \\\\] y', '\\[HIDDEN]']) {
+        for (const dry of [true, false]) {
+          const res = await ask(f, 'bookings.create', { title, date: DAY }, dry);
+          assert.equal(res.ok, false, title);
+          assert.equal(res.errors[0].code, 'hidden-marker', `${title} (dry ${dry}): ${JSON.stringify(res)}`);
+          assert.equal(await modalCount(), 0);
+        }
+      }
+      assert.equal(await dump(), before);
+    });
+
+    /* ---- the property: every table the request changed is in the dialog */
+
+    // Which tables the request's own fields (read back, in "What Was Asked") already cover: the test's own short list, not the app's.
+    const PRIMARY = { bookings: 'meetings', projects: 'projects', people: 'people', instruments: 'instruments', grants: 'grants', milestones: 'milestones', serviceEntries: 'service_entries', training: 'person_instrument_training', outputs: 'project_outputs', customFields: 'kv' };
+    const LISTS = { attendeeIds: 'meeting_people', staff: 'meeting_staff', supervisorIds: 'instrument_staff', userIds: 'grant_users', ownerIds: 'milestone_owners', tierRates: 'instrument_tier_rates' };
+    const shownByFields = (name, input) => {
+      const domain = name.split('.')[0];
+      const t = new Set([PRIMARY[domain]]);
+      Object.keys(input).forEach((k) => {
+        if (LISTS[k]) t.add(LISTS[k]);
+        if (k === 'instruments' && domain === 'bookings') { t.add('meeting_instruments'); t.add('meeting_staff'); }
+        if (k === 'instrumentIds') t.add('milestone_instruments');
+        if (k === 'newPi') t.add('people');
+      });
+      if (domain === 'bookings') { t.add('meeting_instruments'); t.add('meeting_staff'); }   // the totals are the lines' sum
+      if (name === 'projects.addMember' || name === 'projects.removeMember') t.add('project_people');
+      if (name === 'projects.addInstrument' || name === 'projects.removeInstrument') t.add('project_instruments');
+      return t;
+    };
+
+    test(`${TABLE.length + SIDE_EFFECTS.length} requests: after Allow, every table that changed (compared by the test itself, the whole database) is named by the dialog, either as a field it read back or under Also Changes`, async () => {
+      const f = await seeded();
+      const problems = []; let tablesSeen = 0; let alsoSeen = 0;
+      for (const [name, input] of [...TABLE, ...SIDE_EFFECTS]) {
+        await reseed(); await plus(EXTRAS + '; ' + SIDE_SETUP);
+        const label = `${name} ${JSON.stringify(input)}`;
+        const before = await snapshot();
+        const id = send(f, name, input);
+        try {
+          await dialog();
+          const a = await alsoOf();
+          if (a.fallback) problems.push(`${label}: not previewed`);
+          await yes();
+          const res = await answer(f, id, 10000, label);
+          if (!res.ok) { problems.push(`${label}: ${JSON.stringify(res)}`); continue; }
+          const changed = changedTables(before, await snapshot());
+          const covered = shownByFields(name, input);
+          changed.forEach((t) => {
+            tablesSeen += 1;
+            if (!a.tables.includes(t)) problems.push(`${label}: ${t} changed and the dialog does not name it (it named ${JSON.stringify(a.tables)})`);
+            else if (!covered.has(t) && !a.rows.some((r) => r.table === t)) problems.push(`${label}: ${t} changed, is not a field of the request, and has no line under Also Changes`);
+          });
+          a.rows.forEach((r) => { alsoSeen += 1; if (!changed.includes(r.table) && r.table !== 'former_contacts') problems.push(`${label}: Also Changes names ${r.table}, which did not change`); if (!r.lines.length || r.lines.some((l) => !l)) problems.push(`${label}: an empty line under ${r.label}`); });
+          if ((changed.length === 0) !== (a.nothing === 'Nothing will change.')) problems.push(`${label}: "Nothing will change." is ${a.nothing}, the database changed ${JSON.stringify(changed)}`);
+          // A removal that is not the request is a danger dialog.
+          const removes = a.rows.some((r) => r.lines.some((l) => / removed( from| as |$)| unassigned from /.test(l)) && r.table !== 'vocab');
+          if (removes && !/btn-danger/.test(a.deny)) problems.push(`${label}: removes something and Deny is not red`);
+        } catch (e) {
+          problems.push(`${label}: ${e.message.split('\n')[0]}`);
+          await page.evaluate(() => UI.closeAllModals());
+        }
+        assert.equal(await modalCount(), 0);
+      }
+      assert.deepEqual(problems, []);
+      assert.ok(tablesSeen >= 100 && alsoSeen >= 15, `${tablesSeen} changed tables and ${alsoSeen} Also Changes rows were compared`);
     });
   });
 

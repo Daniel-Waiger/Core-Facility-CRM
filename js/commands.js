@@ -1954,6 +1954,7 @@
   // The key under which runExternal hands the app's `trusted.inspect` to the run. A symbol nobody else holds: a ctx given to run() (the
   // app's own dialogs) cannot carry one, and neither can anything an outside caller sends.
   const INSPECT = Symbol('inspect');
+  const SETTLE = Symbol('settle');
   function normalizeCtx(ctx) {
     const c = ctx || {};
     return {
@@ -1969,6 +1970,7 @@
       // Set only by runExternal, from the app's own `trusted.inspect`, and believed only for an outside caller's DRY RUN (see execute): a
       // reader that is handed the result while the dry run's changes are still in place, before they are rolled back.
       inspect: c.actor === 'ai' && c.dryRun === true && typeof c[INSPECT] === 'function' ? c[INSPECT] : null,
+      settle: c.actor === 'ai' && c.dryRun === true && typeof c[INSPECT] === 'function' && typeof c[SETTLE] === 'function' ? c[SETTLE] : null,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
       // Set only by runExternal: the exact questions (code + title + message) a person has said
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
@@ -2380,7 +2382,7 @@
      real value lost (review of 1.16.0, S1). While contacts are hidden, an outside caller's change whose request holds that text in ANY string is
      refused `hidden-marker`, a dry run included, before any question. It is judged by the REQUEST ALONE, as it arrived (never by what is stored, which
      would tell a caller whether a guess is right). What is refused is the form the assistant is actually shown, SQUARE brackets round the word, and
-     its trivial disguises: any capitals; blanks inside the brackets; every invisible character (\p{Cf}, default-ignorable, control and private-use
+     its trivial disguises: any capitals; blanks inside the brackets; a backslash before a bracket (the Markdown-escaped form \[hidden\]); every invisible character (\p{Cf}, default-ignorable, control and private-use
      characters, the line and paragraph separators, line breaks: a one-line field drops them) and, in a note, a tag or an entity put between the
      letters; width and compatibility forms folded (NFKC: full-width brackets and letters). A note's entities are decoded (numeric ones, the named
      ones for the brackets and for the invisible characters &shy; &ZeroWidthSpace; &zwj; &zwnj; &lrm; &rlm; &NoBreak; &nbsp;) and its tags are cut
@@ -2390,6 +2392,7 @@
      choice between two ways to match the same text, so it is linear in the text (a request is bounded, but 500 texts of 20,000 characters is a lot). */
   const MARK_DROP = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}\u2028\u2029]/gu;
   const MARK_RE = /\[\s*hidden\s*\]/u;
+  const MARK_ESCAPE = /\\+(?=[[\]])/g;
   const TAG_RE = /<(?:[^<>"']|"[^"]*"|'[^']*')*>/g;
   const ENTITY = {
     lbrack: '[', lsqb: '[', rbrack: ']', rsqb: ']', nbsp: ' ', lpar: '(', rpar: ')', lcub: '{', rcub: '}', lt: '<', gt: '>', quot: '"', amp: '&',
@@ -2400,7 +2403,8 @@
     .replace(/&#(\d{1,7});?/g, (m, d) => { const n = Number(d); return n <= 0x10ffff ? String.fromCodePoint(n) : m; })
     .replace(/&([a-z]+);/gi, (m, n) => (hasOwn(ENTITY, n.toLowerCase()) ? ENTITY[n.toLowerCase()] : m));
   function textHoldsMarker(text) {
-    const looks = (t) => MARK_RE.test(t.replace(MARK_DROP, '').normalize('NFKC').toLowerCase());
+    // A backslash in front of a bracket is dropped too: a chat window that shows "[hidden]" as Markdown writes it back as \[hidden\].
+    const looks = (t) => MARK_RE.test(t.replace(MARK_DROP, '').normalize('NFKC').toLowerCase().replace(MARK_ESCAPE, ''));
     if (looks(text)) return true;
     if (!/[<&]/.test(text)) return false;
     const bare = text.replace(TAG_RE, '');
@@ -2439,6 +2443,20 @@
     if (!c.inspect) return undefined;
     try {
       return c.inspect(JSON.parse(JSON.stringify(result)));
+    } catch (_) {
+      return undefined;
+    }
+  }
+  /* The second half of `trusted.inspect`, `trusted.settle` (optional). Called once, synchronously, right after the dry run's changes have been rolled back,
+     with whatever `inspect` returned: the database is then exactly as it was before the request, which is the one moment the records the change
+     touched can be read as they WERE (they cannot be read before the command ran without reading everything, and not during the preview, where
+     they are already changed). Same rules: read-only, the app's own function, the dry run of an outside caller only, a throw leaves the result as it
+     was and drops the preview, and what it returns goes to the person's copy alone. Being synchronous it cannot be interleaved with anything else
+     that writes. */
+  function settleAfter(c, partial) {
+    if (!c.settle || partial === undefined) return partial;
+    try {
+      return c.settle(partial);
     } catch (_) {
       return undefined;
     }
@@ -2496,6 +2514,7 @@
           result = finish(def.run(data, h) || {});
           after = inspectAfter(c, result);
         });
+        after = settleAfter(c, after);
         delete result.id;
         result.dryRun = true;
         // The state the command produced, as the app's own reader saw it (see inspectAfter). Not enumerable, so it is in no copy, spread or JSON
@@ -2536,6 +2555,8 @@
                    inspect  (result) → anything. Read-only, for a DRY RUN only: called inside the preview after the
                             handler ran and before the rollback (see inspectAfter); what it returns is
                             `Commands.forPerson(dry).after`, in the person's copy and never the assistant's.
+                   settle   (whatInspectReturned) → anything. Optional, same rules, called right after the rollback
+                            (see settleAfter): the records are then as they were before the request.
 
      When a command needs a confirmation, the outside caller is not handed a code to send back —
      it could simply send it. Instead `approve` is awaited, and only a person's yes continues.
@@ -2572,7 +2593,7 @@
     // What was flagged, with whatever the handler's last run added (see h.cleanText).
     const report = () => (def && !def.readOnly ? summarize(found, shared.derived) : null);
     const now = new Date();
-    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide, scrub: hiding ? hiding.scrub : null, [INSPECT]: dryRun && typeof t.inspect === 'function' ? t.inspect : null });
+    const ctxFor = () => ({ actor: 'ai', admin: t.admin === true, dryRun, shown, contactsHidden: hide, scrub: hiding ? hiding.scrub : null, [INSPECT]: dryRun && typeof t.inspect === 'function' ? t.inspect : null, [SETTLE]: dryRun && typeof t.settle === 'function' ? t.settle : null });
     const shown = [];       // the exact questions answered yes (see h.confirm)
     const wouldAsk = [];
     try {

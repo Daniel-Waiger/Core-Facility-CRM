@@ -333,7 +333,7 @@ describe('grants.retire: a grant nothing refers to is deleted', () => {
       [res.confirm.code, res.confirm.title, res.confirm.confirmText, res.confirm.danger],
       ['delete', 'Delete Grant', 'Delete', true]
     );
-    assert.equal(res.confirm.message, '"Typo" isn\'t referenced by any project or booking, so there\'s no history to keep. Delete permanently?');
+    assert.equal(res.confirm.message, '"Typo" isn\'t referenced by any project or booking, so there\'s no history to keep. Deleting it also removes its 1 allowed user. Delete permanently?');
     assert.ok(grant(typo));
   });
 

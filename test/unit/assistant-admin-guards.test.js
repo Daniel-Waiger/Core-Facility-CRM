@@ -64,17 +64,18 @@ describe('nothing a change does runs before the person\'s Allow', () => {
     assert.match(exec, /const looked = await Commands\.runExternal\(name, input, \{ dryRun: true \}/);
   });
 
-  test('the dialog\'s reader (trusted.inspect) is handed to the dry runs that fill the dialog and to nothing else, never to the real run', () => {
+  test('the dialog\'s readers (trusted.inspect and trusted.settle, made by hooksFor) are handed to the dry runs that fill the dialog and to nothing else, never to the real run', () => {
     const exec = bridge.slice(bridge.indexOf('async function execute('), bridge.indexOf('const CHANGED_NOTICE'));
-    const lines = exec.split('\n').filter((l) => /\binspect\b/.test(l) && !/^\s*\/\//.test(l));
-    // defined once, and given to the one function that makes the dialog's dry run (the first dry run and the lookups get none)
-    assert.equal(lines.filter((l) => /const inspect = /.test(l)).length, 1);
-    const handed = lines.filter((l) => /\{ inspect \}/.test(l));
-    assert.equal(handed.length, 1, handed.join('\n'));
-    assert.match(handed[0], /const dryRunNow = \(\) => Commands\.runExternal\(name, input, \{ dryRun: true \}, Object\.assign\(trustedNow\(\), \{ inspect \}\)\);/);
+    const lines = exec.split('\n').filter((l) => /\b(?:inspect|settle|hooksFor)\b/.test(l) && !/^\s*\/\//.test(l));
+    // made by hooksFor and given to the one function that makes the dialog's dry run (the first dry run and the lookups get none)
+    assert.equal(lines.length, 1, lines.join('\n'));
+    assert.match(lines[0], /const dryRunNow = \(\) => Commands\.runExternal\(name, input, \{ dryRun: true \}, Object\.assign\(trustedNow\(\), hooksFor\(def, input\)\)\);/);
     const real = exec.split('\n').filter((l) => /approve/.test(l) && /Commands\.runExternal\(/.test(l));
     assert.equal(real.length, 1);
-    assert.ok(!/inspect/.test(real[0]), 'the real run is given no reader');
+    assert.ok(!/inspect|settle|hooksFor/.test(real[0]), 'the real run is given no reader');
+    // and nothing else in the bridge calls runExternal with them
+    const all = bridge.split('\n').filter((l) => /Commands\.runExternal\(/.test(l) && /hooksFor|inspect|settle/.test(l));
+    assert.equal(all.length, 1, all.join('\n'));
   });
 
   test('there is no setting, flag or key in the bridge that skips the dialog', () => {

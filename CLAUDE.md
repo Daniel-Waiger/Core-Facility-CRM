@@ -816,12 +816,14 @@ are a courtesy to it.
   `js/bridge.js` runs the SAME fixed readers twice (`readState`: the `EDITS` columns, lists, `lineList`, `readTierRates`, `readNewPi`,
   `COMMAND_FIELDS`, `readTotals`): on the current records for "Now" and, through `inspect` in `execute()`, on the after-state for
   "Will Be". A field is folded into "N unchanged fields" only when the record is left as it is AND what was typed is what is stored; where
-  the stored value differs from the typed one the row reads "typed -> stored" with a note; for a create there is no "Now" and the stored
+  the stored value differs from the typed one the typed value gets a box of its own ("Typed", beside "Will Be" and "Now": three
+  boxes, a list one entry to a line, NEVER joined in one string, because typed text can hold any arrow or line break) with a note; for a create there is no "Now" and the stored
   values of the new record (by the id the dry run made) are shown; a repeat labels each figure "per Booking" and adds "Total for All N
-  Bookings" (summed from the saved rows) and every date. A field with no reader is shown as typed with a visible note ("As typed"): the
-  explicit list is `AS_TYPED` (only `bookings.create`'s `repeatWeeks` and `repeatUntil`, whose result is the list of created dates) plus
-  `IDENTITY` (the `id` and the pair of ids of a membership: they name the record, as it is now). **A command that gains a field must
-  give it a reader or name it in one of those lists:** `test/unit/assistant-readers.test.js` fails otherwise (it reads `coverageOf`,
+  Bookings" (summed from the saved rows) and every date (also when a repeat field was sent and ONE booking results: `readRepeat` says
+  "No repeat: one booking is made (repeatUntil was not sent)." and the one date is listed). A field with no reader is shown as typed with
+  a visible note ("As typed"); none remains (`AS_TYPED` is gone), so the only fields without a reader are the `IDENTITY` ones (the `id`
+  and the pair of ids of a membership: they name the record, as it is now). **A command that gains a field must give it a reader or
+  name it in IDENTITY:** `test/unit/assistant-readers.test.js` fails otherwise (it reads `coverageOf`,
   exposed under the test hooks, for every property of every change in `connector/tools.json`). If `inspect` fails or returns nothing the
   dialog says "The stored result could not be previewed; the values below are as typed." and shows typed values beside "Now", never
   silently. The readers are fixed SQL reads and write nothing (a unit test reads `bridge.js` for it), and `ABOUT` / `chargeRows` stay
@@ -829,6 +831,46 @@ are a courtesy to it.
   re-check after Allow compares it too: a change in what would be stored reopens the dialog. Tests: `assistant-admin-requests.spec.js`
   ("what the dialog says will be stored is what is stored": each case above, and a table of ~50 requests whose rows are compared after
   Allow with the readers' output on the stored record).
+  **Everything the change writes is in the dialog (fifth review, "Also Changes").** The readers above show what the request NAMED; a change
+  also writes what it did not name (a new PI replaces the old one on the team and a member already there has a role replaced; a deleted
+  person's `grant_users` and `instrument_staff` rows go; a renamed person's name is rewritten in `meetings.attendees`; a new one-off tag).
+  The cause is fixed, not the cases: `hooksFor` in `js/bridge.js` gives the command layer TWO read-only hooks, `trusted.inspect` (inside the
+  dry run: the state it leaves) and `trusted.settle` (`settleAfter` in `js/commands.js`: called synchronously right after the rollback with
+  what `inspect` returned, when the database is as it was, so no write can come between them) and compares the database ROW BY ROW, by
+  primary key, column by column. **Every changed row is accounted for by one of three things, and nothing else may be ignored:** a field the
+  request named and a reader shows (`coverageRules`: the record itself and its own derived columns `OWN_COLUMNS`, the list tables of
+  `LIST_TABLES`, the tiers a `tierRates` names, `PRIMARY_LINK` for the four membership commands); a line of the new **Also Changes** section
+  (`TABLE_SPECS`: a label and a row describer per table, built from stored text; a table with no describer is said by the number of its
+  records, never silenced); or bookkeeping in `IGNORED_TABLES` (`change_log`, `security_flags`, `sqlite_sequence`, `former_contacts`, which
+  shows only the two fixed sentences and never a value) / `IGNORED_COLUMNS` (`updated_at`), each with its reason.
+  `test/unit/assistant-accounting.test.js` enumerates `sqlite_master` and fails for a table that is in none of those lists, so **a new table
+  needs a `TABLE_SPECS` entry (or an IGNORED entry with its reason) in the same change**. A removal in Also Changes (a team member, a grant's
+  user, an instrument's supervisor, an attendee, any deleted record; not `danger: false` bookkeeping such as a one-off tag) makes the dialog
+  a danger dialog (`removesSomething`). "Nothing will change." (with the small line that the change history still gets its entry) is shown
+  when the whole-database difference is empty apart from IGNORED. The dialog marks its body `data-ar-tables` (every table that changed) and
+  each Also Changes row `data-ar-table`, which the browser property test reads. An `after` that is not an object with `fields` (a Promise,
+  anything else) is ignored like none (`validAfter`), and an `after` with no usable `changes` says "The other records this request changes
+  could not be checked." and claims nothing. Also Changes is part of the HTML the Allow-time dry run compares. None of it reaches the
+  assistant (`after` is not enumerable; the unit test greps the answer).
+  **How the rows are found without reading the database** (a 5,000-booking one costs 300 ms a pass; the whole accounting now adds about
+  10 ms there and about 15 ms on the demo data): `DB.previewWrites()` (`js/db.js`, kept only during a preview) logs every statement a dry run
+  made with SQLite's own count of the rows it changed (`total_changes()`: includes foreign-key actions and triggers, NOT an OR REPLACE
+  conflict) and, where it can be certain, WHICH rows: an UPDATE or DELETE with a WHERE records the rowids that WHERE selects, read just
+  before it ran (`readWhere`, which follows quotes and parentheses); `exact` when their number is the number of changes; a plain one-row
+  INSERT records its rowid; no WHERE, an upsert or a REPLACE records nothing. `planTables` then reads only those rows; a statement it cannot
+  localise reads its whole table; a count higher than the rows matched means a foreign-key action ran, and the declared CASCADE / SET NULL /
+  SET DEFAULT edges are followed (`pragma_foreign_key_list`) to whole child tables. **Why it cannot miss a write:** a statement changes only
+  the rows it matches in the table it names, plus what that table's declared foreign-key actions reach (which show as a count above the
+  match); there are no triggers (if one is ever added, every table is read); the log is trusted only when the statements' counts add up to
+  SQLite's count for the whole dry run (a write that bypassed `run()`, or REPLACE, which is not counted, would make every table be read: the
+  statement text is also checked for REPLACE); and the row COUNT of every table that was not read is compared as a last net. The unit test
+  compares the narrowed result with an independent full snapshot of the whole database, and with reading every table, for ~115 requests,
+  and checks a mixed script of statements against full snapshots with rowids. **Any new write path must go through `DB.run` / `DB.rows`.**
+  Tests: `assistant-accounting.test.js` (unit) and "Also Changes" in `assistant-admin-requests.spec.js` (the three PI cases, the delete
+  links, the rename line, "Nothing will change.", the repeat, a malformed `after`, the Allow-time comparison and a property over ~70 requests
+  that diffs the whole database itself).
+  The Delete question of `people.retire`, `instruments.retire` and `grants.retire` (the command's own wording, for the person) names the
+  links that go with the record; the assistant's copy of a question is still its fixed sentence.
 - **Order**: `h.admin` stays the FIRST statement of a gated handler, so for an outside caller with the grant
   the Admin Mode question comes before the command's own refusals. The bridge never runs a change that a dry run
   refused, so a person is not asked something that is then refused; a caller of `runExternal` other than the

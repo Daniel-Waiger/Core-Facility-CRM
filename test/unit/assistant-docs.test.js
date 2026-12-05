@@ -84,6 +84,14 @@ describe('the chapter quotes the app', () => {
       assert.ok(dialog.includes(label), 'the dialog has no "' + label + '"');
       assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');
     }
+    // fifth review: the three boxes, Also Changes and the empty-change line
+    for (const label of ['Also Changes', 'Nothing will change.', 'The other records this request changes could not be checked.']) {
+      assert.ok(bridge.includes(label), 'the bridge has no "' + label + '"');
+      assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');
+    }
+    assert.ok(rows.includes("'Typed'") && chapterText.includes('Typed'), 'the three boxes: Typed, Will Be, Now');
+    assert.ok(!/typed →|→ what is stored|typed \u2192/.test(chapterText), 'the manual no longer describes the joined "typed → stored" line');
+    assert.ok(!/normal cost applies/.test(chapterText + read('CHANGELOG.md')), 'a removed tier override reads "No override", not "normal cost applies"');
     for (const label of ['Now', 'Will Be', 'Added', 'Removed']) {
       assert.ok(rows.includes("'" + label + "'"), 'the comparison rows have no "' + label + '"');
       assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');

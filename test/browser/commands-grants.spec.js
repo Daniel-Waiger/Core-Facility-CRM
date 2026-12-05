@@ -219,7 +219,7 @@ describe('Grant and service entry dialogs save through the command layer', { ski
 
     await page.click(btn);
     assert.equal(await page.textContent(`${top} .head`), 'Delete Grant');
-    assert.equal(await page.textContent(`${top} .body`), `"Del O'Hara <i>" isn't referenced by any project or booking, so there's no history to keep. Delete permanently?`);
+    assert.equal(await page.textContent(`${top} .body`), `"Del O'Hara <i>" isn't referenced by any project or booking, so there's no history to keep. Deleting it also removes its 1 allowed user. Delete permanently?`);
     assert.equal(await isDanger(`${top} [data-act="no"]`), true);
     assert.equal(await isDanger(`${top} [data-act="yes"]`), false);
     assert.equal(await page.textContent(`${top} [data-act="yes"]`), 'Delete');

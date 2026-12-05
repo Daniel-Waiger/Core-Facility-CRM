@@ -145,12 +145,24 @@ A2 (OWNER, 1.16.0; replaces the 1.15.0 decision "the assistant never has Admin M
         amount on a time-billed instrument; an ORCID iD sent as an address; a repeat's totals). The cause: the dialog built its
         text from the request. So `trusted.inspect` (read-only, dry run only, inside the preview, before the rollback; its result
         reaches the person's copy only, as `forPerson(dry).after`) lets the bridge read the saved records the dry run produced
-        with the very readers that produce "Now". Where stored differs from typed the row says "typed -> stored"; a field with
-        no reader is shown as typed and says so (`AS_TYPED`: only the two repeat fields of a new booking); if the preview cannot
+        with the very readers that produce "Now". Where stored differs from typed the row says so (since the fifth review: three boxes, "Typed", "Will Be", "Now"); a field
+        with no reader is shown as typed and says so (none remains); if the preview cannot
         be read, one line says so. A value the command ignores or rewrites is shown even when nothing changes. A repeating booking
         labels each figure "per Booking" and adds the total for all bookings, summed from the saved rows, and every date. The
         marker rule (S1) now refuses only what the assistant is actually shown: SQUARE brackets round "hidden" (and their wide
         forms) with the trivial disguises, and accepts "(hidden)", "{hidden}", "<hidden>" ("layer 3 (hidden)" is ordinary text).
+      Fifth review (DEFAULT): the dialog showed what was ASKED but not everything the change WRITES: `projects.update` with a new `piId`
+        also deletes the old PI's team row and adds the new one, an existing member's role becomes Principal Investigator, a cleared
+        PI leaves the team (an open command: the assistant could take a member off a team through a dialog that named only the PI);
+        deleting a person, an instrument or a grant also deletes their links. The cause is fixed, not the cases: the whole database is
+        compared row by row inside the dry run (`trusted.inspect` plus `trusted.settle`, right after the rollback) and every changed
+        row must be a field the dialog already shows, a line under the new "Also Changes" section (a label and a describer per table,
+        words made from stored text; no describer still says the number of records), or bookkeeping named in `IGNORED_TABLES` /
+        `IGNORED_COLUMNS` with its reason; a unit test fails for any table of the database that is none of these. A removal there
+        makes the dialog a danger dialog (not for one-off tag bookkeeping). "Nothing will change." is said when the difference is
+        empty. The Delete question of a person / instrument / grant names the links that go with it. The three values of a field whose
+        stored form is not what was typed ("Typed", "Will Be", "Now") are three boxes, never one string. A repeat field that makes one
+        booking says "No repeat: one booking is made (repeatUntil was not sent)." The marker rule also refuses \[hidden\].
       F8 (pre-existing, documented, not changed): `groupDiscount: "apply"` on a booking whose STORED lab is a spelling the lab list
         does not match exactly (a variant) writes 0 percent, because the stored lab is the one the command looks the discount up
         for; the dialog says 0 percent, truthfully (it reads the stored result). The facility can correct the lab on the booking

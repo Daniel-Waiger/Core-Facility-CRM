@@ -9,6 +9,8 @@
  *   - an exception in it changes nothing about the result, and then there is no `after`;
  *   - it is handed a copy of the result, so it cannot alter the answer;
  *   - `after` is in no copy, spread or JSON text the assistant gets, with contact details hidden or shown.
+ * and its second half, `trusted.settle` (fifth review): called once, synchronously, right after the dry run's rollback with what `inspect` returned, so
+ * that the records can be read as they WERE; under the same rules (dry run only, the app's own, never without `inspect`, a throw leaves no `after`).
  */
 'use strict';
 
@@ -196,5 +198,57 @@ describe('`after` is the person\'s: it is in no copy the assistant gets', () => 
       assert.ok(asked.wouldAsk && asked.wouldAsk.length, JSON.stringify(asked));
       clean(asked);
     }
+  });
+});
+
+describe('trusted.settle: the second half, called right after the rollback (fifth review)', () => {
+  test('it is called once, after the rollback, with what inspect returned; the database is then as it was, and what it returns is `after`', async () => {
+    const before = dump();
+    const order = [];
+    let seenByInspect; let seenBySettle; let handed;
+    const dry = await ext('people.create', NEW, { dryRun: true }, {
+      admin: true,
+      inspect: (res) => { order.push('inspect'); seenByInspect = DB.row('SELECT COUNT(*) AS n FROM people').n; return { token: res.id }; },
+      settle: (partial) => { order.push('settle'); handed = partial; seenBySettle = DB.row('SELECT COUNT(*) AS n FROM people').n; return Object.assign({}, partial, { settled: true }); }
+    });
+    assert.equal(dry.ok, true, JSON.stringify(dry));
+    assert.deepEqual(order, ['inspect', 'settle']);
+    assert.equal(seenByInspect, seenBySettle + 1, 'inspect sees the new person, settle sees the records as they were');
+    assert.equal(handed.token > 0, true);
+    assert.equal(Commands.forPerson(dry).after.settled, true);
+    assert.equal(dump(), before);
+    assert.equal(JSON.stringify(dry).includes('settled'), false, 'and it is not in the assistant\'s copy');
+  });
+
+  test('never without inspect, never for a real run or a lookup, never from a request or an input; a refused run calls neither', async () => {
+    let calls = 0;
+    const settle = () => { calls += 1; return 'x'; };
+    await ext('people.create', NEW, { dryRun: true }, { admin: true, settle });
+    assert.equal(calls, 0, 'settle alone is not called: it settles what inspect returned');
+    await ext('people.create', NEW, {}, { admin: true, settle, inspect: () => 1, approve: async () => true });
+    assert.equal(calls, 0, 'a real run');
+    await ext('people.find', { query: 'Zed' }, { dryRun: true }, { settle, inspect: () => 1 });
+    assert.equal(calls, 0, 'a lookup');
+    await ext('people.create', NEW, { dryRun: true, settle }, { admin: true, inspect: () => 1 });
+    await ext('people.create', Object.assign({ settle }, NEW), { dryRun: true }, { admin: true, inspect: () => 1 });
+    assert.equal(calls, 0, 'a request or an input cannot supply it');
+    const own = Commands.run('people.create', { name: 'Own Person', email: 'own@inspect-example.org' }, { actor: 'ui', admin: true, dryRun: true, settle, inspect: () => 1 });
+    assert.equal(own.ok, true, JSON.stringify(own));
+    assert.equal(calls, 0, 'a person\'s own run');
+    const refused = await ext('people.create', { name: '' }, { dryRun: true }, { admin: true, settle, inspect: () => 1 });
+    assert.equal(refused.ok, false);
+    assert.equal(calls, 0, 'a refused command');
+    const bad = await ext('people.create', NEW, { dryRun: true }, { admin: true, settle: 'SELECT 1', inspect: () => 'kept' });
+    assert.equal(Commands.forPerson(bad).after, 'kept', 'not a function: ignored, and inspect\'s answer stands');
+  });
+
+  test('a throw in settle leaves the answer as it was and drops `after`; a settle that returns nothing is no `after`', async () => {
+    const plain = await ext('people.create', NEW, { dryRun: true }, { admin: true });
+    const thrown = await ext('people.create', NEW, { dryRun: true }, { admin: true, inspect: () => ({ a: 1 }), settle: () => { throw new Error('boom'); } });
+    assert.deepEqual(JSON.parse(JSON.stringify(thrown)), JSON.parse(JSON.stringify(plain)));
+    assert.equal(Commands.forPerson(thrown).after, undefined);
+    const empty = await ext('people.create', NEW, { dryRun: true }, { admin: true, inspect: () => ({ a: 1 }), settle: () => undefined });
+    assert.equal(empty.ok, true);
+    assert.equal(Commands.forPerson(empty).after, undefined);
   });
 });

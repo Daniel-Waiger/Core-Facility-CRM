@@ -1985,6 +1985,11 @@
   /* ---------------- Query helpers ---------------- */
   // Object-based rows helper
   function rows(sql, params = []) {
+    // A statement that is not a SELECT is a write even when it is sent through here: during a preview it is logged like any other (see writeLog).
+    if (writeLog && !isReadSql(sql)) return logWrite(sql, params, () => readRows(sql, params));
+    return readRows(sql, params);
+  }
+  function readRows(sql, params) {
     const stmt = db.prepare(sql);
     if (params && params.length) stmt.bind(params);
     const list = [];
@@ -2015,6 +2020,11 @@
   // Parameterized mutation helper
   function run(sql, params = []) {
     assertWritable();
+    if (writeLog) logWrite(sql, params, () => runStatement(sql, params));
+    else runStatement(sql, params);
+    markDirty();
+  }
+  function runStatement(sql, params) {
     if (!params || params.length === 0) {
       db.exec(sql);
     } else {
@@ -2023,7 +2033,6 @@
       stmt.step();
       stmt.free();
     }
-    markDirty();
   }
 
   /* ---------------- Transactions (G1) ----------------
@@ -2092,14 +2101,114 @@
     }
     inTransaction = true;
     previewing = true;
-    db.exec('BEGIN');
+    let counter = null;
+    let rowid = null;
     try {
+      db.exec('BEGIN');
+      counter = db.prepare('SELECT total_changes()');
+      rowid = db.prepare('SELECT last_insert_rowid()');
+      writeLog = { statements: [], counter, rowid, start: totalChanges(counter) };
       return fn();
     } finally {
+      writeLog = null;
+      [counter, rowid].forEach((st) => { if (st) { try { st.free(); } catch (_) { /* already gone */ } } });
       try { db.exec('ROLLBACK'); } catch (_) { /* BEGIN itself never completed */ }
       inTransaction = false;
       previewing = false;
     }
+  }
+
+  /* The write log: what a PREVIEW (a dry run) wrote, statement by statement, so the assistant's approval dialog can find the rows a change touched
+     without reading every row of every table (a 5,000-booking database is 300 ms a pass). Kept only while a preview runs and gone with it. Every
+     write the app makes goes through run() (or rows(), for a statement that is not a SELECT); each is recorded with its SQL, the number of rows
+     SQLite says it changed (`total_changes()`: inserts, updates and deletes, including those a foreign-key action or a trigger made, but NOT the
+     rows an OR REPLACE conflict removed) and, where it can be told for certain, WHICH rows (`rows`). The total for the whole preview is kept too,
+     so a reader can tell whether the statements account for every change: if the two differ, something wrote without going through here, and the
+     reader must not trust the log. Read-only: nothing here writes (the one thing run before a statement is a SELECT of the rows it will touch).
+
+     `rows` is { table, rowids, exact }, or null when the rows cannot be told for certain (the reader then takes the whole table, and what a
+     foreign-key action can reach from it):
+       - UPDATE / DELETE with a WHERE: the rowids that WHERE selects, read just before the statement ran, in the state it ran against. `exact` is true
+         when their number is the number of changes the statement counted (nothing else, no foreign-key action, changed with it); when the count is
+         higher, the rest were made by a foreign-key action and the reader follows those.
+       - a plain INSERT or INSERT OR IGNORE of one row (no ON CONFLICT, no SELECT): the rowid it was given; of no row: none.
+       - anything else (no WHERE, an upsert, a REPLACE, a statement this cannot read) is null. */
+  let writeLog = null;
+  const isReadSql = (sql) => /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*select\b/i.test(String(sql));
+  function totalChanges(stmt) {
+    stmt.step();
+    const n = stmt.get()[0];
+    stmt.reset();
+    return n;
+  }
+  // `UPDATE t SET ... WHERE w` and `DELETE FROM t WHERE w` -> { table, select: 'SELECT rowid FROM "t" WHERE w', skip: number of ? before the WHERE }. Quotes and
+  // parentheses are followed, so a WHERE inside a sub-select or a string is not the statement's. null for anything it cannot read for certain.
+  function readWhere(sql) {
+    const text = String(sql);
+    const head = /^\s*(UPDATE|DELETE\s+FROM)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s/i.exec(text);
+    if (!head || /\breplace\b/i.test(text)) return null;
+    let depth = 0; let quote = null; let skip = 0;
+    for (let i = head[0].length; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) { if (ch === quote) { if (text[i + 1] === quote) i += 1; else quote = null; } continue; }
+      if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+      if (ch === ':' || ch === '@' || ch === '$') return null;
+      if (ch === '(') depth += 1;
+      else if (ch === ')') depth -= 1;
+      else if (ch === '?') { if (/\d/.test(text[i + 1] || '')) return null; skip += 1; }
+      else if (depth === 0 && (ch === 'w' || ch === 'W') && /^where\b/i.test(text.slice(i, i + 6)) && !/[A-Za-z0-9_]/.test(text[i - 1] || ' ')) {
+        return { table: head[2] || head[3], select: 'SELECT rowid AS r FROM "' + (head[2] || head[3]).replace(/"/g, '""') + '" WHERE ' + text.slice(i + 5), skip };
+      }
+    }
+    return null;
+  }
+  const readInsert = (sql) => {
+    const text = String(sql);
+    const m = /^\s*INSERT\s+(?:OR\s+(?:IGNORE|ABORT|FAIL|ROLLBACK)\s+)?INTO\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))/i.exec(text);
+    return m && !/\bon\s+conflict\b|\breplace\b|\bselect\b/i.test(text) ? m[1] || m[2] : null;
+  };
+  function logWrite(sql, params, act) {
+    const log = writeLog;
+    let where = null;
+    let matched = null;
+    try {
+      where = readWhere(sql);
+      if (where) {
+        const stmt = db.prepare(where.select);
+        try {
+          const bind = (params || []).slice(where.skip);
+          if (bind.length) stmt.bind(bind);
+          matched = [];
+          while (stmt.step()) matched.push(stmt.get()[0]);
+        } finally { stmt.free(); }
+      }
+    } catch (_) { where = null; matched = null; }
+    const before = totalChanges(log.counter);
+    let ok = false;
+    try {
+      const out = act();
+      ok = true;
+      return out;
+    } finally {
+      const changes = totalChanges(log.counter) - before;
+      let rows = null;
+      if (ok && where && matched && matched.length <= changes) rows = { table: where.table, rowids: matched, exact: matched.length === changes };
+      else if (ok) {
+        const into = readInsert(sql);
+        if (into && changes === 0) rows = { table: into, rowids: [], exact: true };
+        else if (into && changes === 1) {
+          log.rowid.step();
+          rows = { table: into, rowids: [log.rowid.get()[0]], exact: true };
+          log.rowid.reset();
+        }
+      }
+      log.statements.push({ sql: String(sql), changes, rows });
+    }
+  }
+  // null outside a preview. `changes` is every row change SQLite counted since the preview began; `statements[].changes` add up to it when the log is complete.
+  function previewWrites() {
+    if (!writeLog) return null;
+    return { statements: writeLog.statements.map((x) => ({ sql: x.sql, changes: x.changes, rows: x.rows ? { table: x.rows.table, rowids: x.rows.rowids.slice(), exact: x.rows.exact } : null })), changes: totalChanges(writeLog.counter) - writeLog.start };
   }
 
   /* ---------------- Compute: progress + flags ---------------- */
@@ -3974,6 +4083,7 @@
     run,
     transaction,
     preview,
+    previewWrites,
     projectProgress,
     projectFlags,
     vocabList,
