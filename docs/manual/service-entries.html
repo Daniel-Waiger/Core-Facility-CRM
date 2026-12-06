@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 11</p>
       <h1>Service Entries</h1>
-      <p class="lede">Billable work that never touched a microscope — technician time, sample prep, a per-unit charge — logged and costed without opening a booking.</p>
+      <p class="lede">A service entry is a charge for billable work that never touched a microscope. Examples are technician time, sample preparation and a charge for each unit. You log and cost it without a booking.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Recognize the kind of work that belongs in a service entry instead of a booking.</li>
@@ -40,95 +40,116 @@
 
     <section>
       <h2 id="what-is-a-service-entry">What a service entry is, and when to use one</h2>
-      <p>Every other charge in this app comes from a booking — an instrument reserved for a block of time. A <strong>service entry</strong> is different: it's a standalone billable line with no start time, no end time, and no instrument session behind it at all. Use one whenever the facility is charging for work that a booking's start/end time doesn't fit —</p>
+      <p>Every other charge in this app comes from a booking. A booking is an instrument that you reserve for a block of time. A <strong>service entry</strong> is different. It is a standalone billable line. It has no start time, no end time and no instrument session.</p>
+      <p>Use a service entry when the facility charges for work that does not fit the start time and the end time of a booking. Examples:</p>
       <ul>
-        <li>A technician's time spent on something that wasn't tied to a specific instrument slot.</li>
-        <li>Sample preparation done ahead of, or instead of, a session.</li>
-        <li>A per-unit charge — so many samples, so many plates, a flat consulting fee — that bills by count rather than by the hour.</li>
+        <li>Technician time that is not tied to a specific instrument slot.</li>
+        <li>Sample preparation before a session, or instead of a session.</li>
+        <li>A charge for each unit, for example a number of samples, a number of plates or a flat fee for a consultation. This charge bills by count, not by the hour.</li>
       </ul>
-      <p>You can log a service entry from a project's <strong>Project Costs</strong> card (it prefills that project) or from the <strong>Reports &amp; Utilization</strong> screen (it starts facility-wide, with no project attached, until you pick one).</p>
-      <p>Every service-entry action — adding, editing, cancelling and reinstating — needs <a href="settings-admin.html#admin-mode">Admin Mode</a>. With it off the <strong>Service Entry</strong> button and each row's buttons are greyed out, with a hint on hover.</p>
+      <p>You can log a service entry from two places. On the <strong>Project Costs</strong> card of a project, the dialog fills in that project. On the <strong>Reports &amp; Utilization</strong> screen, the entry starts as facility-wide, with no project, until you select a project.</p>
+      <p>Every service entry action needs <a href="settings-admin.html#admin-mode">Admin Mode</a>. The actions are add, edit, cancel and reinstate. When Admin Mode is off, the <strong>Service Entry</strong> button and the buttons of each row are gray. A hint appears when you point at them.</p>
       <figure class="shot">
         <img src="../screenshots/61-service-entries.png" alt="The New Service Entry form, with Description, Date, Performing Staff, Project, Grant, Instrument, Quantity, Unit, Rate and the live Total" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/61-service-entries.png</div>
-        <figcaption>The New Service Entry form — everything on it is optional except Description.</figcaption>
+        <figcaption>The New Service Entry dialog. Every field is optional except Description.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="what-you-can-attach">What you can attach to it</h2>
-      <p>A service entry has one required field and eight optional ones:</p>
-      <ol class="steps">
-        <li><strong>Description</strong> (required) — a plain sentence saying what the charge was for, e.g. "Retroactive image analysis support."</li>
-        <li><strong>Date</strong> — when the work happened. The form starts with today already filled in; if you clear it, the app puts today back when you save (see <a href="#the-date-rule">below</a> for why that's more than a convenience).</li>
-        <li><strong>Performing Staff</strong> — which facility staff member did the work. Only current Facility Staff show up in this list, plus whoever is already on this entry — someone who has since retired, or who has simply had their Facility Staff flag removed, stays on it and is labelled accordingly rather than vanishing (the same <a href="people-labs.html#facility-staff-flag">Facility Staff flag</a> a booking's staff picker uses) — unless the entry was already assigned to someone who has since retired, in which case their name stays in the list, marked "(Retired)", so the entry keeps making sense.</li>
-        <li><strong>Project</strong> — which project the charge belongs to. Leave it blank and the entry is <strong>facility-wide</strong> — it costs nothing against any one project, but still counts everywhere the facility totals up its own revenue. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks whether you really want to add the entry to it before saving.</li>
-        <li><strong>Grant</strong> — which grant to bill it against, if any.</li>
-        <li><strong>Instrument</strong> — an instrument this work relates to, if any (e.g. sample prep for a specific microscope). Purely informational here — an entry's instrument doesn't feed into the charge the way a booking's does.</li>
-        <li><strong>Quantity</strong>, <strong>Unit</strong> (hour, sample, unit, day, or other) and <strong>Rate</strong> — see the next section for how these become the charge.</li>
-      </ol>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Pick a Performing Staff member and the Rate field fills itself in with that person's own rate automatically. You can still type over it if this particular job should bill differently.</p></div>
+      <p>A service entry has one required field and eight optional fields:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field</th><th>What it holds</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Description</strong> (required)</td><td>A sentence that says what the charge is for. Example: "Retroactive image analysis support."</td></tr>
+            <tr><td><strong>Date</strong></td><td>The day of the work. The dialog starts with today. If you clear the date, the app saves today (see <a href="#the-date-rule">A blank date becomes today</a>).</td></tr>
+            <tr><td><strong>Performing Staff</strong></td><td>The Facility Staff member that did the work. See the list rules below this table.</td></tr>
+            <tr><td><strong>Project</strong></td><td>The project that the charge belongs to. If you leave the field empty, the entry is <strong>facility-wide</strong>. A facility-wide entry costs nothing against one project. It still counts in the revenue totals of the facility. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm before it saves the entry.</td></tr>
+            <tr><td><strong>Grant</strong></td><td>The grant to bill the charge against, if any.</td></tr>
+            <tr><td><strong>Instrument</strong></td><td>An instrument that the work relates to, if any. Example: sample preparation for a specific microscope. This field is for information only. The instrument does not change the charge, as it does on a booking.</td></tr>
+            <tr><td><strong>Quantity</strong>, <strong>Unit</strong>, <strong>Rate</strong></td><td>The numbers that give the charge (see the next section). The unit is hour, sample, unit, day or other. If you create an entry with no unit, the app uses hour.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The <strong>Performing Staff</strong> list shows two kinds of person:</p>
+      <ul>
+        <li>Each person with the <a href="people-labs.html#facility-staff-flag">Facility Staff check box</a> who is not retired. The staff list of a booking uses the same rule.</li>
+        <li>The person who is already on this entry, in all cases.</li>
+      </ul>
+      <p>The app marks the person on the entry when the status of that person changed. A retired person has the suffix <strong>(Retired)</strong>. A person without the Facility Staff check box has the suffix <strong>(no longer Facility Staff)</strong>. The entry stays correct and the name does not disappear from it.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> When you select a <strong>Performing Staff</strong> member, the <strong>Rate</strong> field fills in with the own rate of that person. You can type a different rate if the job bills differently.</p></div>
     </section>
 
     <section>
       <h2 id="the-math">How the charge is worked out</h2>
-      <p>A service entry's math is deliberately the simplest number in the whole app:</p>
-      <div class="callout math"><p><strong>🧮 The math.</strong> Total = Quantity × Rate. Log 3 samples at 40/sample and the total is 3 × 40 = <strong>120</strong> — that's the whole calculation.</p></div>
-      <p>Nothing else on this page touches it. There's no discount, no overhead, and no tax step the way a booking works through in <a href="costs-math.html">How Costs Are Calculated</a> — the number you type is the number that counts.</p>
-      <p>Once you save the entry, that total is the price it was saved with. If you later change the facility's rates in Settings, or edit the person's own rate, an already-saved entry doesn't move — exactly like a booking's total, it stays exactly what it was when you saved it. Editing the entry itself and changing its Quantity or Rate is the only way to change what it charges, and even then only going forward from that edit — and lowering it takes Admin Mode (see <a href="#cancelling-a-service-entry">below</a>). An edit of the description, date or anything else never moves the saved total.</p>
+      <p>The charge of a service entry is the simplest calculation in the app.</p>
+      <div class="callout math">
+        <p><strong>🧮 The math.</strong> The app calculates the charge with this formula:</p>
+        <p><code>charge = quantity × rate</code></p>
+        <p>Quantity is the number in the <strong>Quantity</strong> field. Rate is the number in the <strong>Rate</strong> field. The <strong>Total</strong> field of the dialog shows the charge.</p>
+        <p>Example: you log 3 samples at 40 for each sample. The charge is 3 × 40 = <strong>120</strong>. This is the whole calculation.</p>
+      </div>
+      <p>The charge has no discount, no overhead and no tax. A booking has these steps (see <a href="costs-math.html">How Costs Are Calculated</a>). The number that you type is the number that counts.</p>
+      <p>When you save the entry, the app keeps the total as the price at that time. The app does not price the entry again. If you change the rates in Settings, or the own rate of a person, a saved entry does not change. A booking total works the same way.</p>
+      <p>To change a charge, edit the entry and change the <strong>Quantity</strong> or the <strong>Rate</strong>. The new charge starts from that edit. To lower a charge, you need Admin Mode (see <a href="#cancelling-a-service-entry"><strong>Cancelling, not deleting</strong></a>). An edit of the description, the date or another field never changes the saved total.</p>
     </section>
 
     <section>
-      <h2 id="the-date-rule">A blank date becomes today — on purpose</h2>
-      <p>If you save a service entry without picking a date, the app doesn't leave the date empty — it quietly fills in today's date for you, both when you first create the entry and if you ever clear the date while editing one.</p>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Reports &amp; Utilization, its exports, and every other date-ranged view in this app work by asking "does this row's date fall inside the range I picked?" A row with no date at all can't answer that question, so it would simply vanish from every such view — not shown as facility-wide or undated, just silently absent from a report someone is trusting to be complete. Defaulting to today keeps every entry inside the range that includes the day it was actually logged.</p></div>
+      <h2 id="the-date-rule">A blank date becomes today, on purpose</h2>
+      <p>If you save a service entry with no date, the app puts today's date in the entry. This happens when you create the entry. It also happens when you clear the date of an entry that has a date. An older entry that has no date stays without a date until you type one.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Reports &amp; Utilization, its exports, and every other date-ranged view in this app work by asking "does this row's date fall inside the range I picked?" A row with no date at all can't answer that question, so it would simply vanish from every such view — not shown as facility-wide or undated, just silently absent from a report someone is trusting to be complete. Defaulting to today keeps every entry inside the range that includes the day it was actually logged.</p></div>
     </section>
 
     <section>
       <h2 id="cancelling-a-service-entry">Cancelling, not deleting</h2>
-      <p>There's no delete button for a service entry. Once one exists, the only way to take it off the books is to <strong>cancel</strong> it — the same idea as <a href="cancelling.html">cancelling a booking</a>: the entry stays on the record, but you decide whether its charge still counts.</p>
+      <p>A service entry has no delete button. You cannot delete an entry. To take an entry off the books, you cancel it. This is the same idea as in <a href="cancelling.html">how to cancel a booking</a>. The entry stays on the record, and you decide if its charge still counts.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Decide about the charge before you cancel an entry. No rule decides it for you. The charge of a booking follows the <a href="cancelling.html#settings-rule">cancellation rules</a> of your facility, which depend on the start time of the booking. A service entry has no start time, so its charge stands unless you waive it. If you click <strong>Cancel &amp; Waive Charge</strong>, the app drops the charge.</p></div>
       <ol class="steps">
-        <li>Open the entry (from a project's Costs card or the Reports screen) and choose <strong>Cancel Entry</strong>.</li>
-        <li>If the entry has a charge above zero, you're asked directly: <strong>Keep Entry</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</li>
-        <li>If the entry's total is already zero, there's nothing to reconcile — a plain Cancel/Keep confirmation is all you get.</li>
+        <li>Open the entry from the <strong>Project Costs</strong> card or from the <strong>Service Entries</strong> card on the Reports screen.</li>
+        <li>Click <strong>Cancel Entry</strong>. A dialog opens.</li>
+        <li>If the charge is more than zero, click <strong>Cancel &amp; Waive Charge</strong> or <strong>Cancel &amp; Keep Charge</strong>. Waive drops the charge. Keep keeps it.</li>
+        <li>If you do not want to cancel the entry, click <strong>Keep Entry</strong>. The app does not change the entry.</li>
+        <li>If the total of the entry is zero, the dialog has no charge decision. Click <strong>Cancel Entry</strong> to confirm.</li>
       </ol>
-      <p>A cancelled entry shows a <strong>"Cancelled"</strong> badge (charge dropped) or a <strong>"Cancelled · charged"</strong> badge (charge stands), the same two badges a cancelled booking uses on the Project Costs card. <strong>Reinstate</strong> undoes it, restoring the entry to active with no charge decision to make again.</p>
-      <div class="callout warn"><p><strong>⚠️ Careful — this is unlike a booking in one way.</strong> A booking's charge follows your facility's <a href="cancelling.html#settings-rule">cancellation rules</a>, which turn on whether its start time has already passed. A service entry has no start time to check, so there is no such rule: its charge simply stands unless the person cancelling it chooses to waive it. Since cancelling needs Admin Mode, nobody without it can drop a charge.</p></div>
-      <p>Two more rules close the other ways of making a charge disappear:</p>
+      <p>A cancelled entry shows the badge <strong>Cancelled</strong> when the app dropped the charge. It shows the badge <strong>Cancelled · charged</strong> when the charge stands. A cancelled booking uses the same two badges on the <strong>Project Costs</strong> card.</p>
+      <p>To make a cancelled entry active again, click <strong>Reinstate</strong>. You make no new charge decision.</p>
+      <p>Two more rules stop other ways to remove a charge:</p>
       <ul>
-        <li><strong>A cancelled entry is locked for money.</strong> Its Quantity and Rate are greyed out, with a note, until you <strong>Reinstate</strong> it. Everything else on it (description, date, project, grant, staff, instrument) can still be edited.</li>
-        <li><strong>Lowering a live entry's charge needs Admin Mode</strong> — like every other change to a service entry, so there is no separate hint on the form any more. It is why editing entries needs Admin Mode at all: otherwise anyone could set the Quantity to 0 and then cancel the entry to make the charge vanish.</li>
+        <li><strong>A cancelled entry is locked for money.</strong> Its <strong>Quantity</strong> and <strong>Rate</strong> fields are gray, with a note, until you click <strong>Reinstate</strong>. You can still edit the description, the date, the project, the grant, the staff member and the instrument.</li>
+        <li><strong>Lowering the charge of an active entry needs Admin Mode.</strong> Every other change to a service entry needs Admin Mode too. Without this rule, a person can set the Quantity to 0 and then cancel the entry. The charge then vanishes.</li>
       </ul>
-      <p><strong>Older entries stay editable.</strong> An entry saved by an earlier version with no description, no date, a blank unit, a negative figure, or a staff member, instrument or grant that has since been removed can still be opened and have its other details changed. The rules for those apply only to the value you change, and the total is re-worked only when you change the Quantity or the Rate.</p>
+      <p><strong>Older entries stay editable.</strong> An older entry can have no description, no date, an empty unit or a negative figure. It can also have a staff member, an instrument or a grant that does not exist now. You can open the entry and change its other details. The rules apply only to the value that you change. The app calculates the total again only when you change the <strong>Quantity</strong> or the <strong>Rate</strong>.</p>
     </section>
 
     <section>
-      <h2 id="where-they-show-up">Where a service entry shows up afterwards</h2>
+      <h2 id="where-they-show-up">Where a service entry appears afterwards</h2>
       <ul>
-        <li><strong>Project Costs.</strong> If the entry has a project, it appears as its own row on that project's Costs card, right alongside the project's bookings, and its total folds into the same running total at the top of the card.</li>
-        <li><strong>Reports &amp; Utilization.</strong> The Reports screen's own Service Entries card lists every entry inside the date range you're viewing (facility-wide entries included), with the same running total.</li>
-        <li><strong>Exports.</strong> A project's XLSX, DOCX and PDF export each include its service entries alongside its bookings. The facility-wide Reports export carries its own "Service Entries" sheet covering every entry that falls inside the report's date range, project-attached or not.</li>
+        <li><strong>Project Costs.</strong> If the entry has a project, it appears as its own row on the Costs card of that project, with the bookings of the project. Its total goes into the total at the top of the card.</li>
+        <li><strong>Reports &amp; Utilization.</strong> The <strong>Service Entries</strong> card of the Reports screen lists every entry in the date range. Facility-wide entries are in the list. The card has a total too.</li>
+        <li><strong>Exports.</strong> The XLSX, DOCX and PDF export of a project each include its service entries with its bookings. The facility-wide Reports export has a sheet <code>Service Entries</code>. The sheet lists every entry in the date range, with a project or without a project.</li>
       </ul>
-      <p>Everywhere a service entry's cost is totaled, the counting rule is identical to a booking's: the charge counts unless the entry is <em>both</em> cancelled <em>and</em> its charge was waived. A cancelled-but-charged entry still counts toward every one of those totals.</p>
+      <p>Each total of a service entry uses the same rule as a booking to decide what counts. The charge counts unless the entry is <em>both</em> cancelled <em>and</em> its charge was waived. A cancelled entry with a kept charge counts in every one of these totals.</p>
     </section>
 
     <section>
-      <h2 id="history-not-deletion">Why a person or instrument used on an entry can't just be deleted</h2>
-      <p>Once a service entry names a Performing Staff member or an instrument, that record carries real history — proof of who did billable work, or what the work related to. So a person or instrument used on even one service entry can no longer be deleted outright; the app offers to <strong>retire</strong> it instead, the same rule described in <a href="people-labs.html#retire-restore">Retire &amp; restore</a> and <a href="instruments.html#retire-restore">Instruments</a>. Retiring never touches the entry itself — it keeps showing that person's or instrument's real name, marked "(Retired)", exactly as it was recorded.</p>
+      <h2 id="history-not-deletion">Why a person or instrument used on an entry cannot just be deleted</h2>
+      <p>When a service entry names a <strong>Performing Staff</strong> member or an instrument, that record has real history. The history shows who did billable work, or what the work related to. For this reason, you cannot delete a person or an instrument that is on even one service entry. The app offers to <strong>retire</strong> the record instead (see <a href="people-labs.html#retire-restore">Retire &amp; restore</a> and <a href="instruments.html#retire-restore">Instruments</a>). When you retire the record, the entry does not change. The entry keeps the real name of the person or the instrument, with the suffix <strong>(Retired)</strong>.</p>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>You log a service entry for 5 samples at 12/sample and leave Instrument blank. What's the total, and does the missing instrument stop you from saving it?</summary>
         <p>5 × 12 = 60, and no — Instrument is optional. It's informational only; it never enters the charge.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>You save a new service entry without touching the Date field. What date does it end up with, and why does the app bother?</summary>
         <p>Today's date. Reports and exports only pick up rows that fall inside a date range, so an entry with no date at all would silently disappear from every one of them.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>Can you cancel a service entry that has a charge with Admin Mode off?</summary>
         <p>No. Cancelling a service entry needs Admin Mode: with it off the Cancel button is greyed out. With it on, you are asked whether to keep or waive the charge.</p>
       </details>
@@ -140,3 +161,4 @@
 <script src="manual.js?v=4"></script>
 </body>
 </html>
+

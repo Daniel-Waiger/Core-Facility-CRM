@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 4</p>
       <h1>Projects</h1>
-      <p class="lede">Create, organize, and maintain the projects your facility works on — from first setup through archiving when the work is done.</p>
+      <p class="lede">Use this chapter to create, organize and maintain the projects of your facility. It covers the work from first setup to archive.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Create a new project, including registering its PI on the spot if they're not in the system yet</li>
@@ -41,287 +41,437 @@
 
     <section>
       <h2 id="create-a-project">Creating a project</h2>
-      <p>Creating, archiving, restoring and duplicating a project needs <a href="settings-admin.html#admin-mode">Admin Mode</a>; editing a project that already exists does not, and neither does anything inside it (status, milestones, team, instruments, custom fields, outputs, files). With Admin Mode off, <strong>New Project</strong>, <strong>Duplicate</strong>, <strong>Archive</strong> and <strong>Restore</strong> are greyed out, with a hint on hover.</p>
+      <p>You need Admin Mode to create, archive, restore or duplicate a project (see <a href="settings-admin.html#admin-mode">Admin Mode</a>).</p>
+      <p>You do not need Admin Mode to edit a project that exists. You also do not need it for work inside a project. That work is status, milestones, team, instruments, custom fields, outputs and files.</p>
+      <p>If Admin Mode is off, the app disables <strong>New Project</strong> in the sidebar and on the Projects screen. The app also disables <strong>Duplicate</strong>, <strong>Archive</strong> and <strong>Restore</strong> on a project. A hint tells you why when you point at a disabled button.</p>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the <strong>Admin Mode</strong> switch in the top bar if it isn't already on.</li>
-        <li>Click <strong>New Project</strong> — it's available from the sidebar footer and from the top of the Projects registry.</li>
-        <li>Type a <strong>Title</strong>. This is the only field that's required. If another project already has the same title, the app asks whether to continue — two projects with one title are easy to mix up, but sometimes that is what you want.</li>
-        <li>Choose the <strong>PI</strong> (Principal Investigator) from the existing list of people, or register a brand-new one right there — see <a href="#inline-pi">Registering a new PI inline</a> below.</li>
-        <li>Fill in whatever else applies: modality, funding source, sample type (each a dropdown built from existing values, plus "+ Add New" — see <a href="big-ideas.html#add-new">"Other" really means "Add New"</a>), a grant to bill it against (picked from the grants you've set up in <a href="settings-admin.html">Settings</a> — leave it as "No Grant" if there isn't one yet), flags such as At-risk / Blocked / Needs-review, start and end dates (the end date can't be before the start date), tags, and notes.</li>
-        <li>Click <strong>Save</strong>. The project appears in the registry immediately, with an auto-generated project code.</li>
+        <li>If Admin Mode is off, turn it on with the <strong>Admin Mode</strong> switch in the top bar.</li>
+        <li>Click <strong>New Project</strong>. The button is in the sidebar and at the top of the Projects screen. The <strong>Initiate Facility Project</strong> dialog opens.</li>
+        <li>Type a title in the <strong>Project Title</strong> field. This is the only field that you must fill in.</li>
+        <li>If the PI is on the list, select the PI in the <strong>Principal Investigator (PI)</strong> list.</li>
+        <li>If the PI is new, register the PI in the same dialog (see <a href="#inline-pi">Registering a new PI inline</a>).</li>
+        <li>Fill in the other fields that apply (see the table below).</li>
+        <li>Click <strong>Create Project</strong>. The app creates the project with an automatic code and opens its detail screen.</li>
       </ol>
+      <p>If another project has the same title, the app asks a question. The question is <q data-app-text>There is already a project named "..." Continue anyway?</q> The app asks because two projects with one title are easy to confuse. Sometimes you want two projects with one title. Then click <strong>Continue</strong>.</p>
+
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field</th><th>What to enter</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Project Title</strong></td><td>The title of the project. The app requires this field.</td></tr>
+            <tr><td><strong>Status</strong></td><td>A status from the list. The default is <code>Initiated</code>.</td></tr>
+            <tr><td><strong>Priority</strong></td><td><code>Low</code>, <code>Medium</code> or <code>High</code>. The default is <code>Medium</code>.</td></tr>
+            <tr><td><strong>Principal Investigator (PI)</strong></td><td>A person from the list. The list does not show retired people. Leave the field empty if the project has no PI yet.</td></tr>
+            <tr><td><strong>Modality / Technique</strong></td><td>A value from the list.</td></tr>
+            <tr><td><strong>Funding Source</strong></td><td>A value from the list.</td></tr>
+            <tr><td><strong>Grant</strong></td><td>A grant that you set up in <a href="settings-admin.html">Settings</a>. The default is <strong>No Grant</strong>. Keep it if you have no grant yet.</td></tr>
+            <tr><td><strong>Sample Type</strong></td><td>A value from the list.</td></tr>
+            <tr><td><strong>Risk / Status Flags</strong></td><td>Click a flag to turn it on or off. The flags are <code>At-risk</code>, <code>Blocked</code> and <code>Needs-review</code>.</td></tr>
+            <tr><td><strong>Start Date</strong></td><td>The first day of the project. The default is today.</td></tr>
+            <tr><td><strong>Target End Date</strong></td><td>The planned last day. This date cannot be before the start date.</td></tr>
+            <tr><td><strong>Tags (comma-separated)</strong></td><td>Short labels. Separate them with commas.</td></tr>
+            <tr><td><strong>Scope &amp; Protocol Notes</strong></td><td>Free text, for example objectives, microscope settings and antibody details.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The lists <strong>Status</strong>, <strong>Modality / Technique</strong>, <strong>Funding Source</strong> and <strong>Sample Type</strong> each have an <strong>Add New</strong> button. The button adds a term to the list for the whole facility. It needs Admin Mode (see <a href="big-ideas.html#add-new">"Other" really means "Add New"</a>).</p>
 
       <figure class="shot">
         <img src="../screenshots/04-project-header.png" alt="Project header showing its title, code, PI, and action buttons" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/04-project-header.png</div>
-        <figcaption>A saved project's header: its auto-generated code sits next to the title, with the PI and key actions nearby.</figcaption>
+        <figcaption>The header of a saved project. The automatic code is next to the title. The PI and the main buttons are near it.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Only the title is required so you can create a placeholder project the moment work is discussed, then fill in the rest as details firm up — you're never blocked from starting a record just because you don't yet know the funding source.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Only the title is required so you can create a placeholder project the moment work is discussed, then fill in the rest as details firm up — you're never blocked from starting a record just because you don't yet know the funding source.</p></div>
     </section>
 
     <section>
       <h2 id="inline-pi">Registering a new PI inline</h2>
-      <p>If the project's PI isn't already in your People &amp; Labs directory, you don't need to leave the New Project form to add them.</p>
+      <p>If the PI is not in the People &amp; Labs directory, you do not need to leave the <strong>Initiate Facility Project</strong> dialog. You can register the PI in the same dialog.</p>
+      <p>A new person needs at least one of five identifiers:</p>
+      <ul>
+        <li><strong>Email Address</strong></li>
+        <li><strong>Mobile</strong></li>
+        <li><strong>Work ID</strong></li>
+        <li><strong>ORCID iD</strong></li>
+        <li><strong>Other ID</strong></li>
+      </ul>
       <ol class="steps">
-        <li>On the New Project form, open the PI picker.</li>
-        <li>Choose the option to register a new person instead of picking an existing one.</li>
-        <li>Type their first and last name, and optionally their position, lab and email, and save — they're added to your People directory on the spot. (If someone with that name is already registered, the app first asks whether this is really a different person — see <a href="people-labs.html#telling-people-apart">Telling two people apart</a>.)</li>
-        <li>Continue filling out the rest of the project as normal.</li>
+        <li>In the <strong>Initiate Facility Project</strong> dialog, find the card <strong>Or Register New Person / PI Now</strong>.</li>
+        <li>Type the first name in <strong>First Name</strong> and the last name in <strong>Last Name</strong>.</li>
+        <li>If you know them, set <strong>Position / Role</strong> and <strong>Lab / Group / Company</strong>. The default position is <code>PI</code>.</li>
+        <li>Type at least one identifier in the <strong>Identifiers</strong> group.</li>
+        <li>Fill in the rest of the project as usual.</li>
+        <li>Click <strong>Create Project</strong>. The app registers the person and creates the project in one step.</li>
       </ol>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A brand-new project is often exactly when you meet a brand-new PI — requiring you to go create their person record first, then come back to the project form, would just be a detour. The PI you register or pick here is automatically added to the project's team with the role "Principal Investigator," so you don't have to add them a second time in <a href="#team">Team</a>.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> This inline registration only covers name, position, lab and email. To add the PI's mobile number, department, or hourly rate, open their full record afterward from <a href="people-labs.html#add-a-person">People &amp; Labs</a>.</p></div>
+      <p>If you type a name in this card, the app ignores the choice in the <strong>Principal Investigator (PI)</strong> list. If the app refuses the person or the project, it saves neither. If a person with the same name exists, the app asks if this is a different person (see <a href="people-labs.html#telling-people-apart">Telling two people apart</a>).</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A brand-new project is often exactly when you meet a brand-new PI — requiring you to go create their person record first, then come back to the project form, would just be a detour. The PI you register or pick here is automatically added to the project's team with the role "Principal Investigator," so you don't have to add them a second time in <a href="#team">Team</a>.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> This card covers the name, the position, the lab and the five identifiers. To add the department, the campus, the Facility Staff check box or the hourly rate, open the full record afterward from <a href="people-labs.html#add-a-person">People &amp; Labs</a>.</p></div>
     </section>
 
     <section>
       <h2 id="project-codes">Project codes</h2>
-      <p>Every new project gets a code automatically, in the form <code>PRJ-YYMM-NNN</code> — the year and month it was created, followed by a sequence number that restarts each month. So the third project created in April 2026 would be coded <code>PRJ-2604-003</code>.</p>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> An automatic, sortable code means every project gets a unique, consistent identifier without anyone having to invent or remember one — and the month embedded in it makes it easy to tell roughly when a project was opened just from its code.</p></div>
+      <p>The app gives each new project a code in the form <code>PRJ-YYMM-NNN</code>. <code>YYMM</code> is the year and the month of creation. <code>NNN</code> is a sequence number. The sequence restarts each month.</p>
+      <p>Example: the third project that you create in April 2026 has the code <code>PRJ-2604-003</code>.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> An automatic, sortable code means every project gets a unique, consistent identifier without anyone having to invent or remember one — and the month embedded in it makes it easy to tell roughly when a project was opened just from its code.</p></div>
+      <p>To use your own naming convention, change the code:</p>
       <ol class="steps">
-        <li>Open a project and click <strong>Edit</strong>.</li>
-        <li>The <strong>Code</strong> field is editable — change it if your facility has its own naming convention you'd rather use.</li>
-        <li>Save. The code you typed replaces the auto-generated one everywhere the project is shown.</li>
+        <li>Open the project.</li>
+        <li>Click <strong>Edit Project</strong>. The <strong>Edit Project Details</strong> dialog opens.</li>
+        <li>Type the new code in the <strong>Project Code</strong> field.</li>
+        <li>Click <strong>Save Changes</strong>. The new code replaces the automatic code everywhere.</li>
       </ol>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> The Projects registry search box matches against the code as well as the title, PI, funding source, modality, sample type, tags, and notes — so a well-chosen code also becomes a fast search shortcut.</p></div>
+      <p>If you leave the field empty, the app makes a new automatic code. If another project has the same code, the app refuses the change. Capitals do not matter for this check.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The search box on the Projects screen finds a project by code, title, PI, <strong>Funding Source</strong>, modality, sample type, tags and notes. A code that you choose well is also a fast search term.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/03-projects-registry.png" alt="Projects registry showing the list of projects with the search box and filters" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/03-projects-registry.png</div>
-        <figcaption>The Projects registry: search the list by any of the fields above, and narrow it further with the filters alongside it.</figcaption>
+        <figcaption>The Projects screen. Use the search box to search the fields above. Use the filters next to it to narrow the list.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="quick-status">The quick-status bar</h2>
-      <p>Every project detail page shows a row of status buttons — its quick-status bar — so you can move a project from one stage to the next without opening an edit form.</p>
+      <p>The detail screen of each project has a row of status buttons. This row is the quick-status bar. Use it to move a project to the next stage without the <strong>Edit Project Details</strong> dialog.</p>
       <ol class="steps">
-        <li>Open any project's detail page.</li>
-        <li>Find the row of status buttons near the top.</li>
-        <li>Click the status you want. It's applied immediately — one click, no separate save step.</li>
+        <li>Open the detail screen of a project.</li>
+        <li>Find the <strong>Quick Status</strong> row near the top.</li>
+        <li>Click the status that you want. The app applies it at once. You do not need to save.</li>
       </ol>
 
       <figure class="shot">
         <img src="../screenshots/26-project-status-workflow.png" alt="Quick-status bar on a project detail page with one status highlighted as current" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/26-project-status-workflow.png</div>
-        <figcaption>Each button in the quick-status bar is one click away — the highlighted one is the project's current status.</figcaption>
+        <figcaption>One click on a button changes the status. The highlighted button is the current status of the project.</figcaption>
       </figure>
 
-      <div class="callout try"><p><strong>🧪 Try it.</strong> Open one of the sample projects and click through a couple of statuses on its quick-status bar. Then check the Projects registry — its Status filter and the badge next to the project's name update to match immediately.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Open one of the sample projects and click through a couple of statuses on its quick-status bar. Then check the Projects registry — its Status filter and the badge next to the project's name update to match immediately.</p></div>
     </section>
 
     <section>
       <h2 id="custom-statuses">Adding a custom status</h2>
-      <p>If none of the built-in statuses describes your workflow, you can add your own.</p>
+      <p>If no built-in status fits your workflow, you can add your own status. A new status is a change for the whole facility, so it needs Admin Mode.</p>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on — adding a new term to a list is a facility-wide change — then, on the quick-status bar, click <strong>+ Add Status</strong>.</li>
-        <li>Type the new status name and save.</li>
-        <li>It's now available on the quick-status bar for <em>every</em> project, not just this one, and appears in the Projects registry's Status filter.</li>
+        <li>If Admin Mode is off, turn it on.</li>
+        <li>On the quick-status bar, click <strong>Add Status</strong>. The <strong>Add New Status</strong> dialog opens.</li>
+        <li>Type the name of the new status in the <strong>Status</strong> field.</li>
+        <li>Click <strong>Add</strong>. The new status is on the quick-status bar of every project. It is also in the <strong>Status</strong> filter of the Projects screen.</li>
       </ol>
 
       <figure class="shot">
         <img src="../screenshots/27-add-custom-status.png" alt="Add custom status dialog with a text field for the new status name" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/27-add-custom-status.png</div>
-        <figcaption>A custom status you add here joins the shared list used across every project in your tracker.</figcaption>
+        <figcaption>A custom status that you add here joins the shared list of every project in the app.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Statuses are a shared vocabulary across your whole facility (the same idea behind <a href="big-ideas.html#add-new">"+ Add New"</a> everywhere else), so adding one benefits every project rather than being locked to the project you happened to be looking at when you added it.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Statuses are a shared vocabulary across your whole facility (the same idea behind <a href="big-ideas.html#add-new">"+ Add New"</a> everywhere else), so adding one benefits every project rather than being locked to the project you happened to be looking at when you added it.</p></div>
     </section>
 
     <section>
       <h2 id="metadata-tags">Metadata and tags</h2>
-      <p>Beyond the built-in fields, a project carries free-text <strong>tags</strong> (short labels you can search and filter by) and can hold any number of <strong>custom metadata fields</strong> — see <a href="#custom-fields">Custom fields</a> below for those.</p>
+      <p>A project has tags. Tags are short labels that you can search and filter. A project can also have any number of custom metadata fields (see <a href="#custom-fields">Custom fields</a>).</p>
       <ol class="steps">
-        <li>Open a project and click <strong>Edit</strong>.</li>
-        <li>Find the <strong>Tags</strong> field and add or remove short labels — anything meaningful to your facility (e.g. "grant-funded," "priority," an equipment name).</li>
-        <li>Save. Tags now show on the project's card in the registry and are searchable there.</li>
+        <li>Open the project.</li>
+        <li>Click <strong>Edit Project</strong>.</li>
+        <li>In the <strong>Tags (comma-separated)</strong> field, type short labels. Separate them with commas.</li>
+        <li>Click <strong>Save Changes</strong>. The <strong>Metadata &amp; Tags</strong> card shows the tags. The search box on the Projects screen finds them.</li>
       </ol>
+      <p>A tag can be any label that is useful to your facility. Examples: <code>grant-funded</code>, <code>priority</code> or the name of an instrument. To remove a tag, delete it from the field and save.</p>
 
       <figure class="shot">
         <img src="../screenshots/06-metadata-tags.png" alt="Project detail page showing its tags and a list of custom metadata fields" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/06-metadata-tags.png</div>
-        <figcaption>Tags sit alongside the project's custom metadata fields on its detail page.</figcaption>
+        <figcaption>The tags and the custom metadata fields of a project are on the same card of its detail screen.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Tags are meant to be quick and searchable, while custom fields (next section) are meant to hold a specific labeled value — the two cover different note-taking needs without forcing every project into the same rigid template.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Tags are meant to be quick and searchable, while custom fields (next section) are meant to hold a specific labeled value — the two cover different note-taking needs without forcing every project into the same rigid template.</p></div>
     </section>
 
     <section>
       <h2 id="custom-fields">Custom fields</h2>
-      <p>Custom fields let you record project-specific information the built-in form doesn't have a place for — a grant number, an IRB approval code, a collaborating institution, anything at all.</p>
+      <p>A custom field records project information that the built-in fields do not cover. Examples: a grant number, an IRB approval code or a partner institution.</p>
       <ol class="steps">
-        <li>Open a project's detail page and find the custom fields area (shown together with tags, above).</li>
-        <li>Click to add a field, type a label (the key) and its value, and save.</li>
-        <li>To change one later, edit it in place; to remove one, delete it — you'll be asked to confirm first.</li>
+        <li>Open the detail screen of the project.</li>
+        <li>On the <strong>Metadata &amp; Tags</strong> card, click <strong>Add Field</strong>. The <strong>Add Custom Metadata Field</strong> dialog opens.</li>
+        <li>Type a label in <strong>Field Name / Key</strong> and a value in <strong>Value</strong>. You must fill in both fields.</li>
+        <li>Click <strong>Add Field</strong>.</li>
       </ol>
-      <p>A project can't quietly hold two fields with the same label: adding or renaming one to a label the project already has asks whether to continue. Both a label and a value are required.</p>
+      <p>To change a field, click the <strong>Edit Field</strong> icon on its row.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that you want to delete a custom field before you confirm. The app cannot restore a deleted field.</p></div>
+      <p>To delete a field, click the <strong>Delete Field</strong> icon on its row. The app asks you to confirm.</p>
+      <p>If the project has a field with the same label, the app asks if you want to continue. This applies when you add a field and when you rename a field.</p>
 
       <figure class="shot">
         <img src="../screenshots/39-delete-custom-field-confirm.png" alt="Confirmation dialog before deleting a custom field, with a plain neutral confirm button" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/39-delete-custom-field-confirm.png</div>
-        <figcaption>Deleting a custom field asks first — notice the confirm button is plain, not the attention-grabbing color.</figcaption>
+        <figcaption>The app asks before it deletes a custom field. The confirm button is plain. The red button is Cancel.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Every facility tracks a slightly different set of details per project. Rather than the app guessing which fields you need, custom fields let each project carry exactly the extra information that matters for it, with no limit on how many you add.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Custom fields are one of the things a <a href="#duplicate">duplicated</a> project keeps — handy for a series of similar projects that all track the same extra details.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Every facility tracks a slightly different set of details per project. Rather than the app guessing which fields you need, custom fields let each project carry exactly the extra information that matters for it, with no limit on how many you add.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A <a href="#duplicate">duplicate</a> of a project keeps the custom fields. This is useful for a series of similar projects that track the same extra details.</p></div>
     </section>
 
     <section>
       <h2 id="team">Team</h2>
-      <p>A project's team is the roster of people working on it, each with a role (the PI you picked or registered when creating the project is added here automatically as "Principal Investigator").</p>
+      <p>The team of a project is the list of people who work on it. Each person has a role on this project. When you create the project, the app adds the PI to the team with the role <code>Principal Investigator</code>.</p>
       <ol class="steps">
-        <li>Open a project's detail page and find its <strong>Team</strong> section.</li>
-        <li>Click to add a member: pick an existing person from People &amp; Labs and type their role on this project. If they are not in the directory yet, click <strong>New Person</strong> in that dialog: you register them, come straight back to Add Team Member with them already chosen, and the role you typed is still there.</li>
-        <li>To remove someone from the team, use the remove action next to their row and confirm — this only takes them off <em>this project's</em> team, it does not touch their person record, their milestones, or any other project. The same goes for an instrument you unassign from the project: you are asked to confirm first.</li>
+        <li>Open the detail screen of the project.</li>
+        <li>On the <strong>Team &amp; Collaborators</strong> card, click <strong>Add Member</strong>. The <strong>Add Team Member</strong> dialog opens.</li>
+        <li>Select a person in the <strong>Select Person</strong> list.</li>
+        <li>Select a role in the <strong>Role on Project</strong> list.</li>
+        <li>Click <strong>Add Member</strong>.</li>
       </ol>
-      <div class="callout warn"><p><strong>⚠️ The PI is the exception.</strong> The project's PI has no remove action in the Team list, and cannot be given as a team role in Add Team Member. The PI is changed only in <strong>Edit Project</strong> — pick a different PI there (or click <strong>New Member</strong> beside the PI list to register one without closing the form — they appear in the list, chosen, and nothing you already typed is lost) and the team follows (the previous PI is taken off the team, the new one is added as Principal Investigator). A retired person cannot be newly added to a team, and neither can someone who is already on it.</p></div>
+      <p>If the person is not in the list, click <strong>New Person</strong> in the dialog and register the person. This needs Admin Mode. The app returns you to <strong>Add Team Member</strong> with the new person selected. The role that you chose stays.</p>
+      <p>The app does not add a retired person to a team. The app does not add a person who is on the team already.</p>
+      <p>To take a person off the team, click the <strong>Remove Member</strong> icon on the row of the person and confirm. This removes the person from the team of this project only. The app does not change the person record, the milestones or other projects. To unassign an instrument from the project, click the <strong>Remove Instrument</strong> icon on its box. The app asks you to confirm.</p>
+      <p>The PI is an exception. The <strong>Team &amp; Collaborators</strong> card has no remove icon for the PI. The list <strong>Role on Project</strong> does not offer the role <code>Principal Investigator</code>. To change the PI, use <strong>Edit Project Details</strong>:</p>
+      <ol class="steps">
+        <li>Click <strong>Edit Project</strong>.</li>
+        <li>Select the new PI in the <strong>Principal Investigator (PI)</strong> list.</li>
+        <li>If the person is not in the list, click <strong>New Member</strong> beside the list and register the person. The list selects the new person. The dialog keeps what you typed.</li>
+        <li>Click <strong>Save Changes</strong>. The app takes the previous PI off the team. The app adds the new PI with the role <code>Principal Investigator</code>.</li>
+      </ol>
 
       <figure class="shot">
         <img src="../screenshots/07-team-collaborators.png" alt="Team section of a project listing members and their roles" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/07-team-collaborators.png</div>
-        <figcaption>Each row is one team member and the role they hold specifically on this project.</figcaption>
+        <figcaption>Each row is one team member and the role of that person on this project only.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A person can be on several projects at once with a different role on each — a postdoc might be "Lead" here and "Consultant" there. Keeping roles per-project (rather than one fixed role on the person) lets that reflect reality.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Adding someone to a project's team is separate from adding them to a specific booking as an attendee or facility staff — see <a href="big-ideas.html#facility-staff-vs-attendees">Facility Staff vs. attendees</a> and <a href="bookings.html#book-a-session">Booking a Session</a>.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A person can be on several projects at once with a different role on each — a postdoc might be "Lead" here and "Consultant" there. Keeping roles per-project (rather than one fixed role on the person) lets that reflect reality.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A team member is not the same as an attendee or Facility Staff on a booking (see <a href="big-ideas.html#facility-staff-vs-attendees">Facility Staff vs. attendees</a> and <a href="bookings.html#book-a-session">Booking a Session</a>).</p></div>
     </section>
 
     <section>
       <h2 id="research-outputs">Research outputs</h2>
-      <p>A project's Research Outputs list is where you record what the project actually produced — separate from its files (below), which are the working documents and links you keep along the way.</p>
-      <ul>
-        <li><strong>Publication</strong> — a paper, poster, or preprint that came out of the work.</li>
-        <li><strong>Thesis</strong> — a student's dissertation or degree thesis built on the work.</li>
-        <li><strong>Dataset</strong> — a deposited dataset, raw or processed, that the project's imaging produced.</li>
-        <li><strong>Software</strong> — code, a pipeline, or a tool that came out of the project.</li>
-        <li><strong>Talk</strong> — a conference or seminar presentation of the work.</li>
-        <li><strong>Poster</strong> — a poster presented at a conference or meeting.</li>
-        <li><strong>Acknowledgement</strong> — a mention or thank-you for the facility's help in someone else's paper, grant report, or renewal.</li>
-        <li><strong>Other</strong> — anything that doesn't fit the types above.</li>
-      </ul>
+      <p>The <strong>Research Outputs</strong> card lists what the project produced. Files are different. Files are the documents and links that you keep for the project (see <a href="#files-attachments">Files and attachments</a>).</p>
+      <p>Each output has a type. The type decides the label of the <strong>Reference</strong> field.</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Type</th><th>Use it for</th><th>Label of the Reference field</th></tr></thead>
+          <tbody>
+            <tr><td><code>publication</code></td><td>A paper, poster or preprint from the work.</td><td>Journal / Citation</td></tr>
+            <tr><td><code>thesis</code></td><td>A dissertation or degree thesis that is based on the work.</td><td>Institution / Degree</td></tr>
+            <tr><td><code>dataset</code></td><td>A deposited dataset, raw or processed, that came from the images of the project.</td><td>Repository / Accession</td></tr>
+            <tr><td><code>software</code></td><td>Code, a pipeline or a tool from the project.</td><td>Repository / Version</td></tr>
+            <tr><td><code>talk</code></td><td>A presentation of the work at a conference or seminar.</td><td>Venue</td></tr>
+            <tr><td><code>poster</code></td><td>A poster that you present at a conference or meeting.</td><td>Venue</td></tr>
+            <tr><td><code>acknowledgement</code></td><td>A mention or thank-you for the help of the facility in the paper, grant report or renewal of another person.</td><td>Where Acknowledged</td></tr>
+            <tr><td><code>other</code></td><td>Anything that does not fit another type.</td><td>Reference</td></tr>
+          </tbody>
+        </table>
+      </div>
       <ol class="steps">
-        <li>Open a project's detail page and find its <strong>Research Outputs</strong> card.</li>
-        <li>Click <strong>Add Output</strong> and choose a <strong>Type</strong> — the dialog then shows the fields that fit it: DOI, authors and journal for a publication; institution and degree for a thesis; a repository link for a dataset or piece of software; venue for a talk or poster. A <strong>Title</strong> is always required, and a checkbox records whether the facility was acknowledged in the output. Only the fields the dialog is showing are checked and kept: a thesis, talk or poster has no DOI box, so it is never refused for one, and if you change an output's type to one that doesn't use a field, that field is cleared. If you add an output to an archived project, you are asked first.</li>
-        <li>Save. Clicking anywhere on an output's row opens its read-only details; clicking its type tag instead opens the edit dialog directly. To remove an output, delete it — you'll be asked to confirm first.</li>
-        <li>To start an output from a paper you already have, drop its PDF onto the Research Outputs card — or click <strong>Attach PDF</strong> and choose the file — and a new output opens with the title read from the file itself (falling back to the file's name if it has none), the PDF already attached.</li>
+        <li>Open the detail screen of the project. Find the <strong>Research Outputs</strong> card.</li>
+        <li>Click <strong>Add Output</strong>. The <strong>Add Research Output</strong> dialog opens.</li>
+        <li>Select a type in the <strong>Type</strong> list. The dialog shows the fields for that type.</li>
+        <li>Type the title in the <strong>Title</strong> field.</li>
+        <li>Fill in the other fields that apply (see the table below).</li>
+        <li>Click <strong>Add Output</strong>. If you add the output to an archived project, the app asks you to confirm first.</li>
       </ol>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Field</th><th>What to enter</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Type</strong></td><td>The type of the output. The app requires this field. A new output starts as <code>publication</code>.</td></tr>
+            <tr><td><strong>Title</strong></td><td>The title of the output. The app requires this field.</td></tr>
+            <tr><td><strong>Reference</strong></td><td>The citation, repository, venue or institution. The label depends on the type (see the table above).</td></tr>
+            <tr><td><strong>DOI</strong></td><td>The DOI, for example <code>10.1000/xyz123</code>. The app also accepts a DOI after <code>doi:</code> and a doi.org link. The dialog does not show this field for <code>thesis</code>, <code>talk</code> and <code>poster</code>.</td></tr>
+            <tr><td><strong>URL</strong></td><td>A full web address. It must start with <code>http://</code> or <code>https://</code>.</td></tr>
+            <tr><td><strong>Authors</strong></td><td>One author on each line, or authors that you separate with semicolons.</td></tr>
+            <tr><td><strong>Acknowledges the Facility</strong></td><td>Select the check box if the output acknowledges the facility.</td></tr>
+            <tr><td><strong>Date</strong></td><td>The date of the output (optional, see the note below).</td></tr>
+            <tr><td><strong>Note</strong></td><td>Free text.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The app checks only the fields that the dialog shows. A thesis has no <strong>DOI</strong> field, so the app never refuses a thesis because of a DOI. If you change the type of an output to a type that does not use a field, the app clears that field.</p>
+      <p>To see an output, click its row. The <strong>Research Output</strong> dialog opens. It is read-only. To edit an output, click the type tag on its row. The <strong>Edit Research Output</strong> dialog opens.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that you want to delete an output before you confirm. The app cannot restore a deleted output. A file that is linked to the output stays on the project.</p></div>
+      <p>To delete an output, click the <strong>Delete Output</strong> icon on its row. The app asks you to confirm.</p>
+      <p>To start an output from a PDF that you have, do one of these:</p>
+      <ul>
+        <li>Drop the PDF on the <strong>Research Outputs</strong> card.</li>
+        <li>Click <strong>Attach PDF</strong> and choose the file.</li>
+      </ul>
+      <p>The app attaches the PDF to the project. The <strong>Add Research Output</strong> dialog opens with the title from the PDF and a link to the PDF. If the PDF has no title, the dialog uses the name of the file without <code>.pdf</code>. Complete the dialog and click <strong>Add Output</strong>.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> If you cancel the dialog, the PDF stays on the project in the <strong>Files &amp; Attachments</strong> card. The project then has no output for the PDF.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/66-research-outputs.png" alt="Research Outputs card on a project's detail page, listing a publication with its DOI and authors, and an acknowledged output" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/66-research-outputs.png</div>
-        <figcaption>Each output shows its type, title, and date in one row; DOI and URL, where filled in, are clickable links, and a DOI resolves through doi.org.</figcaption>
+        <figcaption>Each row shows the type, the title and the date of one output. A DOI and a URL are links if the output has them. A DOI opens through doi.org.</figcaption>
       </figure>
 
-      <div class="callout tip"><p><strong>💡 Tip.</strong> The Date field is optional. If you leave it blank, the output doesn't drop to the bottom of the list — it sorts by the day you logged it instead, right alongside dated outputs from around the same time. Fill in the Date when you know it (e.g. a paper's actual publication date); leave it blank for something you're logging as it happens.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The <strong>Date</strong> field is optional. If you leave it empty, the app sorts the output by the day that you logged it. The output does not go to the bottom of the list. Type a date if you know it, for example the publication date of a paper. Leave it empty for an output that you log as it happens.</p></div>
 
-      <p>Research outputs aren't only visible here. They also feed the <a href="reports.html#funnel-card">Funnel: Consult to Output</a> card on the Reports &amp; Utilization screen — a project's first output is what counts as reaching the funnel's final stage — and they're included whenever you export a project (XLSX, DOCX, or PDF), plus in their own "Research Outputs" sheet in the facility-wide spreadsheet from the Projects registry's <strong>Export All</strong> button. See <a href="backups-exports.html">Backups, Restore &amp; Exports</a>.</p>
+      <p>Research outputs also appear in other places:</p>
+      <ul>
+        <li>The <a href="reports.html#funnel-card">Funnel: Consult to Output</a> card on the Reports &amp; Utilization screen. The first output of a project counts as the final stage of the funnel.</li>
+        <li>Each export of a project (XLSX, DOCX or PDF).</li>
+        <li>The <strong>Research Outputs</strong> sheet in the facility-wide spreadsheet. Click <strong>Export All</strong> on the Projects screen to get it.</li>
+      </ul>
+      <p>See <a href="backups-exports.html">Backups, Restore &amp; Exports</a>.</p>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Bookings and milestones tell you a project is active; outputs are the point of it all — proof that the work actually went somewhere. Keeping a dedicated, typed record of that (rather than a line in the notes field) is what lets the funnel and the exports count it consistently.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Bookings and milestones tell you a project is active; outputs are the point of it all — proof that the work actually went somewhere. Keeping a dedicated, typed record of that (rather than a line in the notes field) is what lets the funnel and the exports count it consistently.</p></div>
     </section>
 
     <section>
       <h2 id="files-attachments">Files and attachments</h2>
-      <p>A project can hold both uploaded files and web links, side by side in one list.</p>
+      <p>The <strong>Files &amp; Attachments</strong> card holds uploaded files and web links in one list.</p>
       <ol class="steps">
-        <li>Open a project's detail page and find its files/attachments section.</li>
-        <li>To add a file, use the upload option and choose a file from your computer.</li>
-        <li>To add a link instead, choose the link option and paste a web address (starting with <code>http://</code> or <code>https://</code>).</li>
-        <li>Use the download action on a row to get an uploaded file back out, or the delete action to remove a row — deleting asks for confirmation first.</li>
+        <li>Open the detail screen of the project. Find the <strong>Files &amp; Attachments</strong> card.</li>
+        <li>Click <strong>Add File</strong>. The <strong>Attach File or Link</strong> dialog opens.</li>
+        <li>If you add a file, choose the file in the <strong>Upload File (Instant IndexedDB Storage)</strong> field.</li>
+        <li>If you add a link, type a web address in the <strong>Or Web Link / File Share Path</strong> field. Start it with <code>http://</code> or <code>https://</code>.</li>
+        <li>Click <strong>Save Attachment</strong>.</li>
       </ol>
 
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Only web links (starting with <code>http://</code> or <code>https://</code>) are clickable in this list. A link typed without that prefix, or any other kind of reference, is stored as text but won't open when clicked.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Only web links that start with <code>http://</code> or <code>https://</code> open when you click them. The app stores any other link, or any other kind of reference, as text. That text does not open.</p></div>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Uploaded files are stored inside the same private, per-browser storage as the rest of your data (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>) — which means they're included automatically when you export a backup. That's a real convenience (one file captures everything), but also a real size consideration: a project with many large uploads makes for a large backup file. See <a href="backups-exports.html#json-backup">Backups, Restore &amp; Exports</a>.</p></div>
+      <p>To get an uploaded file back, click <strong>Download</strong> on its row.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that you do not need a file or link before you delete it. The app cannot restore a deleted file or link.</p></div>
+      <p>To delete a row, click the <strong>Delete File</strong> icon on the row. The app asks you to confirm. This applies to an uploaded file and to a link.</p>
+
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Uploaded files are stored inside the same private, per-browser storage as the rest of your data (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>) — which means they're included automatically when you export a backup. That's a real convenience (one file captures everything), but also a real size consideration: a project with many large uploads makes for a large backup file. See <a href="backups-exports.html#json-backup">Backups, Restore &amp; Exports</a>.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/40-delete-attachment-confirm.png" alt="Confirmation dialog before deleting an attachment row" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/40-delete-attachment-confirm.png</div>
-        <figcaption>Deleting an attachment or link always asks first, whether it's an uploaded file or a pasted link.</figcaption>
+        <figcaption>The app always asks before it deletes an attachment. This applies to an uploaded file and to a pasted link.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="duplicate">Duplicating a project</h2>
-      <p>Duplicating gives you a fresh copy of a project's setup, ready for new work, without repeating all the data entry.</p>
+      <p>A duplicate is a copy of the setup of a project, ready for new work. You do not need to enter all the data again.</p>
       <ol class="steps">
-        <li>Turn on Admin Mode if it isn't already on, then open the project you want to copy and find its <strong>Duplicate</strong> action.</li>
-        <li>Confirm. A new project appears named "<em>original title</em> (Copy)."</li>
-        <li>Open the new copy and adjust whatever needs to change — its title, dates, and status are the first things worth checking.</li>
+        <li>If Admin Mode is off, turn it on.</li>
+        <li>Open the project that you want to copy.</li>
+        <li>Click <strong>Duplicate</strong>. The <strong>Duplicate Project</strong> dialog opens.</li>
+        <li>Click <strong>Duplicate</strong> in the dialog. The app creates the copy with the title <q data-app-text>... (Copy)</q> and opens it.</li>
+        <li>Click <strong>Edit Project</strong> in the copy.</li>
+        <li>Change the title, the dates and the status as needed.</li>
+        <li>Click <strong>Save Changes</strong>.</li>
       </ol>
 
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Copied to the new project</th><th>Deliberately NOT copied</th></tr></thead>
+          <thead><tr><th>Copied to the new project</th><th>Not copied</th></tr></thead>
           <tbody>
-            <tr><td>Basic fields (funding, modality, sample type, notes, tags)</td><td>Meetings / bookings</td></tr>
-            <tr><td>Team roster (minus anyone retired)</td><td>Files and attachments</td></tr>
-            <tr><td>Assigned instruments (minus any retired)</td><td>Start/end dates (cleared)</td></tr>
+            <tr><td>The fields <strong>Priority</strong>, <strong>Modality / Technique</strong>, <strong>Funding Source</strong>, <strong>Sample Type</strong>, <strong>Risk / Status Flags</strong>, <strong>Tags</strong> and notes</td><td>Bookings</td></tr>
+            <tr><td>The PI and the team (without retired people)</td><td>Files and attachments</td></tr>
+            <tr><td>Assigned instruments (without retired instruments)</td><td>Start date and end date (the app clears them)</td></tr>
             <tr><td>Custom fields</td><td>Grant</td></tr>
-            <tr><td>Milestones (statuses reset to pending, due dates cleared)</td><td>Research outputs</td></tr>
-            <tr><td></td><td>Service entries</td></tr>
+            <tr><td>Milestones: the title and the note of each. The app sets each status to <code>pending</code> and clears each due date.</td><td>Research outputs</td></tr>
+            <tr><td>Owners and instruments of each milestone (without retired people and instruments)</td><td>Service entries</td></tr>
           </tbody>
         </table>
       </div>
-      <p>The new copy always starts with the status "Initiated," regardless of what the original's status was.</p>
-      <p>A <strong>retired</strong> person or instrument is never carried into the copy — a new project shouldn't start with someone who has left. That covers the team, the PI, and the owners and instruments on each milestone. The app tells you how many it left out ("Project duplicated (2 retired assignees left out)"). If a project titled "<em>original title</em> (Copy)" already exists, you are asked whether to continue.</p>
+      <p>The copy always has the status <code>Initiated</code>. The status of the original does not matter. The copy has a new project code.</p>
+      <p>The app does not copy a retired person or a retired instrument. A new project must not start with a person who left. This applies to the team, the PI, and the owners and instruments of each milestone. The app tells you how many it left out, for example <q data-app-text>Project duplicated (2 retired assignees left out)</q>. If a project with the title <q data-app-text>... (Copy)</q> exists, the app asks if you want to continue.</p>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Duplicating is meant for reusing a project's <em>setup</em> — its team, its milestone plan, its instrument list — for a new round of similar work, not for cloning its history. Bookings and files are specific to what already happened on the original project, so copying them into a brand-new project would misrepresent history that belongs only to the original. That's the same reasoning behind <a href="big-ideas.html#cost-snapshots">why costs are frozen</a> and <a href="big-ideas.html#cancelled-vs-deleted">why bookings are cancelled, not deleted</a> — history stays with the record it actually happened on.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Duplicating is meant for reusing a project's <em>setup</em> — its team, its milestone plan, its instrument list — for a new round of similar work, not for cloning its history. Bookings and files are specific to what already happened on the original project, so copying them into a brand-new project would misrepresent history that belongs only to the original. That's the same reasoning behind <a href="big-ideas.html#cost-snapshots">why costs are frozen</a> and <a href="big-ideas.html#cancelled-vs-deleted">why bookings are cancelled, not deleted</a> — history stays with the record it actually happened on.</p></div>
 
-      <div class="callout try"><p><strong>🧪 Try it.</strong> Duplicate one of the sample projects, then compare its Milestones tab with the original's — the milestone titles are identical, but every due date is empty and every status has reset to pending, ready for you to plan afresh. See <a href="milestones.html#add-a-milestone">Milestones</a>.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Duplicate one of the sample projects, then compare its Milestones tab with the original's — the milestone titles are identical, but every due date is empty and every status has reset to pending, ready for you to plan afresh. See <a href="milestones.html#add-a-milestone">Milestones</a>.</p></div>
     </section>
 
     <section>
       <h2 id="archive-restore">Archiving and restoring a project</h2>
-      <p>An archived project is closed, and off the dashboard and its overdue lists — so something added to it is easy to lose. For that reason, whenever you <strong>add new work</strong> to an archived project — a booking, a service entry, a milestone, a team member, an assigned instrument, a custom field or a research output — or move an existing booking or service entry onto one, the app first asks <em>"&hellip; is archived. Add this to it anyway?"</em> Answer <strong>Add Anyway</strong> to go ahead. Editing something that is already on the project doesn't ask.</p>
+      <p>An archived project is closed. It is not on the dashboard or in the overdue lists. Work that you add to it is easy to miss.</p>
+      <p>For this reason, the app asks first when you add new work to an archived project. The app also asks when you move a booking or a service entry onto an archived project. New work is one of these:</p>
+      <ul>
+        <li>A booking</li>
+        <li>A service entry</li>
+        <li>A milestone</li>
+        <li>A team member</li>
+        <li>An assigned instrument</li>
+        <li>A custom field</li>
+        <li>A research output</li>
+      </ul>
+      <p>The question names the project and then says <q data-app-text>is archived. Add this to it anyway?</q> Click <strong>Add Anyway</strong> to add the work. If you edit something that is on the project already, the app does not ask.</p>
       <ol class="steps">
-        <li>Turn on Admin Mode if it isn't already on, then open the project you want to archive and find its <strong>Archive</strong> action.</li>
-        <li>Read the dialog carefully: if the project has any history at all — team members, instruments, milestones, bookings, service entries, files, custom fields, or research outputs — it lists everything the project holds, including its total billed amount, before you confirm.</li>
-        <li>Confirm. The project is archived: it disappears from the dashboard and the main registry, and gets a clear "Archived" banner on its own detail page.</li>
-        <li>To bring it back, open it (use the registry's <strong>Show archived</strong> toggle to find it) and click <strong>Restore</strong>.</li>
+        <li>If Admin Mode is off, turn it on.</li>
+        <li>Open the project that you want to archive.</li>
+        <li>Click <strong>Archive</strong>. If the project has history, the <strong>Archive Project</strong> dialog opens.</li>
+        <li>Read the dialog. It lists what the project holds. If the project has a billed amount, the dialog gives the amount.</li>
+        <li>Click <strong>Archive</strong> in the dialog. The app archives the project and opens the Projects screen.</li>
+      </ol>
+      <p>The archived project leaves the dashboard and the main registry. Its detail screen shows a banner that says the project is archived. The dialog lists these items when the project has them:</p>
+      <ul>
+        <li>Team members</li>
+        <li>Assigned instruments</li>
+        <li>Milestones</li>
+        <li>Bookings</li>
+        <li>Service entries</li>
+        <li>Files</li>
+        <li>Custom fields</li>
+        <li>Research outputs</li>
+      </ul>
+      <p>To bring an archived project back:</p>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn it on.</li>
+        <li>On the Projects screen, select the <strong>Show archived</strong> check box.</li>
+        <li>Open the project.</li>
+        <li>Click <strong>Restore</strong>. The app returns the project to the active registry at once.</li>
       </ol>
 
       <figure class="shot">
         <img src="../screenshots/41-archive-project.png" alt="Archive project dialog listing everything the project holds before confirming" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/41-archive-project.png</div>
-        <figcaption>Before archiving, the dialog spells out exactly what the project holds — including its total billed amount.</figcaption>
+        <figcaption>Before the app archives a project, the dialog lists everything that the project holds. It also gives the billed amount, if there is one.</figcaption>
       </figure>
 
       <figure class="shot">
         <img src="../screenshots/46-project-archived-banner.png" alt="Project detail page showing an archived banner near the top" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/46-project-archived-banner.png</div>
-        <figcaption>An archived project keeps every record intact — the banner is the only visible change on its own page.</figcaption>
+        <figcaption>An archived project keeps every record. The banner is the only visible change on its detail screen.</figcaption>
       </figure>
 
       <figure class="shot">
         <img src="../screenshots/45-projects-archived.png" alt="Projects registry with the Show archived toggle expanded" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/45-projects-archived.png</div>
-        <figcaption>The "Show archived (n)" toggle only appears in the registry once at least one project has been archived.</figcaption>
+        <figcaption>The <strong>Show archived</strong> check box is on the Projects screen only after you archive at least one project.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Archiving is the project-level version of the same idea covered in <a href="big-ideas.html#retire-vs-delete">Retire vs. delete</a> and <a href="big-ideas.html#archive">Archive</a>: cost history and milestone history are real facts you don't want to lose just because a project wound down. Archiving keeps them all, while still keeping your everyday project list focused on live work.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Archiving is the project-level version of the same idea covered in <a href="big-ideas.html#retire-vs-delete">Retire vs. delete</a> and <a href="big-ideas.html#archive">Archive</a>: cost history and milestone history are real facts you don't want to lose just because a project wound down. Archiving keeps them all, while still keeping your everyday project list focused on live work.</p></div>
 
       <h3 id="true-delete">When a true delete is offered instead</h3>
-      <p>If a project has absolutely nothing on it yet — nobody on the team at all — including no PI, since choosing one puts that person on the project and that already counts as history — no instruments, no milestones, no bookings, no service entries, no files, no custom fields, no research outputs — the same action offers a genuine, permanent <strong>Delete</strong> instead of archiving. Use this only for a project created by mistake or as an empty duplicate that turned out unneeded.</p>
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> There is no undo for a true delete. If you're not certain a project truly has zero history, archive it instead — you can always restore an archived project, but a deleted one is gone for good.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If you are not sure that a project has no history, archive it. The app cannot undo a true delete. You can restore an archived project, but you cannot restore a deleted project.</p></div>
+      <p>A project can have no history at all. Then the app offers a true delete in place of an archive. A project has no history when it has none of these:</p>
+      <ul>
+        <li>Team members. The PI counts as a team member, because the app puts the PI on the team.</li>
+        <li>Assigned instruments</li>
+        <li>Milestones</li>
+        <li>Bookings</li>
+        <li>Service entries</li>
+        <li>Files</li>
+        <li>Custom fields</li>
+        <li>Research outputs</li>
+      </ul>
+      <p>In this case, <strong>Archive</strong> opens the <strong>Delete Project</strong> dialog. Click <strong>Delete</strong> to remove the project for good. Use this only for a project that you created by mistake, or for an empty duplicate that you do not need.</p>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>You create a new project for a PI who isn't in your People directory yet. Do you need to add them as a person first?</summary><p>No — the New Project form lets you register a new PI by name right there. They're added to your People directory and to the project's team as "Principal Investigator" automatically.</p></details>
-      <details class="quiz-q"><summary>You duplicate a project that has 12 bookings and 3 uploaded files. How many bookings and files does the new copy start with?</summary><p>Zero of each. Duplicating deliberately does not copy meetings/bookings or files and attachments — only the setup (fields, team, instruments, custom fields, and milestones with statuses and due dates reset).</p></details>
-      <details class="quiz-q"><summary>You try to archive a project and the dialog offers to permanently Delete it instead. What does that tell you?</summary><p>That the project has zero references anywhere — nobody on the team, not even a PI, no setup, no instruments, milestones, bookings, files, custom fields, or research outputs. A true delete is only ever offered when there's no history to protect; anything with history gets archived instead.</p></details>
-      <details class="quiz-q"><summary>You log a research output but don't know its exact date yet, so you leave the Date field blank. Does it sink to the bottom of the project's output list?</summary><p>No. An output with no date sorts by the day you logged it, not by an empty value — so it lands with the other recent entries instead of falling to the end of the list.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You create a new project for a PI who isn't in your People directory yet. Do you need to add them as a person first?</summary><p>No — the New Project form lets you register a new PI by name right there. They're added to your People directory and to the project's team as "Principal Investigator" automatically.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You duplicate a project that has 12 bookings and 3 uploaded files. How many bookings and files does the new copy start with?</summary><p>Zero of each. Duplicating deliberately does not copy meetings/bookings or files and attachments — only the setup (fields, team, instruments, custom fields, and milestones with statuses and due dates reset).</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You try to archive a project and the dialog offers to permanently Delete it instead. What does that tell you?</summary><p>That the project has zero references anywhere — nobody on the team, not even a PI, no setup, no instruments, milestones, bookings, files, custom fields, or research outputs. A true delete is only ever offered when there's no history to protect; anything with history gets archived instead.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You log a research output but don't know its exact date yet, so you leave the Date field blank. Does it sink to the bottom of the project's output list?</summary><p>No. An output with no date sorts by the day you logged it, not by an empty value — so it lands with the other recent entries instead of falling to the end of the list.</p></details>
     </section>
 
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>

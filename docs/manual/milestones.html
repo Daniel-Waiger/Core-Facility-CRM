@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 5</p>
       <h1>Milestones</h1>
-      <p class="lede">Milestones are the checkpoints inside a project — the things that need to happen, by when, and who is responsible for them.</p>
+      <p class="lede">A milestone is a checkpoint inside a project. It states what must happen, the due date, and the people who own it.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Add a milestone to a project, with a due date and a note.</li>
@@ -39,91 +39,110 @@
 
     <section>
       <h2 id="add-a-milestone">Adding a milestone</h2>
-      <p>Milestones live inside a project. You'll find them on the project's detail page, in the Milestones section.</p>
+      <p>A milestone belongs to a project. You find the milestones on the detail screen of the project, in the <strong>Milestones &amp; Deliverables</strong> card.</p>
       <ol class="steps">
-        <li>Open the project the milestone belongs to (see <a href="projects.html#create-a-project">Projects</a> if you need a refresher on finding or creating one).</li>
-        <li>Find the Milestones section on the project page and choose <strong>Add Milestone</strong>.</li>
-        <li>Type a short, clear title — this is what shows up on the Dashboard and in lists, so make it specific ("Order objective lens," not "Stuff").</li>
-        <li>Pick a due date.</li>
-        <li>Optionally, add a note with more detail.</li>
-        <li>Optionally, assign one or more <strong>owners</strong> (the people responsible) and one or more <strong>instruments</strong> this milestone concerns. Retired people and instruments are not offered as new choices. If the project is archived, the app asks whether to add the milestone to it anyway when you save.</li>
-        <li>Save.</li>
+        <li>Open the project that the milestone belongs to (see <a href="projects.html#create-a-project">Projects</a> for how to find or create a project).</li>
+        <li>In the <strong>Milestones &amp; Deliverables</strong> card, click <strong>Add Milestone</strong>. The <strong>Add Deliverable / Milestone</strong> dialog opens.</li>
+        <li>In the <strong>Milestone Title</strong> field, type a short, clear title. The title shows on the Dashboard and in lists, so make it specific. Type "Order objective lens" and not "Stuff".</li>
+        <li>In the <strong>Due Date</strong> field, select the due date. The field starts with today's date.</li>
+        <li>If the milestone does not start as <strong>Pending</strong>, select its status in the <strong>Status</strong> list.</li>
+        <li>If the milestone needs more detail, type a note in the <strong>Notes / Deliverables</strong> field.</li>
+        <li>If people are responsible for the milestone, click their names under <strong>Assign Responsible People</strong>. Click a name again to remove it.</li>
+        <li>If the milestone concerns instruments, click the instruments under <strong>Assign Core Instruments</strong>.</li>
+        <li>Click <strong>Add Milestone</strong>. The milestone shows in the card.</li>
+        <li>If the <strong>Project Archived</strong> dialog opens, click <strong>Add Anyway</strong>. This dialog opens for an archived project. It asks if you want to add the milestone to the project anyway.</li>
       </ol>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The two lists of names do not offer retired people and retired instruments. If you clear the <strong>Due Date</strong> field, the milestone has no due date, and the app never marks it overdue.</p></div>
       <figure class="shot">
         <img src="../screenshots/09-milestones.png" alt="A project's milestones list showing titles, due dates, status markers, and owner chips" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/09-milestones.png</div>
-        <figcaption>A project's milestone list — each row shows its title, due date, status, and who owns it.</figcaption>
+        <figcaption>The milestone list of a project. Each row shows the title, the due date, the status, and the owners.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="owners-instruments">Owners and instruments</h2>
-      <p>You can attach two kinds of chips to a milestone:</p>
+      <p>A milestone can have two kinds of chips. A chip is a small label on the row of the milestone.</p>
       <ul>
-        <li><strong>Owners</strong> — the people responsible for getting it done. You can add more than one.</li>
-        <li><strong>Instruments</strong> — the equipment this milestone depends on or concerns, if any.</li>
+        <li><strong>Owners</strong>: the people who are responsible for the milestone. You select them in <strong>Assign Responsible People</strong>. A milestone can have more than one owner.</li>
+        <li><strong>Instruments</strong>: the equipment that the milestone depends on or concerns. You select them in <strong>Assign Core Instruments</strong>. A milestone does not need an instrument.</li>
       </ul>
-      <div class="callout why">
+      <p>To change the owners or the instruments of a milestone, click the edit icon on the row of the milestone. Then click <strong>Save Milestone</strong>.</p>
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> If you retire a person or an instrument (see <a href="people-labs.html#retire-restore">People & Labs</a> and <a href="instruments.html#retire-restore">Instruments</a>), they don't disappear from milestones that already list them — a retired person keeps showing as an owner chip on the milestones they were already assigned to. This is deliberate: the milestone is a historical record of who was responsible, and that fact doesn't change just because the person has since left. The only thing retiring affects is whether they show up as a choice for <em>new</em> assignments — a retired person or instrument will not appear in the picker's dropdown list, but their existing chip stays put and stays visible.</p>
       </div>
     </section>
 
     <section>
       <h2 id="status-cycle">Setting a milestone's status</h2>
-      <p>Every milestone is in one of three states: <strong>pending</strong>, <strong>in progress</strong>, or <strong>done</strong>. Clicking a milestone's status marker opens a small chooser listing all three — pick the one you want directly, in a single click.</p>
+      <p>A milestone has one of three statuses: <strong>Pending</strong>, <strong>In Progress</strong>, or <strong>Done</strong>. The status marker of a milestone opens a dialog that lists all three statuses. You select the status that you want in one click.</p>
+      <p>The status marker is in three places:</p>
+      <ul>
+        <li>The project page, where it is the status badge or the round marker on the left of the row</li>
+        <li>The <strong>Upcoming Milestones (Next 30 Days)</strong> and <strong>Overdue Milestones</strong> lists on the Dashboard</li>
+        <li>Today's Agenda</li>
+      </ul>
       <ol class="steps">
-        <li>Find the milestone's status marker (on the project page, on the Dashboard's upcoming/overdue lists, or in Today's Agenda).</li>
-        <li>Click it — a small chooser opens, listing pending, in progress, and done.</li>
-        <li>Click the status you want. The chooser closes and the milestone updates immediately.</li>
+        <li>Click the status marker of the milestone. A dialog opens with the name of the milestone as the title. The dialog lists <strong>Pending</strong>, <strong>In Progress</strong>, and <strong>Done</strong>.</li>
+        <li>Click the status that you want. The dialog closes and the milestone changes at once.</li>
       </ol>
+      <p>To close the dialog and keep the status, click <strong>Cancel</strong>.</p>
       <figure class="shot">
         <img src="../screenshots/09-milestones.png" alt="A project's milestones list showing titles, due dates, status markers, and owner chips" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/09-milestones.png</div>
-        <figcaption>Click a milestone's status marker to open the chooser and pick a status directly.</figcaption>
+        <figcaption>Click the status marker of a milestone to open the dialog. Then select a status.</figcaption>
       </figure>
       <div class="callout tip">
-        <p><strong>💡 Tip.</strong> This same chooser works wherever a milestone's status shows up — the project page, the Dashboard's upcoming/overdue lists, and Today's Agenda — so you never have to open the project just to correct a status. See <a href="dashboard.html#upcoming-overdue">Dashboard &amp; Today's Agenda</a>.</p>
+        <p><strong>💡 Note.</strong> The dialog is the same in all three places. You do not need to open the project to correct a status. See <a href="dashboard.html#upcoming-overdue">Dashboard &amp; Today's Agenda</a>.</p>
       </div>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> Jumping straight to the status you mean, rather than clicking through the others to get there, means fixing a mistaken "done" (or setting a milestone straight to "done" when you're catching up on paperwork) is always exactly one click, no matter which status it starts from.</p>
       </div>
     </section>
 
     <section>
       <h2 id="overdue">What makes a milestone "overdue"</h2>
-      <p>A milestone counts as overdue when its due date has already passed <em>and</em> it isn't marked done yet. A milestone due today is not yet overdue; one due yesterday and still pending or in progress is.</p>
-      <p>Overdue milestones show up in two places: the Dashboard's overdue tile and feed (see <a href="dashboard.html#tiles">Dashboard & Today's Agenda</a>), and Today's Agenda. Marking a milestone done removes it from both immediately.</p>
-      <div class="callout try">
+      <p>A milestone is overdue when its due date is before today and its status is not <strong>Done</strong>. A milestone that is due today is not overdue. A milestone that was due yesterday and has the status <strong>Pending</strong> or <strong>In Progress</strong> is overdue. A milestone with no due date is never overdue.</p>
+      <p>The app shows overdue milestones in these places:</p>
+      <ul>
+        <li>The <strong>Overdue Milestones</strong> tile and list on the Dashboard (see <a href="dashboard.html#tiles">Dashboard &amp; Today's Agenda</a>)</li>
+        <li>The <strong>Overdue Action Items</strong> section of Today's Agenda</li>
+        <li>The project page, where an <strong>Overdue</strong> badge shows next to the status badge</li>
+      </ul>
+      <p>When you mark a milestone as done, the milestone leaves all of these places at once.</p>
+      <div class="callout try" data-layer="explain">
         <p><strong>🧪 Try it.</strong> Open the demo sandbox (Settings → Open Demo Sandbox — see <a href="getting-started.html#sample-data">Getting Started</a>), then open a project with milestones and set one due date to yesterday without marking it done. Go to the Dashboard and confirm it now appears in the overdue feed.</p>
       </div>
     </section>
 
     <section>
       <h2 id="delete">Deleting a milestone</h2>
-      <p>If you created a milestone by mistake, you can delete it outright — unlike people, instruments, and projects, milestones don't have a "retire" option, because a milestone doesn't carry the same kind of history that needs protecting.</p>
+      <p>You can delete a milestone that you created by mistake. People, instruments, and projects have a retire or archive option, but milestones do not. A milestone does not have history that needs protection.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Read the confirmation dialog before you click <strong>Delete</strong>. The app deletes the milestone with its owner list and instrument list, and you cannot undo this.</p></div>
       <ol class="steps">
-        <li>Open the milestone you want to remove.</li>
-        <li>Choose <strong>Delete</strong>.</li>
-        <li>A confirmation dialog appears — read it carefully (see the callout below), then confirm.</li>
+        <li>Find the milestone in the <strong>Milestones &amp; Deliverables</strong> card of the project.</li>
+        <li>Click the trash icon on the row of the milestone. The <strong>Delete Milestone</strong> dialog opens.</li>
+        <li>Read the dialog. The red button is <strong>Cancel</strong>. The <strong>Delete</strong> button is not red.</li>
+        <li>Click <strong>Delete</strong>. The app shows the message <q data-app-text>Milestone removed</q></li>
       </ol>
       <figure class="shot">
         <img src="../screenshots/38-delete-milestone-confirm.png" alt="Delete milestone confirmation dialog with a red Cancel button and a plain Delete button" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/38-delete-milestone-confirm.png</div>
-        <figcaption>The delete-confirmation dialog — notice the red button is Cancel, not Delete.</figcaption>
+        <figcaption>The delete confirmation dialog. The red button is <strong>Cancel</strong>. The <strong>Delete</strong> button is not red.</figcaption>
       </figure>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> On every dangerous confirmation in this app, the eye-catching red button is the <em>safe</em> choice — Cancel — not the destructive one. That's on purpose: if your eye is drawn to the red button by habit, it should pull you away from the mistake, not into it. Always read the button labels rather than going by color alone.</p>
       </div>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>You accidentally set a milestone's status to "done." How do you get it back to pending?</summary><p>Click the status marker to open the chooser, then pick "pending" directly — you can jump to any of the three statuses in one click, from whichever status it's currently in.</p></details>
-      <details class="quiz-q"><summary>A milestone owner retired last month, but the milestone still shows their name as a chip. Is that a bug?</summary><p>No — that's intentional. Retired people keep any chips they were already assigned before they retired, because the milestone is a record of who was responsible at the time. They just won't appear as a choice for new milestones.</p></details>
-      <details class="quiz-q"><summary>A milestone is due today and still pending. Does it show up as overdue?</summary><p>No. "Overdue" means the due date has already passed and the milestone isn't done — a milestone due today isn't overdue yet.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You accidentally set a milestone's status to "done." How do you get it back to pending?</summary><p>Click the status marker to open the chooser, then pick "pending" directly — you can jump to any of the three statuses in one click, from whichever status it's currently in.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A milestone owner retired last month, but the milestone still shows their name as a chip. Is that a bug?</summary><p>No — that's intentional. Retired people keep any chips they were already assigned before they retired, because the milestone is a record of who was responsible at the time. They just won't appear as a choice for new milestones.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A milestone is due today and still pending. Does it show up as overdue?</summary><p>No. "Overdue" means the due date has already passed and the milestone isn't done — a milestone due today isn't overdue yet.</p></details>
     </section>
 
     <nav class="pager" id="pager"></nav>

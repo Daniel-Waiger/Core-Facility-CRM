@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 12</p>
       <h1>Emailing Attendees</h1>
-      <p class="lede">The app can't send email on its own — but it can save you the typing. Here's the two-minute copy-and-paste workflow.</p>
+      <p class="lede">The app cannot send email. The app opens the mail program of your device. The app also builds the text for you to copy and paste into the email.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Build a ready-to-send email to a booking's attendees in a few clicks.</li>
@@ -38,44 +38,53 @@
     <section>
       <h2 id="how-it-works">To email a booking's attendees</h2>
       <ol class="steps">
-        <li>Open the booking (from the Calendar or a project's Meetings list).</li>
-        <li>Choose <strong>Email Attendees</strong>.</li>
-        <li>The app builds three fields for you: a list of recipient email addresses, a subject, and a body — see below for exactly what goes into each.</li>
-        <li>Click the copy button beside <strong>Attendees</strong>, then paste it into your email app's To field.</li>
-        <li>Click the copy button beside <strong>Subject</strong>, then paste it into the subject line.</li>
-        <li>Click the copy button beside <strong>Body</strong>, then paste it into the message.</li>
-        <li>Click <strong>Open Email App</strong> to launch a blank new message in your device's own mail program, ready for those three pastes.</li>
+        <li>Open the booking in the Calendar. Or find the booking in the <strong>Bookings &amp; Syncs</strong> card of a project.</li>
+        <li>Click <strong>Email Attendees</strong>. In the <strong>Bookings &amp; Syncs</strong> card, this button is the envelope icon. The <strong>Email Attendees</strong> dialog opens. It has three fields: <strong>Attendees</strong>, <strong>Subject</strong> and <strong>Body</strong>.</li>
+        <li>Click <strong>Open Email App</strong>. A blank new message opens in the mail program of your device.</li>
+        <li>Click the copy button next to <strong>Attendees</strong> in the dialog.</li>
+        <li>Paste the text into the To field of the message.</li>
+        <li>Click the copy button next to <strong>Subject</strong> in the dialog.</li>
+        <li>Paste the text into the subject line of the message.</li>
+        <li>Click the copy button next to <strong>Body</strong> in the dialog.</li>
+        <li>Paste the text into the body of the message.</li>
       </ol>
-      <p>What goes into each field:</p>
-      <ul>
-        <li><strong>Attendees</strong> — the email address of every attendee on the booking who actually has one on file, comma-separated. If any attendees have no email address recorded, the app tells you how many were skipped, so you know to reach them another way.</li>
-        <li><strong>Subject</strong> — the booking's date and title, e.g. <code>[2026-03-14] Confocal Training Session</code>.</li>
-        <li><strong>Body</strong> — the booking's date, its notes (flattened to plain text), and any Next Steps / Action Items you've recorded on it.</li>
-      </ul>
+      <p>The dialog stays open while you work in the mail program. You can copy a field again at any time.</p>
+      <p>These are the fields of the dialog:</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Field</th><th>What the app puts in it</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Attendees</strong></td><td>The email address of each attendee on the booking who has one. A comma separates the addresses.</td></tr>
+          <tr><td><strong>Subject</strong></td><td>The date and the title of the booking, for example <code>[3/14/2026] Confocal Training Session</code>. If the booking has no date, the subject is the title only.</td></tr>
+          <tr><td><strong>Body</strong></td><td>The date of the booking, the note of the booking as plain text, and the <strong>Next Steps / Action Items</strong> of the booking. The app leaves out a part that the booking does not have.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>If an attendee has no email address, the app skips this attendee. The app shows the number of skipped attendees in a message, for example <q data-app-text>2 attendee(s) skipped — no email on file.</q> Reach each skipped attendee in another way.</p>
       <figure class="shot">
         <img src="../screenshots/10-meetings.png" alt="A meeting/booking card with an Email Attendees action" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/10-meetings.png</div>
-        <figcaption>Email Attendees is available from any booking that has at least one attendee with an email address.</figcaption>
+        <figcaption>A booking with the <strong>Email Attendees</strong> button. The app builds the message only if at least one attendee has an email address.</figcaption>
       </figure>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> If no attendee on the booking has an email address recorded, Email Attendees will tell you so instead of opening an empty message — add emails to the relevant people first (see <a href="people-labs.html#add-a-person">Add a person</a>).</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> If no attendee has an email address, the app does not open an empty message. The app shows <q data-app-text>No attendee has an email address</q>. If the booking has no attendees, the app shows <q data-app-text>This booking has no attendees</q>. Add the email addresses to the people first (see <a href="people-labs.html#add-a-person">Add a person</a>).</p></div>
     </section>
 
     <section>
-      <h2 id="why-no-send">Why it can't just send the email for you</h2>
-      <p>This app has no server, no account of yours, and no connection to any email provider — see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>. It genuinely has no channel to send mail through on your behalf, the way a full email client does. The best it can do is hand everything off to the mail program already installed on your own device.</p>
-      <p>You might wonder, then, why it doesn't at least pre-fill that blank email for you automatically instead of asking you to copy and paste three times. That part is deliberate, for a more specific reason:</p>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Handing recipients, subject, and body straight to your mail app has to go through a web link, and those links are capped at a low character limit by your browser and operating system — commonly around 2,000 characters. A booking's notes and action items can easily run longer than that, and if they did, the message would get silently cut off partway through with no warning. Rather than risk quietly losing part of a note, the app shows you the full, complete text on screen with a copy button for each field, and opens a genuinely blank email — nothing to truncate, because nothing is pre-filled.</p></div>
-      <div class="callout try"><p><strong>🧪 Try it.</strong> Open the demo sandbox, open any booking that has attendees with email addresses on file, and run through Email Attendees end to end — copy each field and paste it into a real draft in your mail app (there's no need to actually send it).</p></div>
+      <h2 id="why-no-send">Why the app cannot send the email for you</h2>
+      <p>The app has no server, no account of yours, and no connection to an email provider (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>). The app has no channel to send mail for you. The app can only hand the work to the mail program on your device.</p>
+      <p>The app opens a blank email. The app does not fill in the recipients, the subject and the body. The reason is in the next box.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Handing recipients, subject, and body straight to your mail app has to go through a web link, and those links are capped at a low character limit by your browser and operating system — commonly around 2,000 characters. A booking's notes and action items can easily run longer than that, and if they did, the message would get silently cut off partway through with no warning. Rather than risk quietly losing part of a note, the app shows you the full, complete text on screen with a copy button for each field, and opens a genuinely blank email — nothing to truncate, because nothing is pre-filled.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Open the demo sandbox, open any booking that has attendees with email addresses on file, and run through Email Attendees end to end — copy each field and paste it into a real draft in your mail app (there's no need to actually send it).</p></div>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>A booking has 4 attendees, but only 2 have email addresses on file. What happens when you choose Email Attendees?</summary>
         <p>The app builds the email using just those 2 addresses, and tells you that 2 attendees were skipped because they have no email on file.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>Why doesn't the app just fill in the recipients, subject, and body automatically when it opens your mail app?</summary>
         <p>Because the link used to open a mail app is limited to roughly 2,000 characters by the browser/OS, and a longer note or action list could get silently cut off. Showing the full text with copy buttons, and opening a blank message, avoids losing any of it.</p>
       </details>
