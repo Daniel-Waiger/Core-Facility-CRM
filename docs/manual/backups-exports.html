@@ -40,7 +40,7 @@
 
     <section>
       <h2 id="json-backup">Exporting a backup</h2>
-      <p>A backup is one file. The file contains your whole tracker: every project, person, instrument, milestone and booking. The file also contains the files that you uploaded to projects.</p>
+      <p>A backup is one file. The file contains all data in the app: every project, person, instrument, milestone and booking. The file also contains the files that you uploaded to projects.</p>
       <p>The backup file is the only way to move your data. It is also the only way to protect your data against a fault on this device.</p>
       <ol class="steps">
         <li>Click <strong>Settings</strong> in the sidebar.</li>
@@ -74,7 +74,7 @@
       </ol>
       <p>If the file is not a valid backup, the app refuses the file and shows a message. The app also refuses a backup from the demo sandbox when you restore into real facility data.</p>
 
-      <div class="callout tip"><p><strong>💡 Note.</strong> The safety copy is a file with a name like <code>core-facility-pre-restore-backup-2026-09-06.json</code>. The app downloads it just before the restore replaces the database. The app skips the safety copy only if your tracker is empty. Export your own backup first. The safety copy is a second protection.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The safety copy is a file with a name like <code>core-facility-pre-restore-backup-2026-09-06.json</code>. The app downloads it just before the restore replaces the database. The app skips the safety copy only if the app holds no data. Export your own backup first. The safety copy is a second protection.</p></div>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A restore has to fully swap the database out from under the app, so there's no safe way to keep "a bit of both." Treating restore as all-or-nothing is simpler and far less error-prone than trying to merge two sets of projects and bookings automatically and guessing which one you meant. The automatic pre-restore download exists for exactly the moment someone clicks Restore without having exported first — it means even that mistake still leaves a recovery file sitting in Downloads.</p></div>
 
@@ -116,15 +116,16 @@
 
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Enter new data on only one computer after the move. If you enter bookings on both computers, the two copies differ and neither backup is the real one. To change the computer for new data, export a backup on one computer and restore it on the other computer each time.</p></div>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that the new computer holds no data that you need. If it does, the restore deletes that data. The restore replaces all data on the new computer.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If the welcome screen appears on the new computer, do not choose an option on it. The restore replaces the data in all cases.</p></div>
 
       <ol class="steps">
         <li>On the <strong>old</strong> computer, click <strong>Settings</strong> in the sidebar.</li>
         <li>Click <strong>Export Backup (.json)</strong>. Your browser downloads one file. Note the folder of the file.</li>
         <li>Copy the file to the new computer. Use a USB drive, a cloud storage folder or an email attachment to yourself.</li>
         <li>On the <strong>new</strong> computer, open the app in a browser for the first time.</li>
-        <li>If the welcome screen appears, do not choose an option on it. The restore replaces the data in all cases.</li>
         <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
-        <li>Click <strong>Settings</strong> in the sidebar, then click <strong>Restore from Backup</strong>.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Click <strong>Restore from Backup</strong>.</li>
         <li>Select the file that you copied.</li>
         <li>Click <strong>Restore</strong> in the dialog. The app restores your projects, people, instruments, milestones, bookings and uploaded files.</li>
         <li>Open a project or two. Make sure that all data is there.</li>
