@@ -22,6 +22,24 @@ const manualJs = read('docs/manual/manual.js');
 const decode = (html) => html.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&rsquo;/g, '’');
 const chapterText = decode(chapter.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
 
+describe('the connection is findable by its common name, MCP', () => {
+  test('the chapter, the glossary, the README and the release page all say "MCP"', () => {
+    assert.match(chapterText, /MCP \(Model Context Protocol\)/);
+    assert.ok(chapter.includes('id="mcp"'));
+    assert.ok(read('docs/manual/glossary-faq.html').includes('ai-assistant.html#mcp'));
+    assert.match(read('README.md'), /^## AI Assistant Connection \(MCP Server\)$/m);
+    assert.match(read('docs/index.html'), /MCP server/);
+  });
+
+  test('the README\'s configuration for other apps names settings the helper really reads', () => {
+    const server = read('connector/server.js');
+    for (const name of ['CFT_PAIRING_CODE', 'CFT_PORT']) {
+      assert.ok(server.includes(name));
+      assert.ok(read('README.md').includes(name));
+    }
+  });
+});
+
 describe('the chapter quotes the app', () => {
   const statusText = new Function('return ' + /const STATUS_TEXT = (\{[\s\S]*?\n  \});/.exec(bridge)[1])();
 

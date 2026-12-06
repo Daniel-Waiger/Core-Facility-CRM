@@ -109,7 +109,7 @@ flowchart TB
 
 - **Zero-Install & Zero-Server:** Runs on PC, Mac, Linux, Android, and iPad in modern web browsers (Chrome, Edge, Firefox, Safari). No Node.js, Python, or account required. On desktop you can open `index.html` directly; **on tablets you need to open it from a web address for saving to work** — see [Running on Tablets](#running-on-tablets-android--ipad).
 - **Installable:** Served over `https`, it can be added to your home screen and opens like any other app — including offline, with no connection. (This is what a "progressive web app", or PWA, means.)
-- **Optional: Ask an AI Assistant (Claude Desktop):** A small extension for Claude Desktop lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
+- **Optional: Ask an AI Assistant (Claude Desktop, through MCP):** A small extension for Claude Desktop (an MCP server, see [AI Assistant Connection](#ai-assistant-connection-mcp-server) below) lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
 - **What the Assistant Can See:** Whatever the assistant reads goes to the company that runs it, so a person's email address, mobile number, Work ID, ORCID iD and Other ID are **hidden from it by default**: it sees `[hidden]` where one would be, cannot search by them, and sees `[hidden]` wherever a note, message or question quotes one that is on record, whether the person has it now or had it before an edit (in the spellings people actually write; not in a disguise such as "dana (at) x.org"). While they are hidden its answers are short by design: nothing it types is repeated back (except the dates, times and record numbers it sent, on their own), a refusal is one fixed sentence, and a change says only that it was done and returns numbers, dates, times and ids (you see the full wording in the app, and turning the switch on restores full answers), so a guess cannot be checked by a search or an error message; only a change you approve that writes the guess and is then read back, or a lab, list term or custom field name that itself holds a contact detail, can. An ID that is an ordinary word is hidden wherever the word appears, so avoid those. You still see everything in the app and in the approval dialog. A switch on the Assistant Connection card, **Let the Assistant See Contact Details**, allows them; turning it on needs Admin Mode and a confirmation, and turning it off needs neither. Names, labs, notes, projects, bookings, costs and staff hourly rates are visible to the assistant either way.
 - **A Real Database, Inside the Browser:** Your data lives in a genuine SQLite database that runs in the browser itself (`sql.js`) and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
 - **Welcome & Onboarding Experience:**
@@ -301,6 +301,73 @@ they have already worked — and the billing line behind it — completely intac
 
 ---
 
+## AI Assistant Connection (MCP Server)
+
+The app comes with an optional **MCP server**. MCP (Model Context Protocol) is the open standard AI
+assistant apps use to talk to other programs; an MCP server is the small program that gives an
+assistant a set of tools. This one gives an assistant the tracker's own actions, so you can ask
+"what is booked on the confocal next week?" or "book the lightsheet for Dana on Tuesday at 10" in
+plain words.
+
+**What it is**
+
+- A helper program in the [`connector/`](connector/) folder, packaged as one extension file for
+  Claude Desktop: [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb).
+  It is plain Node with nothing to install, and Claude Desktop already includes what it needs.
+- It runs **only on your computer** and keeps no records. It passes each request to the tracker
+  tab you have open in your browser, which applies the same rules as the app's own dialogs.
+- It offers one tool for each action in the app: looking up and changing people, bookings,
+  projects, milestones, instruments, training records, grants, service entries, custom fields and
+  research outputs, plus `connector_status`, which says whether the app is connected.
+
+**What it will and will not do**
+
+- **Lookups and trial runs answer at once.** The assistant can read records and try a change
+  without making it.
+- **Every real change waits for you.** It opens an **Assistant Request** dialog in the app showing
+  what will be stored, and nothing happens until you press **Allow**. No setting skips this.
+- **It has no Admin Mode unless you let it ask.** See **Let the Assistant Request Admin Changes**
+  under Key Features. Settings, backups, clearing data and project files are always out of reach.
+- **Contact details are hidden from it by default** (email, mobile, Work ID, ORCID iD, Other ID).
+- **What the assistant reads leaves your computer:** it goes to the company that runs the
+  assistant. The app itself still sends nothing anywhere.
+
+**Set it up (short version)**
+
+1. In the app: **Settings → Assistant Connection → Generate Code → Copy**.
+2. In Claude Desktop: **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced
+   settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
+   (Menu names come from Anthropic's published instructions and may differ in your version.)
+3. Back in the app, switch **Assistant Connection** on. Keep the tab open while you use it.
+
+The full steps, the status lines, troubleshooting and an honest list of what has not been tested
+are in the manual chapter
+[Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html).
+
+**Other MCP apps**
+
+The helper speaks standard MCP over standard input and output, so an app other than Claude Desktop
+that can start a local MCP server should be able to use it. **This has not been tested**; only the
+helper on its own and the app's side were. The usual configuration looks like this (the pairing
+code must be at least 20 characters and match the one in the app's Settings):
+
+```json
+{
+  "mcpServers": {
+    "core-facility-tracker": {
+      "command": "node",
+      "args": ["/path/to/Core-Facility-CRM/connector/server.js"],
+      "env": { "CFT_PAIRING_CODE": "the-code-from-the-app", "CFT_PORT": "47821" }
+    }
+  }
+}
+```
+
+How the helper and the tab prove themselves to each other, the tool list and the time limits are
+described for developers in [`connector/README.md`](connector/README.md).
+
+---
+
 ## Directory Structure
 
 ```text
@@ -335,7 +402,7 @@ Core-Facility-CRM/
 │   ├── gallery.html      # Screenshot carousel (lists docs/screenshots/ live from GitHub)
 │   ├── manual/           # Hosted user manual (searchable, illustrated)
 │   └── screenshots/      # README screenshots (not required to run the app)
-├── connector/            # The Claude Desktop extension (plain Node, nothing to install) and the file built from it
+├── connector/            # The MCP server: the Claude Desktop extension (plain Node, nothing to install) and the file built from it
 │   └── dist/             # core-facility-connector.mcpb — the file you install in Claude Desktop
 ├── LICENSE               # MIT License
 └── README.md             # Documentation
