@@ -208,7 +208,7 @@
       <h2 id="cancellation-billing-rules">Cancellation Billing Rules</h2>
       <p>When you cancel a booking, two settings decide whether its charge still counts toward the <strong>Project Costs</strong> card of a project. One setting is for a cancellation before the start time of the booking. The other setting is for a cancellation after the start time.</p>
       <p>By default, a cancellation before the start time drops the charge. By default, a cancellation after the start time keeps the charge.</p>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you change these rules, check <strong>Cancelling After Start Time</strong>. If you set it to <strong>Charge Dropped</strong>, the app drops the charge of every booking that you cancel after its start time.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you change these rules, check <strong>Cancelling After Start Time</strong>. With <strong>Charge Dropped</strong> and Admin Mode off, the app drops the charge of every booking that you cancel after its start time. With Admin Mode on, the app asks you to keep or waive the charge.</p></div>
       <ol class="steps">
         <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the two lists and the save button are grey. The card then shows <q data-app-text>Turn on Admin Mode to change these rules.</q></li>
         <li>Click <strong>Settings</strong> in the sidebar.</li>
@@ -218,7 +218,7 @@
         <li>Click <strong>Save Cancellation Rules</strong>.</li>
       </ol>
       <p>If Admin Mode is off, the app refuses to save the rules and tells you. You do not need Admin Mode to read the rules. You do not need Admin Mode to cancel a booking under the rules.</p>
-      <p>A change of these rules needs Admin Mode. A rule of <strong>Charge Dropped</strong> after the start time waives the charge of every booking that you cancel after its start time with Admin Mode off. Only Admin Mode can waive the charge of one booking.</p>
+      <p>A change of these rules needs Admin Mode. A rule of <strong>Charge Dropped</strong> after the start time applies when Admin Mode is off. It then waives the charge of every booking that you cancel after its start time. Only Admin Mode can waive the charge of one booking.</p>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A cancellation before the start time means nothing was actually held — no instrument or staff time was ever occupied — so there's normally nothing to bill. One after the start time means the facility had already reserved that time and couldn't offer it to anyone else, which is why the charge stands by default. See <a href="cancelling.html">Cancelling a booking</a> for the full walkthrough of what cancelling does and doesn't touch.</p></div>
 
@@ -374,7 +374,7 @@
       </ul>
       <p>A tier sets the overhead percentage. So a change of tier changes the cost of every future booking of the renamed lab. Saved bookings keep their own totals.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> A rename changes only the label of a lab. It never recalculates a total. A past booking keeps its saved total (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>). This is true if its lab label now reads differently. It is also true if you merged the lab into a lab with a different discount percentage.</p></div>
-      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A lab name is written in three different places at once — on each person, on the discount editor, and stamped onto every past booking — precisely because it's meant to read the same everywhere. A rename that only fixed the people list would leave old bookings and the discount editor still showing the stale spelling, right back where the duplicate-lab problem started.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A lab name is written in five different places at once — on each person, on the discount editor, on the pricing tier, in the lab list, and stamped onto every past booking — precisely because it's meant to read the same everywhere. A rename that only fixed the people list would leave old bookings and the discount editor still showing the stale spelling, right back where the duplicate-lab problem started.</p></div>
       <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, with Admin Mode on, open Rename / Merge Lab, pick any existing lab, and rename it to a brand-new spelling. Check the People directory, Group Discounts, and one of that lab's past bookings — all three now show the new name, and the booking's total is unchanged.</p></div>
     </section>
 

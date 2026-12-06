@@ -183,7 +183,7 @@
 
     <section>
       <h2 id="group-lab-gate">The Group/Lab gate and why the people picker locks</h2>
-      <p>The <strong>Assign People</strong> list is locked until you choose a <strong>Group/Lab</strong> for the booking. The list does not open. A reminder flashes: <q data-app-text>Choose Group/Lab First — or tick Show all labs</q></p>
+      <p>The <strong>Assign People</strong> list is locked until you choose a <strong>Group/Lab</strong> for the booking. The list does not open. A reminder flashes: <q data-app-text>Choose Group/Lab First — or tick Show all labs</q>.</p>
       <figure class="shot">
         <img src="../screenshots/35-booking-group-required-lock.png" alt="The Assign People dropdown locked, showing a Choose Group/Lab First message" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -211,9 +211,9 @@
       </ul>
 
       <h3 id="show-all-labs">Adding someone from a different lab: "Show all labs"</h3>
-      <p>The <strong>Show all labs</strong> check box is next to the <strong>Assign People</strong> list. If you select it, the list shows people from every lab and not only the lab in <strong>Group/Lab</strong>. The check box also works before you choose a Group/Lab. It removes the lock.</p>
+      <p>The <strong>Show all labs</strong> check box is below the <strong>Assign People</strong> list. If you select it, the list shows people from every lab and not only the lab in <strong>Group/Lab</strong>. The check box also works before you choose a Group/Lab. It removes the lock.</p>
       <ol class="steps">
-        <li>Select <strong>Show all labs</strong> above the <strong>Assign People</strong> list.</li>
+        <li>Select <strong>Show all labs</strong> below the <strong>Assign People</strong> list.</li>
         <li>Open the list. The list shows everyone in the directory, in all labs.</li>
         <li>Select the person that you need. The badge of the person appears as usual.</li>
       </ol>
@@ -488,10 +488,10 @@
       <p>The app does not check a cancelled booking for conflicts. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
 
       <h3 id="edit-started-booking">A booking that has started</h3>
-      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. Two changes of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking with Admin Mode off, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. With Admin Mode on, you choose to keep or waive the charge (see <a href="cancelling.html#waive-or-keep">Admin Mode's per-booking override</a>). Two edits of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
       <ul>
-        <li>Move the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
-        <li>Change the booking so that its total goes down.</li>
+        <li>An edit that moves the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
+        <li>An edit that makes the total of the booking go down.</li>
       </ul>
       <p>Without Admin Mode, the dialog shows this text: <q data-app-text>This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</q></p>
       <p>You do not need Admin Mode to move the booking to another time in the past or to raise its total. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
