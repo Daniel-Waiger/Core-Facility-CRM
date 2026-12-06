@@ -318,7 +318,9 @@ plain words.
   tab you have open in your browser, which applies the same rules as the app's own dialogs.
 - It offers one tool for each lookup and change the assistant may ask for: looking up and changing people, bookings,
   projects, milestones, instruments, training records, grants, service entries, custom fields and
-  research outputs, plus `connector_status`, which says whether the app is connected.
+  research outputs; general lookups for today's date and time, the values each field accepts (such
+  as statuses and labs) and the history of recent changes; plus `connector_status`, which says
+  whether the app is connected.
 
 **What it will and will not do**
 
@@ -341,8 +343,10 @@ plain words.
    settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
    (Menu names come from Anthropic's published instructions and may differ in your version.)
 3. Back in the app, check that **Helper Port** matches the extension's Port (both default to
-   47821) and switch **Assistant Connection** on. If the browser asks about devices on your local
-   network, choose Allow. Keep the tab open while you use it.
+   47821) and switch **Assistant Connection** on; switching it on saves the code and port (the
+   card's **Save Connection Settings** button does the same, and is the one to press after changing
+   either while it is on). If the browser asks about devices on your local network, choose Allow.
+   Keep the tab open while you use it.
 
 The full steps, the status lines, troubleshooting and an honest list of what has not been tested
 are in the manual chapter
@@ -368,6 +372,10 @@ Settings):
   }
 }
 ```
+
+If `CFT_PAIRING_CODE` is left out, the helper makes its own 24-character code on first start and
+keeps it in `~/.core-facility-connector/pairing-code`; enter that code in the app's Settings
+instead.
 
 How the helper and the tab prove themselves to each other, the tool list and the time limits are
 described for developers in [`connector/README.md`](connector/README.md).
