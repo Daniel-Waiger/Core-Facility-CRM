@@ -34,9 +34,12 @@ describe('the connection is findable by its common name, MCP', () => {
   test('the README\'s configuration for other apps names settings the helper really reads', () => {
     const server = read('connector/server.js');
     for (const name of ['CFT_PAIRING_CODE', 'CFT_PORT']) {
-      assert.ok(server.includes(name));
+      assert.ok(server.includes('process.env.' + name), 'the helper does not read ' + name);
       assert.ok(read('README.md').includes(name));
     }
+    const port = /const DEFAULT_PORT = (\d+);/.exec(server)[1];
+    assert.ok(read('README.md').includes('"CFT_PORT": "' + port + '"'), 'the README shows the helper\'s default port');
+    assert.ok(chapter.includes('id="not-tested"'));
   });
 });
 

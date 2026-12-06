@@ -316,7 +316,7 @@ plain words.
   It is plain Node with nothing to install, and Claude Desktop already includes what it needs.
 - It runs **only on your computer** and keeps no records. It passes each request to the tracker
   tab you have open in your browser, which applies the same rules as the app's own dialogs.
-- It offers one tool for each action in the app: looking up and changing people, bookings,
+- It offers one tool for each lookup and change the assistant may ask for: looking up and changing people, bookings,
   projects, milestones, instruments, training records, grants, service entries, custom fields and
   research outputs, plus `connector_status`, which says whether the app is connected.
 
@@ -326,7 +326,7 @@ plain words.
   without making it.
 - **Every real change waits for you.** It opens an **Assistant Request** dialog in the app showing
   what will be stored, and nothing happens until you press **Allow**. No setting skips this.
-- **It has no Admin Mode unless you let it ask.** See **Let the Assistant Request Admin Changes**
+- **It has no Admin Mode unless you let it ask, and only while Admin Mode is on in the app.** See **Let the Assistant Request Admin Changes**
   under Key Features. Settings, backups, clearing data and project files are always out of reach.
 - **Contact details are hidden from it by default** (email, mobile, Work ID, ORCID iD, Other ID).
 - **What the assistant reads leaves your computer:** it goes to the company that runs the
@@ -334,11 +334,15 @@ plain words.
 
 **Set it up (short version)**
 
-1. In the app: **Settings → Assistant Connection → Generate Code → Copy**.
+1. Open the app from a web address (`https://…` or `http://localhost`), not as a file: the
+   connection does not work from a file. Then **Settings → Assistant Connection → Generate Code →
+   Copy**.
 2. In Claude Desktop: **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced
    settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
    (Menu names come from Anthropic's published instructions and may differ in your version.)
-3. Back in the app, switch **Assistant Connection** on. Keep the tab open while you use it.
+3. Back in the app, check that **Helper Port** matches the extension's Port (both default to
+   47821) and switch **Assistant Connection** on. If the browser asks about devices on your local
+   network, choose Allow. Keep the tab open while you use it.
 
 The full steps, the status lines, troubleshooting and an honest list of what has not been tested
 are in the manual chapter
@@ -348,8 +352,10 @@ are in the manual chapter
 
 The helper speaks standard MCP over standard input and output, so an app other than Claude Desktop
 that can start a local MCP server should be able to use it. **This has not been tested**; only the
-helper on its own and the app's side were. The usual configuration looks like this (the pairing
-code must be at least 20 characters and match the one in the app's Settings):
+helper and the app working together were. Outside Claude Desktop you need Node 18 or newer
+installed, and the app opened from a web address as above. The usual configuration looks like this
+(the pairing code must be at least 20 characters, and both it and the port must match the app's
+Settings):
 
 ```json
 {
