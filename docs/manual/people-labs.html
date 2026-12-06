@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 6</p>
       <h1>People & Labs</h1>
-      <p class="lede">Everyone who touches your facility — researchers, PIs, and the staff who run the instruments — lives in one directory, along with the labs and departments they belong to.</p>
+      <p class="lede">The app keeps all people in one directory. These people are researchers, PIs, and the staff who operate the instruments. The directory also holds the labs and departments of these people.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Add a new person to the directory, with the right role, lab, and contact details.</li>
@@ -40,184 +40,303 @@
 
     <section>
       <h2 id="add-a-person">Adding a person</h2>
-      <p>Adding, editing, retiring and restoring people needs <a href="settings-admin.html#admin-mode">Admin Mode</a>, because the People directory is part of the facility's own records. With it off, the <strong>Add Person</strong> and Edit buttons are greyed out (hover one to be told why), and the <strong>Register New Person</strong> and <strong>New Member</strong> buttons inside a booking or a project are too: only people already in the directory can be added to a booking or a team. Turn it on with the <strong>Admin Mode</strong> switch in the top bar.</p>
+      <p>You need <a href="settings-admin.html#admin-mode">Admin Mode</a> to add, edit, retire or restore a person. The People directory is part of the records of the facility. Turn on Admin Mode with the <strong>Admin Mode</strong> switch in the top bar.</p>
+      <p>Without Admin Mode, the <strong>Add Person</strong> button and the edit buttons are disabled. Hover over a disabled button to read the reason.</p>
+      <p>Without Admin Mode, the <strong>Register New Person</strong> button in a booking and the <strong>New Member</strong> button in a project are also disabled. In this case you can add only people that are already in the directory to a booking or a team.</p>
       <ol class="steps">
-        <li>Go to <strong>People & Labs</strong> in the sidebar.</li>
-        <li>Choose <strong>Add Person</strong>.</li>
-        <li>Enter their name.</li>
-        <li>Pick a Position/Role from the list, or choose <strong>+ Add New</strong> to create one that doesn't exist yet.</li>
-        <li>Pick (or add) their Lab/Group and Department — see <a href="#labs-departments">Labs & departments</a> below.</li>
-        <li>Fill in at least one of the five <strong>Identifiers</strong> — <strong>Email Address</strong>, <strong>Mobile</strong>, <strong>Work ID</strong>, <strong>ORCID iD</strong> or <strong>Other ID</strong> — see <a href="#telling-people-apart">below</a>. An email address is also what lets this person be emailed later from a booking (see <a href="email-attendees.html#how-it-works">Emailing Attendees</a>).</li>
-        <li>If this person operates instruments and should be billed for their time, tick <strong>Facility Staff</strong> and set their hourly rate — see the next section.</li>
-        <li>Save.</li>
+        <li>Click <strong>People &amp; Labs</strong> in the sidebar.</li>
+        <li>Click <strong>Add Person</strong>. The <strong>Register Researcher / Staff</strong> dialog opens.</li>
+        <li>Type the name of the person in the <strong>Full Name</strong> field.</li>
+        <li>Select a role in the <strong>Position / Role</strong> list.</li>
+        <li>If the role is not in the list, click <strong>Add New</strong> and type the role.</li>
+        <li>Select a lab in the <strong>Lab / Group / Company</strong> list and a department in the <strong>Department</strong> list. For a new lab or department, see <a href="#labs-departments">Labs &amp; departments</a>.</li>
+        <li>Fill in at least one of the five identifiers. The identifiers are <strong>Email Address</strong>, <strong>Mobile</strong>, <strong>Work ID</strong>, <strong>ORCID iD</strong> and <strong>Other ID</strong> (see <a href="#telling-people-apart">Identifiers</a>).</li>
+        <li>If the app must bill the time of the person, select the <strong>Facility Staff</strong> check box. Then type the hourly rate (see <a href="#facility-staff-flag">The Facility Staff flag</a>).</li>
+        <li>Click <strong>Save Person</strong>.</li>
       </ol>
+      <div class="callout tip"><p><strong>💡 Note.</strong> You can email a person from a booking only if the person has an email address (see <a href="email-attendees.html#how-it-works">Chapter 12</a>).</p></div>
       <figure class="shot">
         <img src="../screenshots/11-people-labs.png" alt="The People directory showing a list of people with role, lab, facility-staff tick, and rate columns" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/11-people-labs.png</div>
-        <figcaption>The People directory — every person's role, lab, and staff status at a glance.</figcaption>
+        <figcaption>The People directory. It shows the role, the lab and the staff status of each person.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="telling-people-apart">Telling two people apart: identifiers, not name</h2>
-      <p>Two different people can share a name, so a name alone doesn't say who someone is. A person's <strong>identifiers</strong> do. There are five, and every person needs <strong>at least one</strong> of them (any one will do, and you can fill in as many as you have):</p>
+      <p>Two different people can have the same name. A name alone does not identify a person. The <strong>identifiers</strong> of a person do identify the person.</p>
+      <p>There are five identifiers. Every person needs at least one of them. Fill in all the identifiers that you have.</p>
       <ul>
         <li><strong>Email Address</strong></li>
-        <li><strong>Mobile</strong> — the mobile phone number.</li>
-        <li><strong>Work ID</strong> — their employee, student or staff number at their institution.</li>
-        <li><strong>ORCID iD</strong> — the researcher's ORCID number. Type it with or without dashes or spaces, with an <code>ORCID:</code> label in front, or paste the whole <code>https://orcid.org/…</code> address (a slash at the end does no harm); it is stored as four groups of four, <code>0000-0002-1825-0097</code>. It must be 16 characters: 15 digits and a last digit or X. The app does not check the final check digit, only the shape.</li>
-        <li><strong>Other ID</strong> — anything else you use, such as a national ID number or a visitor badge.</li>
+        <li><strong>Mobile</strong> is the mobile phone number.</li>
+        <li><strong>Work ID</strong> is the employee, student or staff number of the person at the institution.</li>
+        <li><strong>ORCID iD</strong> is the ORCID number of the researcher. See the format rules below.</li>
+        <li><strong>Other ID</strong> is any other number that you use, such as a national ID number or a visitor badge.</li>
       </ul>
-      <p>If you try to save a new person with none of the five, the app refuses and says <em>Give at least one of: email, mobile, work ID, ORCID iD or other ID.</em> The same goes for an edit that would remove a person's last identifier. A person saved before this rule, with none, can still be edited in every other field; the rule only stops you taking away the last one they have.</p>
-      <p>So whenever you add a person — or change a person's name or any identifier — the app compares them with everyone already on record, <em>retired people included</em>, and asks before saving if anything matches:</p>
+
+      <h3 id="orcid-format">ORCID iD format</h3>
+      <p>The ORCID iD must have 16 characters: 15 digits and a last digit or X. The app does not check the last (check) digit. The app checks only the shape.</p>
+      <p>You can type the ORCID iD in these forms:</p>
       <ul>
-        <li><strong>Same name</strong> — you get a <strong>Duplicate Name</strong> question that lists each person with that name along with their lab and identifiers, so you can see whether this is someone new. If one of them also has one of the same identifiers, the question says this looks like the same person. If one of them is retired, it suggests restoring them instead of adding a new record.</li>
-        <li><strong>The same identifier under a different name</strong> — you get a <strong>Possible Duplicate</strong> question. A person entered twice under a married name, a nickname or a typo splits their history across two records, which is what this guards against.</li>
+        <li>With or without dashes or spaces.</li>
+        <li>With an <code>ORCID:</code> label in front.</li>
+        <li>As the whole <code>https://orcid.org/…</code> address. The app accepts a slash at the end.</li>
       </ul>
-      <p>Names, email addresses, Work IDs and Other IDs are compared ignoring capital letters (accented ones included, so <em>Émilie</em> and <em>émilie</em> match), stray spaces and any invisible character. A <em>name</em> is also compared ignoring any underscore the app stored where a hidden character was taken out, so a name pasted with invisible marks around it still matches the one on record. An email address, Work ID or Other ID is compared exactly: <code>ab@x.org</code> and <code>a_b@x.org</code> are two different addresses, and the question never says they are one. ORCID iDs are compared however they were typed. Mobile numbers are compared by their digits alone, so <code>050-123 4567</code> and <code>0501234567</code> count as the same number; a number shorter than seven digits is too short to identify anyone and is never compared. Answering <strong>Continue</strong> saves the person anyway — the question is a guard, not a block.</p>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Fill in every identifier you have. A person the app has nothing to compare can only be told apart by name, and it can't warn you about a duplicate.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Editing a person for some other reason never starts asking: the question only comes up when the name or an identifier itself changes. Reformatting your own number, or writing the same ORCID iD another way, is not a change.</p></div>
-      <p>The People directory's search box finds a person by any of the five; an ORCID iD is found by any part of its 16 characters, with or without dashes. The Work ID, ORCID iD and Other ID also appear on the person's profile and in the People sheet and the Activity Certificate of a spreadsheet export.</p>
-      <p>These five details are private in one more place: an <a href="ai-assistant.html#what-it-sees">AI assistant</a> connected through Claude Desktop does not see them unless you allow it in Settings. It sees <code>[hidden]</code> where one would be, wherever it is quoted in a note or a title, and cannot search by them. Avoid an ordinary word as a Work ID or Other ID: that word is hidden everywhere it appears in what the assistant reads.</p>
+      <p>The app stores the ORCID iD as four groups of four, for example <code>0000-0002-1825-0097</code>. The app checks the ORCID iD only when you change it.</p>
+
+      <h3 id="identifier-required">When the app refuses a person without an identifier</h3>
+      <p>If you save a new person with none of the five identifiers, the app refuses. The app shows this message:</p>
+      <p><q data-app-text>Give at least one of: email, mobile, work ID, ORCID iD or other ID.</q></p>
+      <p>The app also refuses an edit that removes the last identifier of a person. A person who was saved with no identifier can stay that way. You can edit all other fields of this person. The rule stops only the removal of the last identifier.</p>
+
+      <h3 id="duplicate-questions">When the app asks about a duplicate</h3>
+      <p>The app compares the person with all people on record. Retired people are included. The app compares in two cases:</p>
+      <ul>
+        <li>You add a person.</li>
+        <li>You change the name or an identifier of a person.</li>
+      </ul>
+      <p>If you change any other detail, the app does not ask. If you only write the same number or the same ORCID iD in another way, the app does not ask. If the app finds a match, it asks before it saves. The table shows the two questions.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Question</th><th>When the app asks</th><th>What the question tells you</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Duplicate Name</strong></td><td>Another person has the same name.</td><td>The question lists up to three of these people with the lab and the identifiers of each. If more people have the name, the question gives the number of the others. If one of these people has the same identifier, the question says that this looks like the same person. If one of these people is retired, the question tells you to restore that person and not to add a new record.</td></tr>
+          <tr><td><strong>Possible Duplicate</strong></td><td>Another person with a different name has the same identifier.</td><td>The question names that person and the identifier. A person that you enter twice (under a married name, a nickname or a typo) has the history in two records. This question prevents that.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <p>If you change only an identifier, the app asks <strong>Duplicate Name</strong> only for a person with the same name and identifier. A person who only has the same name does not start the question.</p>
+      <p>To save the person, click <strong>Continue</strong>. The question is a guard. It does not block the save.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Fill in every identifier that you have. If the app has no identifier to compare, it cannot warn you about a duplicate.</p></div>
+
+      <h3 id="how-details-are-compared">How the app compares details</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Detail</th><th>How the app compares it</th></tr></thead>
+        <tbody>
+          <tr><td>Name</td><td>The app ignores capital letters, accents, extra spaces and invisible characters. The app also ignores an underscore that it stored in place of a hidden character. A name that you paste with invisible marks around it still matches the name on record. <em>Émilie</em> and <em>émilie</em> match.</td></tr>
+          <tr><td>Email Address, Work ID, Other ID</td><td>The app ignores capital letters, accents, extra spaces and invisible characters. The app compares all other characters exactly. For example, <code>ab@x.org</code> and <code>a_b@x.org</code> are two different addresses.</td></tr>
+          <tr><td>ORCID iD</td><td>The app compares the stored form. The way that you typed the ORCID iD does not matter.</td></tr>
+          <tr><td>Mobile</td><td>The app compares the digits only. For example, <code>050-123 4567</code> and <code>0501234567</code> are the same number. The app never compares a number with fewer than seven digits, because such a number cannot identify a person.</td></tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="where-identifiers-appear">Where the identifiers appear</h3>
+      <ul>
+        <li>The search box of the People screen finds a person by any of the five identifiers (see <a href="#filters">Filters</a>).</li>
+        <li>The profile of the person shows the Work ID, the ORCID iD and the Other ID.</li>
+        <li>The People sheet and the Activity Certificate of a spreadsheet export include the Work ID, the ORCID iD and the Other ID.</li>
+      </ul>
+      <p>The five identifiers are private in one more place. An <a href="ai-assistant.html#what-it-sees">AI assistant</a> that you connect through Claude Desktop does not see them unless you allow it in Settings. Instead, the assistant sees <code>[hidden]</code> where an identifier is. This is true also where a note or a title quotes an identifier. The assistant cannot search by an identifier.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Do not use an ordinary word as a Work ID or an Other ID. The app hides that word everywhere in what the assistant reads.</p></div>
     </section>
 
     <section>
-      <h2 id="facility-staff-flag">The Facility Staff flag — who gets billed vs. who just attends</h2>
-      <p>Not everyone in the directory is treated the same way when it comes to money. The app draws one clear line:</p>
+      <h2 id="facility-staff-flag">The Facility Staff flag: who the app bills and who attends</h2>
+      <p>The app does not treat all people in the directory in the same way for money. The app uses one rule:</p>
       <ul>
-        <li><strong>Facility Staff</strong> are the people who <em>operate</em> instruments and run sessions on behalf of the facility — think of the technician who sits at the microscope. They have an hourly rate, and their time on a booking is billed.</li>
-        <li>Everyone else — researchers, PIs, students — are <strong>attendees</strong>. They can be listed on a booking to record that they were there, but they are never billed for their time.</li>
+        <li><strong>Facility Staff</strong> are the people who operate instruments and run sessions for the facility, for example the technician at the microscope. A staff member has an hourly rate. The app bills the time of the staff member on a booking.</li>
+        <li>All other people are <strong>attendees</strong>. These people are researchers, PIs and students. You can list an attendee on a booking to record that the attendee was there. The app never bills an attendee for time.</li>
       </ul>
-      <p>To mark someone as facility staff:</p>
+      <p>To mark a person as facility staff, do these steps:</p>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on — a staff member's hourly rate is part of their person record, so it follows the same rule.</li>
-        <li>Open the person's record (or start adding a new one).</li>
-        <li>Tick the <strong>Facility Staff</strong> checkbox.</li>
-        <li>Enter their <strong>Rate per hour</strong> — this is what gets charged when they're booked to help run a session.</li>
-        <li>Save.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. The hourly rate is part of the record of the person. The same rule applies.</li>
+        <li>Click <strong>People &amp; Labs</strong> in the sidebar.</li>
+        <li>For a new person, click <strong>Add Person</strong>. For a person on record, click the edit icon button in the row of the person.</li>
+        <li>Select the <strong>Facility Staff</strong> check box.</li>
+        <li>Type the hourly rate in the <strong>Rate ($ per hour, Facility Staff only)</strong> field. The app bills this rate when you assign the person as facility staff on a booking.</li>
+        <li>Click <strong>Save Person</strong> (new person) or <strong>Save Changes</strong> (person on record).</li>
       </ol>
       <figure class="shot">
         <img src="../screenshots/25-person-core-staff-fields.png" alt="A person's edit form with the Facility Staff checkbox ticked and a Rate per hour field visible" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/25-person-core-staff-fields.png</div>
-        <figcaption>Ticking Facility Staff reveals the hourly rate field used when this person is booked to help run a session.</figcaption>
+        <figcaption>The edit dialog of a person. The <strong>Facility Staff</strong> check box is selected. The rate field for the hourly rate is below it.</figcaption>
       </figure>
       <figure class="shot">
         <img src="../screenshots/51-facility-staff.png" alt="Help text next to the Facility Staff checkbox explaining what it controls" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/51-facility-staff.png</div>
-        <figcaption>The Facility Staff checkbox, with its explanation of what ticking it changes.</figcaption>
+        <figcaption>The <strong>Facility Staff</strong> check box and the help text that says what the check box changes.</figcaption>
       </figure>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> A booking often has a room full of people, but only one or two of them are actually running the equipment on the clock. Splitting "who was there" from "who gets paid for their time" means you can log a full list of attendees for your records without accidentally billing every researcher in the room. Only people flagged Facility Staff show up in a booking's "Assign Facility Staff" picker at all — everyone else can only ever be added as a plain attendee. For the bigger picture on why this split exists, see <a href="big-ideas.html#facility-staff-vs-attendees">The Big Ideas</a>.</p>
       </div>
       <div class="callout tip">
-        <p><strong>💡 Tip.</strong> Use the "Facility staff only" filter in the People directory to quickly see everyone who can be booked as staff, along with their rates.</p>
+        <p><strong>💡 Note.</strong> To see all the people that you can assign as staff, with the rates of these people, select <strong>Facility staff only</strong> on the People screen.</p>
       </div>
     </section>
 
     <section>
-      <h2 id="labs-departments">Labs & departments — and the "+ Add New" pattern</h2>
-      <p>Lab/Group and Department aren't a fixed list you're stuck with — they're built up from whatever the people already in your directory have. When you type or pick one for a new person, you're either choosing an existing value or creating a brand new one on the spot with <strong>+ Add New</strong>.</p>
+      <h2 id="labs-departments">Labs &amp; departments and the "+ Add New" pattern</h2>
+      <p>The lists <strong>Lab / Group / Company</strong> and <strong>Department</strong> are not fixed lists. The app builds each list from the values that the people in your directory already use. For a new person, you select a value from the list or you create a new value with <strong>Add New</strong>.</p>
+      <p>You need Admin Mode to click <strong>Add New</strong>.</p>
       <figure class="shot">
         <img src="../screenshots/17-people-department.png" alt="The People directory's Department column showing free-text lab and department values" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/17-people-department.png</div>
-        <figcaption>The Department column — these values come from whatever the people in your directory already use.</figcaption>
+        <figcaption>The Department column. These values come from the values that the people in your directory use.</figcaption>
       </figure>
       <figure class="shot">
         <img src="../screenshots/18-add-new-value.png" alt="A dropdown open with an Add New option at the bottom, and a text box for typing a brand new value" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/18-add-new-value.png</div>
-        <figcaption>Choosing "+ Add New" opens a box to type a brand-new lab, department, or role.</figcaption>
+        <figcaption>When you click <strong>Add New</strong>, a dialog opens. Type the new lab, department or role in the dialog.</figcaption>
       </figure>
       <div class="callout tip">
-        <p><strong>💡 Tip — a new lab or department sticks right away.</strong> The moment you type a name with + Add New, it's saved to the shared list — even if you go on to close or cancel the person's form without saving them. You don't need to finish saving that person's record just to make the new lab or department name available to everyone else.</p>
+        <p><strong>💡 Note.</strong> The app saves a new lab or department to the shared list when you type it with <strong>Add New</strong>. The app saves it also if you close the dialog of the person without a save. Other people can use the new name at once.</p>
       </div>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> There's no separate screen for "manage labs" — new values from + Add New are saved immediately precisely so a lab or department name doesn't quietly depend on whether you happened to finish an unrelated form.</p>
       </div>
-      <p>Because Lab/Group is still free text, a typo (say, "Bio-Photonics" vs. "BioPhotonics Lab") creates two separate labs as far as the app is concerned — each with its own row in <a href="settings-admin.html#group-discounts">Group Discounts</a> and its own line in Reports. Pick from the dropdown whenever the lab already exists rather than retyping it, and if a duplicate does slip in, you don't have to fix it person by person.</p>
-      <p>When a booking (or the assistant) names a lab, the exact spelling is looked for first. A name that is not exact but fits one lab once capital letters, accents and invisible characters are ignored is that lab. If it fits several, the app does not guess, because the lab decides the discount: it refuses and lists the labs it could be, and you send the exact name. Labs that differ only in capital letters (<em>BioLab</em> and <em>biolab</em>) are chosen between only when they are billed the same, with the same group discount and the same pricing tier; otherwise <em>BIOLAB</em> is refused. A booking keeps the lab it already holds exactly as it was saved when you edit something else about it.</p>
+      <p>A lab name is free text. If you type a name with a typo (for example "Bio-Photonics" and "BioPhotonics Lab"), the app has two labs. Each lab has its own row in <a href="settings-admin.html#group-discounts">Group Discounts</a> and its own line in Reports.</p>
+      <p>Select a lab from the list when the lab exists. If a duplicate lab exists, you do not have to fix each person.</p>
       <div class="callout tip">
-        <p><strong>💡 Tip.</strong> Settings → Admin Mode has a <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool that fixes a typo (or merges two labs that turned out to be the same one) across every person, that lab's discount row, and past bookings, all in one step — no need to edit each person individually.</p>
+        <p><strong>💡 Note.</strong> The <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool in Settings fixes a typo or merges two labs that are the same lab. It changes every person, the discount row of the lab and the past bookings in one step. It needs Admin Mode.</p>
       </div>
+
+      <h3 id="lab-name-match">How the app finds a lab by name</h3>
+      <p>A booking (or the assistant) can name a lab. The app finds the lab in this order:</p>
+      <ol>
+        <li>The app looks for the exact name.</li>
+        <li>If the name is not exact, the app ignores capital letters, accents and invisible characters. If the name then fits one lab, that lab is the lab.</li>
+        <li>If the name then fits more than one lab, the app does not guess, because the lab decides the discount. The app refuses and lists the labs that fit the name. Then you send the exact name.</li>
+      </ol>
+      <p>Two labs can differ only in capital letters (for example <em>BioLab</em> and <em>biolab</em>). The app chooses between them only if both labs have the same group discount and the same pricing tier. Otherwise the app refuses the name <em>BIOLAB</em>.</p>
+      <p>When you edit a booking, the booking keeps the lab as the app saved it.</p>
     </section>
 
     <section>
       <h2 id="retire-restore">Retiring and restoring a person</h2>
-      <p>People leave labs, graduate, or move on. When that happens, you don't delete them from the app — you <strong>retire</strong> them.</p>
+      <p>When a person leaves a lab, graduates or moves on, you do not delete the person from the app. You <strong>retire</strong> the person.</p>
+      <p>The app decides if a person is retired or deleted. The app checks if the person appears in any history. These records are history:</p>
+      <ul>
+        <li>The person is the PI of a project.</li>
+        <li>The person is on the team of a project.</li>
+        <li>The person is the owner of a milestone.</li>
+        <li>The person is an attendee on a booking.</li>
+        <li>The person is billable staff on a booking.</li>
+        <li>The person is listed as staff on a service entry.</li>
+        <li>The person has a training record as the trainee.</li>
+      </ul>
+      <p>These records are not history: a person who is only a trainer, a supervisor of an instrument, or an allowed user of a grant.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you click <strong>Delete</strong>, make sure that the person is a typo or a duplicate. If you click <strong>Delete</strong>, the app deletes the person for good and you cannot undo it.</p></div>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on.</li>
-        <li>Open the person's record.</li>
-        <li>Choose <strong>Retire</strong>.</li>
-        <li>The app looks at everything this person is connected to and shows you a dialog.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>People &amp; Labs</strong> in the sidebar.</li>
+        <li>Find the person in the list.</li>
+        <li>Click the <strong>Retire</strong> icon button in the row of the person. The button has an archive icon.</li>
+        <li>Read the dialog. If the person appears in history, the <strong>Retire Person</strong> dialog opens and lists the records. If the person appears nowhere, the <strong>Delete Person</strong> dialog opens.</li>
+        <li>Click <strong>Retire</strong> (or <strong>Delete</strong>).</li>
       </ol>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way — the app decides delete vs. retire, not you.</strong> If this person has never been used anywhere — no projects, no teams, no milestones, no bookings — the app offers a real, permanent <strong>Delete</strong> instead, because there's nothing to protect and it was likely a typo or a duplicate entry. But the moment a person has any history attached (they were a PI on a project, they attended or ran a booking, they own a milestone), the app will only let you retire them. This isn't a limitation you can override — it's protecting old records: a booking from six months ago that says "run by Dana" needs to keep saying that even after Dana leaves. See <a href="rough-edges.html#forced-retire">Appendix A</a> and <a href="big-ideas.html#retire-vs-delete">The Big Ideas</a> for more on this pattern, which works the same way for instruments and projects.</p>
       </div>
+      <p>If the app deletes a person, these links go with the person:</p>
+      <ul>
+        <li>The person is removed from the supervisors of an instrument and from the allowed users of a grant.</li>
+        <li>The app clears the person as the trainer on the training records that the person gave. The app keeps these records.</li>
+      </ul>
+      <p>The <strong>Delete Person</strong> dialog names these links.</p>
       <figure class="shot">
         <img src="../screenshots/42-retire-person.png" alt="Retire person dialog listing where this person appears: projects, teams, milestones, and bookings" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/42-retire-person.png</div>
-        <figcaption>The retire dialog spells out exactly where this person's history lives before you confirm.</figcaption>
+        <figcaption>The retire dialog. It lists where the history of the person is before you click <strong>Retire</strong>.</figcaption>
       </figure>
-      <p>Once retired, the person:</p>
+      <p>After you retire a person, this is true for the person:</p>
       <ul>
-        <li>Shows "(Retired)" next to their name everywhere they appear — this is just a label; nothing about the historical record itself changes.</li>
-        <li>Disappears from pickers used for <em>new</em> work (you can't assign a retired person to a new booking or milestone).</li>
-        <li>Stays exactly where they already were — as a milestone owner, a project's PI, an attendee or staff member on past bookings.</li>
-        <li>Is hidden from the main People list by default, behind a <strong>Show retired (n)</strong> toggle.</li>
+        <li>The app shows "(Retired)" next to the name of the person everywhere. This is only a label. The historical record does not change.</li>
+        <li>The app does not offer the person in the lists for new work. You cannot assign a retired person to a new booking or milestone.</li>
+        <li>The person stays on all the records that the person is already on. These records include milestones (owner), projects (PI), and past bookings (attendee or staff).</li>
+        <li>The People list hides the person. To show retired people, select <strong>Show retired (n)</strong>. This check box appears only if at least one person is retired.</li>
       </ul>
       <figure class="shot">
         <img src="../screenshots/44-people-retired.png" alt="People directory with the Show retired toggle expanded, revealing retired people labelled Retired" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/44-people-retired.png</div>
-        <figcaption>Turning on "Show retired" reveals people who've left, still labelled clearly.</figcaption>
+        <figcaption>The People list with <strong>Show retired</strong> selected. The list shows the retired people with a clear label.</figcaption>
       </figure>
-      <p>To bring someone back, open their record while retired people are shown, and choose <strong>Restore</strong>.</p>
-      <div class="callout try">
+      <p>To bring a retired person back, do these steps:</p>
+      <ol class="steps">
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Select <strong>Show retired (n)</strong> on the People screen.</li>
+        <li>Click the <strong>Restore</strong> icon button in the row of the person.</li>
+      </ol>
+      <div class="callout try" data-layer="explain">
         <p><strong>🧪 Try it.</strong> Open the demo sandbox, retire one of the demo researchers who has bookings, then open one of their old bookings — notice their name still shows there, now labelled "(Retired)." Then open the "Assign People" picker on a new booking and confirm they no longer appear as a choice.</p>
       </div>
     </section>
 
     <section>
       <h2 id="project-teams">Project teams</h2>
-      <p>A person can be added to a project's team with a specific role (for example, "Principal Investigator" or "Collaborator"). Removing someone from a team just takes them off that project's roster — it does not delete or retire them. See <a href="projects.html#team">Projects</a> for how to manage a project's team.</p>
+      <p>You can add a person to the team of a project with a role, for example "Principal Investigator" or "Collaborator". If you remove a person from a team, the person leaves the roster of that project. The app does not delete or retire the person. For the steps, see <a href="projects.html#team">Projects</a>.</p>
     </section>
 
     <section>
       <h2 id="filters">Finding people in the directory</h2>
-      <p>The People screen gives you a few ways to narrow a long list:</p>
+      <p>The People screen has these controls to narrow a long list:</p>
       <ul>
-        <li><strong>Search</strong> — free-text, matches names and other details.</li>
-        <li><strong>Role filter</strong> — show only people with a particular Position/Role.</li>
-        <li><strong>Show retired (n)</strong> — reveals people who've left (hidden by default).</li>
-        <li><strong>Facility staff only (n)</strong> — shows only people flagged as billable staff, useful for reviewing rates.</li>
+        <li><strong>Search</strong> finds text in the name, the role, the lab, the department, the notes and the five identifiers. An ORCID iD is found by any part of its 16 characters, with or without dashes.</li>
+        <li><strong>All Roles</strong> is a list. Select a role to show only people with that Position / Role.</li>
+        <li><strong>Show retired (n)</strong> shows the people who left. The list hides these people by default.</li>
+        <li><strong>Facility staff only (n)</strong> shows only the people who are flagged as billable staff. Use it to check rates.</li>
       </ul>
 
       <figure class="shot">
         <img src="../screenshots/32-people-list-staff-rate.png" alt="People directory filtered to Facility Staff only, showing the staff flag and hourly rate columns" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/32-people-list-staff-rate.png</div>
-        <figcaption>Filtered to "Facility staff only" — the directory's staff flag and hourly rate columns, side by side for quick review.</figcaption>
+        <figcaption>The People list with <strong>Facility staff only</strong> selected. The staff flag column and the hourly rate column are side by side.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="instrument-training">Instrument training records</h2>
-      <p>A person's profile can carry a training record for each instrument they've been signed off on. Training is recorded at one of two levels: <strong>Regular</strong>, for day-to-day independent use, and <strong>Super User</strong>, for someone trusted to help others or handle more advanced operation. Each record also carries the date trained, who trained them, and an optional expiry date after which it's shown as expired.</p>
-      <p>A retired person cannot be newly trained: their profile no longer offers <strong>Add Training</strong>, and the instrument they are trained on, and the trainer, must not be retired either (a record that already names a retired trainer or instrument can still be edited). A trainer also can't be the person being trained, and a training record's expiry can't be before the day of the training. A training record saved by an earlier version with no training day, or with an expiry before it, can still be opened and its note or trainer edited; these two rules apply only once you change one of the two dates.</p>
-      <p>If your facility recorded levels before this naming existed, every record is kept — an older record saved as "User" is renamed to <strong>Regular</strong> the next time the app opens or a backup is restored, so it reads the same as a new one. Separately, a person's profile header now shows a single pill next to their name in place of the two it used to show: it reads their Role / Position, and it is green when the Facility Staff checkbox is ticked — the checkbox (with its hourly rate) is still the only thing that makes someone billable; choosing "Facility Staff" as a job title alone does not.</p>
+      <p>The profile of a person can have a training record for each instrument that the person is signed off on. A record has these details:</p>
+      <ul>
+        <li><strong>Level</strong> is <strong>Regular</strong> or <strong>Super User</strong>. <strong>Regular</strong> is for independent use every day. <strong>Super User</strong> is for a person that can help others or do more advanced work.</li>
+        <li><strong>Trained On</strong> is the date of the training.</li>
+        <li><strong>Trainer</strong> is the person who trained the person.</li>
+        <li><strong>Expires On</strong> is an optional date. After this date the app shows the record as <strong>Expired</strong>.</li>
+        <li><strong>Note</strong> is an optional one-line note.</li>
+      </ul>
+      <p>If the training day has not arrived, the app shows the record as <strong>Not Yet Valid</strong>.</p>
+      <p>To add a training record, do these steps:</p>
+      <ol class="steps">
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>People &amp; Labs</strong> in the sidebar.</li>
+        <li>Click the <strong>Open Profile</strong> icon button in the row of the person.</li>
+        <li>In the <strong>Instrument Training</strong> card, click <strong>Add Training</strong>. The <strong>Add Training Record</strong> dialog opens.</li>
+        <li>Select the instrument in the <strong>Instrument</strong> list.</li>
+        <li>Select the level in the <strong>Level</strong> list. The default is <strong>Regular</strong>.</li>
+        <li>Check the date in the <strong>Trained On</strong> field. The default is today.</li>
+        <li>If another person gave the training, select that person in the <strong>Trainer</strong> list.</li>
+        <li>If the training expires, select the date in the <strong>Expires On</strong> field.</li>
+        <li>Click <strong>Save Training</strong>.</li>
+      </ol>
+      <p>These rules apply to a training record:</p>
+      <ul>
+        <li>A retired person cannot get a new training record. The profile of a retired person does not show <strong>Add Training</strong>.</li>
+        <li>The instrument must not be retired.</li>
+        <li>The trainer must not be retired.</li>
+        <li>The trainer cannot be the person who is trained.</li>
+        <li>The date in <strong>Expires On</strong> cannot be before the date in <strong>Trained On</strong>.</li>
+      </ul>
+      <p>If a record already names a retired trainer or a retired instrument, you can still edit the record.</p>
+      <p>A record can have no training day, or an expiry date before the training day. You can open this record and edit the note or the trainer. The two date rules apply only after you change one of the two dates.</p>
+      <p>If a record has the older level User, the app changes the level to <strong>Regular</strong>. This happens when the app opens and when you restore a backup.</p>
+      <p>The profile of a person shows one badge next to the name. The badge shows the Position / Role. The badge is green if the <strong>Facility Staff</strong> check box is selected. Only the check box (with the hourly rate) makes a person billable. The job title <strong>Facility Staff</strong> alone does not make a person billable.</p>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>A researcher attends a booking but never operates the microscope. Should you tick Facility Staff for them?</summary><p>No. Facility Staff is only for people who operate equipment and get billed hourly for it. A researcher who is simply present is an attendee — they're never billed regardless of this flag.</p></details>
-      <details class="quiz-q"><summary>You type a brand-new lab name into "+ Add New" while adding a person, then close the form without saving. Does the new lab exist now?</summary><p>Yes — a new lab or department name is saved to the shared list as soon as you type it with + Add New, even if you go on to cancel or close the person's form without saving them.</p></details>
-      <details class="quiz-q"><summary>A visiting researcher has no email address on file and no mobile number. Can you register them?</summary><p>Yes, if you have any one of the other identifiers — a Work ID, an ORCID iD or an Other ID such as a visitor badge number. A person needs at least one of the five.</p></details>
-      <details class="quiz-q"><summary>You try to retire a person and the app offers to delete them instead. Why?</summary><p>Because that person has zero history — no projects, teams, milestones, or bookings reference them. With nothing to protect, the app treats it as a likely typo or duplicate and offers a true delete instead of a retire.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A researcher attends a booking but never operates the microscope. Should you tick Facility Staff for them?</summary><p>No. Facility Staff is only for people who operate equipment and get billed hourly for it. A researcher who is simply present is an attendee — they're never billed regardless of this flag.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You type a brand-new lab name into "+ Add New" while adding a person, then close the form without saving. Does the new lab exist now?</summary><p>Yes — a new lab or department name is saved to the shared list as soon as you type it with + Add New, even if you go on to cancel or close the person's form without saving them.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A visiting researcher has no email address on file and no mobile number. Can you register them?</summary><p>Yes, if you have any one of the other identifiers — a Work ID, an ORCID iD or an Other ID such as a visitor badge number. A person needs at least one of the five.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You try to retire a person and the app offers to delete them instead. Why?</summary><p>Because that person has zero history — no projects, teams, milestones, or bookings reference them. With nothing to protect, the app treats it as a likely typo or duplicate and offers a true delete instead of a retire.</p></details>
     </section>
 
     <nav class="pager" id="pager"></nav>

@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 10</p>
       <h1>Cancelling &amp; Billing Rules</h1>
-      <p class="lede">Cancelling a booking isn't the same as deleting it — here's exactly what happens to the charge, how your facility can set that rule for itself, and how to undo a cancellation.</p>
+      <p class="lede">When you cancel a booking, the app keeps the booking on the record. This chapter explains what happens to the charge, how your facility sets the rule, and how to reinstate a booking.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Cancel a booking and predict, before you click, whether its charge will stand or drop.</li>
@@ -41,155 +41,215 @@
 
     <section>
       <h2 id="decision-table">What happens when you cancel a booking</h2>
-      <p>A booking is a record of facility time, not just a calendar entry — see <a href="big-ideas.html#cancelled-vs-deleted">Cancelled vs. deleted</a>. So cancelling one asks a question first: <strong>had the booking's start time already passed?</strong> What happens to its charge from there follows your facility's own <a href="#settings-rule">Cancellation Billing Rules</a> — two independent settings, one for cancelling before a booking's start time and one for after, each set to "Charge Dropped" or "Charge Kept."</p>
-      <ol class="steps">
-        <li>Open the booking (from the Calendar or a project's Meetings list) and choose <strong>Cancel</strong>.</li>
-        <li>The confirmation dialog tells you, in plain language, whether the charge will drop or stand — reading straight from whichever of the two rules applies.</li>
-        <li>If its start time has already passed and it carries a charge above zero, <a href="big-ideas.html#admin-mode">Admin Mode</a> can additionally offer a one-off, per-booking choice that overrides the after-start rule just for this cancellation.</li>
-      </ol>
-      <p>Out of the box — before anyone has touched the Cancellation Billing Rules in Settings — the app behaves exactly as it always has: <strong>before-start cancellations drop the charge, after-start cancellations keep it.</strong> The table below shows those factory defaults; if your facility has changed either setting, read "Charge Dropped"/"Charge Kept" as whatever you've set it to, not as a fixed rule.</p>
+      <p>A booking is a record of facility time (see <a href="big-ideas.html#cancelled-vs-deleted">Cancelled vs. deleted</a>). When you cancel a booking, the app first checks if the booking started.</p>
+      <p>A <strong>started booking</strong> is a booking with a date and a start time that are now or in the past. These details also apply:</p>
+      <ul>
+        <li>A booking with no date is not a started booking.</li>
+        <li>A blank start time counts as 00:00.</li>
+        <li>A booking with a date that the app cannot read is a started booking.</li>
+      </ul>
+      <p>The charge then follows two Settings rules (see <a href="#settings-rule">Cancellation Billing Rules</a>). Each rule is <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>:</p>
+      <ul>
+        <li><strong>Cancelling Before Start Time</strong>: the default is <strong>Charge Dropped</strong>.</li>
+        <li><strong>Cancelling After Start Time</strong>: the default is <strong>Charge Kept</strong>.</li>
+      </ul>
+      <p>The table shows the default rules. If your facility changed a rule, read <strong>Charge Dropped</strong> and <strong>Charge Kept</strong> as the value of your rule.</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Start time</th><th>Charge on the booking</th><th>Admin Mode</th><th>What happens</th></tr></thead>
+          <thead><tr><th>Booking</th><th>Charge</th><th>Admin Mode</th><th>What the app does</th></tr></thead>
           <tbody>
-            <tr><td>Not started yet</td><td>0 (nothing billed)</td><td>Off or On</td><td>Cancelled, no charge either way — there was nothing to keep or drop.</td></tr>
-            <tr><td>Not started yet</td><td>Above 0</td><td>Off or On</td><td>Cancelled, charge follows the <strong>Before Start Time</strong> setting — <em>default: dropped.</em> Admin Mode has no effect here; only the Settings rule decides.</td></tr>
-            <tr><td>Already started</td><td>0 (nothing billed)</td><td>Off or On</td><td>Cancelled, no charge either way — there was nothing to keep or drop.</td></tr>
-            <tr><td>Already started</td><td>Above 0</td><td>Off</td><td>Cancelled, charge follows the <strong>After Start Time</strong> setting — <em>default: kept.</em> The message names whichever way it's currently set.</td></tr>
-            <tr><td>Already started</td><td>Above 0</td><td>On</td><td>A three-way choice appears instead of applying the setting automatically: <strong>Keep Booking</strong> (don't cancel after all), <strong>Cancel &amp; Waive Charge</strong>, or <strong>Cancel &amp; Keep Charge</strong>.</td></tr>
+            <tr><td>Empty note</td><td>0</td><td>Off or on</td><td>Asks you to delete it. A delete is permanent.</td></tr>
+            <tr><td>Booking not started</td><td>0</td><td>Off or on</td><td>Cancels it. No charge.</td></tr>
+            <tr><td>Booking not started</td><td>Above 0</td><td>Off or on</td><td>The <strong>Before Start Time</strong> rule decides. Default: dropped.</td></tr>
+            <tr><td>Started booking</td><td>0</td><td>Off or on</td><td>Cancels it. No charge.</td></tr>
+            <tr><td>Started booking</td><td>Above 0</td><td>Off</td><td>The <strong>After Start Time</strong> rule decides. Default: kept.</td></tr>
+            <tr><td>Started booking</td><td>Above 0</td><td>On</td><td>Asks you to keep or waive the charge (see <a href="#waive-or-keep">Admin Mode's per-booking override</a>).</td></tr>
+            <tr><td>Booking already cancelled</td><td>Any</td><td>Off or on</td><td>Refuses. Reinstate the booking first.</td></tr>
           </tbody>
         </table>
       </div>
+      <p>Admin Mode changes the result only for a started booking with a charge above 0. An empty note has no attendees, no instruments, no staff and no cost.</p>
+      <ol class="steps">
+        <li>Open the booking from the Calendar or from the <strong>Meetings</strong> list of a project. The <strong>Edit Booking</strong> dialog opens.</li>
+        <li>Click <strong>Cancel Booking</strong>. A confirmation dialog opens.</li>
+        <li>Read the sentence in the dialog. It says if the charge drops or stands, from the rule that applies.</li>
+        <li>Click <strong>Cancel Booking</strong> in the confirmation dialog. To keep the booking, click <strong>Keep Booking</strong>.</li>
+      </ol>
+      <p>If the booking is a started booking with a charge above 0 and Admin Mode is on, a dialog with three buttons opens in place of the confirmation dialog.</p>
       <figure class="shot">
         <img src="../screenshots/37-cancel-booking-admin.png" alt="The three-way Cancel Booking dialog with Keep Booking, Cancel & Waive Charge, and Cancel & Keep Charge buttons" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/37-cancel-booking-admin.png</div>
-        <figcaption>The three-way dialog only appears in Admin Mode, on a started booking that still carries a charge — and it overrides whatever the After Start Time setting says, for that one booking.</figcaption>
+        <figcaption>The three-way dialog. It opens only with Admin Mode on, for a started booking with a charge. It overrides the <strong>After Start Time</strong> rule for that one booking.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="settings-rule">Setting your own cancellation rule</h2>
-      <p>Every facility runs a little differently, so the charge-on-cancellation rule isn't fixed in the app — it's a pair of settings your facility sets for itself.</p>
+      <p>Each facility works in its own way. For this reason the rule for the charge of a cancelled booking is a pair of settings that your facility sets.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Check both values before you click <strong>Save Cancellation Rules</strong>. The new rules apply to each cancellation after you save, and they change which charges count toward Project Costs.</p></div>
       <ol class="steps">
-        <li>Turn on <a href="big-ideas.html#admin-mode">Admin Mode</a> (Settings → Admin Mode). The card's two choices and its Save button stay greyed out until you do; a hint under the two choices says why.</li>
-        <li>Open <strong>Settings</strong> and find the <strong>Cancellation Billing Rules</strong> card.</li>
-        <li>Set <strong>Cancelling Before Start Time</strong> to "Charge Dropped" or "Charge Kept" — this decides what happens when someone cancels a booking that hasn't started yet.</li>
-        <li>Set <strong>Cancelling After Start Time</strong> separately — this decides the default for a booking cancelled after its start time has passed, though <a href="big-ideas.html#admin-mode">Admin Mode</a> can still override it per booking (see below).</li>
-        <li>Click <strong>Save Cancellation Rules</strong>. The new rule applies to every cancellation from then on — it does not change bookings you've already cancelled.</li>
+        <li>Turn on <a href="big-ideas.html#admin-mode">Admin Mode</a> (the switch in the top bar). Without Admin Mode, the two lists and the save button are disabled. A hint under the lists says so.</li>
+        <li>Click <strong>Settings</strong>.</li>
+        <li>Find the <strong>Cancellation Billing Rules</strong> card.</li>
+        <li>In the <strong>Cancelling Before Start Time</strong> list, select <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>. This rule decides the charge when you cancel a booking that did not start.</li>
+        <li>In the <strong>Cancelling After Start Time</strong> list, select a value. This rule decides the charge when you cancel a started booking. With Admin Mode, you can override it for one booking (see below).</li>
+        <li>Click <strong>Save Cancellation Rules</strong>. The new rules do not change the bookings that you cancelled before.</li>
       </ol>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> "The slot was held, so the charge stands" is a reasonable default, but not every facility bills that way — some waive after-start cancellations far more readily, others charge for a no-show even if it's cancelled ahead of time. Making both directions configurable, independently of each other, lets your facility's own policy drive the app instead of the other way around. The factory defaults reproduce the app's original, hard-coded behavior exactly, so a facility that never opens this card sees no change at all.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> These two settings only decide what happens automatically. Admin Mode's three-way choice (next section) still lets an admin waive or keep the charge on any single late cancellation, whichever way the setting is currently pointed. Changing the setting itself needs Admin Mode too, so waiving charges is never possible without it.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> "The slot was held, so the charge stands" is a reasonable default, but not every facility bills that way — some waive after-start cancellations far more readily, others charge for a no-show even if it's cancelled ahead of time. Making both directions configurable, independently of each other, lets your facility's own policy drive the app instead of the other way around. The factory defaults reproduce the app's original, hard-coded behavior exactly, so a facility that never opens this card sees no change at all.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The two rules decide the charge when nobody chooses. With Admin Mode, you can waive or keep the charge of one started booking, for any value of the rules. A change of the rules also needs Admin Mode.</p></div>
     </section>
 
     <section>
       <h2 id="waive-or-keep">Admin Mode's per-booking override</h2>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Once a booking's start time has passed, the facility already held that instrument (and possibly staff) reserved for it — that slot couldn't be given to anyone else. That's exactly why the After Start Time setting defaults to keeping the charge. But a facility's standing rule can't anticipate every individual case, so Admin Mode still offers a one-off exception on a started booking with a charge — the same gate used everywhere else in the app that a billing amount can be overridden (see the group-discount Revoke/Apply control in <a href="bookings.html#book-a-session">Booking a Session</a>).</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Once a booking's start time has passed, the facility already held that instrument (and possibly staff) reserved for it — that slot couldn't be given to anyone else. That's exactly why the After Start Time setting defaults to keeping the charge. But a facility's standing rule can't anticipate every individual case, so Admin Mode still offers a one-off exception on a started booking with a charge — the same gate used everywhere else in the app that a billing amount can be overridden (see the group-discount Revoke/Apply control in <a href="bookings.html#book-a-session">Booking a Session</a>).</p></div>
+      <p>The app asks you to keep or waive the charge only when all three conditions are true:</p>
       <ul>
-        <li><strong>Cancel &amp; Waive Charge</strong> — the booking is cancelled and its charge is dropped from Project Costs, as if it hadn't been held.</li>
-        <li><strong>Cancel &amp; Keep Charge</strong> — the booking is cancelled but its charge still counts, because the slot really was held.</li>
+        <li>The booking is a started booking.</li>
+        <li>The charge is above 0.</li>
+        <li>Admin Mode is on.</li>
       </ul>
-      <p>This choice only ever appears for a <em>started</em> booking with a charge above zero — cancelling before the start time always just follows the Before Start Time setting, with no per-booking override.</p>
-      <div class="callout try"><p><strong>🧪 Try it.</strong> Turn on Admin Mode (Settings → Admin Mode). Open the demo sandbox, find a past booking with a cost above zero, and cancel it — you should see the three-way choice. Try Cancel &amp; Waive Charge, then check the project's Costs card: the row should show as cancelled with its amount struck through and counted as 0.</p></div>
+      <p>The dialog has three buttons:</p>
+      <ul>
+        <li><strong>Keep Booking</strong>: the app does not cancel the booking.</li>
+        <li><strong>Cancel &amp; Waive Charge</strong>: the app cancels the booking and drops its charge from Project Costs.</li>
+        <li><strong>Cancel &amp; Keep Charge</strong>: the app cancels the booking. The charge still counts, because the facility held the slot.</li>
+      </ul>
+      <p>For a booking that did not start, only the <strong>Before Start Time</strong> rule decides. There is no override for one booking.</p>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Turn on Admin Mode (Settings → Admin Mode). Open the demo sandbox, find a past booking with a cost above zero, and cancel it — you should see the three-way choice. Try Cancel &amp; Waive Charge, then check the project's Costs card: the row should show as cancelled with its amount struck through and counted as 0.</p></div>
     </section>
 
     <section>
       <h2 id="locked-for-money">A cancelled booking is locked for money</h2>
-      <p>Once a booking is cancelled, what it was billed stays as it was until you reinstate it. In its Edit Booking dialog the <strong>Start Time</strong> and <strong>End Time</strong>, the <strong>Group/Lab</strong>, the <strong>Category</strong>, the <strong>Manual Discount</strong> (Admin Mode) and the instrument and staff pickers are greyed out. A note sits just below them, directly above the <em>Cost &amp; Time Breakdown</em>, saying <em>"This booking is cancelled. Reinstate it to change its times, instruments, staff or billing."</em> The <strong>Title</strong>, <strong>Date</strong>, <strong>Project</strong>, <strong>Grant</strong>, attendees, notes, action items and tags can still be edited.</p>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Without the lock, a cancelled booking's times or instruments could be changed so that its kept charge quietly became a different amount, and the Project Costs total would stop matching what was actually held. Reinstate it first, make the change, and cancel it again if you need to.</p></div>
-
-      <h2 id="started-charge-stands">Once a booking has started, its charge is hard to undo</h2>
-      <p>Cancelling is not the only way to make a charge go away, so two other edits to a booking that has <strong>already started</strong> need <a href="settings-admin.html#admin-mode">Admin Mode</a> as well:</p>
+      <p>After you cancel a booking, the app locks its money. What the app billed stays the same until you reinstate the booking.</p>
+      <p>In the <strong>Edit Booking</strong> dialog of a cancelled booking, these controls are disabled:</p>
       <ul>
-        <li><strong>Moving it to a time that has not started yet</strong> — a new date or start time still in the future. (Otherwise it could be moved forward and then cancelled as "not started", dropping a charge the slot had already earned.) This applies whether the booking is cancelled or not.</li>
-        <li><strong>Changing it so that its total goes down</strong> — for example removing an instrument or shortening the end time.</li>
+        <li><strong>Start Time</strong> and <strong>End Time</strong>.</li>
+        <li><strong>Group / Lab</strong>.</li>
+        <li><strong>Category</strong>.</li>
+        <li><strong>Manual Discount</strong> (Admin Mode only).</li>
+        <li>The instrument picker and the staff picker.</li>
       </ul>
-      <p>Without Admin Mode the save is refused, and until then the Edit Booking dialog shows a note: <em>"This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode."</em> Correcting a started booking within the past (its notes, project or attendees, or moving it to an earlier day), <em>raising</em> its total, and every edit of a booking that has not started yet are unaffected.</p>
-      <p>These two edits are the ones that would undo the charge itself. One thing stays open without Admin Mode: moving a started booking to a different project or to none (the charge is kept, but it leaves the first project's costs). Without Admin Mode a charge that stands cannot be waived, lowered, or escaped by moving the booking to a later time or by changing the cancellation rule or any other billing setting; those all need Admin Mode now.</p>
-      <div class="callout try"><p><strong>🧪 Try it.</strong> With Admin Mode <strong>off</strong>, open a booking from last week that has a cost, and see the note above its Date and Time fields. Remove its instrument and try to save: the app refuses, because the total would go down. Now turn Admin Mode on and try again — it is allowed, and the booking is re-priced.</p></div>
+      <p>A note above the <em>Cost &amp; Time Breakdown</em> says: <q data-app-text>This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.</q></p>
+      <p>You can still edit these details:</p>
+      <ul>
+        <li><strong>Title</strong>, <strong>Date</strong>, <strong>Project</strong> and <strong>Grant</strong>.</li>
+        <li>The attendees, the notes, the action items and the tags.</li>
+      </ul>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Without the lock, a cancelled booking's times or instruments could be changed so that its kept charge quietly became a different amount, and the Project Costs total would stop matching what was actually held. Reinstate it first, make the change, and cancel it again if you need to.</p></div>
+
+      <h2 id="started-charge-stands">The charge of a started booking is hard to undo</h2>
+      <p>Cancelling is not the only way to remove a charge. Two edits of a started booking can remove it. Both edits need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <ul>
+        <li>Move the booking to a date or a start time in the future. This applies to a cancelled booking too.</li>
+        <li>Change the booking so that its total goes down. For example, remove an instrument or make the end time earlier.</li>
+      </ul>
+      <p>Without the first rule, a person could move a started booking to a later time and then cancel it as a booking that did not start. That drops a charge that the slot earned.</p>
+      <p>Without Admin Mode, the app refuses the save. The <strong>Edit Booking</strong> dialog shows this note under the <strong>Title</strong> field: <q data-app-text>This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</q></p>
+      <p>These edits stay open without Admin Mode:</p>
+      <ul>
+        <li>Correct a started booking in the past: its notes, its project, its attendees, or an earlier day.</li>
+        <li>Raise its total.</li>
+        <li>Any edit of a booking that did not start.</li>
+        <li>Move a started booking to a different project or to none. The charge stays, but the booking leaves the costs of the first project.</li>
+      </ul>
+      <p>Without Admin Mode, you cannot waive, lower or avoid a charge that stands. You cannot move the booking to a later time. You cannot change the cancellation rule or any other billing setting.</p>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> With Admin Mode <strong>off</strong>, open a booking from last week that has a cost, and see the note above its Date and Time fields. Remove its instrument and try to save: the app refuses, because the total would go down. Now turn Admin Mode on and try again — it is allowed, and the booking is re-priced.</p></div>
     </section>
 
     <section>
       <h2 id="reinstate">Reinstating a cancelled booking</h2>
-      <p>A cancelled booking immediately frees up its instrument and staff slots for other bookings — that's the whole point of cancelling it. So if you change your mind and reinstate it, the app has to check that slot is still free before putting it back.</p>
+      <p>When you cancel a booking, the app frees its instrument and staff time for other bookings. When you reinstate the booking, the app checks that this time is still free.</p>
       <ol class="steps">
-        <li>Open the cancelled booking (it appears struck-through/grey on the Calendar, or with a <strong>Reinstate</strong> option in its editor).</li>
-        <li>Choose <strong>Reinstate</strong>.</li>
-        <li>The app re-checks for conflicts — the same same-instrument / same-staff-member overlap check a brand-new booking goes through (see <a href="bookings.html#conflicts">Conflicts</a>).</li>
-        <li>If nothing else has taken that slot, the booking is restored and starts blocking it again. If something else was booked into it in the meantime, reinstating is refused with an error explaining the conflict.</li>
+        <li>Open the cancelled booking. The Calendar shows it struck through or gray.</li>
+        <li>Click <strong>Reinstate</strong>. The app checks for conflicts, as for a new booking (see <a href="bookings.html#conflicts">Conflicts</a>).</li>
       </ol>
+      <p>The check covers the same instrument, the same staff member and the booking limits of the instruments. The app does not check the advance notice again.</p>
+      <ul>
+        <li>If no other booking took the slot, the app reinstates the booking. The booking holds the slot again, and its charge counts toward Project Costs as normal.</li>
+        <li>If another booking took the slot, the app refuses with an error that explains the conflict.</li>
+      </ul>
       <figure class="shot">
         <img src="../screenshots/48-booking-cancelled-meetings.png" alt="A cancelled booking in a meeting list, showing its Reinstate action" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/48-booking-cancelled-meetings.png</div>
-        <figcaption>A cancelled booking's row offers Reinstate instead of Cancel.</figcaption>
+        <figcaption>The row of a cancelled booking shows <strong>Reinstate</strong> in place of Cancel.</figcaption>
       </figure>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Cancelling a booking is exactly what makes its slot bookable again — someone else may well have grabbed it in the meantime. Reinstating without re-checking could silently double-book an instrument or a staff member, so the app runs the same conflict check it would for a brand-new booking.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Cancelling a booking is exactly what makes its slot bookable again — someone else may well have grabbed it in the meantime. Reinstating without re-checking could silently double-book an instrument or a staff member, so the app runs the same conflict check it would for a brand-new booking.</p></div>
     </section>
 
     <section>
       <h2 id="when-delete">When you get a true delete instead</h2>
-      <p>Occasionally, cancelling offers to delete the booking outright rather than just cancel it. That only happens when the booking is an empty note: no attendees, no instruments, no staff, and no cost recorded against it — there's genuinely no record worth keeping.</p>
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> A true delete is permanent — there's no undo (see <a href="rough-edges.html#no-undo">No undo</a>). It's only ever offered when the booking carries nothing to lose.</p></div>
-      <p>Any booking that has attendees, instruments, staff, or a cost above zero is cancelled instead, never deleted — that's the whole reason cancelling exists as a separate action from deleting.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Click <strong>Delete</strong> only if you want to remove the booking for good. A delete is permanent, and the title, notes, action items and tags are lost (see <a href="rough-edges.html#no-undo">No undo</a>).</p></div>
+      <p>If you cancel an empty note, the app offers to delete the booking. An empty note has no attendees, no instruments, no staff and no cost. It has no record to keep.</p>
+      <p>The app cancels a booking, and does not delete it, if the booking has attendees, instruments, staff or a cost above 0.</p>
     </section>
 
     <section>
       <h2 id="costs-view">How cancelled bookings look in Project Costs</h2>
-      <p>A project's Costs card lists every booking's charge, and marks cancelled ones clearly rather than just removing them:</p>
+      <p>The <strong>Project Costs</strong> card of a project lists the charge of every booking. The card marks a cancelled booking with a badge. It does not remove the booking.</p>
 
       <figure class="shot">
         <img src="../screenshots/30-project-costs-list.png" alt="A project's Costs card listing every booking's charge" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/30-project-costs-list.png</div>
-        <figcaption>The Costs card on a project's detail page — one row per booking, each with its own charge.</figcaption>
+        <figcaption>The <strong>Project Costs</strong> card on the detail screen of a project. One row shows the charge of each booking.</figcaption>
       </figure>
 
       <ul>
-        <li>A cancelled booking whose charge was dropped or waived shows a <strong>"Cancelled"</strong> badge, with its amount struck through and counted as 0 toward the running total.</li>
-        <li>A cancelled booking whose charge still stands shows a <strong>"Cancelled · charged"</strong> badge, and its amount still counts toward the running total.</li>
+        <li>If the app dropped or waived the charge, the row shows a <strong>Cancelled</strong> badge. The charge is struck through and counts as 0 in the total of the card.</li>
+        <li>If the charge stands, the row shows a <strong>Cancelled · charged</strong> badge. The charge counts in the total of the card.</li>
       </ul>
       <figure class="shot">
         <img src="../screenshots/47-booking-cancelled-costs.png" alt="Project Costs list showing a cancelled-but-charged booking with its badge and amount" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/47-booking-cancelled-costs.png</div>
-        <figcaption>A "Cancelled · charged" badge means the slot was held before cancellation, so the amount still counts.</figcaption>
+        <figcaption>A <strong>Cancelled · charged</strong> badge means the facility held the slot, so the charge still counts.</figcaption>
       </figure>
 
       <figure class="shot">
         <img src="../screenshots/36-project-costs-running-total.png" alt="The Costs card's running total at the bottom of the list" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/36-project-costs-running-total.png</div>
-        <figcaption>The running total at the bottom of the card — cancelled-and-waived rows count as 0 toward it, cancelled-and-charged rows still count.</figcaption>
+        <figcaption>The total of the card. A row with a waived charge counts as 0. A row with a charge that stands counts in full.</figcaption>
       </figure>
 
-      <p>This is the same rule the <a href="reports.html#two-rules">Reports &amp; Utilization</a> screen uses for money, so a project's Costs card and the facility-wide Reports totals never disagree about what's owed.</p>
+      <p>The <a href="reports.html#two-rules">Reports &amp; Utilization</a> screen uses the same rule for money. The totals on the two screens agree.</p>
     </section>
 
     <section>
-      <h2 id="service-entries">Service entries are cancelled the same way — with their own dialog</h2>
-      <p>A standalone <strong>service entry</strong> — billable work logged directly against a project, without going through a booking — follows the same core idea: cancelling one never deletes it. It isn't tied to a start time the way a booking is (a service entry has no schedule slot to hold), so it does not read the Before/After Start Time settings above. Instead its charge simply stands unless it is waived, and every service-entry action needs <strong>Admin Mode</strong>: cancelling an entry that has a charge asks the keep-or-waive question directly, and with Admin Mode off the Cancel button is greyed out. Its quantity and rate are locked while it is cancelled. See <a href="service-entries.html">Service Entries</a> for the full walkthrough.</p>
+      <h2 id="service-entries">Service entries are cancelled the same way, with their own dialog</h2>
+      <p>A <strong>service entry</strong> is billable work that you log on a project, without a booking. The app never deletes a cancelled service entry.</p>
+      <p>A service entry has no start time. It does not use the <strong>Before Start Time</strong> and <strong>After Start Time</strong> rules. The charge of a service entry stands unless a person waives it.</p>
+      <p>Every action on a service entry needs <strong>Admin Mode</strong>:</p>
+      <ul>
+        <li>If the entry has a charge, the app asks you to keep or waive the charge.</li>
+        <li>If the entry has no charge, the app asks for a plain confirmation.</li>
+        <li>Without Admin Mode, the <strong>Cancel Entry</strong> button is disabled.</li>
+        <li>While the entry is cancelled, its quantity and its rate are locked.</li>
+      </ul>
+      <p>See <a href="service-entries.html">Service Entries</a> for the full procedure.</p>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>You cancel a booking that starts tomorrow and already has a cost of 150 on it. Does the 150 still count?</summary>
         <p>Its start time hasn't passed, so this follows your facility's <strong>Before Start Time</strong> setting — dropped by default, unless your facility has changed that setting to keep it. Admin Mode has no effect on a before-start cancellation either way.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>Without Admin Mode turned on, can you cancel a started booking and drop its charge?</summary>
         <p>Only if your facility's <strong>After Start Time</strong> setting is set to "Charge Dropped." With Admin Mode off, a started booking with a charge above zero just follows that setting automatically — by default that means the charge stands, but a facility that has switched the setting to "dropped" will see it dropped even with Admin Mode off. Admin Mode's three-way dialog is what lets you override that setting on a single booking, either way.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>A booking was cancelled with its charge kept. Can you now shorten its end time to bring the charge down?</summary>
         <p>No. A cancelled booking is locked for money: its times, instruments, staff and billing are greyed out until you reinstate it.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>A booking that started yesterday has a charge. Without Admin Mode, can you move it to next week?</summary>
         <p>No. Moving a started booking to a time that has not started yet needs Admin Mode, because otherwise it could be cancelled as "not started" and its charge dropped. Moving it to an earlier day, or editing its notes, is fine.</p>
       </details>
-      <details class="quiz-q">
+      <details class="quiz-q" data-layer="explain">
         <summary>Why might reinstating a cancelled booking fail?</summary>
         <p>Because reinstating re-checks for scheduling conflicts, and something else — another booking using the same instrument or the same facility staff member at an overlapping time — may have taken that slot while the booking was cancelled.</p>
       </details>

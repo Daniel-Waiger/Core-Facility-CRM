@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 14</p>
       <h1>Backups, Restore &amp; Exports</h1>
-      <p class="lede">Save your data to a file, bring it back, move it to a new computer, and hand out reports without risking the one copy you have.</p>
+      <p class="lede">Save your data to a file, bring the data back, move the data to a new computer, and hand out reports. The backup file protects the only copy of your data.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Export a full backup of everything in your tracker, including uploaded files</li>
@@ -40,114 +40,138 @@
 
     <section>
       <h2 id="json-backup">Exporting a backup</h2>
-      <p>A backup is a single file that contains your entire tracker — every project, person, instrument, milestone, and booking, plus any files you've uploaded to projects. It's the only way to move your data anywhere, and the only way to protect it against something going wrong on this device.</p>
+      <p>A backup is one file. The file contains your whole tracker: every project, person, instrument, milestone and booking. The file also contains the files that you uploaded to projects.</p>
+      <p>The backup file is the only way to move your data. It is also the only way to protect your data against a fault on this device.</p>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> from the sidebar.</li>
-        <li>Find <strong>Export Backup</strong> under "Portable Data &amp; Backups."</li>
-        <li>Click it. Your browser downloads a single file — treat it like any other important document.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Portable Data &amp; Backups</strong> card.</li>
+        <li>Click <strong>Export Backup (.json)</strong>. Your browser downloads one file.</li>
       </ol>
+      <p>Keep the file as you keep any other important document.</p>
 
       <figure class="shot">
         <img src="../screenshots/14-settings.png" alt="Settings screen showing the Portable Data and Backups section" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/14-settings.png</div>
-        <figcaption>The Portable Data &amp; Backups section of Settings, where Export Backup and Restore from Backup live.</figcaption>
+        <figcaption>The <strong>Portable Data &amp; Backups</strong> card in Settings. The card has the buttons <strong>Export Backup (.json)</strong> and <strong>Restore from Backup</strong>.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> Your data <a href="big-ideas.html#your-data-lives-here">lives only in this browser on this device</a> — there is no server copy sitting somewhere safe. A backup file is the one thing that exists outside that browser, so it's the only real safety net you have.</p></div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Any file you've uploaded to a project — a PDF, an image, a document — travels inside this same backup file. You don't need to back those up separately, and you can't split them out; restoring the backup brings the files back along with everything else.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Your data <a href="big-ideas.html#your-data-lives-here">lives only in this browser on this device</a> — there is no server copy sitting somewhere safe. A backup file is the one thing that exists outside that browser, so it's the only real safety net you have.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A backup file also holds each file that you uploaded to a project, for example a PDF, an image or a document. You do not back up these files separately. You cannot split them from the backup. A restore brings the files back with all other data.</p></div>
     </section>
 
     <section>
       <h2 id="restore">Restoring a backup</h2>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Export a backup of your current data before you restore a backup. If you do not, the restore deletes all your current data and you cannot undo it. The restore replaces every project, person, booking and setting with the content of the file. The app does not merge the two sets of data.</p></div>
+
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on — restoring replaces everything, so it needs it. (Exporting a backup does not.)</li>
-        <li>Open <strong>Settings</strong> and find <strong>Restore from Backup</strong>.</li>
-        <li>Choose the backup file you want to load.</li>
-        <li>Confirm when asked — this is the moment that matters, read the next warning before you click through it. The confirmation itself mentions the automatic safety copy described below.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. A restore replaces all data, so it needs Admin Mode. An export of a backup does not need Admin Mode.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Click <strong>Restore from Backup</strong>. Your browser opens a file picker.</li>
+        <li>Select the backup file that you want to load.</li>
+        <li>Read the <strong>Restore Facility Backup</strong> dialog. It shows the number of projects, people, instruments, bookings and milestones now and in the file.</li>
+        <li>Click <strong>Restore</strong>. The app downloads a safety copy of your current data first. Then the app replaces the data and shows <q data-app-text>Database restored successfully</q>.</li>
       </ol>
+      <p>If the file is not a valid backup, the app refuses the file and shows a message. The app also refuses a backup from the demo sandbox when you restore into real facility data.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Restoring a backup <strong>replaces everything currently in your tracker</strong> — every project, person, booking, and setting is thrown away and swapped for whatever is in the file you're restoring. There is no merge and no undo. Make it a habit: <strong>export a fresh backup of what you have right now, before you restore anything else</strong> — even if you're sure you don't need the current data, a thirty-second export costs you nothing and a mistaken restore cannot be undone.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The safety copy is a file with a name like <code>core-facility-pre-restore-backup-2026-09-06.json</code>. The app downloads it just before the restore replaces the database. The app skips the safety copy only if your tracker is empty. Export your own backup first. The safety copy is a second protection.</p></div>
 
-      <div class="callout tip"><p><strong>💡 Tip — a safety copy now happens for you automatically.</strong> The moment before a restore actually replaces your database, the app downloads its own backup of whatever is currently in your tracker — a file named something like <code>core-facility-pre-restore-backup-2026-09-06.json</code>. It's skipped only when your tracker is already empty, since there's nothing worth saving in that case. This isn't a reason to skip exporting your own backup first — think of it as a second safety net under the one you already have, in case you restore without remembering to export.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A restore has to fully swap the database out from under the app, so there's no safe way to keep "a bit of both." Treating restore as all-or-nothing is simpler and far less error-prone than trying to merge two sets of projects and bookings automatically and guessing which one you meant. The automatic pre-restore download exists for exactly the moment someone clicks Restore without having exported first — it means even that mistake still leaves a recovery file sitting in Downloads.</p></div>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A restore has to fully swap the database out from under the app, so there's no safe way to keep "a bit of both." Treating restore as all-or-nothing is simpler and far less error-prone than trying to merge two sets of projects and bookings automatically and guessing which one you meant. The automatic pre-restore download exists for exactly the moment someone clicks Restore without having exported first — it means even that mistake still leaves a recovery file sitting in Downloads.</p></div>
-
-      <div class="callout try"><p><strong>🧪 Try it.</strong> With the demo sandbox open, export a backup. Then go add a throwaway project — call it "Test Delete Me" — and restore the backup you just made. Confirm the throwaway project is gone, and check your Downloads folder for the automatic pre-restore safety copy the app made along the way. This is exactly the safety net you'd rely on for real data.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> With the demo sandbox open, export a backup. Then go add a throwaway project — call it "Test Delete Me" — and restore the backup you just made. Confirm the throwaway project is gone, and check your Downloads folder for the automatic pre-restore safety copy the app made along the way. This is exactly the safety net you'd rely on for real data.</p></div>
     </section>
 
     <section>
       <h2 id="auto-backup">Automatic daily backup</h2>
-      <p>You don't have to remember to export manually. The tracker can do it for you in the background.</p>
+      <p>The app can make a backup for you. It makes the backup while the app is open in your browser.</p>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> and turn on <strong>Automatic Daily Backup</strong>.</li>
-        <li>Leave the app open in your browser from time to time — the backup runs roughly once every 24 hours while the tracker is open, and is skipped automatically if there's nothing worth backing up yet.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Automatic Daily Backup</strong> setting.</li>
+        <li>Select the <strong>Enabled</strong> check box. By default, the app selects this check box.</li>
       </ol>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Automatic daily backup still produces ordinary downloaded files (unless you also set up the silent folder below) — it's worth occasionally checking your downloads to make sure they're actually landing somewhere, and periodically clearing out old ones.</p></div>
+      <p>The backup runs about once every 24 hours while the app is open. Keep the app open in your browser from time to time. The app skips the backup if there is no data yet.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> An automatic backup is a normal downloaded file, unless you set up the silent folder (see below). Check from time to time that the files are in your downloads. Delete old files from time to time.</p></div>
     </section>
 
     <section>
       <h2 id="silent-folder">The silent backup folder</h2>
-      <p>Normally, every backup — automatic or manual — triggers a browser download, landing in your Downloads folder and prompting a save dialog. If you're on Chrome or Edge, you can skip that and have backups written quietly into a folder you choose.</p>
+      <p>Normally, the app downloads each automatic backup as a file. Your browser puts the file in the Downloads folder and can show a save dialog.</p>
+      <p>In Chrome or Edge, you can choose a folder for the automatic backups. The app then writes the backups to the folder with no download prompt. A manual <strong>Export Backup (.json)</strong> always downloads a file.</p>
+      <p>This feature works only in Chrome and Edge (and other browsers with the same engine). It is not available in Firefox or Safari. In these browsers the app downloads the automatic backups.</p>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> and find the <strong>Silent Backup Folder</strong> option.</li>
-        <li>Pick a folder on your computer when your browser asks.</li>
-        <li>From then on, automatic (and manual) backups are written straight into a <strong>backups</strong> subfolder inside the one you chose, with no download prompt.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Silent Backup Folder</strong> setting.</li>
+        <li>Click <strong>Choose App Folder</strong>. Your browser asks you for a folder.</li>
+        <li>Select a folder on your computer.</li>
       </ol>
+      <p>The app creates a <strong>backups</strong> subfolder in the folder that you selected. From then on, each automatic backup goes to that subfolder with no download prompt. Each automatic backup is a JSON backup and an XLSX export.</p>
+      <p>To use another folder, click <strong>Change Folder</strong>. To go back to downloads, click <strong>Disable</strong>.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> This feature only works in Chrome and Edge (or other browsers built on the same engine) — it isn't available in Firefox or Safari, where automatic backups fall back to a normal download instead. Also, the browser can forget the permission after you restart it; if silent backups stop appearing, come back to Settings and click <strong>Re-enable</strong> to grant folder access again. See <a href="rough-edges.html#silent-backup-regrant">this rough edge</a> for more.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> After you restart the browser, the browser can forget the permission for the folder. Then the app downloads the automatic backups. To write to the folder again, click <strong>Re-enable</strong> in Settings. See <a href="rough-edges.html#silent-backup-regrant">this rough edge</a> for more.</p></div>
     </section>
 
     <section>
       <h2 id="move-computers">Move your data to a new computer</h2>
-      <p>Because your data lives only in this browser, moving to a new computer (or a new browser, or handing the facility off to someone else) means moving the backup file across, not "logging in" anywhere.</p>
+      <p>Your data lives only in this browser. To move to a new computer, a new browser, or a new owner of the facility, you move the backup file. You do not log in anywhere.</p>
+
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Enter new data on only one computer after the move. If you enter bookings on both computers, the two copies differ and neither backup is the real one. To change the computer for new data, export a backup on one computer and restore it on the other computer each time.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that the new computer holds no data that you need. If it does, the restore deletes that data. The restore replaces all data on the new computer.</p></div>
+
       <ol class="steps">
-        <li>On the <strong>old</strong> computer, open <strong>Settings</strong> and click <strong>Export Backup</strong>. This downloads a single file — note where it lands.</li>
-        <li>Copy that file to the new computer — by USB drive, cloud storage folder, email attachment to yourself, or however you'd normally move a file.</li>
-        <li>On the <strong>new</strong> computer, open the tracker in a browser for the first time. If the welcome screen appears, there's no need to choose either option on it — just proceed to the next step, since restoring will replace whatever is there either way.</li>
-        <li>Open <strong>Settings</strong> on the new computer, click <strong>Restore from Backup</strong>, and choose the file you copied over.</li>
-        <li>Confirm the restore. Your projects, people, instruments, milestones, bookings — and any uploaded files — now all exist on the new computer, exactly as they were when you exported.</li>
-        <li>Double-check a project or two to confirm everything came across, then you're free to keep working from the new computer.</li>
+        <li>On the <strong>old</strong> computer, click <strong>Settings</strong> in the sidebar.</li>
+        <li>Click <strong>Export Backup (.json)</strong>. Your browser downloads one file. Note the folder of the file.</li>
+        <li>Copy the file to the new computer. Use a USB drive, a cloud storage folder or an email attachment to yourself.</li>
+        <li>On the <strong>new</strong> computer, open the app in a browser for the first time.</li>
+        <li>If the welcome screen appears, do not choose an option on it. The restore replaces the data in all cases.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>Settings</strong> in the sidebar, then click <strong>Restore from Backup</strong>.</li>
+        <li>Select the file that you copied.</li>
+        <li>Click <strong>Restore</strong> in the dialog. The app restores your projects, people, instruments, milestones, bookings and uploaded files.</li>
+        <li>Open a project or two. Make sure that all data is there.</li>
       </ol>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> There's no account and no server in the middle, so there's nothing to "sign into" on the new machine — the backup file <em>is</em> the entire transfer mechanism. See <a href="big-ideas.html#backups-are-not-sync">Backups are not sync</a> for why the two computers won't silently stay in step afterward.</p></div>
-
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> After this move, the old computer's copy is now out of date — if you keep entering bookings on the old computer too, the two will drift apart and neither backup will be "the real one" anymore. Pick one computer to be the working copy going forward, or export-and-restore between them every time you switch.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> There's no account and no server in the middle, so there's nothing to "sign into" on the new machine — the backup file <em>is</em> the entire transfer mechanism. See <a href="big-ideas.html#backups-are-not-sync">Backups are not sync</a> for why the two computers won't silently stay in step afterward.</p></div>
     </section>
 
     <section>
       <h2 id="project-exports">Exporting a single project's report</h2>
-      <p>Open any project's detail page to export a polished report of just that project — useful for sharing progress with a PI, a funding body, or your own records.</p>
+      <p>Open the detail screen of a project to export a report of this one project. Use the report to share progress with a PI or a funder, or to keep your own records.</p>
+      <ol class="steps">
+        <li>Click <strong>Projects</strong> in the sidebar.</li>
+        <li>Click the project.</li>
+        <li>Click <strong>XLSX</strong>, <strong>DOCX</strong> or <strong>PDF</strong>. Your browser downloads the report.</li>
+      </ol>
       <div class="table-wrap">
       <table>
-        <thead><tr><th>Format</th><th>Best for</th><th>What's in it</th></tr></thead>
+        <thead><tr><th>Format</th><th>Best for</th><th>What is in it</th></tr></thead>
         <tbody>
-          <tr><td>XLSX (spreadsheet)</td><td>Crunching numbers yourself, importing into other tools</td><td>Project details, milestones, team, bookings and their costs, as structured rows and columns</td></tr>
-          <tr><td>DOCX (Word document)</td><td>A readable written summary to send someone</td><td>The same information laid out as prose — headings, paragraphs, and bulleted lists — ready to print or attach to an email</td></tr>
-          <tr><td>PDF</td><td>A final, non-editable copy for records or signatures</td><td>Same content as the DOCX, fixed in place so it looks the same on any device</td></tr>
+          <tr><td>XLSX (spreadsheet)</td><td>Your own calculations with the numbers. Import into other tools.</td><td>The project details, milestones, team, bookings and the costs of the bookings, as rows and columns.</td></tr>
+          <tr><td>DOCX (Word document)</td><td>A written summary to send to a person.</td><td>The same information as text, with headings, paragraphs and bullet lists. You can print it or attach it to an email.</td></tr>
+          <tr><td>PDF</td><td>A final copy that nobody can edit, for records or signatures.</td><td>The same content as the DOCX. The layout is fixed, so the PDF looks the same on any device.</td></tr>
         </tbody>
       </table>
       </div>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> All three formats are generated from the same underlying numbers used in <a href="reports.html">Reports</a> and the project's own cost view, so you never have to worry about one export disagreeing with another.</p></div>
-      <div class="callout tip"><p><strong>💡 Hebrew, Cyrillic and Greek names print correctly in the PDF</strong> — including a Hebrew name, which is drawn right-to-left the way it's meant to be read. The font this needs ships with the app and is kept offline alongside it, so it works without a connection. If for any reason the font can't be loaded, the export still completes but non-Latin characters won't display correctly, and a message says so. Arabic script isn't covered by that font. The DOCX and XLSX exports have never had this limitation, since Word and Excel supply their own fonts.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> All three formats use the same numbers as <a href="reports.html">Reports</a> and the cost view of the project. One export cannot disagree with another.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The PDF shows Hebrew, Cyrillic and Greek names correctly. A Hebrew name is drawn from right to left. The font for this is part of the app and is stored offline, so it works without a connection. If the app cannot load the font, the export completes, but non-Latin characters do not display correctly. A message tells you this.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The font does not cover Arabic script. The DOCX and XLSX exports do not have this limit, because Word and Excel supply their own fonts.</p></div>
     </section>
 
     <section>
-      <h2 id="export-all">Export All — the facility-wide report</h2>
-      <p>From the main <strong>Projects</strong> registry, the <strong>Export All</strong> button produces one spreadsheet covering every project in the facility at once — handy for a facility-wide review instead of project-by-project.</p>
+      <h2 id="export-all">Export All: the facility-wide report</h2>
+      <p>The <strong>Export All</strong> button on the <strong>Projects</strong> screen makes one spreadsheet for every project in the facility. Use it for a review of the whole facility.</p>
       <ol class="steps">
-        <li>Open <strong>Projects</strong> from the sidebar.</li>
-        <li>Click <strong>Export All</strong> near the top of the registry.</li>
-        <li>An XLSX spreadsheet downloads, with every project's details, milestones, and costs as rows you can sort, filter, or pivot in your own spreadsheet program.</li>
+        <li>Click <strong>Projects</strong> in the sidebar.</li>
+        <li>Click <strong>Export All</strong> near the top of the screen. Your browser downloads an XLSX spreadsheet.</li>
       </ol>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A single project's report reads best as a document (DOCX/PDF) because there's a natural narrative — "here's this one project's story." A facility-wide export is really a dataset, not a story, so it only comes as a spreadsheet, which is what you'd want to actually analyze it in anyway.</p></div>
+      <p>The spreadsheet has the details, the milestones and the costs of each project as rows. You can sort, filter or pivot these rows in your own spreadsheet program.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A single project's report reads best as a document (DOCX/PDF) because there's a natural narrative — "here's this one project's story." A facility-wide export is really a dataset, not a story, so it only comes as a spreadsheet, which is what you'd want to actually analyze it in anyway.</p></div>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>You're about to restore an old backup because you need one record that's in it. What should you do first, and why?</summary><p>Export a fresh backup of your current data first. Restoring replaces everything currently in the tracker with no merge and no undo — if you don't save today's data first, you'll lose it the moment you restore the old file.</p></details>
-      <details class="quiz-q"><summary>You set up the silent backup folder in Chrome, but a week later you notice no new backups have appeared. What's the likely cause and fix?</summary><p>Chrome (and Edge) can forget the folder permission after the browser restarts. Go to Settings and click Re-enable to grant access to the folder again.</p></details>
-      <details class="quiz-q"><summary>You want to email a PI a clean summary of their project's progress. Which export format should you pick, and why not the facility-wide Export All?</summary><p>Export the project as a DOCX (or PDF) from its own detail page — it reads as prose, ready to send. Export All is a facility-wide spreadsheet covering every project, not a readable single-project summary.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You're about to restore an old backup because you need one record that's in it. What should you do first, and why?</summary><p>Export a fresh backup of your current data first. Restoring replaces everything currently in the tracker with no merge and no undo — if you don't save today's data first, you'll lose it the moment you restore the old file.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You set up the silent backup folder in Chrome, but a week later you notice no new backups have appeared. What's the likely cause and fix?</summary><p>Chrome (and Edge) can forget the folder permission after the browser restarts. Go to Settings and click Re-enable to grant access to the folder again.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You want to email a PI a clean summary of their project's progress. Which export format should you pick, and why not the facility-wide Export All?</summary><p>Export the project as a DOCX (or PDF) from its own detail page — it reads as prose, ready to send. Export All is a facility-wide spreadsheet covering every project, not a readable single-project summary.</p></details>
     </section>
 
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
