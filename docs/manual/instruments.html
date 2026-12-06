@@ -23,11 +23,11 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 7</p>
       <h1>Instruments</h1>
-      <p class="lede">Every microscope, sequencer, or piece of equipment your facility offers gets an entry here — including how it's billed.</p>
+      <p class="lede">Every microscope, sequencer or other piece of equipment of your facility has an entry in the app. Each entry includes the way that the app bills the instrument.</p>
     </header>
 
-    <section class="learn-box">
-      <h2 id="what-youll-learn">What you'll be able to do</h2>
+    <section class="learn-box" data-layer="explain">
+      <h2 id="what-youll-learn">What you can do</h2>
       <ul>
         <li>Add an instrument, including its cost and how that cost is billed.</li>
         <li>Understand the difference between billing "per time" and billing "per unit."</li>
@@ -40,133 +40,193 @@
 
     <section>
       <h2 id="add-an-instrument">Adding an instrument</h2>
-      <p>Adding, editing, retiring and restoring instruments needs <a href="settings-admin.html#admin-mode">Admin Mode</a> — and so does recording who has been trained on one. A new, empty workspace starts with Admin Mode off, so turn it on with the <strong>Admin Mode</strong> switch in the top bar before adding your first instrument. With it off the buttons are greyed out, with a hint on hover.</p>
+      <p>Admin Mode must be on to add, edit, retire or restore an instrument. Admin Mode must also be on to record the training of a person on an instrument (see <a href="settings-admin.html#admin-mode">Admin Mode</a>). A new, empty workspace starts with Admin Mode off. With Admin Mode off, the app disables the buttons and shows a hint when you point at a button.</p>
       <ol class="steps">
-        <li>Go to <strong>Instruments</strong> in the sidebar.</li>
-        <li>Choose <strong>Add Instrument</strong>.</li>
-        <li>Enter a name. If another instrument already has that name, the app asks whether to continue.</li>
-        <li>Pick a Modality from the list, or add a new one.</li>
-        <li>Set the <strong>Operational Status</strong> — see <a href="#operational-status">below</a>.</li>
-        <li>Add a location and any configuration notes, if useful.</li>
-        <li>Set the <strong>Cost</strong> and choose what it's <strong>Billed per</strong> — see the next section, this is the part that decides how much a booking costs.</li>
-        <li>Save.</li>
+        <li>If Admin Mode is off, turn on the <strong>Admin Mode</strong> switch in the top bar.</li>
+        <li>Click <strong>Instruments</strong> in the sidebar.</li>
+        <li>Click <strong>Add Instrument</strong>. The <strong>Add Core Instrument</strong> dialog opens.</li>
+        <li>In <strong>Instrument Name</strong>, type a name. If another instrument has the same name, the app asks if you want to continue.</li>
+        <li>In the <strong>Modality / Technique</strong> list, select a modality. To add a new modality, click <strong>Add New</strong> (see <a href="big-ideas.html#add-new">The Big Ideas</a>).</li>
+        <li>In the <strong>Operational Status</strong> list, select a status (see <a href="#operational-status">Operational status</a>).</li>
+        <li>Optional: in <strong>Location</strong> and <strong>Configuration Notes</strong>, type a location and notes.</li>
+        <li>In <strong>Cost</strong>, type the price of the instrument.</li>
+        <li>In the <strong>Billed per</strong> list, select the unit of the cost. This choice and the cost decide the price of a booking (see <a href="#cost-billed-per">Cost &amp; "Billed per"</a>).</li>
+        <li>Optional: in <strong>Booking Constraints</strong>, type <strong>Min Duration (mins)</strong>, <strong>Max Duration (mins)</strong>, <strong>Min Gap (mins)</strong> and <strong>Min Notice (hours)</strong>.</li>
+        <li>Optional: in <strong>Supervising Staff</strong>, add the staff members who supervise the instrument.</li>
+        <li>Click <strong>Save Instrument</strong>.</li>
       </ol>
       <figure class="shot">
         <img src="../screenshots/12-instruments.png" alt="The Instruments inventory list showing name, modality, status, cost, unit, and project count columns" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/12-instruments.png</div>
-        <figcaption>The Instruments inventory — every piece of equipment your facility tracks, at a glance.</figcaption>
+        <figcaption>The Instruments screen lists each piece of equipment that your facility tracks.</figcaption>
       </figure>
-      <p>An instrument's own numbers must make sense: <strong>negative amounts are refused</strong> (cost, minimum and maximum duration, minimum gap, minimum notice), and the <strong>Max Duration cannot be shorter than the Min Duration</strong> — that would make every booking on the instrument fail. An instrument saved before this rule, with a maximum below its minimum, can still be edited for other things; the check applies when you change one of those two numbers. In the same way, an older instrument that already holds a negative cost or limit can still be edited for other things, and the rule applies when you change that figure.</p>
+      <p>The numbers of an instrument must be correct. The app refuses these values:</p>
+      <ul>
+        <li>A negative <strong>Cost</strong>, <strong>Min Duration</strong>, <strong>Max Duration</strong>, <strong>Min Gap</strong> or <strong>Min Notice</strong>.</li>
+        <li>A <strong>Max Duration</strong> that is shorter than the <strong>Min Duration</strong>. With this value, every booking on the instrument fails.</li>
+      </ul>
+      <p>Older data can hold an instrument with a Max Duration below its Min Duration. Older data can also hold an instrument with a negative cost or limit. You can still edit the other fields of these instruments. The app checks the rule only when you change that figure.</p>
     </section>
 
     <section>
-      <h2 id="cost-billed-per">Cost & "Billed per" — with worked examples</h2>
-      <p>Every instrument has a <strong>Cost</strong> and a setting for what that cost is <em>per</em>. This single choice controls how the price is calculated every time the instrument is used on a booking. There are two shapes it can take:</p>
+      <h2 id="cost-billed-per">Cost &amp; "Billed per", with worked examples</h2>
+      <p>Every instrument has a <strong>Cost</strong> and a <strong>Billed per</strong> unit. The unit decides how the app calculates the price each time a booking uses the instrument. There are two methods:</p>
       <ul>
-        <li><strong>Billed per time</strong> — the cost is a price per hour. The final charge is that price multiplied by how long the booking lasted.</li>
-        <li><strong>Billed per unit</strong> (the same idea also covers "weight" and "other") — the cost is a price per single unit of something else entirely — a sample, a run, a gram, a plate. Instead of using the booking's length, whoever creates the booking types in how many units were used, and the charge is that price multiplied by that number.</li>
+        <li><strong>Billed per time</strong>: The cost is a price for each hour. The charge is that price multiplied by the length of the booking.</li>
+        <li><strong>Billed per unit</strong>: The cost is a price for one unit of something else, for example a sample, a run, a gram or a plate. The person who makes the booking types the number of units. The charge is the price multiplied by that number. The values "weight" and "other" use the same method.</li>
       </ul>
       <div class="callout math">
-        <p><strong>🧮 The math — time example.</strong> Say a confocal microscope costs <strong>$100 per hour</strong> and is billed per time. A researcher books it from 9:00 to 11:30 — that's 2.5 hours. The instrument charge is:</p>
-        <p>$100 × 2.5 hours = <strong>$250</strong></p>
-        <p>No one has to type a duration by hand — the booking's start and end time already give the length, and the app multiplies automatically.</p>
+        <p><strong>🧮 The math: time example.</strong> A confocal microscope costs <strong>$100 per hour</strong>. The app bills the microscope per time. A researcher books the microscope from 9:00 to 11:30. The booking lasts 2.5 hours. The instrument charge is:</p>
+        <p>charge = $100 × 2.5 hours = <strong>$250</strong></p>
+        <p>$100 is the cost for each hour. 2.5 hours is the length of the booking. You do not type a duration. The app finds the length from the start time and the end time, and multiplies it by the cost.</p>
       </div>
       <div class="callout math">
-        <p><strong>🧮 The math — per-unit example.</strong> Say a sequencer costs <strong>$40 per sample</strong> and is billed per unit (not per time). A booking on that instrument runs 12 samples through it. The instrument charge is:</p>
-        <p>$40 × 12 samples = <strong>$480</strong></p>
-        <p>Here the booking's length doesn't matter at all for this line — what matters is the number typed in on the booking (12 samples), because the instrument isn't billed by the clock.</p>
+        <p><strong>🧮 The math: per-unit example.</strong> A sequencer costs <strong>$40 per sample</strong>. The app bills the sequencer per unit and not per time. A booking runs 12 samples through the sequencer. The instrument charge is:</p>
+        <p>charge = $40 × 12 samples = <strong>$480</strong></p>
+        <p>$40 is the cost for each sample. 12 samples is the number that you type in the booking. For this line, the length of the booking does not matter. The app does not bill this instrument by time.</p>
       </div>
       <figure class="shot">
         <img src="../screenshots/24-instrument-cost-unit-fields.png" alt="Instrument edit form showing the Cost field and a Billed per selector with time, unit, weight, and other options" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/24-instrument-cost-unit-fields.png</div>
-        <figcaption>The Cost and "Billed per" fields — this choice decides whether a booking's length or a typed-in amount drives the charge.</figcaption>
+        <figcaption>The <strong>Cost</strong> and <strong>Billed per</strong> fields. This choice decides if the length of the booking or a typed amount sets the charge.</figcaption>
       </figure>
       <figure class="shot">
         <img src="../screenshots/31-instruments-list-cost-unit.png" alt="Instruments list showing the cost and unit columns for several instruments" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/31-instruments-list-cost-unit.png</div>
-        <figcaption>The inventory list shows each instrument's cost and billing unit side by side.</figcaption>
+        <figcaption>The Instruments list shows the cost and the billing unit of each instrument next to each other.</figcaption>
       </figure>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> Not every instrument makes sense to charge by the clock — a sequencing run might take the same three hours whether it processes 4 samples or 40, so charging by time alone wouldn't reflect the real cost. Letting each instrument choose its own billing shape means the numbers on your invoice actually match how that piece of equipment is really used.</p>
       </div>
       <div class="callout tip">
-        <p><strong>💡 Tip.</strong> This is only one line of a booking's total cost — instruments booked alongside facility staff time, discounts, overhead, and tax all combine into the final number. For the complete walkthrough of how all of that adds up, see <a href="costs-math.html#worked-example">How Costs Are Calculated</a>.</p>
+        <p><strong>💡 Note.</strong> The instrument charge is one line of the total of a booking. Facility staff time, discounts, overhead and tax also change the total. For the full calculation, see <a href="costs-math.html#worked-example">How Costs Are Calculated</a>.</p>
       </div>
     </section>
 
     <section>
       <h2 id="operational-status">Operational status</h2>
-      <p>Each instrument carries one of four statuses, which you can update any time from its record:</p>
+      <p>Each instrument has one of four statuses. You can change the status at any time in the record of the instrument.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Status</th><th>Meaning</th></tr></thead>
           <tbody>
-            <tr><td>Available</td><td>Ready to be booked.</td></tr>
-            <tr><td>In-use</td><td>Currently occupied by a session.</td></tr>
-            <tr><td>Maintenance</td><td>Being serviced or calibrated.</td></tr>
-            <tr><td>Down</td><td>Out of service.</td></tr>
+            <tr><td>Available</td><td>The instrument is ready for booking.</td></tr>
+            <tr><td>In-use</td><td>A session uses the instrument now.</td></tr>
+            <tr><td>Maintenance</td><td>Staff service or calibrate the instrument.</td></tr>
+            <tr><td>Down</td><td>The instrument is out of service.</td></tr>
           </tbody>
         </table>
       </div>
-      <p>This status doesn't hard-block a booking: it's a flag you set to communicate the instrument's real-world state to everyone browsing the inventory, and the booking form still lets you book time on it. When you try to book an instrument marked Maintenance or Down, the app warns you and asks you to confirm before saving, so a booking made against it is never an accident.</p>
+      <p>The status does not block a booking. The status tells everyone who looks at the list what the real state of the instrument is. The booking dialog still lets you book time on the instrument.</p>
+      <p>If you book an instrument with the status Maintenance or Down, the app warns you. The app asks you to confirm before it saves the booking. You cannot make this booking by accident.</p>
       <div class="callout tip">
-        <p><strong>💡 Tip.</strong> Use the Status filter on the Instruments screen to quickly see everything that's down or in maintenance.</p>
+        <p><strong>💡 Note.</strong> To see the instruments that are down or in maintenance, select a status in the status list of the filter bar on the Instruments screen.</p>
       </div>
     </section>
 
     <section>
       <h2 id="instrument-profile">The instrument profile</h2>
-      <p>Open an instrument's profile from the chevron on its row in the Instruments list, or by clicking anywhere on the row itself, the same way you open a person's profile.</p>
-      <p>The profile leads with a <strong>Utilization</strong> card, split into <strong>this month</strong> and <strong>this year</strong> (whole calendar month and year, the same ranges as the Reports screen's This Month and This Year): bookings, booked hours, distinct users, and line charges. Cancelled bookings never count toward bookings, hours or users here — a cancellation means the slot was never actually held. Line Charges follows the same cancellation rule as everywhere else (a cancelled booking's charge counts only if it was retained rather than waived) and, as on the Reports screen, is the raw instrument charge for each booking before that booking's discount, overhead and tax, so it will not match a project's Total Cost.</p>
-      <p>Below that sits a <strong>Details</strong> card (kind, status, location, cost and billing unit, duration and gap rules, minimum notice, supervisors and configuration notes), then the <strong>next 14 days</strong> of upcoming bookings on this instrument (today's included), and a <strong>Recent Activity</strong> table of its last 25 past bookings — with columns for User, Date, Start–End, Duration, Assisted, Notes and Status, cancelled ones included and marked so the record stays complete.</p>
-      <p>The page finishes with who's <strong>trained</strong> on this instrument and at what level, and every <strong>project</strong> it is assigned to, archived ones marked. A <strong>New Booking</strong> button on the profile opens the booking form with this instrument already selected, so scheduling a session on the equipment you're already looking at takes one click.</p>
+      <p>To open the profile of an instrument, click the row of the instrument in the Instruments list. You can also click the chevron icon (<strong>Open Profile</strong>) on the row. This is the same method that opens the profile of a person.</p>
+      <p>The profile has these parts, from top to bottom:</p>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Part</th><th>Content</th></tr></thead>
+          <tbody>
+            <tr><td><strong>Utilization</strong> card</td><td>Four figures for this month and four figures for this year: <strong>Bookings</strong>, <strong>Booked Hours</strong>, <strong>Distinct Users</strong> and <strong>Line Charges</strong>. See the rules after this table.</td></tr>
+            <tr><td><strong>Details</strong> card</td><td>Modality / Kind, Status, Location, Cost, Billed Per, Min Duration, Max Duration, Min Gap, Min Notice, Supervisors and Config Notes.</td></tr>
+            <tr><td><strong>Upcoming Bookings</strong> card</td><td>The bookings on this instrument in the next 14 days. The list includes today.</td></tr>
+            <tr><td><strong>Recent Activity</strong> card</td><td>A table of the last 25 past bookings on this instrument. The columns are <strong>User</strong>, <strong>Date</strong>, <strong>Start–End</strong>, <strong>Duration</strong>, <strong>Assisted</strong>, <strong>Notes</strong> and <strong>Status</strong>. The table includes cancelled bookings and marks them, so the record is complete. Sessions of today are in <strong>Upcoming Bookings</strong>.</td></tr>
+            <tr><td><strong>Trained Users</strong> card</td><td>Each person who has training on this instrument, and the level of the training.</td></tr>
+            <tr><td><strong>Projects</strong> card</td><td>Every project that has this instrument. The card marks archived projects.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>The Utilization card follows these rules:</p>
+      <ul>
+        <li>The card covers the whole calendar month and the whole calendar year. The ranges are the same as <strong>This Month</strong> and <strong>This Year</strong> on the Reports screen.</li>
+        <li>Cancelled bookings do not count toward Bookings, Booked Hours or Distinct Users. A cancelled booking did not hold the slot.</li>
+        <li>Line Charges follows the cancellation rule of the rest of the app. A cancelled booking counts only if the app retained the charge. A waived charge does not count.</li>
+        <li>Line Charges is the raw instrument charge of each booking, before the discount, the overhead and the tax of that booking. This is the same figure as on the Reports screen. Line Charges does not match the Total Cost of a project.</li>
+      </ul>
+      <p>To make a booking on this instrument, click <strong>New Booking</strong> on the profile. The booking dialog opens with this instrument selected. The profile of a retired instrument has no <strong>New Booking</strong> button.</p>
       <figure class="shot">
         <img src="../screenshots/73-instrument-profile.png" alt="Instrument profile page showing utilization tiles, details, upcoming bookings and trained users" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/73-instrument-profile.png</div>
-        <figcaption>An instrument's profile: utilization, details, upcoming bookings, recent activity, trained users and projects.</figcaption>
+        <figcaption>The profile of an instrument shows utilization, details, upcoming bookings, recent activity, trained users and projects.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="retire-restore">Retiring and restoring an instrument</h2>
-      <p>When a piece of equipment is decommissioned or removed from the facility, retire it rather than deleting it.</p>
+      <p>When you decommission an instrument or remove it from the facility, retire the instrument. Do not delete the instrument. To retire an instrument:</p>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> if it isn't already on.</li>
-        <li>Open the instrument's record.</li>
-        <li>Choose <strong>Retire</strong>.</li>
+        <li>If Admin Mode is off, turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>Instruments</strong> in the sidebar.</li>
+        <li>In the row of the instrument, click the <strong>Retire</strong> icon in the <strong>Actions</strong> column. The <strong>Retire Instrument</strong> dialog opens and lists the records where the instrument appears.</li>
+        <li>Click <strong>Retire</strong>.</li>
       </ol>
-      <div class="callout why">
+      <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way — the app decides delete vs. retire, not you.</strong> Just as with people (see <a href="people-labs.html#retire-restore">People & Labs</a>), if this instrument has never appeared on a booking, a milestone, or a project, the app offers a true, permanent <strong>Delete</strong> instead — there's no history at stake. The instant it has any history, only <strong>Retire</strong> is offered, because old bookings and milestones need to keep saying which instrument they used, permanently.</p>
       </div>
+      <p>The app decides if it deletes or retires the instrument, not you. If no project, milestone, booking, service entry or training record names the instrument, the app offers a permanent <strong>Delete</strong>. If the instrument has any of these records, the app offers only <strong>Retire</strong>. This is the same rule as for people (see <a href="people-labs.html#retire-restore">People &amp; Labs</a>).</p>
       <figure class="shot">
         <img src="../screenshots/43-retire-instrument.png" alt="Retire instrument dialog listing bookings and milestones referencing this instrument" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/43-retire-instrument.png</div>
-        <figcaption>Retiring an instrument lists exactly where its history lives before you confirm.</figcaption>
+        <figcaption>The <strong>Retire Instrument</strong> dialog lists where the history of the instrument is, before you confirm.</figcaption>
       </figure>
-      <p>A retired instrument shows "(Retired)" wherever it's listed, stays visible on every past record it's part of, disappears from pickers for new bookings and milestones, and is hidden from the main inventory list behind a <strong>Show retired (n)</strong> toggle. Open it while that toggle is on to <strong>Restore</strong> it.</p>
+      <p>A retired instrument has these properties:</p>
+      <ul>
+        <li>The app shows "(Retired)" wherever it lists the instrument.</li>
+        <li>The instrument stays on every past record that it is part of.</li>
+        <li>The instrument does not appear in the lists for new bookings and milestones.</li>
+        <li>The main Instruments list hides the instrument behind the <strong>Show retired (n)</strong> check box.</li>
+      </ul>
+      <p>To restore a retired instrument:</p>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>On the Instruments screen, select the <strong>Show retired (n)</strong> check box.</li>
+        <li>In the row of the retired instrument, click the <strong>Restore</strong> icon. The instrument is available for new bookings again.</li>
+      </ol>
     </section>
 
     <section>
       <h2 id="assign-to-project">Assigning an instrument to a project</h2>
-      <p>A project can list the instruments it relies on, separate from any specific booking. Open the project's detail page and use its instruments section to add or remove one. A retired instrument can't be newly assigned, assigning one to an archived project asks first, and unassigning one asks you to confirm. See <a href="projects.html#metadata-tags">Projects</a> for the surrounding project-detail layout.</p>
+      <p>A project can list the instruments that it uses. This list is separate from the bookings. You do not need Admin Mode to assign an instrument. To assign an instrument to a project:</p>
+      <ol class="steps">
+        <li>Open the detail screen of the project.</li>
+        <li>In the <strong>Assigned Instruments</strong> card, click <strong>Assign Instrument</strong>. The <strong>Assign Core Instrument</strong> dialog opens.</li>
+        <li>In the <strong>Select Instrument</strong> list, select an instrument.</li>
+        <li>Click <strong>Assign Instrument</strong>.</li>
+      </ol>
+      <p>These rules apply to an assignment:</p>
+      <ul>
+        <li>The app refuses a retired instrument.</li>
+        <li>If the project is archived, the app asks you to confirm.</li>
+      </ul>
+      <p>To remove an instrument from a project:</p>
+      <ol class="steps">
+        <li>In the <strong>Assigned Instruments</strong> card, click the <strong>Remove Instrument</strong> icon on the instrument.</li>
+        <li>Click <strong>Remove</strong> to confirm.</li>
+      </ol>
+      <p>For the layout of the project detail screen, see <a href="projects.html#metadata-tags">Projects</a>.</p>
       <figure class="shot">
         <img src="../screenshots/08-assigned-instruments.png" alt="A project detail page's Instruments section listing assigned equipment" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/08-assigned-instruments.png</div>
-        <figcaption>A project's assigned instruments — the equipment this project regularly relies on.</figcaption>
+        <figcaption>The <strong>Assigned Instruments</strong> card of a project lists the equipment that the project uses.</figcaption>
       </figure>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>A confocal microscope costs $80/hour and is booked from 1:00 to 3:15. What does the instrument line cost?</summary><p>2.25 hours × $80 = $180.</p></details>
-      <details class="quiz-q"><summary>A flow cytometer costs $15 per sample and is billed per unit. A booking runs 20 samples through it, lasting 4 hours. What drives the instrument charge — the 4 hours, or the 20 samples?</summary><p>The 20 samples. Because it's billed per unit rather than per time, the booking's length doesn't factor into this line at all — only the amount typed in on the booking does: 20 × $15 = $300.</p></details>
-      <details class="quiz-q"><summary>Can you delete an instrument that's been used on ten past bookings?</summary><p>No — with that much history attached, the app only offers Retire, to protect the record of what those past bookings used. Only an instrument with zero history can be truly deleted.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A confocal microscope costs $80/hour and is booked from 1:00 to 3:15. What does the instrument line cost?</summary><p>2.25 hours × $80 = $180.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A flow cytometer costs $15 per sample and is billed per unit. A booking runs 20 samples through it, lasting 4 hours. What drives the instrument charge — the 4 hours, or the 20 samples?</summary><p>The 20 samples. Because it's billed per unit rather than per time, the booking's length doesn't factor into this line at all — only the amount typed in on the booking does: 20 × $15 = $300.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>Can you delete an instrument that's been used on ten past bookings?</summary><p>No — with that much history attached, the app only offers Retire, to protect the record of what those past bookings used. Only an instrument with zero history can be truly deleted.</p></details>
     </section>
 
     <nav class="pager" id="pager"></nav>
