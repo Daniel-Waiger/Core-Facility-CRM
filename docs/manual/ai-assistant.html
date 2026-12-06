@@ -50,7 +50,8 @@
       <p>The connector is not a different way into your data. By default, the assistant has the same reach as a person who works without <a href="settings-admin.html#admin-mode">Admin Mode</a>. The state of Admin Mode in the app does not change this. The assistant cannot use Admin Mode unless you let it ask.</p>
       <p>You can let the assistant ask for the changes that need Admin Mode (see <a href="#admin-requests">Letting the assistant ask for Admin Mode changes</a>). It asks for one change at a time. Each change still waits for your <strong>Allow</strong>. The assistant cannot reach what the app keeps out of its reach (see <a href="#never">What it can never do</a>).</p>
       <p>The connector is off until you turn it on. It works only while the app is open in a browser tab on the same computer.</p>
-      <p id="mcp"><strong>If you have heard of MCP:</strong> the connector is an MCP server. MCP (Model Context Protocol) is the open standard that AI assistant apps use to talk to other programs. An MCP server is a small program that gives the assistant a set of tools. Here, each lookup and each change that the assistant can ask for is one tool (for example find a person, make a booking or cancel a service entry). The file name of the extension ends in <code>.mcpb</code>, which stands for "MCP bundle". You do not need this information to use the connector. It is useful only if you connect an assistant app other than Claude Desktop (see <a href="#not-tested">What has not been tested</a>).</p>
+      <p id="mcp"><strong>If you have heard of MCP:</strong> the connector is an MCP server. MCP (Model Context Protocol) is the open standard that AI assistant apps use to talk to other programs. An MCP server is a small program that gives the assistant a set of tools. Each lookup and each change that the assistant can ask for is one tool. Examples are find a person, make a booking and cancel a service entry.</p>
+      <p>The file name of the extension ends in <code>.mcpb</code>, which stands for "MCP bundle". You do not need this information to use the connector. It is useful only if you connect an assistant app other than Claude Desktop (see <a href="#not-tested">What has not been tested</a>).</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The app has no server and no accounts (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>), so there is nothing out on the internet for an assistant to connect to. The only way in is through your own browser tab, on your own computer, with you sitting in front of it. That is also why the app never sends anything itself: all it does is answer the helper on your computer.</p></div>
     </section>
 
@@ -78,7 +79,8 @@
       </ul>
       <p>In each of these places, the assistant sees <code>[hidden]</code> in place of the detail. This covers the details that a person has now. It also covers the details that a person had before an edit changed or removed them. The app keeps these old values in this browser (and in your backup file, like all data). The app keeps them only to hide them.</p>
       <p>The app never shows the old values. It never puts them in a report. It never sends them to the assistant. The table in <a href="#what-it-recognizes">How the app recognizes a detail</a> shows how the app finds a detail in text.</p>
-      <p><strong>The answers to the assistant are short on purpose.</strong> The app never repeats what the assistant typed. The dates, times and record numbers that the assistant sent are the exception. The app returns each of them on its own. It never puts them inside a sentence, because a sentence can change when a guess is right. The app does not describe a refusal or a question in its own words, because a word that changes when a guess is right can give the guess away.</p>
+      <p><strong>The answers to the assistant are short on purpose.</strong> The app never repeats what the assistant typed. The dates, times and record numbers that the assistant sent are the exception. The app returns each of them on its own. It never puts them inside a sentence, because a sentence can change when a guess is right.</p>
+      <p>The app does not describe a refusal or a question in its own words. A word that changes when a guess is right can give the guess away.</p>
       <p>The answers have these forms:</p>
       <ul>
         <li>A refusal gives a code, the name of the field and one fixed sentence (for example <q data-app-text>That record was not found.</q>).</li>
@@ -88,7 +90,7 @@
         <li>Every lookup starts with one fixed sentence made from its name (for example <q data-app-text>List Bookings: here is the answer.</q>).</li>
         <li>The number of records that match, the number of records shown, a total and an amount are plain numbers in the answer. The app never writes them inside a sentence. A number in a sentence can read <code>[hidden]</code> when it equals the ID of a person. That gives away the ID.</li>
       </ul>
-      <p>To read what the app saved, the assistant looks it up. You still see the full wording in the app. If you turn on <strong>Let the Assistant See Contact Details</strong>, the full answers come back.</p>
+      <p>To read what the app saved, the assistant looks it up. You still see the full text in the app. If you turn on <strong>Let the Assistant See Contact Details</strong>, the full answers come back.</p>
       <p><strong>You still see everything.</strong> The <strong>Assistant Request</strong> dialog shows you the whole question. For example, it shows a possible duplicate that quotes an email address. Only what the app sends to the assistant is hidden.</p>
       <p><strong>The helper tells the assistant what <code>[hidden]</code> means.</strong> It also tells the assistant where you can change the setting. The assistant can explain this to you.</p>
       <p><strong>The assistant cannot send <code>[hidden]</code> back in a change.</strong> The app refuses a request to change something if the request contains the text <code>[hidden]</code> anywhere. The app refuses before it asks you. The app stores nothing. The app refuses these forms of the text:</p>
@@ -112,7 +114,7 @@
             <td>
               <ul>
                 <li>An address in any mix of capitals.</li>
-                <li>An address with formatting inside it (a web-page code for the @ sign, or bold text in the middle).</li>
+                <li>An address with a web-page code for the @ sign, or with bold text in the middle.</li>
                 <li>An address with letters written straight onto it (<code>Emailalice@example.org</code>, or a Hebrew <code>ל</code> in front of it). The app hides the whole run of characters that can be part of an address.</li>
                 <li>An address with a tag after a plus sign. For a stored <code>alice@example.org</code>, the app hides <code>alice+lab@example.org</code>.</li>
                 <li>For a stored <code>alice+lab@example.org</code>, the app hides <code>alice@example.org</code> and <code>alice+other@example.org</code>.</li>
@@ -151,11 +153,11 @@
           </tr>
           <tr>
             <td><strong>A detail that formatting splits</strong></td>
-            <td>Bold text, a link or other formatting can split a detail. The app hides the detail in each piece. The formatting stays as it was.</td>
+            <td>Bold text or a link can split a detail into pieces. The app hides the detail in each piece. The bold text or the link stays as it was.</td>
           </tr>
           <tr>
             <td><strong>A short detail</strong></td>
-            <td>The app does not recognize a detail of less than four characters. Reason: the app would blank ordinary words and numbers.</td>
+            <td>The app does not recognize a detail of less than four characters. Reason: the app then blanks ordinary words and numbers.</td>
           </tr>
         </tbody>
       </table>
@@ -184,7 +186,7 @@
           <tr>
             <td><strong>A name that must match a name on record</strong></td>
             <td>
-              <p>The app accepts or refuses some names by comparison with a stored name. These are a lab name, a term on a list, a project code and the name of a custom field. The comparison confirms a guess only if the stored name itself contains a contact detail (for example a lab called <code>Lab of alice@example.org</code>).</p>
+              <p>The app accepts or refuses some names by comparison with a stored name. These are a lab name, a term on a list, a project code and the name of a custom field. The comparison can confirm a guess only if the stored name itself contains a contact detail (for example a lab called <code>Lab of alice@example.org</code>).</p>
               <p>A record can hold a stored status, sample or category that is not on its list anymore. When the assistant asks for a trial run of an edit, the app accepts that value for that record and refuses it for another record. So the assistant can tell if a guess equals the stored value.</p>
               <p>A list sorted by a name or a code that reads <code>[hidden]</code> also shows the place of that record among the others. Do not put a contact detail in a name.</p>
             </td>
@@ -218,15 +220,15 @@
       </table>
       </div>
       <h3 id="allow-contacts">To let the assistant see contact details</h3>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Allow the assistant to see contact details only if you accept that they leave your computer. After the assistant reads a contact detail, the detail is part of your conversation, and it goes to the company that runs the assistant. If you turn the setting off, the assistant reads no more details. Turning the setting off cannot take back a detail that the assistant already read.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Allow the assistant to see contact details only if you accept that they leave your computer. After the assistant reads a contact detail, the detail is part of your conversation, and it goes to the company that runs the assistant. If you turn the setting off, the assistant reads no more details. The assistant keeps what it already read.</p></div>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the switch in the top bar.</li>
-        <li>If Admin Mode is off, the check box in the next step is gray and has a tooltip that gives the reason.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the switch in the top bar. Without Admin Mode, the check box in step 2 is gray. A tooltip gives the reason.</li>
         <li>In <strong>Settings</strong>, on the <strong>Assistant Connection</strong> card, select the <strong>Let the Assistant See Contact Details</strong> check box.</li>
-        <li>Read the question <strong>Show Contact Details to the Assistant?</strong> The dialog says that what the assistant reads goes to the company that runs the assistant. It says that you cannot take this back. The <strong>Cancel</strong> button is red.</li>
+        <li>Read the question <strong>Show Contact Details to the Assistant?</strong> The dialog says that what the assistant reads goes to the company that runs the assistant. It says that you cannot take this back. The red button is <strong>Cancel</strong>.</li>
         <li>Click <strong>Show Contact Details</strong>.</li>
       </ol>
-      <p>The setting applies from the next question of the assistant. You do not reconnect. To turn the setting off, clear the check box. This needs no Admin Mode and no question. It also applies from the next question. The setting belongs to this browser only. The demo sandbox has its own setting. So if you allow contact details in the sandbox, you do not allow them for your real records.</p>
+      <p>The setting applies from the next question of the assistant. You do not reconnect. To turn the setting off, clear the check box. This needs no Admin Mode and no question. It also applies from the next question.</p>
+      <p>The setting belongs to this browser only. The demo sandbox has its own setting. So if you allow contact details in the sandbox, you do not allow them for your real records.</p>
     </section>
 
     <section>
@@ -234,39 +236,41 @@
       <ul>
         <li><strong>Claude Desktop</strong> on the computer where you work. It includes what the extension needs to run. You do not install anything else.</li>
         <li><strong>Chrome or Edge</strong> with the app open in a tab on the same computer. For other browsers, see <a href="#not-tested">What has not been tested</a>.</li>
-        <li>The <strong>extension file</strong>, <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a>. If the link does not download from where you read this page, the same file is in the <code>connector/dist</code> folder of the project page on GitHub.</li>
+        <li>The <strong>extension file</strong>, <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a>. If the link does not download, the same file is in the <code>connector/dist</code> folder of the project page on GitHub.</li>
       </ul>
-      <p>You do not need Admin Mode to set up the connector or to use it. Two settings on the <strong>Assistant Connection</strong> card need Admin Mode to turn on. They are <strong>Let the Assistant See Contact Details</strong> (see <a href="#what-it-sees">What the Assistant Can See</a>) and <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#admin-requests">Letting the assistant ask for Admin Mode changes</a>).</p>
+      <p>You do not need Admin Mode to set up the connector or to use it. Two settings on the <strong>Assistant Connection</strong> card need Admin Mode to turn on. The first is <strong>Let the Assistant See Contact Details</strong> (see <a href="#what-it-sees">What the Assistant Can See</a>). The second is <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#admin-requests">Letting the assistant ask for Admin Mode changes</a>).</p>
     </section>
 
     <section>
       <h2 id="set-up">Set it up, step by step</h2>
       <ol class="steps">
         <li>In the app, click <strong>Settings</strong>.</li>
-        <li>On the <strong>Assistant Connection</strong> card, click <strong>Generate Code</strong>. A 24-character <strong>Pairing Code</strong> shows in the box.</li>
-        <li>Read the code in the box. The <strong>Show</strong> and <strong>Hide</strong> button changes the display. The box already shows the code.</li>
+        <li>On the <strong>Assistant Connection</strong> card, click <strong>Generate Code</strong>. A 24-character <strong>Pairing Code</strong> shows in the box. The <strong>Show</strong> and <strong>Hide</strong> button hides the code or shows it again.</li>
         <li>Click <strong>Copy</strong>.</li>
         <li>Download the extension file (see <a href="#what-you-need">What you need</a>).</li>
         <li>In Claude Desktop, open <strong>Settings</strong>.</li>
         <li>Click <strong>Desktop app</strong>.</li>
         <li>Next to <strong>Extensions</strong>, click <strong>Manage</strong>.</li>
-        <li>Open <strong>Advanced settings</strong>, then click <strong>Install Extension…</strong></li>
-        <li>Select the extension file. Follow the prompts of Claude Desktop.</li>
+        <li>Open <strong>Advanced settings</strong>.</li>
+        <li>Click <strong>Install Extension…</strong></li>
+        <li>Select the extension file.</li>
+        <li>Follow the prompts of Claude Desktop.</li>
         <li>Claude Desktop asks for the settings of the extension. Paste the code into <strong>Pairing Code</strong>. Claude Desktop keeps the code in the secure storage of your computer.</li>
-        <li>Leave <strong>Port</strong> as 47821. Change it only if another program on your computer uses 47821.</li>
-        <li>In the app, make sure that <strong>Helper Port</strong> is the same as the port of the extension (47821 unless you changed it).</li>
+        <li>If another program on your computer uses port 47821, type another number in <strong>Port</strong>. Otherwise, leave <strong>Port</strong> as it is.</li>
+        <li>Make sure that <strong>Helper Port</strong> in the app is the same as <strong>Port</strong> in the extension.</li>
         <li>Click <strong>Save Connection Settings</strong>.</li>
-        <li>Next to <strong>Assistant Connection (this browser only)</strong>, select the check box. The status line shows the connecting message.</li>
+        <li>Next to <strong>Assistant Connection (this browser only)</strong>, select the check box. The status line shows <q data-app-text>Connecting to the helper…</q></li>
         <li>If your browser asks to connect to devices on your local network, click <strong>Allow</strong>.</li>
-        <li>Make sure that the status line shows the connected message.</li>
-        <li>In Claude Desktop, start a new conversation and type: <q>Is Core Facility Tracker connected?</q></li>
-        <li>The assistant checks the connection and tells you the result.</li>
+        <li>Make sure that the status line starts with <q data-app-text>Connected.</q></li>
+        <li>In Claude Desktop, start a new conversation.</li>
+        <li>Type: <q>Is Core Facility Tracker connected?</q> The assistant checks the connection and tells you the result.</li>
       </ol>
-      <p>Your browser asks about the local network only if you opened the app from its web address (for example the <code>github.io</code> address). The wording of the question can differ. The permission lets a web page talk to a program on your own computer, and nothing else. If you click Block, the connection cannot work (see <a href="#status-lines">The status line, and what to do about it</a>). A copy of the app served from your own computer (an address that starts with <code>http://localhost</code>) does not ask.</p>
+      <p>Your browser asks about the local network only if you opened the app from its web address (for example the <code>github.io</code> address). The words of the question can differ. The permission lets a web page connect to a program on your own computer, and nothing else. If you click Block, the connection cannot work (see <a href="#status-lines">The status line, and what to do about it</a>). A copy of the app served from your own computer (an address that starts with <code>http://localhost</code>) does not ask.</p>
       <p>After these steps, the app and the helper find each other by themselves. This happens whenever Claude Desktop is open and the app is open in a tab with the connection on. You do not repeat the steps.</p>
-      <div class="callout tip"><p><strong>💡 Note.</strong> The Pairing Code is a shared secret. It is not a password to your records. The app uses it to check that the program on the port is your extension. The extension uses it to check the app. You can click <strong>Generate Code</strong> again at any time. Then change the <strong>Pairing Code</strong> of the extension to the new code, and save in the app.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The Pairing Code is a shared secret. It is not a password to your records. The app uses it to check that the program on the port is your extension. The extension uses it to check the app.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> You can click <strong>Generate Code</strong> again at any time. Then change the <strong>Pairing Code</strong> of the extension to the new code, and save in the app.</p></div>
       <div class="callout tip"><p><strong>💡 Note.</strong> A Pairing Code must have at least 20 characters. If you make your own code, make it long and random.</p></div>
-      <div class="callout tip"><p><strong>💡 Note.</strong> Older versions of Claude Desktop put the extensions under <strong>Settings</strong>, <strong>Extensions</strong>. The wording can differ between versions. To turn a setting on, select its check box. To turn it off, clear the check box.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Older versions of Claude Desktop put the extensions under <strong>Settings</strong>, <strong>Extensions</strong>. The words can differ between versions. To turn a setting on, select its check box. To turn it off, clear the check box.</p></div>
     </section>
 
     <section>
@@ -281,12 +285,12 @@
         <li>List service entries, and read the recent changes.</li>
         <li>Read the lists of allowed values.</li>
         <li>Ask for the date and time of today. So <q>next Thursday</q> becomes a real date.</li>
-        <li>Try a change without making it. The assistant can ask what a change would do. The app saves nothing and shows no dialog.</li>
+        <li>Try a change without making it. The assistant can ask for a trial run of a change. The app saves nothing and shows no dialog.</li>
       </ul>
       <h3>Always needs your Allow</h3>
       <p>These changes always need your <strong>Allow</strong>:</p>
       <ul>
-        <li>Make, edit, cancel and reinstate a booking. This includes a repeating booking.</li>
+        <li>Make, edit, cancel and reinstate a booking. This includes a booking that repeats.</li>
         <li>Edit the details or the status of a project, add or remove a team member, and link or unlink an instrument.</li>
         <li>Add, edit and delete a milestone, and change the status of a milestone.</li>
         <li>Add, edit and delete a custom field or a research output.</li>
@@ -298,7 +302,8 @@
 
     <section>
       <h2 id="admin-requests">Letting the assistant ask for Admin Mode changes</h2>
-      <p>By default, the assistant works like a person without Admin Mode. It can make and change bookings. It can work inside existing projects. It cannot do anything else. You can let it ask for more, one change at a time. The assistant cannot use Admin Mode unless you let it ask. It cannot switch on Admin Mode. It can only ask for a change that needs Admin Mode. You decide each time.</p>
+      <p>By default, the assistant works like a person without Admin Mode. It can make and change bookings. It can work inside projects that exist. It cannot do anything else. You can let it ask for more, one change at a time.</p>
+      <p>The assistant cannot use Admin Mode unless you let it ask. It cannot turn on Admin Mode. It can only ask for a change that needs Admin Mode. You decide each time.</p>
       <h3>What it opens</h3>
       <p>When you allow admin requests, the assistant can ask for these changes:</p>
       <ul>
@@ -308,22 +313,22 @@
         <li><strong>Billing decisions inside a booking.</strong> These are the decisions in the next list.</li>
       </ul>
       <ul>
-        <li>a manual discount;</li>
-        <li>revoke or re-apply the discount of a lab;</li>
-        <li>waive the charge of a booking that has started;</li>
-        <li>move a booking that has started to a time that has not started;</li>
-        <li>lower the charge of a booking that has started.</li>
+        <li>a manual discount</li>
+        <li>revoke or re-apply the discount of a lab</li>
+        <li>waive the charge of a booking that started</li>
+        <li>move a booking that started to a time in the future</li>
+        <li>lower the charge of a booking that started</li>
       </ul>
       <h3>To turn it on</h3>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Read each <strong>Assistant Request</strong> dialog before you click <strong>Allow</strong>. If you click <strong>Allow</strong>, the app makes the change. With this setting on, the assistant can ask to retire a person, delete an instrument or waive a charge. Each of these is only a request until you click <strong>Allow</strong>. If a dialog is not what you meant, click <strong>Deny</strong>. Turn off Admin Mode when you are not at the screen. Then the assistant cannot ask for these changes.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Read each <strong>Assistant Request</strong> dialog before you click <strong>Allow</strong>. If you click <strong>Allow</strong>, the app makes the change. With this setting on, the assistant can ask to retire a person, delete an instrument or waive a charge. If a dialog is not what you meant, click <strong>Deny</strong>. Turn off Admin Mode when you are not at the screen, so that the assistant cannot ask for these changes.</p></div>
       <ol class="steps">
-        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the switch in the top bar.</li>
-        <li>If Admin Mode is off, the check box in the next step is gray and has a tooltip that gives the reason.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a> with the switch in the top bar. Without Admin Mode, the check box in step 2 is gray. A tooltip gives the reason.</li>
         <li>In <strong>Settings</strong>, on the <strong>Assistant Connection</strong> card, select the <strong>Let the Assistant Request Admin Changes</strong> check box. The setting is off until you do this.</li>
-        <li>Read the question <strong>Let the Assistant Request Admin Changes?</strong> The dialog lists what the assistant can ask for. It says that nothing happens until you press Allow. The <strong>Cancel</strong> button is red.</li>
+        <li>Read the question <strong>Let the Assistant Request Admin Changes?</strong> The dialog lists what the assistant can ask for. It says that nothing happens until you press Allow. The red button is <strong>Cancel</strong>.</li>
         <li>Click <strong>Allow Admin Requests</strong>.</li>
       </ol>
-      <p>To turn the setting off, clear the check box. This needs no Admin Mode and no question. It applies from the next request of the assistant. The setting belongs to this browser only. The demo sandbox has its own setting. Two other check boxes on the card work the same way. You cannot change any of the three in a read-only tab. A tab is read-only when the database is open in another tab.</p>
+      <p>To turn the setting off, clear the check box. This needs no Admin Mode and no question. It applies from the next request of the assistant.</p>
+      <p>The setting belongs to this browser only. The demo sandbox has its own setting. Two other check boxes on the card work the same way. You cannot change any of the three in a read-only tab. A tab is read-only when the database is open in another tab.</p>
       <h3>When it works, and what you see</h3>
       <p>The assistant can ask for such a change only while the setting and Admin Mode are both on. If one of them is off, the app tells the assistant that the change needs Admin Mode. The app shows you no dialog.</p>
       <p>If both are on, a request for an Admin Mode change opens the same <strong>Assistant Request</strong> dialog as any change. These parts are different:</p>
@@ -334,7 +339,8 @@
         <li>For an edit, each detail that you can edit shows <strong>Now</strong> beside <strong>Will Be</strong>. A detail that is already as asked folds into one line. The boxes <strong>Typed</strong>, <strong>Will Be</strong> and <strong>Now</strong> work as in <a href="#approval-boxes">Now, Will Be and Typed</a>.</li>
         <li>Every detail that carries money or decides who pays shows its stored value (see <a href="#approval-money">Details that carry money</a>).</li>
       </ul>
-      <p>The change happens only when you click <strong>Allow</strong>. At that moment, the app checks Admin Mode and the setting again. Suppose you turned one of them off while the dialog was open. The app makes no change. The app tells the assistant that the change needs Admin Mode. A message tells you the same. A change that needs no Admin Mode (for example a booking) is not affected.</p>
+      <p>The change happens only when you click <strong>Allow</strong>. At that moment, the app checks Admin Mode and the setting again. Suppose you turned one of them off while the dialog was open. The app makes no change. The app tells the assistant that the change needs Admin Mode. A message tells you the same.</p>
+      <p>A change that needs no Admin Mode (for example a booking) is not affected.</p>
       <p>The other protections stay as they are:</p>
       <ul>
         <li>Hidden characters still count toward the three strikes.</li>
@@ -350,9 +356,15 @@
       <ul>
         <li><strong>Red lines.</strong> A request that needs Admin Mode shows the line <q data-app-text>This change needs Admin Mode.</q> (see <a href="#admin-requests">Letting the assistant ask for Admin Mode changes</a>). A request that contains hidden characters shows the line <q data-app-text>This request contains hidden characters. They will be stored as _.</q> (see <a href="#hidden-characters">Hidden characters, and three strikes</a>).</li>
         <li><strong>The kind of change.</strong> Examples are <em>New Booking</em> and <em>Cancel Booking</em>. If the request removes or cancels something, the dialog also shows the label <strong>Removes or cancels something</strong>.</li>
-        <li><q data-app-text>Nothing will change.</q> This line shows near the top. It shows when the trial run proves that the request leaves every record as it is, because the records already have what the request asks for. <strong>Allow</strong> is still possible. The app still adds one line to the change history, as for every change.</li>
-        <li><strong>What Was Asked.</strong> This part shows every detail that the assistant sent, whole. The dialog shows people, instruments, projects and grants by name with their number. A long value shows in a box that you can scroll, with its length. The app cuts nothing off. Invisible characters (zero-width spaces, soft hyphens, direction controls and similar) show as a visible marker such as <code>[U+200B]</code>. A long run of blank space shows as a marker with its length. A value that contains any of these always shows its length. So you can see that something is hidden in the value.</li>
-        <li><strong>What Will Happen.</strong> This part shows the app's own one-line description of the result. The app works it out when it tries the change without saving it. The part also shows the totals, if there are any. They are read from what the app would save. If the request edits a booking, each total shows <strong>Will Be</strong> beside <strong>Now</strong>. So a change of price reads as a change.</li>
+        <li><q data-app-text>Nothing will change.</q> This line shows near the top. It shows when the trial run proves that the request leaves every record as it is. The records already have what the request asks for. <strong>Allow</strong> is still possible. The app still adds one line to the change history, as for every change.</li>
+        <li><strong>What Was Asked.</strong> This part shows every detail that the assistant sent, whole. The dialog shows people, instruments, projects and grants by name with their number. A long value shows in a box that you can scroll, with its length. The app cuts nothing off. The dialog marks hidden characters in these ways:
+          <ul>
+            <li>Invisible characters (zero-width spaces, soft hyphens, direction controls and similar) show as a visible marker such as <code>[U+200B]</code>.</li>
+            <li>A long run of blank space shows as a marker with its length.</li>
+            <li>A value that contains any of these always shows its length. So you can see that something is hidden in the value.</li>
+          </ul>
+        </li>
+        <li><strong>What Will Happen.</strong> This part shows the app's own one-line description of the result. The app works it out when it tries the change without saving it. The part also shows the totals, if there are any. The app reads them from what it will save. If the request edits a booking, each total shows <strong>Will Be</strong> beside <strong>Now</strong>, so that you see a change of price.</li>
         <li><strong>Also Changes.</strong> This part lists the records that the change writes but the request did not name (see <a href="#approval-also">Also Changes</a>).</li>
         <li><strong>About This Record.</strong> If a request removes or cancels something, this part says what the record belongs to. It names the project of a booking, a custom field, a milestone or a research output. It also shows the current value of a custom field. So you never approve a bare number.</li>
         <li><strong>Allowing This Also Answers Yes To.</strong> If the change makes the app ask you a question (for example about a charge or a possible duplicate), this part lists the question. When you click <strong>Allow</strong>, you answer yes to it.</li>
@@ -369,7 +381,7 @@
         <li>A list shows one entry on each line. So typed text that holds an arrow or a line break cannot look like the boundary between two boxes.</li>
         <li>For a new record, there is no <strong>Now</strong>. <strong>Will Be</strong> shows the stored values of the new record.</li>
         <li>If the app cannot read back a detail, the dialog shows the detail as typed, with a note that says so.</li>
-        <li>If the app cannot work out what it would store, one line says so: <q data-app-text>The stored result could not be previewed; the values below are as typed.</q> The dialog then shows every value as typed.</li>
+        <li>If the app cannot work out what it will store, one line says so: <q data-app-text>The stored result could not be previewed; the values below are as typed.</q> The dialog then shows every value as typed.</li>
       </ul>
       <p>The next table shows examples of a typed value that the app does not store as typed.</p>
       <div class="table-wrap">
@@ -387,7 +399,7 @@
       <p>Every detail that carries money or decides who pays shows its stored value. These details are:</p>
       <ul>
         <li>The price for each pricing tier. The dialog names the tier. It shows the override that is stored now, or <strong>No override</strong> if there is none. After a request to remove an override, <strong>Will Be</strong> reads <strong>No override</strong>.</li>
-        <li>The amount of each instrument on a booking, and the billed window of each staff member.</li>
+        <li>The amount of each instrument on a booking, and the billed time window of each staff member.</li>
         <li>The group discount that the app saved with a booking.</li>
         <li>The rate of a staff member.</li>
         <li>The quantity, the rate and the total of a service entry.</li>
@@ -396,7 +408,7 @@
       <p>Other money details have their own rows:</p>
       <ul>
         <li>If the request reinstates a cancelled booking or service entry that has a charge, the dialog adds a <strong>Charge</strong> row. The row shows the saved total. It says if the charge counts toward Project Costs again, or if the app kept the charge.</li>
-        <li>If the lab of a booking is typed in other capitals or accents than the lab on your list, the lab row shows what was typed and the lab that the app will use.</li>
+        <li>The assistant can type the lab of a booking in other capitals or accents than the lab on your list. Then the lab row shows what was typed and the lab that the app will use.</li>
         <li>If a request applies the group discount of a lab, the dialog states the percent that the app will save with the booking. The app works out this percent.</li>
         <li>If a request creates a project with a new PI, the dialog also says, by name, that the app registers a new person.</li>
       </ul>
@@ -409,10 +421,17 @@
         <li>If you rename a person, the app rewrites the name in the attendee text of every booking that the person attended.</li>
       </ul>
       <p>The app compares every record before and after the trial run. The app lists, in plain words, whatever changed and the request did not name. The list has one box for each kind of record (for example <em>Team</em>, <em>Grant Users</em>, <em>Instrument Supervisors</em>, <em>Attendees</em>, <em>Per-Tier Rates</em> and <em>One-Off Tags</em>). If the app has no words for a kind of record, it still counts the records (for example <em>2 records in … removed</em>). So the dialog mentions everything that the change writes.</p>
-      <p>The dialog does not list the bookkeeping of the app. This is the line that the app adds to the change history, the time stamps, and the earlier contact details that the app keeps on this computer so that they stay hidden. If the email, mobile number or ID of a person changes, the dialog says only that the app keeps the earlier details. It never shows a value.</p>
+      <p>The dialog does not list the records that the app keeps for itself. These are:</p>
+      <ul>
+        <li>the line that the app adds to the change history</li>
+        <li>the time stamps</li>
+        <li>the earlier contact details that the app keeps on this computer, so that they stay hidden</li>
+      </ul>
+      <p>If the email, mobile number or ID of a person changes, the dialog says only that the app keeps the earlier details. It never shows a value.</p>
       <p>If the change takes something away, the dialog is a danger dialog and <strong>Deny</strong> is the red button. The change can take away a team member, a user of a grant, a supervisor of an instrument, an attendee or a deleted record. This is true also when the change is not one that removes things. If the app cannot check the other records, a line says <q data-app-text>The other records this request changes could not be checked.</q> The dialog then claims nothing more.</p>
       <h3 id="approval-changed">If the dialog changes before you answer</h3>
-      <p>The app builds the dialog from your records at the moment the dialog opens. It does not build the dialog when the assistant asks. Suppose a part of the dialog would read differently when you click <strong>Allow</strong>. An example is the price of a booking that changed while you read. The app then makes no change. The dialog opens again with the new content and the line <q data-app-text>This request changed while you were deciding.</q> <strong>Allow</strong> waits one second again. Read the new dialog again before you click <strong>Allow</strong>.</p>
+      <p>The app builds the dialog from your records at the moment the dialog opens. It does not build the dialog when the assistant asks. Suppose a part of the dialog reads differently when you click <strong>Allow</strong>. An example is the price of a booking that changed while you read. The app then makes no change.</p>
+      <p>The dialog opens again with the new content and the line <q data-app-text>This request changed while you were deciding.</q> <strong>Allow</strong> waits one second again. Read the new dialog again before you click <strong>Allow</strong>.</p>
       <h3 id="approval-buttons">The buttons</h3>
       <ul>
         <li><strong>Allow</strong> makes the change. It ignores clicks for the first second after the dialog opens. So a click that you meant for something else cannot approve a change.</li>
@@ -429,7 +448,7 @@
       <p>The red color is on the button that prevents an accident.</p>
       <h3 id="approval-deny">What counts as Deny</h3>
       <p>Each of these counts as Deny: press <strong>Esc</strong>, click outside the dialog, move to another screen, or do not answer for about five minutes. The app never makes a change that you did not allow.</p>
-      <p>If a dialog of your own is open, or the guided tour runs, the request of the assistant waits. A notice tells you. Close your dialog, or finish or skip the tour, to see the request. Three requests can wait behind the request that you see. The app turns away more requests with a message that too many requests are waiting.</p>
+      <p>If a dialog of your own is open, or the guided tour runs, the request of the assistant waits. A notice tells you. Close your dialog, or finish or skip the tour, to see the request. Three requests can wait behind the request that you see. The app turns away more requests with a message that too many requests wait.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> If the dialog does not say what you expected, click <strong>Deny</strong>. The assistant tells you what it tried to do. You can ask it to try again with different details.</p></div>
     </section>
 
@@ -443,8 +462,8 @@
         <li>Persian keeps its non-joiner between letters.</li>
         <li>Emoji keep one joiner or selector.</li>
       </ul>
-      <p>The app replaces repeated or misplaced marks like the other characters, because they can spell out a message. In a booking note, the letters of the formatting (the b of bold) are not text. So the app also replaces a mark around a tag between two words of one language.</p>
-      <p>The size limit applies first. The app refuses a text of more than 20,000 characters, and a list of more than 500 entries, as the sender sent it. The app refuses them also if the text would be much shorter after the app replaces the hidden characters.</p>
+      <p>The app replaces repeated or misplaced marks like the other characters, because they can spell out a message. In a booking note, the letters of a tag (the b of the bold tag) are not text. So the app also replaces a mark around a tag between two words of one language.</p>
+      <p>The size limit applies first. The app refuses a text of more than 20,000 characters, and a list of more than 500 entries, as the sender sent it. The app refuses them also if the text is much shorter after the app replaces the hidden characters.</p>
       <p>Text pasted from Word, a PDF or a web page can contain harmless leftovers (a soft hyphen, a zero-width space and a few others). The app drops them or changes them to a space. The app does not flag them.</p>
       <h3 id="strikes">The assistant and the three strikes</h3>
       <p>The assistant is the one sender that can send text that you did not type. So there is one more step. The app counts the requests that contain hidden characters:</p>
@@ -469,7 +488,17 @@
       <h2 id="never">What it can never do</h2>
       <p>Some things are out of reach of the assistant, whatever you allow. The app does not let the assistant ask for them. The assistant can <strong>never</strong> do these things:</p>
       <ul>
-        <li>Change anything in <strong>Settings</strong>. This includes rates and tax, pricing tiers, category billing, group discounts, the cancellation rules, lists of allowed terms, and the name of a lab or a category.</li>
+        <li>Change anything in <strong>Settings</strong>:
+          <ul>
+            <li>rates and tax</li>
+            <li>pricing tiers</li>
+            <li>category billing</li>
+            <li>group discounts</li>
+            <li>the cancellation rules</li>
+            <li>lists of allowed terms</li>
+            <li>the name of a lab or a category</li>
+          </ul>
+        </li>
         <li>Read the <strong>Security Flags</strong> list in Settings.</li>
         <li>Turn its own connection back on after the app turned it off.</li>
         <li>Give itself a view of the contact details of people.</li>
@@ -487,7 +516,7 @@
       <p>The <strong>Assistant Connection</strong> card shows one status line. The line changes by itself. The table shows the messages exactly as the app words them.</p>
       <div class="table-wrap">
       <table>
-        <thead><tr><th>The line says</th><th>Meaning</th><th>What to do</th></tr></thead>
+        <thead><tr><th>The line says</th><th>What it means</th><th>What to do</th></tr></thead>
         <tbody>
           <tr><td data-app-text>Off. The assistant cannot see or change anything.</td><td>The connection is off. You did not turn it on, or you turned it off.</td><td>When you want to use the assistant, select the <strong>Assistant Connection</strong> check box in Settings.</td></tr>
           <tr><td data-app-text>Connecting to the helper… If your browser asks to allow access to devices on your local network, choose Allow.</td><td>The app looks for the helper. This normally takes a few seconds.</td><td>If your browser asks about your local network, click <strong>Allow</strong>. If the line stays, see the other lines in this table.</td></tr>
@@ -512,20 +541,20 @@
         <tbody>
           <tr>
             <td>The assistant says that Core Facility Tracker is not connected.</td>
-            <td>The app is not open, the connection is off, or this tab is not the tab that can write (see the read-only message in the status table).</td>
+            <td>The app is not open, or the connection is off. Or this tab is read-only (see the status table).</td>
             <td>Open the app. Open Settings. Check the check box and the status line. You can also ask the assistant to check the connection.</td>
           </tr>
           <tr>
-            <td>The status line says that the helper is not running.</td>
+            <td>The status line says <q data-app-text>The helper is not running on this port.</q></td>
             <td>Claude Desktop starts the helper only when Claude Desktop is open and the extension is on. The two ports can also be different.</td>
             <td>Open Claude Desktop. Make sure that the extension is in the list under Extensions and is on. If you changed the Port in one place, change it in the other place. Then click <strong>Save Connection Settings</strong> in the app.</td>
           </tr>
           <tr>
             <td>
-              <p>The status line says that the helper is not running, and the assistant answers every request with this sentence:</p>
+              <p>The status line says <q data-app-text>The helper is not running on this port.</q> The assistant answers every request with this sentence:</p>
               <p><q data-app-text>The Pairing Code in the extension's settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension's settings, and restart the extension.</q></p>
             </td>
-            <td>The Pairing Code of the extension is missing or has fewer than 20 characters. The extension keeps running but does not open its port. So the app says that the helper is not running.</td>
+            <td>The Pairing Code of the extension is empty, or it has fewer than 20 characters. The extension starts, but it does not open its port. So the app cannot find the helper.</td>
             <td>Click <strong>Generate Code</strong> in the app. Click <strong>Copy</strong>. Paste the code into the <strong>Pairing Code</strong> setting of the extension. Restart the extension.</td>
           </tr>
           <tr>
@@ -539,7 +568,7 @@
             <td>Click the padlock icon (or the settings icon) in the address bar. Find the permission about your local network. Set it to Allow. Turn the Assistant Connection off and on again.</td>
           </tr>
           <tr>
-            <td>The assistant says that a request was not approved in time, or that it gave up waiting.</td>
+            <td>The assistant says that a request was not approved in time, or that it stopped to wait.</td>
             <td>Nobody answered the dialog in time. If your version of Claude Desktop gives up on a request after a minute or so, the request ends before your answer.</td>
             <td>
               <p>Do not let the assistant send the same request again at once. Look at the app. If an <strong>Assistant Request</strong> dialog waits, answer it.</p>
@@ -567,11 +596,11 @@
             <td>Only one tab can write to your records, and only that tab connects.</td>
             <td>
               <p>Use the tab that is not read-only.</p>
-              <p>In the read-only tab, the check boxes on the <strong>Assistant Connection</strong> card are gray and say why. They would change what the other tab does. Change them in the other tab. A change in one tab shows on the card in the other tab at once.</p>
+              <p>In the read-only tab, the check boxes on the <strong>Assistant Connection</strong> card are gray and say why. They change what the other tab does. Change them in the other tab. A change in one tab shows on the card in the other tab at once.</p>
             </td>
           </tr>
           <tr>
-            <td>The assistant seems to be missing its tools.</td>
+            <td>The assistant has no tools of the helper.</td>
             <td>The conversation did not load the tools of the helper.</td>
             <td>Start a new conversation. If the tools still do not appear, quit Claude Desktop and open it again.</td>
           </tr>
@@ -622,8 +651,9 @@
         <li><strong>Not supported: Firefox and Safari.</strong> These browsers can block a web page that tries to connect to a program on your computer. Nobody tried them.</li>
         <li><strong>Not tested: tablets and phones.</strong> The helper runs inside Claude Desktop on a computer. So the app and Claude Desktop must be on the same computer.</li>
         <li><strong>Not tested: assistant apps other than Claude Desktop.</strong> The helper follows the open MCP standard (see <a href="#mcp">If you have heard of MCP</a>). If another app can start a local MCP server, the helper is expected to work with it. Nobody tried one. The README of the project on GitHub shows the usual configuration under "Other MCP apps".</li>
-        <li><strong>The Claude Desktop install itself.</strong> The authors built the extension file with the published format for Claude Desktop extensions. They checked the contents of the file. They ran the helper inside it on its own. But the file has not been installed in a real copy of Claude Desktop by its authors. The menu names in this chapter come from the published instructions of Anthropic. They can differ in your version. If something does not work as described, please report it.</li>
+        <li><strong>The Claude Desktop install itself.</strong> The authors built the extension file with the published format for Claude Desktop extensions. They checked the contents of the file. They ran the helper inside it on its own. But the file has not been installed in a real copy of Claude Desktop by its authors.</li>
       </ul>
+      <p>The menu names in this chapter come from the published instructions of Anthropic. They can differ in your version. If something does not work as described, please report it.</p>
     </section>
 
     <section class="quiz" data-layer="explain">
