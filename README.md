@@ -342,10 +342,10 @@ plain words.
 2. In Claude Desktop: **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced
    settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
    (Menu names come from Anthropic's published instructions and may differ in your version.)
-3. Back in the app, check that **Helper Port** matches the extension's Port (both default to
-   47821) and switch **Assistant Connection** on; switching it on saves the code and port (the
-   card's **Save Connection Settings** button does the same, and is the one to press after changing
-   either while it is on). If the browser asks about devices on your local network, choose Allow.
+3. Back in the app, check that **Helper Port** matches the extension's Port. Both default to
+   47821. Press **Save Connection Settings**, then switch **Assistant Connection** on. If you
+   change the code or the port later while the connection is on, press **Save Connection
+   Settings** again. If the browser asks about devices on your local network, choose Allow.
    Keep the tab open while you use it.
 
 The full steps, the status lines, troubleshooting and an honest list of what has not been tested
@@ -374,8 +374,8 @@ Settings):
 ```
 
 If `CFT_PAIRING_CODE` is left out, the helper makes its own 24-character code on first start and
-keeps it in `~/.core-facility-connector/pairing-code`; enter that code in the app's Settings
-instead.
+keeps it in `~/.core-facility-connector/pairing-code`; enter that code in the **Pairing Code** box
+on the **Assistant Connection** card in Settings instead.
 
 How the helper and the tab prove themselves to each other, the tool list and the time limits are
 described for developers in [`connector/README.md`](connector/README.md).
