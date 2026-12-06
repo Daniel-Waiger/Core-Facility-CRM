@@ -66,32 +66,41 @@
       <p>The assistant cannot see the contact details of a person, unless you allow it. The five contact details are the email address, the mobile number, the Work ID, the ORCID iD and the Other ID. The app hides them because what the assistant reads goes to the company that runs the assistant. The app starts in this state. It stays in this state until you change it.</p>
       <p>The assistant sees <code>[hidden]</code> where a contact detail is stored. If the person has no detail of that kind, the field stays empty. So the assistant can know that a person has an email address, but it cannot read the address.</p>
       <h3 id="what-it-hides">What the app does while it hides the details</h3>
+      <p><strong>The assistant cannot search by a contact detail.</strong> If the assistant asks for the person with a given email address, phone number, ID or ORCID iD, it finds nobody. This is true for every way to write the detail. The assistant can still find people by name and by lab.</p>
+      <p>A lookup searches only the text that the assistant sees. A location, a project title or a lab name can read <code>[hidden]</code> where a detail stands. The assistant cannot find the detail one character at a time. A search cannot check if a guess is right.</p>
+      <p><strong>The assistant cannot read a contact detail in other text.</strong> The app has the contact details of each person on record. A detail can also appear in other text. These places can quote a detail:</p>
       <ul>
-        <li><strong>The assistant cannot search by a contact detail.</strong> If the assistant asks for the person with a given email address, phone number, ID or ORCID iD, it finds nobody. This is true for every way to write the detail. A lookup searches only the text that the assistant sees. A location, a project title or a lab name can read <code>[hidden]</code> where a detail stands. The assistant cannot find the detail one character at a time. A search cannot check if a guess is right. The assistant can still find people by name and by lab.</li>
-        <li><strong>The assistant cannot read a contact detail in other text.</strong> A booking note, the notes of a project, a title, a lab name or the change history can quote a detail that the app has on record for a person. In each of these places, the assistant sees <code>[hidden]</code> in place of the detail. This covers the details that a person has now. It also covers the details that a person had before an edit changed or removed them. The app keeps these old values in this browser (and in your backup file, like all data). The app keeps them only to hide them. The app never shows them, never puts them in a report and never sends them to the assistant. The table in <a href="#what-it-recognizes">How the app recognizes a detail</a> shows how the app finds a detail in text.</li>
-        <li><strong>The answers to the assistant are short on purpose.</strong> The app never repeats what the assistant typed. The dates, times and record numbers that the assistant sent are the exception. The app returns each of them on its own. It never puts them inside a sentence, because a sentence can change when a guess is right. The app does not describe a refusal or a question in its own words. A word that changes when a guess is right can give the guess away. The next items show the form of each answer:
-          <ul>
-            <li>A refusal gives a code, the name of the field and one fixed sentence (for example <q data-app-text>That record was not found.</q>).</li>
-            <li>A change says only that the app made the change, or would make it. It returns numbers, dates, times and ids. It returns none of the text that the app saved.</li>
-            <li>A check for conflicts of a repeating booking lists the clashes day by day. Each day has its own line.</li>
-            <li>A lookup shows what is stored. It does not repeat what the assistant asked.</li>
-            <li>Every lookup starts with one fixed sentence made from the name of the lookup (for example <q data-app-text>List Bookings: here is the answer.</q>).</li>
-            <li>The number of matching records, the number of records shown, a total and an amount are plain numbers in the answer. The app never writes them inside a sentence. A number in a sentence can read <code>[hidden]</code> when the number equals the ID of a person. That would give away the ID.</li>
-          </ul>
-          To read what the app saved, the assistant looks it up. You still see the full wording in the app. If you turn on <strong>Let the Assistant See Contact Details</strong>, the full answers come back.</li>
-        <li><strong>You still see everything.</strong> The <strong>Assistant Request</strong> dialog shows you the whole question. For example, it shows a possible duplicate that quotes an email address. Only what the app sends to the assistant is hidden.</li>
-        <li><strong>The helper tells the assistant what <code>[hidden]</code> means.</strong> It also tells the assistant where you can change the setting. The assistant can explain this to you.</li>
-        <li><strong>The assistant cannot send <code>[hidden]</code> back in a change.</strong> The app refuses a request to change something if the request contains the text <code>[hidden]</code> anywhere. The app refuses before it asks you. The app stores nothing. The next forms of the text count:
-          <ul>
-            <li>square brackets round the word, with spaces inside the brackets;</li>
-            <li>the word in other capitals;</li>
-            <li>invisible characters or line breaks inside the word;</li>
-            <li>a formatting tag or an invisible-character code between the letters of the word;</li>
-            <li>wide brackets.</li>
-          </ul>
-          Without this rule, an assistant could copy <code>Call Ada on [hidden] before</code> into a note. The note would then overwrite the phone number that the assistant cannot see. The app tells the assistant to leave that field out, which keeps what is stored. The app also tells the assistant to ask you to type the detail.</li>
-        <li><strong>The check does not refuse ordinary text.</strong> The app accepts text with the word in other brackets, for example <code>layer 3 (hidden)</code>, because the assistant never sees that form. The check looks only at what the assistant sent. It tells the assistant nothing about what is on record. The check does not apply when you allow the assistant to see contact details. You can always type the text yourself.</li>
+        <li>a booking note</li>
+        <li>the notes of a project</li>
+        <li>a title</li>
+        <li>a lab name</li>
+        <li>the change history</li>
       </ul>
+      <p>In each of these places, the assistant sees <code>[hidden]</code> in place of the detail. This covers the details that a person has now. It also covers the details that a person had before an edit changed or removed them. The app keeps these old values in this browser (and in your backup file, like all data). The app keeps them only to hide them.</p>
+      <p>The app never shows the old values. It never puts them in a report. It never sends them to the assistant. The table in <a href="#what-it-recognizes">How the app recognizes a detail</a> shows how the app finds a detail in text.</p>
+      <p><strong>The answers to the assistant are short on purpose.</strong> The app never repeats what the assistant typed. The dates, times and record numbers that the assistant sent are the exception. The app returns each of them on its own. It never puts them inside a sentence, because a sentence can change when a guess is right. The app does not describe a refusal or a question in its own words, because a word that changes when a guess is right can give the guess away.</p>
+      <p>The answers have these forms:</p>
+      <ul>
+        <li>A refusal gives a code, the name of the field and one fixed sentence (for example <q data-app-text>That record was not found.</q>).</li>
+        <li>A change says only that the app made the change. A trial run says only that the app can make the change. The answer holds numbers, dates, times and ids. It holds none of the text that the app saved.</li>
+        <li>A check for conflicts of a booking that repeats lists the clashes day by day. Each day has its own line.</li>
+        <li>A lookup shows what is stored. It does not repeat what the assistant asked.</li>
+        <li>Every lookup starts with one fixed sentence made from its name (for example <q data-app-text>List Bookings: here is the answer.</q>).</li>
+        <li>The number of records that match, the number of records shown, a total and an amount are plain numbers in the answer. The app never writes them inside a sentence. A number in a sentence can read <code>[hidden]</code> when it equals the ID of a person. That gives away the ID.</li>
+      </ul>
+      <p>To read what the app saved, the assistant looks it up. You still see the full wording in the app. If you turn on <strong>Let the Assistant See Contact Details</strong>, the full answers come back.</p>
+      <p><strong>You still see everything.</strong> The <strong>Assistant Request</strong> dialog shows you the whole question. For example, it shows a possible duplicate that quotes an email address. Only what the app sends to the assistant is hidden.</p>
+      <p><strong>The helper tells the assistant what <code>[hidden]</code> means.</strong> It also tells the assistant where you can change the setting. The assistant can explain this to you.</p>
+      <p><strong>The assistant cannot send <code>[hidden]</code> back in a change.</strong> The app refuses a request to change something if the request contains the text <code>[hidden]</code> anywhere. The app refuses before it asks you. The app stores nothing. The app refuses these forms of the text:</p>
+      <ul>
+        <li>square brackets round the word, with spaces inside the brackets</li>
+        <li>the word in other capitals</li>
+        <li>invisible characters or line breaks inside the word</li>
+        <li>a tag (for example the tag for bold text) or an invisible-character code between the letters of the word</li>
+        <li>wide brackets</li>
+      </ul>
+      <p>Suppose an assistant copies <code>Call Ada on [hidden] before</code> into a note. The note then overwrites the phone number that the assistant cannot see. The app tells the assistant to leave that field out, which keeps what is stored. The app also tells the assistant to ask you to type the detail.</p>
+      <p><strong>The check does not refuse ordinary text.</strong> The app accepts text with the word in other brackets, for example <code>layer 3 (hidden)</code>, because the assistant never sees that form. The check looks only at what the assistant sent. It tells the assistant nothing about what is on record. The check does not apply when you allow the assistant to see contact details. You can always type the text yourself.</p>
       <h3 id="what-it-recognizes">How the app recognizes a detail</h3>
       <p>The app finds a detail in ordinary text in the forms that the table shows.</p>
       <div class="table-wrap">
@@ -153,15 +162,61 @@
       </div>
       <p>The assistant still sees everything else: names, labs, departments, positions, notes, projects, bookings, costs, hourly rates of staff and grants. For the risk, see <a href="#what-leaves">Where your information goes</a>.</p>
       <h3 id="what-it-misses">What this does not stop</h3>
-      <ul>
-        <li><strong>A change that you approve.</strong> Suppose the assistant asks you to approve a change that writes a guess (for example a booking with an email address as the title). The assistant then reads the booking back. If the guess was right, the assistant sees <code>[hidden]</code>. The change needs your <strong>Allow</strong>. The dialog shows you the guess. Read what you approve.</li>
-        <li><strong>What your own answer tells the assistant.</strong> The dialog can show a <strong>Possible Duplicate</strong>. The dialog shows it because a detail that the assistant sent matches a person on record. If you click <strong>Allow</strong> or <strong>Deny</strong>, the assistant learns only that the change was made or not allowed. That fact tells the assistant something. Suppose the assistant sent a guessed email address and you click <strong>Allow</strong>. The assistant can suppose that the question did not matter to you. Suppose you click <strong>Deny</strong>. The assistant can suppose that the guess was close. Read the question before you answer. Deny a request that sends a detail that the assistant must not know.</li>
-        <li><strong>A name that must match a name on record.</strong> The app accepts or refuses some names by comparison with a stored name. These are a lab name, a term on a list, a project code and the name of a custom field. The comparison can confirm a guess only when the stored name itself contains a contact detail (for example a lab called <code>Lab of alice@example.org</code>). The same is true for the stored status, sample or category of a record, when it is not on its list anymore. Suppose the assistant asks what an edit would do, without making it. The app accepts that stored value for that record and refuses it for another record. So the assistant can tell if a guess equals the stored value. A list sorted by a name or a code that reads <code>[hidden]</code> also shows the place of that record among the others. Do not put a contact detail in a name.</li>
-        <li><strong>Disguised spellings and people who are not registered.</strong> The app does not recognize a detail written in disguise (<code>dana (at) example.org</code>, or a number written in words). The app does not recognize the contact detail of a person who was never registered in the app. The app also does not recognize the details of a person who was deleted for good. (The app forgets a deleted person, with the old details.)</li>
-        <li><strong>A local number written with an area code that the record does not have.</strong> Suppose the app stores the number of a person as <code>640-9999</code>. The app hides it wherever it stands. In <code>03-640-9999</code> the app shows <code>03-[hidden]</code>. The app does not hide it inside an unbroken run of digits such as <code>036409999</code>. Reason: nothing says which digits are the area code. Store the number with its area code. Then the app finds it in both forms.</li>
-        <li><strong>A limit of an instrument that equals an ID.</strong> A sentence about a clash with the limits of an instrument quotes the settings of the facility (for example <code>requires a minimum booking duration of 120 minutes</code>). Suppose one of these settings has four digits or more and equals the Work ID or Other ID of a person. The sentence then reads <code>[hidden]</code> where the number stands. So the assistant can tell that a contact detail equals a limit of the facility. The assistant cannot choose or change the limits. It can only try the few limits that the facility has.</li>
-        <li><strong>An ordinary word used as an ID.</strong> Suppose a Work ID or Other ID is an ordinary word, or a plain number of four characters or more (<code>confocal</code>, <code>12345</code>). The app hides that word everywhere in what the assistant reads, also in notes and titles. For example, <code>confocal LSM</code> reads <code>[hidden] LSM</code>. The app does this because it cannot know which words are private. The app hides more than it must, not less. Do not use an ordinary word as an ID. A code such as <code>EMP-77123</code> does not have this problem.</li>
-      </ul>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Limit</th><th>What happens, and what to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>A change that you approve</strong></td>
+            <td>
+              <p>Suppose the assistant asks you to approve a change that writes a guess (for example a booking with an email address as the title). The assistant then reads the booking back. If the guess was right, the assistant sees <code>[hidden]</code>.</p>
+              <p>The change needs your <strong>Allow</strong>, and the dialog shows you the guess. Read what you approve.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>What your own answer tells the assistant</strong></td>
+            <td>
+              <p>The dialog can show a <strong>Possible Duplicate</strong>. The dialog shows it because a detail that the assistant sent matches a person on record. If you click <strong>Allow</strong> or <strong>Deny</strong>, the assistant learns only that the app made the change or did not allow it. That fact tells the assistant something.</p>
+              <p>Suppose the assistant sent a guessed email address and you click <strong>Allow</strong>. The assistant can suppose that the question did not matter to you. Suppose you click <strong>Deny</strong>. The assistant can suppose that the guess was close.</p>
+              <p>Read the question before you answer. Click <strong>Deny</strong> for a request that sends a detail that the assistant must not know.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>A name that must match a name on record</strong></td>
+            <td>
+              <p>The app accepts or refuses some names by comparison with a stored name. These are a lab name, a term on a list, a project code and the name of a custom field. The comparison confirms a guess only if the stored name itself contains a contact detail (for example a lab called <code>Lab of alice@example.org</code>).</p>
+              <p>A record can hold a stored status, sample or category that is not on its list anymore. When the assistant asks for a trial run of an edit, the app accepts that value for that record and refuses it for another record. So the assistant can tell if a guess equals the stored value.</p>
+              <p>A list sorted by a name or a code that reads <code>[hidden]</code> also shows the place of that record among the others. Do not put a contact detail in a name.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Disguised spellings and people who are not registered</strong></td>
+            <td>The app does not recognize a detail written in disguise (<code>dana (at) example.org</code>, or a number written in words). The app does not recognize the contact details of a person who was never registered in the app. It also does not recognize the details of a person who was deleted for good. (The app forgets a deleted person, with the old details.)</td>
+          </tr>
+          <tr>
+            <td><strong>A local number written with an area code that the record does not have</strong></td>
+            <td>
+              <p>Suppose the app stores the number of a person as <code>640-9999</code>. The app hides it wherever it stands. In <code>03-640-9999</code> the app shows <code>03-[hidden]</code>. The app does not hide it inside an unbroken run of digits such as <code>036409999</code>. Reason: nothing says which digits are the area code.</p>
+              <p>Store the number with its area code. Then the app finds it in both forms.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>A limit of an instrument that equals an ID</strong></td>
+            <td>
+              <p>A sentence about a clash with the limits of an instrument quotes the settings of the facility (for example <code>requires a minimum booking duration of 120 minutes</code>). Suppose one of these settings has four digits or more and equals the Work ID or Other ID of a person. The sentence then reads <code>[hidden]</code> where the number stands.</p>
+              <p>So the assistant can tell that a contact detail equals a limit of the facility. The assistant cannot choose or change the limits. It can only try the few limits that the facility has.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>An ordinary word used as an ID</strong></td>
+            <td>
+              <p>Suppose a Work ID or Other ID is an ordinary word, or a plain number of four characters or more (<code>confocal</code>, <code>12345</code>). The app hides that word everywhere in what the assistant reads, also in notes and titles. For example, <code>confocal LSM</code> reads <code>[hidden] LSM</code>.</p>
+              <p>The app does this because it cannot know which words are private. The app hides more than it must, not less. Do not use an ordinary word as an ID. A code such as <code>EMP-77123</code> does not have this problem.</p>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
       <h3 id="allow-contacts">To let the assistant see contact details</h3>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Allow the assistant to see contact details only if you accept that they leave your computer. After the assistant reads a contact detail, the detail is part of your conversation, and it goes to the company that runs the assistant. If you turn the setting off, the assistant reads no more details. Turning the setting off cannot take back a detail that the assistant already read.</p></div>
       <ol class="steps">

@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 15</p>
       <h1>Settings, Admin Mode &amp; Discounts</h1>
-      <p class="lede">Set your preferences, decide how tax, overhead, staff time and cancellations are billed — and grants are tracked — turn on Admin Mode to change them, and give labs their standing discounts.</p>
+      <p class="lede">Set your preferences. Decide how the app bills tax, overhead, staff time and cancellations. Track grants. Turn on Admin Mode to change these settings. Give labs a standing discount.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Find and change the general preferences</li>
@@ -41,297 +41,521 @@
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
         <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
         <li>Find the Assistant Connection card, and decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
-        <li>Find the About panel when you need your version number</li>
+        <li>Find the card that shows your version number</li>
       </ul>
     </section>
 
     <section>
       <h2 id="preferences">Preferences</h2>
-      <p>Settings opens to a small set of general preferences that control how the app greets you.</p>
+      <p>The <strong>Preferences</strong> card is at the top of <strong>Settings</strong>. It has two general preferences. Each preference is a check box.</p>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> from the sidebar.</li>
-        <li>Find the option to show the welcome screen at startup, and turn it on or off.</li>
-        <li>Find <strong>Ask about single-instrument bookings</strong> and turn it on or off.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>To hide the welcome screen when the app opens, select <strong>Don't show on startup</strong>.</li>
+        <li>To show the welcome screen again, clear <strong>Don't show on startup</strong>.</li>
+        <li>To turn off the single-instrument prompt, clear <strong>Ask about single-instrument bookings</strong>.</li>
+        <li>To turn on the prompt again, select <strong>Ask about single-instrument bookings</strong>.</li>
       </ol>
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Turning the welcome screen off doesn't remove your access to the demo sandbox or the guided tour — both are still one click away in Settings, under "Sample Data &amp; Walkthrough." See <a href="getting-started.html#sample-data">The demo sandbox</a> and <a href="getting-started.html#guided-tour">The guided tour</a>.</p></div>
-
-      <p><strong>Ask about single-instrument bookings</strong> controls whether the <a href="bookings.html#single-instrument-prompt">"Single Instrument Booking?"</a> prompt appears the first time you add an instrument to a new booking. It's on by default. If you (or someone else on this browser) previously ticked <strong>"Don't ask me again"</strong> on that prompt, this toggle is how you turn it back on — switch it on here, and the prompt starts appearing again on your next new booking.</p>
+      <p>The app saves a preference when you click its check box.</p>
+      <p>The check box <strong>Ask about single-instrument bookings</strong> controls the <a href="bookings.html#single-instrument-prompt">"Single Instrument Booking?"</a> prompt. The prompt opens the first time that you add an instrument to a new booking. The check box is on by default.</p>
+      <p>Someone on this browser can select <strong>Don't ask me again</strong> on that prompt. The app then clears the check box. To see the prompt again, select the check box. The prompt then opens on your next new booking.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> If you hide the welcome screen, the demo sandbox and the guided tour stay available. Click <strong>Open Demo Sandbox</strong> or <strong>Launch Guided Tour</strong> on the <strong>Sample Data &amp; Walkthrough</strong> card. See <a href="getting-started.html#sample-data">The demo sandbox</a> and <a href="getting-started.html#guided-tour">The guided tour</a>.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/14-settings.png" alt="Settings screen with its sections for preferences, backups, billing rates and admin mode" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/14-settings.png</div>
-        <figcaption>The Settings screen: everything in this chapter lives on this one page, in its labelled sections.</figcaption>
+        <figcaption>The Settings screen. Each card in this chapter is on this one screen.</figcaption>
       </figure>
     </section>
 
     <section>
       <h2 id="billing-rates">Billing rates</h2>
-      <p>This card used to hold four numbers — Internal Overhead %, External Overhead %, Tax % and Currency. It now holds two: overhead moved to <a href="#pricing-tiers">Pricing Tiers</a> below, where each lab can be given its own named overhead percentage instead of one flat facility-wide pair. Tax and currency still apply the same way to every booking, so they stayed here.</p>
+      <p>The <strong>Billing Rates</strong> card has two fields: <strong>Tax %</strong> and <strong>Currency Symbol</strong>. Both fields apply in the same way to every booking. The card does not set overhead. Set the overhead of each lab on the <a href="#pricing-tiers">Pricing Tiers</a> card.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If you change the tax or the currency, the new value applies to new bookings only. Each saved booking keeps the total that the app calculated when you saved it.</p><p>If you open a saved booking and click <strong>Save Changes</strong> with no change to the price, the booking keeps its total. A change to its times, instruments, staff, lab, category or a discount re-prices the booking at today's rates. A change of the tax rate does not rewrite the saved totals of earlier bookings. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> and <a href="costs-math.html#worked-example">the worked example</a>.</p></div>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
-        <li>Open <strong>Settings</strong> and find <strong>Billing Rates</strong>.</li>
-        <li>Set <strong>Tax %</strong> — applied on top of a booking's after-overhead total.</li>
-        <li>Set your <strong>Currency symbol</strong> so totals display the way your facility expects.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Billing Rates</strong> card.</li>
+        <li>Type the tax percent in <strong>Tax %</strong>. The app adds tax on top of the total of a booking after overhead.</li>
+        <li>Type your currency symbol in <strong>Currency Symbol</strong>. The app shows totals with this symbol.</li>
+        <li>Click <strong>Save Rates</strong>. The app saves both values.</li>
       </ol>
 
       <figure class="shot">
         <img src="../screenshots/28-settings-billing-rates.png" alt="Settings billing rates fields for tax and currency" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/28-settings-billing-rates.png</div>
-        <figcaption>The Billing Rates section: Tax % and Currency symbol.</figcaption>
+        <figcaption>The Billing Rates card with the fields Tax % and Currency Symbol.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A flat Internal/External split assumes every lab fits into exactly one of two buckets, which doesn't hold for a facility that also serves academic collaborators or industry clients at different rates. Naming as many tiers as you actually need — Internal, Academia, Industry, or anything else — replaces that assumption with a real choice per lab. See <a href="#pricing-tiers">Pricing tiers</a> below for how a lab gets one, and what happens if you never set one up.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A flat Internal/External split assumes every lab fits into exactly one of two buckets, which doesn't hold for a facility that also serves academic collaborators or industry clients at different rates. Naming as many tiers as you actually need — Internal, Academia, Industry, or anything else — replaces that assumption with a real choice per lab. See <a href="#pricing-tiers">Pricing tiers</a> below for how a lab gets one, and what happens if you never set one up.</p></div>
 
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Changing tax or currency here only affects <em>new</em> bookings from that moment on. Every booking that's already been saved keeps the total it was calculated with when it was saved. Opening it and pressing Save without changing anything that affects the price keeps that total too; only a change to its times, instruments, staff, lab, category or a discount re-prices it, and then at today's rates. So changing today's tax rate will never quietly rewrite last month's invoices. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> for why, and <a href="costs-math.html#worked-example">the worked example</a> for how the numbers actually combine.</p></div>
-
-      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Turn on Admin Mode, change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, open the first booking, <em>Project Kickoff &amp; Laser Alignment Review</em>: its total is $589.95. Turn on Admin Mode, change <strong>Tax %</strong> to 20 under Billing Rates and save. Look at the booking's project on its <strong>Project Costs</strong> card again — the saved total hasn't moved.</p><p>Now open the booking itself. Under the <em>Cost &amp; Time Breakdown</em> it says <em>Saved total $589.95 would be kept</em>, and the figures shown are the saved ones. Press <strong>Save Changes</strong>: the total is still $589.95, because nothing that affects the price changed. Open it again and move <strong>End Time</strong> from 11:00 to 12:00. The breakdown switches to today's rates — <em>Tax (20%)</em>, total $983.25 — and pressing Save Changes now stores that new total. Put <strong>Tax %</strong> back to 8 when you are done.</p></div>
     </section>
 
     <section>
       <h2 id="pricing-tiers">Pricing tiers</h2>
-      <p>A pricing tier is a name — Internal, Academia, Industry, or anything your facility calls its own rate categories — paired with one overhead percentage. Create as many as you need, then give each lab one of them so its bookings are overheaded at that lab's own rate instead of one facility-wide pair.</p>
+      <p>A pricing tier is a name with one overhead percentage. Examples are Internal, Academia and Industry. Create the tiers that your facility needs. Give each lab one tier. The app then bills the bookings of that lab at the overhead of its tier.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
-        <li>Open <strong>Settings</strong> and find <strong>Pricing Tiers</strong>.</li>
-        <li>Click <strong>Add Tier</strong>, give it a name and an overhead percentage, and save.</li>
-        <li>Assign a tier to a lab from the <strong>Group (Lab / Organization) Discounts &amp; Pricing Tiers</strong> editor under <a href="#admin-mode">Admin Mode</a> — see <a href="#group-discounts">Group discounts</a> below. Each lab gets at most one tier.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Pricing Tiers</strong> card.</li>
+        <li>Click <strong>Add Tier</strong>. The <strong>Add Pricing Tier</strong> dialog opens.</li>
+        <li>Type a name in <strong>Tier Name</strong>.</li>
+        <li>Type a percentage in <strong>Overhead %</strong>.</li>
+        <li>Click <strong>Save Tier</strong>. The tier is in the table.</li>
       </ol>
+      <p>To give a lab a tier, use the <strong>Group (Lab / Organization) Discounts &amp; Pricing Tiers</strong> section of the <strong>Admin Mode</strong> card. See <a href="#group-discounts">Group discounts</a>. Each lab has one tier at most.</p>
 
       <figure class="shot">
         <img src="../screenshots/60-pricing-tiers.png" alt="Settings Pricing Tiers table listing named tiers with their overhead percentage, assigned groups and billed bookings" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/60-pricing-tiers.png</div>
-        <figcaption>The Pricing Tiers table: name, overhead %, how many labs are assigned it and how many bookings have been billed under it, with edit/retire actions.</figcaption>
+        <figcaption>The Pricing Tiers table. It shows the name, the overhead %, the number of labs that use the tier and the number of bookings billed under it. It has an edit button and a retire button for each tier.</figcaption>
       </figure>
 
-      <div class="callout tip"><p><strong>💡 Tip — two things that matter most.</strong> First: a facility that never creates a tier keeps behaving exactly as before — any lab with no tier assigned keeps pricing at the same overhead sum your facility always used. Second: changing a tier's name or percentage never re-prices a booking already saved under it — each booking keeps the overhead percent it actually got, the same way it keeps its own tax rate and discount. Only a booking saved after the change, or one whose price is re-worked because you changed its times, instruments, staff, lab, category or a discount, uses the new percentage.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A lab with no tier is charged the legacy overhead. The legacy overhead is the sum of the two old overhead percentages, Internal and External. The <strong>Billing Rates</strong> card shows this figure. You cannot edit the two old percentages. To give a lab its own rate, assign the lab a tier.</p><p>A change to the name or the percentage of a tier does not re-price a saved booking. Each saved booking keeps the overhead percent that it got, as it keeps its tax rate and its discount. A booking uses the new percentage in two cases. The first case is a booking that you save after the change. The second case is a booking that a change of its times, instruments, staff, lab, category or a discount re-prices.</p></div>
 
-      <p>An instrument can also have its own rate for one specific tier, overriding its normal cost just for bookings billed under that tier:</p>
+      <p>An instrument can have its own rate for one tier. The rate replaces the normal <strong>Cost</strong> of the instrument for the bookings that the app bills under that tier.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (below) if it isn't already on.</li>
-        <li>Open the instrument's <strong>Edit</strong> screen and find <strong>Per-Tier Rate Overrides</strong>.</li>
-        <li>Type a rate for any tier that should charge differently on this instrument; leave a tier's box blank to keep using the instrument's normal Cost for it.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Open the <strong>Edit Instrument</strong> dialog of the instrument.</li>
+        <li>Find <strong>Per-Tier Rate Overrides</strong>. This field shows only when at least one tier exists.</li>
+        <li>Type a rate in the field of each tier that must charge a different rate.</li>
+        <li>To use the normal <strong>Cost</strong> for a tier, leave the field of that tier blank.</li>
+        <li>Click <strong>Save Changes</strong>.</li>
       </ol>
 
-      <p>A lab with no tier assigned prices at the overhead your facility used before Pricing Tiers existed — those two old numbers are no longer editable from Billing Rates, so the only way to give a lab its own rate now is to assign it a tier here.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A rename or a percentage change is exactly the kind of edit that must never quietly reach into the past — a facility that renegotiates its Academia rate next year shouldn't discover that every booking that tier ever billed just changed too. Freezing the percent into each booking at save time (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>) is what makes an old invoice trustworthy without a screenshot.</p></div>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A rename or a percentage change is exactly the kind of edit that must never quietly reach into the past — a facility that renegotiates its Academia rate next year shouldn't discover that every booking that tier ever billed just changed too. Freezing the percent into each booking at save time (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>) is what makes an old invoice trustworthy without a screenshot.</p></div>
-
-      <p>Retiring a tier follows the same rule as everywhere else in this app: a tier that's never been assigned to a lab or billed on a booking can be deleted outright; one that has is retired instead — labelled "(Retired)" and no longer offered for new assignments, but every lab and booking that used it keeps reading correctly, and it can be restored at any time.</p>
+      <h3 id="retire-rule">Delete or retire a record that has history</h3>
+      <p>The app never deletes a record that has history. This rule is the same for a pricing tier, a grant, a person and an instrument (see <a href="big-ideas.html#retire-vs-delete">People and instruments retire</a>). A pricing tier and a grant follow the rule on their cards in Settings.</p>
+      <p>To delete or retire a tier, click the retire button in the <strong>Actions</strong> column of the tier. The app then does one of two things:</p>
+      <ul>
+        <li>If no lab uses the tier and no booking is billed under it, the app opens the <strong>Delete Pricing Tier</strong> dialog. Click <strong>Delete</strong> to delete the tier.</li>
+        <li>If a lab uses the tier or a booking is billed under it, the app opens the <strong>Retire Pricing Tier</strong> dialog. Click <strong>Retire</strong> to retire the tier.</li>
+      </ul>
+      <p>A retired tier shows "(Retired)" after its name. The app does not offer it for new lab assignments. Every lab and booking that used the tier keeps its value. To offer the tier again, click the restore button in the <strong>Actions</strong> column.</p>
     </section>
 
     <section>
       <h2 id="category-billing">Category Billing</h2>
-      <p>Every booking has a category — Sync, Consult, Assisted Session, Training, or anything else your facility has added. This card decides, per category, how much of a facility staff member's normal hourly rate that category's bookings actually bill.</p>
+      <p>Every booking has a category. The categories of a new database are <strong>sync</strong>, <strong>consult</strong>, <strong>training</strong> and <strong>assisted session</strong>. Your facility can add more. The <strong>Category Billing</strong> card decides, for each category, what percent of the normal hourly rate of a Facility Staff member the app bills.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
-        <li>Open <strong>Settings</strong> and find <strong>Category Billing</strong>.</li>
-        <li>For a category, set <strong>Staff %</strong> — 100% bills a staff member's full normal rate; a lower number (even 0%) bills less, or nothing, for that category's staff time.</li>
-        <li>Tick <strong>Requires facility staff</strong> if a booking in that category should refuse to save unless at least one facility staff member is assigned to it.</li>
-        <li>On <strong>Training</strong> only, <strong>Same as assisted session</strong> is <em>already ticked</em> in a fresh database — which is why Training's own percent box starts greyed out. Untick it to give Training a percentage of its own, or leave it ticked to make Training always bill at whatever percentage Assisted Session currently uses, instead of keeping its own separate number.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Category Billing</strong> card.</li>
+        <li>Type a percent in <strong>Staff %</strong> for a category. A value of 100 bills the full normal rate. A lower value bills less. A value of 0 bills nothing for the staff time of that category.</li>
+        <li>To make a category require staff, select <strong>Requires facility staff</strong> on its row. The app then refuses to save a booking of that category with no Facility Staff member.</li>
+        <li>To give <strong>training</strong> its own percent, clear <strong>Same as assisted session</strong>. Then type the percent in <strong>Staff %</strong>.</li>
         <li>Click <strong>Save Category Billing</strong>.</li>
       </ol>
+      <p>The <strong>training</strong> row has the check box <strong>Same as assisted session</strong>. A new database has this box selected. The <strong>Staff %</strong> field of <strong>training</strong> is then grey. While the box is selected, the app bills training at the percent that <strong>assisted session</strong> has now. It does not keep a separate number for training.</p>
 
       <figure class="shot">
         <img src="../screenshots/63-category-billing.png" alt="Settings Category Billing rows, one per booking category, each with a staff percent field and a requires-staff checkbox" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/63-category-billing.png</div>
-        <figcaption>Category Billing: one row per booking category, with its staff billing percent, whether it requires a facility staff member, and Training's "Same as assisted session" link.</figcaption>
+        <figcaption>The Category Billing card. Each category has a row with its staff percent and the check box for staff. The training row also has the check box Same as assisted session.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way — no more duplicate zero-rate people.</strong> Before this existed, the only way to have a facility staff member help on a booking without charging for their time was to add a second copy of that person to the People directory with their rate set to zero, just for that kind of session. That splits one real staff member's history across two records — half their sessions under their real record, half under a fake zero-rate stand-in. Category Billing lets the <em>category</em> decide the percentage instead of the person, so a Consult can bill 0% staff time while the actual staff member who ran it stays properly recorded on that session, and their one record shows their whole history — Consults, Training, everything — in one place.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way — no more duplicate zero-rate people.</strong> Before this existed, the only way to have a facility staff member help on a booking without charging for their time was to add a second copy of that person to the People directory with their rate set to zero, just for that kind of session. That splits one real staff member's history across two records — half their sessions under their real record, half under a fake zero-rate stand-in. Category Billing lets the <em>category</em> decide the percentage instead of the person, so a Consult can bill 0% staff time while the actual staff member who ran it stays properly recorded on that session, and their one record shows their whole history — Consults, Training, everything — in one place.</p></div>
 
-      <p>This only scales facility staff time — instrument charges are governed by <a href="#pricing-tiers">Pricing tiers</a> and Billing Rates and are unaffected by a category's percentage. And like every other rate in this app, a category's percentage only applies the next time a booking is saved; a booking already on the books keeps the percentage it was actually billed at.</p>
+      <p>The <strong>Staff %</strong> field changes only the charge for staff time. It does not change the charge for instruments. The <a href="#pricing-tiers">Pricing tiers</a> and the <strong>Billing Rates</strong> card control the charge for instruments. A category percent applies the next time that you save a booking. A saved booking keeps the percent that the app billed.</p>
 
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Out of the box, every category bills at 100% (unscaled — nothing changes until you touch this card), and Assisted Session and Training both start requiring a facility staff member, matching how those two categories already worked before this card existed.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> In a new database, every category bills at 100 percent. The app changes no charge until you change this card. The categories <strong>assisted session</strong> and <strong>training</strong> require a Facility Staff member.</p></div>
     </section>
 
     <section>
       <h2 id="grants">Grants</h2>
-      <p>A grant records one funding source — a name, an optional grant number, and a free-text note — so it can be picked on a project or on a booking and later reconciled against everything billed to it.</p>
+      <p>A grant is one source of funds. It has a name, an optional number and an optional note. You can select a grant on a project or on a booking. You can then compare the grant with everything that the app bills to it.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (<a href="#admin-mode">below</a>) if it isn't already on — every setting on this page needs it.</li>
-        <li>Open <strong>Settings</strong> and find <strong>Grants</strong>, then click <strong>Add Grant</strong>.</li>
-        <li>Enter a <strong>Grant Name</strong> (required), an optional <strong>Grant Number</strong>, and an optional <strong>Note</strong>. If another grant already has that name, the app asks whether to continue.</li>
-        <li>Build the <strong>Allowed Users</strong> list — your record of who is authorised to spend this grant. It shows as a count in the Grants table. Be aware that the app does <em>not</em> enforce it: the grant stays pickable on any project or booking regardless of who is on the list. Treat it as a note to yourself, not a lock.</li>
-        <li>Save. The grant is now selectable from the Grant field on a project and on a booking.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Grants</strong> card.</li>
+        <li>Click <strong>Add Grant</strong>. The <strong>Add Grant</strong> dialog opens.</li>
+        <li>Type a name in <strong>Grant Name</strong>. The app requires this field. If another grant has that name, the app asks if you want to continue.</li>
+        <li>To record a number, type it in <strong>Grant Number</strong>.</li>
+        <li>To add a note, type it in <strong>Note</strong>.</li>
+        <li>To record who can spend the grant, add people to <strong>Allowed Users</strong>. The Grants table shows the number of people.</li>
+        <li>Click <strong>Save Grant</strong>. The <strong>Grant</strong> field of a project and of a booking now offers the grant.</li>
       </ol>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The app does not enforce the <strong>Allowed Users</strong> list. Any project or booking can use the grant, whoever is on the list. The list is a note for you. It is not a lock.</p></div>
 
       <figure class="shot">
         <img src="../screenshots/53-grants-settings.png" alt="Settings Grants table listing grants with their number, note, allowed-user count, and a name/number display setting above it" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/53-grants-settings.png</div>
-        <figcaption>The Grants card: the name/number display setting, and a table of grants with their number, note and allowed-user count.</figcaption>
+        <figcaption>The Grants card. It shows the display setting and a table of grants with their number, note and number of allowed users.</figcaption>
       </figure>
 
-      <p>One setting, <strong>Display Grants By</strong> (Name or Number), decides how every grant appears everywhere in the app at once — on a project, on a booking, in Project Costs, and in every exported report. There's no separately stored grant name sitting on a project or a booking that this could leave out of date: switching the setting and saving changes what every one of them shows immediately. If the field you've chosen to display is blank on a particular grant, the other one shows instead, so a grant entered with only a number still displays as something.</p>
+      <p>The setting <strong>Display Grants By</strong> decides how the app shows every grant. The choices are <strong>Name</strong> and <strong>Number</strong>. The setting applies to a project, a booking, <strong>Project Costs</strong> and every exported report.</p>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Select <strong>Name</strong> or <strong>Number</strong> in the <strong>Display Grants By</strong> list on the <strong>Grants</strong> card.</li>
+        <li>Click <strong>Save Display Setting</strong>. Every screen shows the new choice at once.</li>
+      </ol>
+      <p>The app stores no grant name on a project or a booking. So the new choice leaves no old name on any record. If the field that you chose is blank for a grant, the app shows the other field. A grant that has only a number still shows a number.</p>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A stored grant name on a project or booking would freeze at whatever it said the day it was saved, so switching the display setting later would leave old records showing the wrong choice while new ones showed the new one — the same drift problem <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> is designed to avoid for money. A grant's own name and number aren't billing figures, so nothing is lost by having every display resolve them fresh instead.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A stored grant name on a project or booking would freeze at whatever it said the day it was saved, so switching the display setting later would leave old records showing the wrong choice while new ones showed the new one — the same drift problem <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> is designed to avoid for money. A grant's own name and number aren't billing figures, so nothing is lost by having every display resolve them fresh instead.</p></div>
 
-      <p>Grants are retired, not deleted, following the same rule as people, instruments and pricing tiers: a grant billed against no project, booking, or logged service entry can be deleted outright as a typo with nothing to protect; one that's already billed against real work is retired instead — labelled "(Retired)", no longer offered for new work, but every project and booking that used it keeps reading correctly, and it can be restored at any time.</p>
+      <p>To delete or retire a grant, click the retire button in the <strong>Actions</strong> column of the grant. The rule is the same as for a pricing tier (see <a href="#retire-rule">Delete or retire a record that has history</a>). The app counts a grant as used when a project, a booking or a service entry is billed against it. The dialogs are <strong>Delete Grant</strong> and <strong>Retire Grant</strong>. The app does not offer a retired grant for new work. To offer it again, click the restore button.</p>
 
-      <p>Grants also show up in a project's <strong>Project Costs</strong> card and in every exported report (XLSX, DOCX and PDF), so a grant's running total can be checked against the projects and bookings actually billed against it.</p>
+      <p>A grant also appears on the <strong>Project Costs</strong> card of a project and in every exported report (XLSX, DOCX and PDF). You can check the total of a grant against the projects and bookings billed to it.</p>
     </section>
 
     <section>
       <h2 id="cancellation-billing-rules">Cancellation Billing Rules</h2>
-      <p>When a booking is cancelled, two independent choices decide whether its cost still counts toward a project's <strong>Project Costs</strong> card: one for a cancellation before the booking's scheduled start time, one for after it.</p>
+      <p>When you cancel a booking, two settings decide whether its charge still counts toward the <strong>Project Costs</strong> card of a project. One setting is for a cancellation before the start time of the booking. The other setting is for a cancellation after the start time.</p>
+      <p>By default, a cancellation before the start time drops the charge. By default, a cancellation after the start time keeps the charge.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you change these rules, check <strong>Cancelling After Start Time</strong>. If you set it to <strong>Charge Dropped</strong>, the app drops the charge of every booking that you cancel after its start time.</p></div>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (below) if it isn't already on. While it is off, the two choices and the Save button are greyed out and the card says <em>Turn on Admin Mode to change these rules.</em></li>
-        <li>Open <strong>Settings</strong> and find <strong>Cancellation Billing Rules</strong>.</li>
-        <li>Set <strong>Cancelling Before Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
-        <li>Set <strong>Cancelling After Start Time</strong> to <strong>Charge Dropped</strong> or <strong>Charge Kept</strong>.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the two lists and the save button are grey. The card then shows <q data-app-text>Turn on Admin Mode to change these rules.</q></li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Cancellation Billing Rules</strong> card.</li>
+        <li>Select <strong>Charge Dropped</strong> or <strong>Charge Kept</strong> in the <strong>Cancelling Before Start Time</strong> list.</li>
+        <li>Select <strong>Charge Dropped</strong> or <strong>Charge Kept</strong> in the <strong>Cancelling After Start Time</strong> list.</li>
         <li>Click <strong>Save Cancellation Rules</strong>.</li>
       </ol>
+      <p>If Admin Mode is off, the app refuses to save the rules and tells you. You do not need Admin Mode to read the rules. You do not need Admin Mode to cancel a booking under the rules.</p>
+      <p>A change of these rules needs Admin Mode. A rule of <strong>Charge Dropped</strong> after the start time waives the charge of every booking that is past its start time. Only Admin Mode can waive the charge of one booking.</p>
 
-      <p>Out of the box, before-start cancellations drop the charge and after-start cancellations keep it — exactly how this app always behaved, so a facility that never opens this card keeps working exactly as before.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A cancellation before the start time means nothing was actually held — no instrument or staff time was ever occupied — so there's normally nothing to bill. One after the start time means the facility had already reserved that time and couldn't offer it to anyone else, which is why the charge stands by default. See <a href="cancelling.html">Cancelling a booking</a> for the full walkthrough of what cancelling does and doesn't touch.</p></div>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A cancellation before the start time means nothing was actually held — no instrument or staff time was ever occupied — so there's normally nothing to bill. One after the start time means the facility had already reserved that time and couldn't offer it to anyone else, which is why the charge stands by default. See <a href="cancelling.html">Cancelling a booking</a> for the full walkthrough of what cancelling does and doesn't touch.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The confirmation dialog of a cancellation takes its words from these settings. The dialog never describes a rule that the app does not apply. If you set <strong>Cancelling Before Start Time</strong> to <strong>Charge Kept</strong>, the dialog for a booking that has not started says that the charge stays.</p></div>
 
-      <div class="callout warn"><p><strong>⚠️ Careful — the cancel dialog reads these settings, it doesn't have its own opinion.</strong> Whatever the confirmation message says when someone actually cancels a booking is generated from exactly what's set here — it can never describe a rule the app isn't applying. If you set Before Start Time to "Charge Kept," the dialog for a not-yet-started booking will say so plainly, not the old "charge dropped" wording.</p></div>
-
-      <p>Changing these two rules needs Admin Mode, because a rule of "Charge Dropped" after the start time would quietly waive every started booking's charge, which is exactly what only Admin Mode may do for a single booking. Pressing Save with Admin Mode off changes nothing and says so. Reading the rules, and cancelling a booking under them, needs nothing.</p>
-
-      <p>Admin Mode can still step in for one specific after-start cancellation: with Admin Mode on, cancelling a started booking that has a cost offers a three-way choice — keep the booking as scheduled, cancel and waive the charge, or cancel and keep the charge — regardless of what's set here. A before-start cancellation never gets that per-booking override; it always follows the rule above automatically, since nothing was held to begin with.</p>
+      <p>With Admin Mode on, the app gives one more option for a booking that is past its start time and has a cost. The dialog offers three choices. You can keep the booking as scheduled. You can cancel the booking and waive the charge. You can cancel the booking and keep the charge. The choices apply whatever these rules say.</p>
+      <p>A cancellation before the start time has no such option. It always follows the rule above.</p>
     </section>
 
     <section>
       <h2 id="admin-mode">Admin Mode</h2>
-      <p>Admin Mode is a single switch, and it is the app's permission level. It starts <strong>off</strong>, even on a brand-new empty workspace. The switch is in the top bar of every screen, labelled <strong>Admin Mode</strong> with <strong>On</strong> or <strong>Off</strong> beside it, and there is a second one on this page.</p>
+      <p>Admin Mode is one switch. It is the permission level of the app. It starts <strong>off</strong>, even in a new empty workspace.</p>
+      <p>The switch is in the top bar of every screen. The label is <strong>Admin Mode</strong>, with <strong>On</strong> or <strong>Off</strong> beside it. A second switch is on the <strong>Admin Mode</strong> card on this page.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Do not use Admin Mode as a security lock. Anyone who uses this browser on this device can turn it on in a few seconds.</p><p>Admin Mode has no password, no login and no accounts. The app has no accounts at all. Admin Mode keeps day-to-day work away from facility settings. It does not keep anyone out.</p></div>
       <div class="table-wrap">
       <table>
         <thead><tr><th>Admin Mode off</th><th>Admin Mode on</th></tr></thead>
         <tbody>
           <tr>
-            <td>Make, edit, cancel and reinstate bookings (within the cancellation and charge rules). Work inside an existing project: edit its details and status, its milestones, team members, instrument links, custom fields, research outputs and files. Look at every screen and report, make every export, and export a backup.</td>
-            <td>Everything on the left, plus: add, edit, retire, delete and restore people (and a staff member's hourly rate), instruments, training records and grants; add, edit, cancel and reinstate service entries; create, archive, restore and duplicate projects; change every setting on this page; add a new term to a list; rename or merge a lab; restore a backup, clear all data and reset the demo sandbox; let the assistant see people's contact details or ask for changes that need Admin Mode (see <a href="#assistant-connection">Assistant Connection</a>); and use the billing decisions inside a booking (the manual discount, revoking or applying a lab's discount, waiving a charge, lowering the charge of a booking that has started).</td>
+            <td>
+              <ul>
+                <li>Make, edit, cancel and reinstate bookings (within the cancellation and charge rules).</li>
+                <li>Work inside a project that exists:
+                  <ul>
+                    <li>Edit its details and status.</li>
+                    <li>Edit its milestones.</li>
+                    <li>Edit its team members and instrument links.</li>
+                    <li>Edit its custom fields and research outputs.</li>
+                    <li>Edit its files.</li>
+                  </ul>
+                </li>
+                <li>Look at every screen and report.</li>
+                <li>Make every export, and export a backup.</li>
+              </ul>
+            </td>
+            <td>
+              <ul>
+                <li>Do all that Admin Mode off allows.</li>
+                <li>Add, edit, retire, delete and restore people, and change the hourly rate of a staff member.</li>
+                <li>Add, edit, retire, delete and restore instruments.</li>
+                <li>Add, edit and delete training records.</li>
+                <li>Add, edit, retire, delete and restore grants.</li>
+                <li>Add, edit, cancel and reinstate service entries.</li>
+                <li>Create, archive, restore and duplicate projects.</li>
+                <li>Change every setting on this page.</li>
+                <li>Add a new term to a list.</li>
+                <li>Rename or merge a lab.</li>
+                <li>Restore a backup, clear all data and reset the demo sandbox.</li>
+                <li>Let the assistant see contact details (see <a href="#assistant-connection">Assistant Connection</a>).</li>
+                <li>Let the assistant ask for changes that need Admin Mode (see <a href="#assistant-connection">Assistant Connection</a>).</li>
+                <li>Make the billing decisions inside a booking:
+                  <ul>
+                    <li>Set a manual discount.</li>
+                    <li>Revoke or apply the discount of a lab.</li>
+                    <li>Waive a charge.</li>
+                    <li>Lower the charge of a booking that is past its start time.</li>
+                  </ul>
+                </li>
+              </ul>
+            </td>
           </tr>
         </tbody>
       </table>
       </div>
       <ol class="steps">
-        <li>Click the <strong>Admin Mode</strong> switch in the top bar (or the toggle on this page) to turn it on.</li>
-        <li>Do the facility work — add the first instruments and people, change a rate, and so on.</li>
-        <li>Turn it off again once you're done. Nothing you set with it on is undone.</li>
+        <li>Click the <strong>Admin Mode</strong> switch in the top bar. You can also use the switch on the <strong>Admin Mode</strong> card on this page.</li>
+        <li>Do the facility work. For example, add the first instruments and people or change a rate.</li>
+        <li>Click the <strong>Admin Mode</strong> switch again to turn it off. The app keeps everything that you set.</li>
       </ol>
-      <p>With it off, the buttons that would be refused are greyed out, and hovering one says <em>Turn on Admin Mode (the switch in the top bar) to …</em>. A refusal, if you do manage to press one, says the same. The group discounts and the Rename / Merge Lab tool stay visible on this page so you can see what exists; they are greyed out until you turn it on. Because Admin Mode starts off, a new empty workspace tells you on its People, Instruments and Projects screens, and on the welcome screen, to turn it on before adding your first people and instruments.</p>
-      <p>An <a href="ai-assistant.html">AI assistant connected through Claude Desktop</a> is treated as if Admin Mode were off, even when it is on here, unless you turn on <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#assistant-connection">Assistant Connection</a>). Even then it only <em>asks</em>: it can ask for what the right-hand column allows, while Admin Mode is on, and each change happens only after you press Allow in a dialog. Settings, backups and clearing data are never in its reach.</p>
+      <p>If Admin Mode is off, the app greys out each button that it refuses. The tooltip of a grey button says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to …</q> If a click reaches the app anyway, the app refuses and gives the same message.</p>
+      <p>The group discounts and the <strong>Rename / Merge Lab</strong> tool stay visible on this page, so you can see what exists. They are grey until you turn on Admin Mode.</p>
+      <p>Admin Mode starts off. So a new empty workspace tells you to turn it on. The message is on the People, Instruments and Projects screens and on the welcome screen. Turn it on before you add your first people and instruments.</p>
+      <p>An <a href="ai-assistant.html">AI assistant connected through Claude Desktop</a> works like a person without Admin Mode, even when Admin Mode is on here. The assistant cannot use Admin Mode unless you let it ask. To let it ask, turn on <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#assistant-connection">Assistant Connection</a>).</p>
+      <p>The assistant then only asks. While Admin Mode is on, it can ask for the actions in the Admin Mode on column. Each change happens only after you click <strong>Allow</strong> in a dialog. <strong>Settings</strong>, <strong>Restore Backup</strong> and <strong>Clear All Data</strong> stay closed to the assistant.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Careful. This is not a lock.</strong> Admin Mode has no password, no login, and no per-person accounts behind it — there's no such thing as accounts in this app at all. Anyone using this browser on this device can flip the toggle on themselves in a few seconds. Treat it as a safeguard that keeps day-to-day work away from facility settings, not as security that keeps anyone out.</p></div>
-
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> The whole app is <a href="big-ideas.html#your-data-lives-here">a single database sitting in one browser</a> with no server checking who's allowed to do what. Building a real permission system on top of that would be misleading — it would look like security without providing any. A plain toggle is honest about what it actually is: convenience, not protection. See <a href="big-ideas.html#admin-mode">Admin Mode isn't security</a> for more.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The whole app is <a href="big-ideas.html#your-data-lives-here">a single database sitting in one browser</a> with no server checking who's allowed to do what. Building a real permission system on top of that would be misleading — it would look like security without providing any. A plain toggle is honest about what it actually is: convenience, not protection. See <a href="big-ideas.html#admin-mode">Admin Mode isn't security</a> for more.</p></div>
     </section>
 
     <section>
       <h2 id="group-discounts">Group discounts</h2>
-      <p>A group discount is a standing percentage off time-billed instrument costs for every booking made under a particular Lab/Group — set once here, instead of typing a discount into every booking by hand. The same editor also carries each lab's <a href="#pricing-tiers">Pricing Tier</a> assignment, side by side with its discount.</p>
+      <p>A group discount is a standing percentage. The app takes it off the time-billed instrument costs of every booking of one lab. You set it once here. You do not type it into each booking. The same section has the <a href="#pricing-tiers">pricing tier</a> of each lab.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> (above) if it isn't already on.</li>
-        <li>Open <strong>Settings</strong> and find the <strong>Group Discounts</strong> editor.</li>
-        <li>You'll see one row per Lab/Group that has at least one person on record — labs with nobody in them yet don't get a row, since there's nothing to attach a discount or a tier to.</li>
-        <li>Type a percentage into a lab's row to set its standing discount.</li>
-        <li>Pick a <strong>Pricing Tier</strong> from the same row's dropdown to decide that lab's overhead percentage, or leave it on <strong>"No tier (legacy)"</strong> to keep pricing that lab at your facility's old Internal + External overhead sum.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find the <strong>Admin Mode</strong> card.</li>
+        <li>Find the section <strong>Group (Lab / Organization) Discounts &amp; Pricing Tiers</strong>. It has one row for each lab that has at least one person on record. A lab with no person on record has no row.</li>
+        <li>Type a percent in the percent field of the row of a lab. This is the standing discount of the lab.</li>
+        <li>Select a tier in the tier list of the same row. The tier decides the overhead percent of that lab.</li>
+        <li>To keep the legacy overhead for the lab, leave the list on <strong>-- No tier (legacy) --</strong>. The legacy overhead is the sum of the old Internal and External overhead of your facility.</li>
+        <li>Click <strong>Save Group Discounts &amp; Tiers</strong>.</li>
       </ol>
 
       <figure class="shot">
         <img src="../screenshots/29-settings-admin-group-discounts.png" alt="Group Discounts editor listing labs with an editable percentage field for each" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/29-settings-admin-group-discounts.png</div>
-        <figcaption>The Group Discounts editor: one percentage field per lab that already has people on record, alongside its Pricing Tier picker.</figcaption>
+        <figcaption>The Group Discounts editor. It has one percent field and one tier list for each lab that has people on record.</figcaption>
       </figure>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A discount is meaningless attached to a lab nobody belongs to — there'd be no booking that could ever use it. Building the list from labs that actually have people keeps the editor short and relevant instead of an endless list of hypothetical group names. It also means a lab name typo creates its own separate row here too — see <a href="rough-edges.html#lab-typos">Lab name typos create duplicate labs</a>.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A discount is meaningless attached to a lab nobody belongs to — there'd be no booking that could ever use it. Building the list from labs that actually have people keeps the editor short and relevant instead of an endless list of hypothetical group names. It also means a lab name typo creates its own separate row here too — see <a href="rough-edges.html#lab-typos">Lab name typos create duplicate labs</a>.</p></div>
 
-      <p>Once a lab has a discount set, every new booking made under that Lab/Group picks it up automatically — you don't set it per booking.</p>
+      <p>When a lab has a discount, every new booking of that lab takes the discount. You do not set it for each booking.</p>
 
-      <div class="callout why"><p><strong>🔍 Why it works this way — the booking remembers its own percentage.</strong> When a booking is saved, whatever discount percentage applied at that moment is frozen into it, the same way its total cost is (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>). If you later change a lab's standing discount from 5% to 10%, every booking already saved keeps showing the 5% it actually got — only new bookings see the new 10%. This is exactly why a booking's discount can be individually revoked or re-applied without touching the lab's overall setting.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way — the booking remembers its own percentage.</strong> When a booking is saved, whatever discount percentage applied at that moment is frozen into it, the same way its total cost is (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>). If you later change a lab's standing discount from 5% to 10%, every booking already saved keeps showing the 5% it actually got — only new bookings see the new 10%. This is exactly why a booking's discount can be individually revoked or re-applied without touching the lab's overall setting.</p></div>
 
-      <p>An admin can override a single booking's discount directly on that booking, using <strong>Revoke</strong> or <strong>Apply</strong>:</p>
+      <p>An administrator can override the discount of one booking. Use <strong>Revoke</strong> or <strong>Apply</strong> on that booking.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Click <strong>Apply to Future Too</strong> only if you want to remove the standing discount of the lab. The app sets that discount to 0 percent at once, even if you do not save the booking.</p></div>
       <ol class="steps">
-        <li>Open the booking (from the Calendar or a project's page).</li>
-        <li>With Admin Mode on, find the discount control and choose <strong>Revoke</strong> (to remove a discount this booking currently has) or <strong>Apply</strong> (to add one it doesn't).</li>
-        <li>You'll be asked to choose a scope: <strong>Just this booking</strong>, which changes only the one record you're looking at, or <strong>Future too</strong>, which also updates the lab's standing percentage so every booking made under that lab from now on uses the new rate.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Open the booking from the <strong>Calendar</strong> or from the screen of a project. The <strong>Edit Booking</strong> dialog opens.</li>
+        <li>Find the <strong>Group discount</strong> row in the <strong>Cost &amp; Time Breakdown</strong>. The row shows <strong>Revoke</strong> or <strong>Apply</strong> only if the lab has a standing discount.</li>
+        <li>If the booking has the discount, click <strong>Revoke</strong>. A dialog asks for the scope.</li>
+        <li>Click <strong>Just This Booking</strong> or <strong>Apply to Future Too</strong>.</li>
+        <li>Click <strong>Save Changes</strong>. The booking keeps the new state of its discount.</li>
       </ol>
+      <p>The two scope buttons do these things:</p>
+      <ul>
+        <li><strong>Just This Booking</strong> removes the discount from this booking only. The standing discount of the lab does not change.</li>
+        <li><strong>Apply to Future Too</strong> also sets the standing discount of the lab to 0 percent. Every later booking of that lab then has no discount.</li>
+      </ul>
+      <p>To add the standing discount to a booking that does not have it, click <strong>Apply</strong> in the same row. Then click <strong>Save Changes</strong>.</p>
 
       <figure class="shot">
         <img src="../screenshots/34-booking-group-discount-revoke.png" alt="Booking editor showing the applied group discount with Revoke and Apply controls" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/34-booking-group-discount-revoke.png</div>
-        <figcaption>A booking's discount control: Revoke or Apply, with a scope choice between just this booking and future bookings too.</figcaption>
+        <figcaption>The discount control of a booking. It has Revoke and Apply. The scope dialog has the buttons Just This Booking and Apply to Future Too.</figcaption>
       </figure>
 
-      <div class="callout tip"><p><strong>💡 Tip.</strong> Remember the discount only ever affects the time-billed <em>instrument</em> money on a booking — never staff time, and never per-unit or per-weight charges. See the full breakdown in <a href="costs-math.html#discounts">How Costs Are Calculated</a>.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A discount changes only the money for time-billed <em>instruments</em> on a booking. It never changes staff time. It never changes per-unit charges or per-weight charges. See <a href="costs-math.html#discounts">How Costs Are Calculated</a>.</p></div>
     </section>
 
     <section>
       <h2 id="rename-lab">Rename a lab or group</h2>
-      <p>Because Lab/Group is free text (see <a href="people-labs.html#labs-departments">Labs &amp; departments</a>), the same lab can end up spelled two different ways — "Bio-Photonics Lab" and "BioPhotonics Lab," say. The <strong>Rename / Merge Lab</strong> tool fixes that everywhere in one step, instead of editing every person by hand.</p>
+      <p>A lab name is free text (see <a href="people-labs.html#labs-departments">Labs &amp; departments</a>). The same lab can have two spellings, for example "Bio-Photonics Lab" and "BioPhotonics Lab." The <strong>Rename / Merge Lab</strong> tool corrects the name everywhere in one action. You do not edit each person.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Check both names before you merge two labs. If the new name is the name of a lab that exists, the app keeps the discount and the pricing tier of that lab. The app then deletes the discount and the pricing tier of the old lab and does not restore them.</p></div>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong> if it isn't already on.</li>
-        <li>Open <strong>Settings</strong> and find <strong>Rename / Merge Lab</strong> in the Admin Mode area.</li>
-        <li>Pick the existing (old) lab name from the list.</li>
-        <li>Type the new name — either a genuinely new spelling, or the name of another lab that already exists, if you're merging two duplicate labs into one.</li>
-        <li>Confirm.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Find <strong>Rename / Merge Lab</strong> on the <strong>Admin Mode</strong> card.</li>
+        <li>Select the old lab name in the <strong>Existing Name</strong> list.</li>
+        <li>Type the new name in <strong>New Name</strong>. Use a new name, or the name of a lab that exists to merge two labs.</li>
+        <li>Click <strong>Rename</strong>. A dialog opens that lists what the app will change. The red button is <strong>Cancel</strong>.</li>
+        <li>Click <strong>Rename</strong> in the dialog. If the new name is the name of a lab that exists, click <strong>Merge</strong>.</li>
       </ol>
-      <p>A single rename updates, in one pass:</p>
+      <p>One rename changes these items in one pass:</p>
       <ul>
-        <li>Every person currently recorded under the old lab name.</li>
-        <li>The lab's row in <a href="#group-discounts">Group Discounts</a> — if you renamed into a lab that already had its own discount row, that lab keeps <em>its</em> discount percentage; the old lab's row disappears rather than the two being averaged or added together.</li>
-        <li>The Lab/Group label saved on every past booking made under the old name, so old records and reports read consistently under the new name too.</li>
-        <li>The lab's <a href="#pricing-tiers">pricing tier</a> assignment. It moves with the lab — but if you renamed <em>into</em> a lab that already had a tier, that lab's tier wins and the old assignment is gone. Since a tier sets the overhead percentage, this changes what every <em>future</em> booking for the renamed lab costs. Saved bookings keep their own totals.</li>
+        <li>Every person who is recorded under the old lab name.</li>
+        <li>The row of the lab in <a href="#group-discounts">Group Discounts</a>. If you rename into a lab that has a discount, that lab keeps its own percentage. The app deletes the row of the old lab. It does not average or add the two percentages.</li>
+        <li>The lab label that the app saved on every past booking under the old name. Old records and reports then show the new name.</li>
+        <li>The <a href="#pricing-tiers">pricing tier</a> of the lab. The tier moves with the lab. If you rename into a lab that has a tier, the tier of that lab replaces the tier of the old lab.</li>
+        <li>The name in the <strong>Lab / Group / Company</strong> list, if your facility added the name to that list.</li>
       </ul>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> A lab name is written in three different places at once — on each person, on the discount editor, and stamped onto every past booking — precisely because it's meant to read the same everywhere. A rename that only fixed the people list would leave old bookings and the discount editor still showing the stale spelling, right back where the duplicate-lab problem started.</p></div>
-      <div class="callout warn"><p><strong>⚠️ Careful.</strong> Renaming a lab only changes its <em>label</em> — it never recalculates anything. A past booking's total cost stays exactly the frozen number it was saved with (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>), even if that booking's Lab/Group label now reads differently and even if you merged it into a lab with a different discount percentage.</p></div>
-      <div class="callout try"><p><strong>🧪 Try it.</strong> In the demo sandbox, with Admin Mode on, open Rename / Merge Lab, pick any existing lab, and rename it to a brand-new spelling. Check the People directory, Group Discounts, and one of that lab's past bookings — all three now show the new name, and the booking's total is unchanged.</p></div>
+      <p>A tier sets the overhead percentage. So a change of tier changes the cost of every future booking of the renamed lab. Saved bookings keep their own totals.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A rename changes only the label of a lab. It never recalculates a total. A past booking keeps its saved total (see <a href="big-ideas.html#cost-snapshots">Cost snapshots</a>). This is true if its lab label now reads differently. It is also true if you merged the lab into a lab with a different discount percentage.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A lab name is written in three different places at once — on each person, on the discount editor, and stamped onto every past booking — precisely because it's meant to read the same everywhere. A rename that only fixed the people list would leave old bookings and the discount editor still showing the stale spelling, right back where the duplicate-lab problem started.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, with Admin Mode on, open Rename / Merge Lab, pick any existing lab, and rename it to a brand-new spelling. Check the People directory, Group Discounts, and one of that lab's past bookings — all three now show the new name, and the booking's total is unchanged.</p></div>
     </section>
 
     <section>
       <h2 id="booking-tags">Booking Tags</h2>
-      <p>The <strong>Booking Tags</strong> card shows the facility's tag list, which every tag dropdown on a booking offers, with how many bookings carry each tag. Below it, a group called <strong>One-Off Tags</strong> lists the tags that were typed on a booking without Admin Mode (or sent by the assistant): each is kept on its booking and offered nowhere else. Each row shows how many bookings use it.</p>
+      <p>The <strong>Booking Tags</strong> card shows the tag list of the facility. Every tag list on a booking offers these tags. The card shows how many bookings have each tag.</p>
+      <p>Below the tag list is the group <strong>One-Off Tags</strong>. It lists the tags that someone typed on a booking without Admin Mode, or that the assistant sent. A one-off tag stays on its booking. The app offers it nowhere else. Each row shows how many bookings use the tag.</p>
       <ol class="steps">
-        <li>Turn on <strong>Admin Mode</strong>.</li>
-        <li>In the One-Off Tags group, press <strong>Keep in List</strong> beside a tag you want everyone to be offered.</li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
+        <li>In the <strong>One-Off Tags</strong> group, click <strong>Keep in List</strong> beside a tag. The app then offers the tag to everyone.</li>
       </ol>
-      <p>The tag is then an ordinary tag. A one-off tag that no booking uses any more disappears from the group by itself. See <a href="bookings.html#one-off-tags">One-off tags</a> in the Bookings chapter for how a tag becomes one.</p>
+      <p>The tag is then an ordinary tag. If no booking uses a one-off tag any more, the app removes it from the group. See <a href="bookings.html#one-off-tags">One-off tags</a> in the Bookings chapter for how a tag becomes a one-off tag.</p>
     </section>
 
     <section>
       <h2 id="security-flags">Security Flags</h2>
-      <p>Some characters are not drawn on screen but are there: they can hide a message inside an ordinary-looking name, or make text read in a different order from the way it is stored. The app never stores them, with the few exceptions listed below. Whatever is typed into a dialog, or sent by an <a href="ai-assistant.html#hidden-characters">AI assistant</a>, each run of such characters is stored as one underscore (<code>_</code>), so you can see that something was there. The save still goes through, and its message adds a sentence such as <em>2 hidden characters were stored as _.</em></p>
-      <p>Each time this happens a line is added to the <strong>Security Flags</strong> card on this page. It lists <strong>When</strong> it happened, <strong>Who</strong> did it (<em>Person at This Computer</em> or <em>Assistant</em>), <strong>What</strong> was being done, which <strong>Record</strong>, which <strong>Field</strong> or fields (one line for the whole save, naming each field that held hidden characters), and how many <strong>Hidden Characters</strong>. A flag never keeps a copy of the hidden text, and the newest 500 are kept. A flag is written even when the save is then refused. Looking something up is never flagged, and neither is trying a change without making it. The one exception is a request from the assistant: it is flagged the first time the app sees hidden characters in it, even if you then deny it, because that request will never be saved.</p>
-      <p>Anyone can read the list. <strong>Clear Flags</strong> empties it and needs Admin Mode.</p>
-      <p>Which characters count as hidden: every one that is not drawn and is not a letter, digit or symbol, such as zero-width and direction controls, invisible operators, the selectors that change how a character looks, private-use characters and control codes. A character that is not assigned yet is not touched, because it may be a letter that has not been written down yet.</p>
-      <p>A few of them are kept, because ordinary Hebrew, Arabic and emoji text needs them, but only <strong>where they do something</strong>; anywhere else they are stored as an underscore and flagged. That keeps what a kept character could carry small, though not at nothing: the places where one may stand are few, and the text around them shows where. The emoji selector is kept once, straight after an emoji (and a number, <code>#</code> or <code>*</code> only inside a keycap such as 1&#xFE0F;&#x20E3;). The joiner is kept once, between two emoji (a family, a flag, a profession). The non-joiner is kept once, between two letters of a script that uses it (Persian and Arabic, the Indian scripts, Khmer, Myanmar and Sinhala). A left-to-right, right-to-left or Arabic letter mark is kept in two places only: one at the very start of the text and one at the very end, and one in the stretch of spaces and punctuation between two letters that read in different directions (a Hebrew sentence with an English brand name, an English line with a Hebrew word). Hebrew, Arabic, Syriac, Thaana, N&#x2019;Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to left; every other letter reads left to right. A mark beside a space or a number in a sentence that never changes direction does nothing, so it is stored as an underscore and flagged, and so are a second mark in the same place and two in a row. In a booking note the formatting is not text: the letters inside a tag or an entity (the b of bold, the nbsp of a non-breaking space) do not count as English, so a mark on each side of a tag between two Hebrew words is stored as an underscore and flagged, while a mark where a Hebrew sentence really changes to an English brand name in bold is kept. The most that the kept marks can still carry, in text that changes direction at nearly every letter, is about two bits for each change, roughly 300 bytes in 2,000 characters, and such text reads as gibberish. The England, Scotland and Wales flags are kept whole; the no-break and thin spaces, Hebrew points and every ordinary letter are untouched.</p>
-      <p>What arrives with text pasted from Word, PowerPoint, a PDF or a web page is dealt with quietly, without a flag: a soft hyphen, a zero-width space, a combining grapheme joiner and a byte-order mark at the very start or end of a value are dropped; a vertical tab or form feed becomes a space in a one-line box and a line break in a note; the line and paragraph separators are removed from a one-line box. The wrappers that a chat app or a document puts around a copied phone number, address or Hebrew text (the direction embedding, override and isolate controls) are dropped the same way when they stand at the very start or end of a value, up to four at each end; any more than that, or any inside the value, is flagged. A Word list bullet (a private-use character from the Symbol font) at the start of a line is dropped too, and so is one right after a &gt; (the start of a paragraph in a note); it is never stored. A value that holds nothing but invisible characters and spaces (a name that is only a direction mark, or a blank-looking Braille character) is stored as an underscore and flagged, so a name cannot look empty, and the same goes for a value that is left with nothing else once a Word bullet in front of it has been dropped. If a note contains an invisible character written as a code (<code>&amp;#x202E;</code>), it is caught after the note is cleaned up, the same way. A record saved before this rule existed that already holds such a character is left alone until you change that field; in a list such as a booking's tags or a project's flags, until you change that item.</p>
-      <p>When you look something up, direction marks and a byte-order mark in what you typed are simply ignored, so text pasted from a right-to-left document still finds the person it names. A search that holds nothing but such marks is no search at all and lists everyone, as an empty one does. A name pasted with such marks around it still asks the Duplicate Name question when someone with that name is already on record, and so does an email address or phone number pasted with a chat app's wrapper around it.</p>
-      <div class="callout why"><p><strong>🔍 Why it works this way.</strong> There are no separate accounts in this app, so there is nobody to lock out. For a person at the computer the flag is only a record, for whoever later has to act on it. The assistant is different: after it sends hidden characters in three requests, its connection is turned off and only Admin Mode can turn it back on (see <a href="ai-assistant.html#hidden-characters">Hidden characters, and three strikes</a>).</p></div>
+      <p>Some characters are in the text, but the screen does not draw them. A hidden character can hide a message in a name that looks ordinary. A hidden character can also make text read in a different order from the way the app stores it. The app does not store these characters, with the exceptions in this section.</p>
+      <p>The app checks the text that you type into a dialog. The app also checks the text that an <a href="ai-assistant.html#hidden-characters">AI assistant</a> sends. The app stores each run of hidden characters as one underscore (<code>_</code>). The underscore shows you that something was there.</p>
+      <p>The save continues. The message of the save adds a sentence such as <q data-app-text>2 hidden characters were stored as _.</q></p>
+
+      <h3 id="flags-card">The Security Flags card</h3>
+      <p>Each time the app replaces hidden characters, it adds a line to the <strong>Security Flags</strong> card on this page. The card has these columns:</p>
+      <ul>
+        <li><strong>When</strong>: the time of the save.</li>
+        <li><strong>Who</strong>: <em>Person at This Computer</em> or <em>Assistant</em>.</li>
+        <li><strong>What</strong>: the action that the app did.</li>
+        <li><strong>Record</strong>: the record that the action changed.</li>
+        <li><strong>Field</strong>: each field that held hidden characters. One line covers the whole save.</li>
+        <li><strong>Hidden Characters</strong>: the number of hidden characters.</li>
+      </ul>
+      <p>These rules apply to the flags:</p>
+      <ul>
+        <li>A flag never keeps a copy of the hidden text.</li>
+        <li>The card shows the newest 50 flags. The app keeps the newest 500.</li>
+        <li>The app writes a flag even if it then refuses the save.</li>
+        <li>The app never flags a lookup.</li>
+        <li>The app never flags a change that the app only tries and does not save.</li>
+        <li>An assistant request is the one exception. The app flags it the first time that it sees hidden characters in it. The app flags it even if you deny the request, because the app never saves that request.</li>
+      </ul>
+      <p>Anyone can read the list.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Click <strong>Clear Flags</strong> only when you no longer need the record. The app deletes every flag at once and asks no question.</p></div>
+      <p><strong>Clear Flags</strong> empties the list. It needs Admin Mode.</p>
+
+      <h3 id="flags-replaced">Characters that the app replaces and flags</h3>
+      <p>A character is hidden if the screen does not draw it and it is not a letter, a digit or a symbol. These are the kinds of hidden character:</p>
+      <ul>
+        <li>Zero-width characters and direction controls.</li>
+        <li>Invisible operators.</li>
+        <li>The selectors that change how a character looks.</li>
+        <li>Private-use characters.</li>
+        <li>Control codes. Tab, line feed and carriage return are not control codes for this rule.</li>
+        <li>Unpaired halves of a character pair, and code points that Unicode never assigns to text.</li>
+        <li>The Braille blank character, but only when it is all that a value holds.</li>
+      </ul>
+      <p>The app does not touch a character that Unicode has not assigned yet. It can be a letter that is new.</p>
+
+      <h3 id="flags-kept">Characters that the app keeps</h3>
+      <p>Ordinary Hebrew, Arabic and emoji text needs a few hidden characters. The app keeps them only where they do a job. In all other places, the app replaces them with an underscore and flags them.</p>
+      <p>This keeps small what a kept character can carry. It does not make it nothing. The places where a kept character can stand are few, and the text around them shows where. The app keeps these characters:</p>
+      <ul>
+        <li>The emoji selector. The app keeps one, straight after an emoji. A digit, <code>#</code> or <code>*</code> keeps it only inside a keycap such as 1&#xFE0F;&#x20E3;.</li>
+        <li>The joiner. The app keeps one, between two emoji (a family, a flag, a profession). The selector or the skin tone of the first emoji can stand before it.</li>
+        <li>The non-joiner. The app keeps one, between two letters of a script that uses it. These scripts are Persian and Arabic, Syriac, the Indian scripts, Khmer, Myanmar and Sinhala. A combining mark such as a virama can stand before it.</li>
+        <li>A direction mark (a left-to-right mark, a right-to-left mark or an Arabic letter mark). The app keeps it in two places only. These two places are described below.</li>
+        <li>The flags of England, Scotland and Wales. The app keeps them whole.</li>
+      </ul>
+      <p>The app keeps a direction mark in these two places:</p>
+      <ul>
+        <li>One mark at the very start of the text, and one mark at the very end.</li>
+        <li>One mark in the stretch of spaces, punctuation and digits between two letters that read in different directions. The app keeps the first mark of the stretch. Examples are a Hebrew sentence with an English brand name and an English line with a Hebrew word.</li>
+      </ul>
+      <p>Hebrew, Arabic, Syriac, Thaana, N&#x2019;Ko, Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to left. Every other letter reads left to right.</p>
+      <p>A direction mark does nothing in other places. The app replaces and flags it in these cases:</p>
+      <ul>
+        <li>The mark is beside a space or a number in a sentence that never changes direction.</li>
+        <li>The mark is a second mark in the same place.</li>
+        <li>Two marks are in a row.</li>
+        <li>The mark is beside another hidden character.</li>
+      </ul>
+      <p>In a booking note, the markup is not text. These rules apply to a note:</p>
+      <ul>
+        <li>The letters inside a tag or an entity do not count as English. Examples are the b of bold and the nbsp of a no-break space.</li>
+        <li>The app never keeps a mark inside a tag or an entity.</li>
+        <li>The app replaces and flags a mark on each side of a tag between two Hebrew words.</li>
+        <li>The app keeps a mark where a Hebrew sentence really changes to an English brand name in bold.</li>
+      </ul>
+      <p>The app does not touch these characters:</p>
+      <ul>
+        <li>The no-break space and the thin space.</li>
+        <li>Hebrew points.</li>
+        <li>Every ordinary letter, digit and symbol.</li>
+        <li>Tab, line feed and carriage return.</li>
+      </ul>
+      <p>The kept marks can still carry a small amount of hidden data. Text that changes direction at nearly every letter carries the most. It carries about two bits for each change, which is roughly 300 bytes in 2,000 characters. Such text reads as gibberish. Each kept non-joiner and each kept emoji joiner or selector can carry one bit.</p>
+
+      <h3 id="flags-removed">Characters that the app removes with no flag</h3>
+      <p>These characters arrive with text that you paste from Word, PowerPoint, a PDF, a web page or a chat app. The app removes or changes them with no flag:</p>
+      <ul>
+        <li>A soft hyphen, a zero-width space and a combining grapheme joiner. The app removes them.</li>
+        <li>A byte-order mark at the very start or end of a value. The app removes it.</li>
+        <li>A vertical tab or a form feed. The app changes it to a space in a one-line field. The app changes it to a line break in a note.</li>
+        <li>A line separator or a paragraph separator. The app removes it from a one-line field.</li>
+        <li>A direction embedding, override or isolate control at the very start or end of a value. A chat app or a document puts these around a copied phone number, address or Hebrew text. The app removes up to four at each end.</li>
+        <li>A Word list bullet (a private-use character from the Symbol font) at the start of a value, a line or a paragraph. In a note, a paragraph starts right after a <code>&gt;</code>. The app never stores the bullet.</li>
+      </ul>
+      <p>The app flags more than four controls at an end. The app also flags a control inside the value.</p>
+      <p>If a value holds only invisible characters and spaces, the app replaces it with an underscore and flags it. Examples are a name that is only a direction mark and a Braille character that looks blank. A name then cannot look empty. The same rule applies to a value that has nothing left after the app removes a Word bullet in front of it.</p>
+      <p>A note can have an invisible character that is written as a code (<code>&amp;#x202E;</code>). The app catches it after it cleans the note, in the same way.</p>
+      <p>A record that you saved before this rule can hold such a character. The record stays as it is until you change that field. In a list such as the tags of a booking or the flags of a project, the record stays until you change that item.</p>
+
+      <h3 id="flags-lookups">Lookups</h3>
+      <p>When you look something up, the app ignores direction marks and a byte-order mark in the text that you typed. Text that you paste from a right-to-left document then finds the person that it names.</p>
+      <p>A search that holds only such marks is no search. It lists everyone, as an empty search does.</p>
+      <p>A name that you paste with such marks around it still starts the <strong>Duplicate Name</strong> question. This occurs when a person with that name is on record. You can paste an email address or a phone number with a chat app wrapper around it. This starts the <strong>Possible Duplicate</strong> question in the same way.</p>
+
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> There are no separate accounts in this app, so there is nobody to lock out. For a person at the computer the flag is only a record, for whoever later has to act on it. The assistant is different: after it sends hidden characters in three requests, its connection is turned off and only Admin Mode can turn it back on (see <a href="ai-assistant.html#hidden-characters">Hidden characters, and three strikes</a>).</p></div>
     </section>
 
     <section>
       <h2 id="assistant-connection">Assistant Connection</h2>
-      <p>The <strong>Assistant Connection</strong> card connects the app to an <a href="ai-assistant.html">AI assistant in Claude Desktop</a>: its switch, the helper's port, the pairing code, the status line and the list of changes the assistant made. The chapter <a href="ai-assistant.html">Using an AI Assistant</a> covers all of that. Two controls on the card belong here, because each is a choice that needs Admin Mode to turn on.</p>
-      <p><strong>Let the Assistant See Contact Details</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant sees <code>[hidden]</code> instead of every person's email address, mobile number, Work ID, ORCID iD and Other ID, and cannot search by them, because whatever the assistant reads goes to the company that runs it. A Work ID or Other ID that is an ordinary word or number is hidden wherever that word appears, so avoid those as IDs. Turning it <strong>on</strong> needs Admin Mode: with Admin Mode off the control is greyed out and its tooltip says <em>Turn on Admin Mode (the switch in the top bar) to let the assistant see contact details.</em> With Admin Mode on, a question asks you to confirm, <em>Show Contact Details to the Assistant?</em>, and the red button is <strong>Cancel</strong>; press <strong>Show Contact Details</strong> to go ahead. Turning it <strong>off</strong> needs neither Admin Mode nor a question. It applies to the assistant's next question, and it belongs to this browser only (the demo sandbox has its own). <a href="ai-assistant.html#what-it-sees">What the Assistant Can See</a> explains exactly what is hidden, and what is not.</p>
-      <p><strong>Let the Assistant Request Admin Changes</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant works like a person without Admin Mode, whatever Admin Mode is set to. Turning it <strong>on</strong> needs Admin Mode: with Admin Mode off the control is greyed out and its tooltip says <em>Turn on Admin Mode (the switch in the top bar) to let the assistant request admin changes.</em> With Admin Mode on, a question asks you to confirm, <em>Let the Assistant Request Admin Changes?</em>, and the red button is <strong>Cancel</strong>; press <strong>Allow Admin Requests</strong> to go ahead. Turning it <strong>off</strong> needs neither Admin Mode nor a question. While it is on, the assistant can ask for a change that needs Admin Mode only when Admin Mode is on as well, and every such change waits for your Allow in a dialog that says <em>This change needs Admin Mode.</em> If you turn Admin Mode or the control off while that dialog is open, pressing Allow changes nothing. The choice belongs to this browser only (the demo sandbox has its own). <a href="ai-assistant.html#admin-requests">Letting the assistant ask for Admin Mode changes</a> lists what it opens and what stays closed.</p>
-      <p><strong>Clear All Data</strong> and <strong>Restore Backup</strong> leave the assistant's switches as they are, including the two above, the pairing code and the count of requests with hidden characters: they belong to this browser, not to the data, so a backup neither carries them nor changes them.</p>
+      <p>The <strong>Assistant Connection</strong> card connects the app to an <a href="ai-assistant.html">AI assistant in Claude Desktop</a>. The card has the switch, the helper port, the pairing code, the status line and the list of changes that the assistant made. The chapter <a href="ai-assistant.html">Using an AI Assistant</a> covers all of that.</p>
+      <p>Two controls on the card belong in this chapter. Each control needs Admin Mode to turn it on.</p>
+
+      <h3 id="assistant-contacts">Let the Assistant See Contact Details</h3>
+      <p>The control <strong>Let the Assistant See Contact Details</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant sees <code>[hidden]</code> instead of these items for every person:</p>
+      <ul>
+        <li>Email address</li>
+        <li>Mobile number</li>
+        <li>Work ID</li>
+        <li>ORCID iD</li>
+        <li>Other ID</li>
+      </ul>
+      <p>The assistant cannot search by these items. The reason is that whatever the assistant reads goes to the company that runs it. A Work ID or an Other ID can be an ordinary word or number. The app hides that word wherever it appears. So do not use an ordinary word as an ID.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Turn on <strong>Let the Assistant See Contact Details</strong> only if you accept that the company that runs the assistant receives what the assistant reads. The app cannot take it back.</p></div>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is grey. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant see contact details.</q></li>
+        <li>Select the check box of <strong>Let the Assistant See Contact Details</strong>. A dialog asks <q data-app-text>Show Contact Details to the Assistant?</q></li>
+        <li>Read the dialog. The red button is <strong>Cancel</strong>.</li>
+        <li>Click <strong>Show Contact Details</strong>.</li>
+      </ol>
+      <p>To turn the control off, clear the check box. This needs neither Admin Mode nor a question. The change applies to the next question of the assistant. The choice belongs to this browser only. The demo sandbox has its own choice. <a href="ai-assistant.html#what-it-sees">What the Assistant Can See</a> explains what the app hides and what it does not hide.</p>
+
+      <h3 id="assistant-admin-requests">Let the Assistant Request Admin Changes</h3>
+      <p>The control <strong>Let the Assistant Request Admin Changes</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant works like a person without Admin Mode, whatever Admin Mode is set to. The assistant cannot use Admin Mode unless you let it ask.</p>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is grey. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant request admin changes.</q></li>
+        <li>Select the check box of <strong>Let the Assistant Request Admin Changes</strong>. A dialog asks <q data-app-text>Let the Assistant Request Admin Changes?</q></li>
+        <li>Read the dialog. The red button is <strong>Cancel</strong>.</li>
+        <li>Click <strong>Allow Admin Requests</strong>.</li>
+      </ol>
+      <p>While the control is on, the assistant can ask for a change that needs Admin Mode only if Admin Mode is on as well. Every such change waits for your <strong>Allow</strong> in a dialog. The dialog says <q data-app-text>This change needs Admin Mode.</q></p>
+      <p>If you turn off Admin Mode or the control while that dialog is open, <strong>Allow</strong> changes nothing.</p>
+      <p>To turn the control off, clear the check box. This needs neither Admin Mode nor a question. The choice belongs to this browser only. The demo sandbox has its own choice. <a href="ai-assistant.html#admin-requests">Letting the assistant ask for Admin Mode changes</a> lists what the control opens and what stays closed.</p>
+
+      <h3 id="assistant-data">Clear All Data and Restore Backup</h3>
+      <p><strong>Clear All Data</strong> and <strong>Restore Backup</strong> leave these items as they are:</p>
+      <ul>
+        <li>The two controls above.</li>
+        <li>The pairing code.</li>
+        <li>The count of requests with hidden characters.</li>
+      </ul>
+      <p>These items belong to this browser. They do not belong to the data. A backup does not carry them and does not change them.</p>
     </section>
 
     <section>
       <h2 id="about">About</h2>
-      <p>The About panel tells you exactly which version of the tracker you're running, which is useful when reporting a problem or checking whether you're on the newest release.</p>
+      <p>The last card of <strong>Settings</strong> is titled <strong>Core Facility Tracker</strong>. It shows the version of the app that you use. Use it when you report a problem or when you check for the newest release.</p>
       <ol class="steps">
-        <li>Open <strong>Settings</strong> and scroll to <strong>About</strong>.</li>
-        <li>Note the version number and the underlying engines listed there if you ever need to describe your setup to someone helping you troubleshoot.</li>
+        <li>Click <strong>Settings</strong> in the sidebar.</li>
+        <li>Scroll to the <strong>Core Facility Tracker</strong> card.</li>
+        <li>Read the number after <strong>Version:</strong>.</li>
       </ol>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The card also lists the platform, the database and the export engines. Give this information to the person who helps you with a problem.</p></div>
     </section>
 
-    <section class="quiz">
+    <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q"><summary>A colleague asks if turning on Admin Mode is like logging in as an administrator. Is that accurate?</summary><p>No. Admin Mode is a plain on/off toggle with no password or account behind it — anyone at that browser can turn it on themselves. It only shows or hides billing controls; it isn't security.</p></details>
-      <details class="quiz-q"><summary>You set the Bio-Photonics Lab's discount to 10% today. Does a booking from that lab saved last month, when the discount was 5%, change to 10%?</summary><p>No. A booking freezes the discount percentage it was saved with. Only new bookings made after the change pick up the new 10% — unless an admin explicitly revokes or re-applies a discount on that specific old booking.</p></details>
-      <details class="quiz-q"><summary>Where would you look to find out which version of the app you're running?</summary><p>Settings → About.</p></details>
-      <details class="quiz-q"><summary>You discover "Confocal Lab" and "Confocal-Lab" are the same group, entered two different ways. What's the fastest fix, and does it touch past booking totals?</summary><p>Use Rename / Merge Lab (Admin Mode) to rename one into the other — it updates every person, the discount row, and the label on past bookings in one step. It never recalculates a booking's frozen total.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A colleague asks if turning on Admin Mode is like logging in as an administrator. Is that accurate?</summary><p>No. Admin Mode is a plain on/off toggle with no password or account behind it — anyone at that browser can turn it on themselves. It only turns facility controls on or off; it isn't security.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You set the Bio-Photonics Lab's discount to 10% today. Does a booking from that lab saved last month, when the discount was 5%, change to 10%?</summary><p>No. A booking freezes the discount percentage it was saved with. Only new bookings made after the change pick up the new 10% — unless an admin explicitly revokes or re-applies a discount on that specific old booking.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>Where would you look to find out which version of the app you're running?</summary><p>Settings → the Core Facility Tracker card, at the end of the screen.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You discover "Confocal Lab" and "Confocal-Lab" are the same group, entered two different ways. What's the fastest fix, and does it touch past booking totals?</summary><p>Use Rename / Merge Lab (Admin Mode) to rename one into the other — it updates every person, the discount row, and the label on past bookings in one step. It never recalculates a booking's frozen total.</p></details>
     </section>
 
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
