@@ -71,7 +71,7 @@
     <section>
       <h2 id="billing-rates">Billing rates</h2>
       <p>The <strong>Billing Rates</strong> card has two fields: <strong>Tax %</strong> and <strong>Currency Symbol</strong>. Both fields apply in the same way to every booking. The card does not set overhead. Set the overhead of each lab on the <a href="#pricing-tiers">Pricing Tiers</a> card.</p>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If you change the tax or the currency, the new value applies to new bookings only. Each saved booking keeps the total that the app calculated when you saved it.</p><p>If you open a saved booking and click <strong>Save Changes</strong> with no change to the price, the booking keeps its total. A change to its times, instruments, staff, lab, category or a discount re-prices the booking at today's rates. A change of the tax rate does not rewrite the saved totals of earlier bookings. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> and <a href="costs-math.html#worked-example">the worked example</a>.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If you change the tax, the new rate applies to new bookings only. Each saved booking keeps the total that the app calculated when you saved it.</p><p>If you change the <strong>Currency Symbol</strong>, the app shows the new symbol on every amount, old amounts included. The app does not convert the amounts.</p><p>If you open a saved booking and click <strong>Save Changes</strong> with no change to the price, the booking keeps its total. A change to its times, instruments, staff, lab, category or a discount re-prices the booking at today's rates. A change of the tax rate does not rewrite the saved totals of earlier bookings. See <a href="big-ideas.html#cost-snapshots">Cost snapshots</a> and <a href="costs-math.html#worked-example">the worked example</a>.</p></div>
       <ol class="steps">
         <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
         <li>Click <strong>Settings</strong> in the sidebar.</li>
@@ -218,7 +218,7 @@
         <li>Click <strong>Save Cancellation Rules</strong>.</li>
       </ol>
       <p>If Admin Mode is off, the app refuses to save the rules and tells you. You do not need Admin Mode to read the rules. You do not need Admin Mode to cancel a booking under the rules.</p>
-      <p>A change of these rules needs Admin Mode. A rule of <strong>Charge Dropped</strong> after the start time waives the charge of every booking that is past its start time. Only Admin Mode can waive the charge of one booking.</p>
+      <p>A change of these rules needs Admin Mode. A rule of <strong>Charge Dropped</strong> after the start time waives the charge of every booking that you cancel after its start time. Only Admin Mode can waive the charge of one booking.</p>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A cancellation before the start time means nothing was actually held — no instrument or staff time was ever occupied — so there's normally nothing to bill. One after the start time means the facility had already reserved that time and couldn't offer it to anyone else, which is why the charge stands by default. See <a href="cancelling.html">Cancelling a booking</a> for the full walkthrough of what cancelling does and doesn't touch.</p></div>
 
@@ -354,7 +354,7 @@
     <section>
       <h2 id="rename-lab">Rename a lab or group</h2>
       <p>A lab name is free text (see <a href="people-labs.html#labs-departments">Labs &amp; departments</a>). The same lab can have two spellings, for example "Bio-Photonics Lab" and "BioPhotonics Lab." The <strong>Rename / Merge Lab</strong> tool corrects the name everywhere in one action. You do not edit each person.</p>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Check both names before you merge two labs. If the new name is the name of a lab that exists, the app keeps the discount and the pricing tier of that lab. The app then deletes the discount and the pricing tier of the old lab and does not restore them.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Check both names before you merge two labs. If the new name is the name of a lab that exists, the app merges the two labs.</p><p>If the lab with the new name already has its own discount, the app keeps that discount and deletes the discount of the old lab. The same rule applies to the pricing tier. You cannot restore a deleted discount or tier.</p><p>If the lab with the new name has no discount, the app moves the discount of the old lab to the new name. The same rule applies to the pricing tier.</p></div>
       <ol class="steps">
         <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
         <li>Click <strong>Settings</strong> in the sidebar.</li>
@@ -362,7 +362,7 @@
         <li>Select the old lab name in the <strong>Existing Name</strong> list.</li>
         <li>Type the new name in <strong>New Name</strong>. Use a new name, or the name of a lab that exists to merge two labs.</li>
         <li>Click <strong>Rename</strong>. A dialog opens that lists what the app will change. The red button is <strong>Cancel</strong>.</li>
-        <li>Click <strong>Rename</strong> in the dialog. If the new name is the name of a lab that exists, click <strong>Merge</strong>.</li>
+        <li>If the new name is the name of a lab that exists, click <strong>Merge</strong> in the dialog. If not, click <strong>Rename</strong>.</li>
       </ol>
       <p>One rename changes these items in one pass:</p>
       <ul>

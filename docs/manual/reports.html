@@ -175,7 +175,7 @@
           <tbody>
             <tr><td><strong>Bookings</strong>, <strong>Hours</strong>, <strong>Line Charges</strong></td><td>The same figures as Card 1, for this instrument only.</td></tr>
             <tr><td><strong>Distinct Users</strong></td><td>The number of different people that used the instrument in the range.</td></tr>
-            <tr><td><strong>Trained Users</strong></td><td>The number of people that have a valid training record on the instrument on the last day of the range. A record is valid on that day in two cases. The training date is on or before that day, and the expiry date is empty or on or after that day. This is a count for one day. It is not a trend.</td></tr>
+            <tr><td><strong>Trained Users</strong></td><td>The number of people that have a valid training record on the instrument on the last day of the range. If the range has no end date, the app uses today. A record is valid on that day if these two conditions are true. The training date is empty, or is on or before that day. The expiry date is empty, or is on or after that day. This is a count for one day and not a trend.</td></tr>
             <tr><td><strong>New Users</strong></td><td>The number of people that used this instrument for the first time ever, with the first booking in the range. The app checks the whole booking history of the instrument, not only the range. A person that returns after three years is not new.</td></tr>
             <tr><td><strong>Projects Served</strong></td><td>The number of different projects that booked the instrument.</td></tr>
             <tr><td><strong>Facility-Wide Sessions</strong></td><td>The number of bookings of the instrument that have no project.</td></tr>
@@ -220,7 +220,7 @@
       <p>A service entry belongs to a project, or it is facility-wide. It can have a staff member and an instrument for reference. It has a quantity, a unit and a rate (see <a href="service-entries.html">Service Entries</a>).</p>
       <ul>
         <li>Service entries follow the money rule only. A service entry has no start time and no end time. It never held a schedule slot, so the occupancy rule does not apply.</li>
-        <li>The charge of a cancelled entry counts unless the app waived it, as for a cancelled booking (Rule 2).</li>
+        <li>The charge of a cancelled entry counts unless a person waived it, as for a cancelled booking (Rule 2).</li>
         <li>To cancel or reinstate an entry, click the button in the <strong>Actions</strong> column of this card. Admin Mode must be on.</li>
       </ul>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> This card exists for the billable work that happens around a booking rather than during one. Forcing it into a fake zero-length booking just to bill it would have muddied every hours-based figure elsewhere on this screen with entries that never actually occupied anything.</p></div>

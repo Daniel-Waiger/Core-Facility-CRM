@@ -139,10 +139,10 @@
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Without the lock, a cancelled booking's times or instruments could be changed so that its kept charge quietly became a different amount, and the Project Costs total would stop matching what was actually held. Reinstate it first, make the change, and cancel it again if you need to.</p></div>
 
       <h2 id="started-charge-stands">The charge of a started booking is hard to undo</h2>
-      <p>You can also remove a charge with two edits of a started booking. Both edits need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <p>Two edits of a started booking can also remove a charge. Both edits need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
       <ul>
-        <li>Move the booking to a date or a start time in the future. This applies to a cancelled booking too.</li>
-        <li>Change the booking so that its total goes down. For example, remove an instrument or make the end time earlier.</li>
+        <li>An edit that moves the booking to a date or a start time in the future. This applies to a cancelled booking too.</li>
+        <li>An edit that makes the total of the booking go down. Examples are the removal of an instrument and an earlier end time.</li>
       </ul>
       <p>The first rule has a reason. After a move to a later time, the booking is a booking that did not start. You can then cancel it and drop a charge that the slot earned.</p>
       <p>Without Admin Mode, the app refuses the save. The <strong>Edit Booking</strong> dialog shows this note under the <strong>Title</strong> field: <q data-app-text>This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</q></p>
@@ -153,7 +153,7 @@
         <li>Any edit of a booking that did not start.</li>
         <li>Move a started booking to a different project or to none. The charge stays, but the booking leaves the costs of the first project.</li>
       </ul>
-      <p>Without Admin Mode, you cannot waive, lower or avoid a charge that stands. You cannot move the booking to a later time. You cannot change the cancellation rule or any other billing setting.</p>
+      <p>Without Admin Mode, you cannot waive, lower or avoid a charge that stands. You cannot move a started booking to a date or a start time that has not arrived yet. You cannot change the cancellation rule or any other billing setting.</p>
       <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> With Admin Mode <strong>off</strong>, open a booking from last week that has a cost, and see the note above its Date and Time fields. Remove its instrument and try to save: the app refuses, because the total would go down. Now turn Admin Mode on and try again — it is allowed, and the booking is re-priced.</p></div>
     </section>
 

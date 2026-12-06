@@ -195,7 +195,7 @@
       </div>
       <p>There are two ways to unlock the people picker:</p>
       <ul>
-        <li><strong>Select a Project first.</strong> The app fills the <strong>Group/Lab</strong> field with the lab of the PI of the project. The people picker unlocks at once. If the project has no PI, the field stays blank.</li>
+        <li><strong>Select a Project first.</strong> The app replaces the content of the <strong>Group/Lab</strong> field with the lab of the PI of the project. The people picker unlocks at once. If the project has no PI, or the PI has no lab, the field becomes blank.</li>
         <li><strong>Select a Group/Lab directly.</strong> Use this way if the booking has no project, for example a facility-wide session.</li>
       </ul>
       <div class="callout tip">
@@ -458,7 +458,7 @@
       <h2 id="edit-a-booking">Editing an existing booking</h2>
       <p>The <strong>Edit Booking</strong> dialog is the same as the <strong>New Booking</strong> dialog, with all the saved values filled in. It has no <strong>Repeat</strong> field. The field is only in a new booking. Each date that a repeat created is its own independent booking. You edit each one at a time.</p>
       <div class="callout warn">
-        <p><strong>⚠️ Caution.</strong> Do not remove the badge of a retired person unless you want to erase the person from this booking. The app rebuilds the lists of attendees, instruments and staff from the badges when you save. The record of the person is lost.</p>
+        <p><strong>⚠️ Caution.</strong> Do not remove the badge of a retired person unless you want to erase the person from this booking. The app rebuilds the lists of attendees, instruments and staff from the badges when you save. The app then removes the person from this booking.</p>
       </div>
       <ol class="steps">
         <li>Click a booking on the Calendar screen. Do not click empty space. The <strong>Edit Booking</strong> dialog opens.</li>
@@ -488,7 +488,7 @@
       <p>The app does not check a cancelled booking for conflicts. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
 
       <h3 id="edit-started-booking">A booking that has started</h3>
-      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. The charge of a started booking stands. Two changes of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. The charge of a started booking follows the <strong>After Start Time</strong> rule in Settings. The default is that the app keeps the charge. Two changes of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
       <ul>
         <li>Move the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
         <li>Change the booking so that its total goes down.</li>

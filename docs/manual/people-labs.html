@@ -115,8 +115,8 @@
       <table>
         <thead><tr><th>Detail</th><th>How the app compares it</th></tr></thead>
         <tbody>
-          <tr><td>Name</td><td>The app ignores capital letters, accents, extra spaces and invisible characters. The app also ignores an underscore that it stored in place of a hidden character. A name that you paste with invisible marks around it still matches the name on record. <em>Émilie</em> and <em>émilie</em> match.</td></tr>
-          <tr><td>Email Address, Work ID, Other ID</td><td>The app ignores capital letters, accents, extra spaces and invisible characters. The app compares all other characters exactly. For example, <code>ab@x.org</code> and <code>a_b@x.org</code> are two different addresses.</td></tr>
+          <tr><td>Name</td><td>The app ignores capital letters, extra spaces at the start and the end, and invisible characters. The app does not ignore accents: <em>José</em> and <em>Jose</em> are two names. The app also ignores an underscore that it stored in place of a hidden character. A name that you paste with invisible marks around it still matches the name on record. <em>Émilie</em> and <em>émilie</em> match.</td></tr>
+          <tr><td>Email Address, Work ID, Other ID</td><td>The app ignores capital letters, extra spaces at the start and the end, and invisible characters. The app compares all other characters exactly, accents included. For example, <code>ab@x.org</code> and <code>a_b@x.org</code> are two different addresses.</td></tr>
           <tr><td>ORCID iD</td><td>The app compares the stored form. The way that you typed the ORCID iD does not matter.</td></tr>
           <tr><td>Mobile</td><td>The app compares the digits only. For example, <code>050-123 4567</code> and <code>0501234567</code> are the same number. The app never compares a number with fewer than seven digits, because such a number cannot identify a person.</td></tr>
         </tbody>
@@ -201,11 +201,11 @@
       <p>A booking (or the assistant) can name a lab. The app finds the lab in this order:</p>
       <ol>
         <li>The app looks for the exact name.</li>
-        <li>If the name is not exact, the app ignores capital letters, accents and invisible characters. If the name then fits one lab, that lab is the lab.</li>
+        <li>If the name is not exact, the app ignores capital letters and invisible characters. The app does not ignore accents. If the name then fits one lab, that lab is the lab.</li>
         <li>If the name then fits more than one lab, the app does not guess, because the lab decides the discount. The app refuses and lists the labs that fit the name. Then you send the exact name.</li>
       </ol>
       <p>Two labs can differ only in capital letters (for example <em>BioLab</em> and <em>biolab</em>). The app chooses between them only if both labs have the same group discount and the same pricing tier. Otherwise the app refuses the name <em>BIOLAB</em>.</p>
-      <p>When you edit a booking, the booking keeps the lab as the app saved it.</p>
+      <p>When you change something other than the lab of a booking, the booking keeps the lab as the app saved it.</p>
     </section>
 
     <section>
