@@ -208,3 +208,88 @@ describe('the rule is in the core, by field: every identifier-named property of 
     assert.equal(Commands.identifierField('instruments.create', 'code'), false);
   });
 });
+
+/* Third review of 1.16.1: a grant's number and a research output's DOI and web address are identifiers too (a kept mark made
+   "GM 123<RLM> 4567 89" read "GM 12389 4567", and broke a URL). Both actors, and a stored value that already holds a mark. */
+describe('grants.number, outputs.doi and outputs.url keep no direction marks either', () => {
+  const grantNumber = (id) => DB.row('SELECT number FROM grants WHERE id=?', [id]).number;
+  const output = (id) => DB.row('SELECT doi, url FROM project_outputs WHERE id=?', [id]);
+  const PROJECT = () => DB.row('SELECT id FROM projects ORDER BY id LIMIT 1').id;
+
+  test('the core names them, by command: no other command\'s number, doi or url is touched', () => {
+    assert.equal(Commands.identifierField('grants.create', 'number'), true);
+    assert.equal(Commands.identifierField('grants.update', 'number'), true);
+    assert.equal(Commands.identifierField('outputs.create', 'doi'), true);
+    assert.equal(Commands.identifierField('outputs.update', 'url'), true);
+    assert.equal(Commands.identifierField('people.create', 'number'), false);
+    assert.equal(Commands.identifierField('grants.create', 'doi'), false);
+    assert.equal(Commands.identifierField('outputs.create', 'number'), false);
+    assert.equal(Commands.identifierField('instruments.create', 'url'), false);
+  });
+
+  describe('a person at the app: dropped silently, wherever they stand (an override is still replaced and flagged)', () => {
+    test('grants.create number', () => {
+      const r = Commands.run('grants.create', { name: 'G One', number: `GM 123${RLM} 4567 89` }, ADMIN);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(grantNumber(r.id), 'GM 123 4567 89');
+      assert.equal(r.hiddenCharacters, undefined);
+      assert.equal(flags().length, 0);
+      const wrapped = Commands.run('grants.create', { name: 'G Two', number: `${LRI}GM 55${PDI}${LRM}` }, ADMIN);
+      assert.equal(grantNumber(wrapped.id), 'GM 55');
+      const over = Commands.run('grants.create', { name: 'G Three', number: `GM${RLO}77` }, ADMIN);
+      assert.equal(grantNumber(over.id), 'GM_77');
+      assert.deepEqual(over.hiddenCharacters, { count: 1, fields: ['number'] });
+    });
+    test('outputs.create doi and url', () => {
+      const r = Commands.run('outputs.create', { projectId: PROJECT(), type: 'publication', title: 'A paper', doi: `10.1000/xyz${RLM}123`, url: `https://example.org/a${RLM}b` });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(output(r.id), { doi: '10.1000/xyz123', url: 'https://example.org/ab' });
+      assert.equal(r.hiddenCharacters, undefined);
+      assert.equal(flags().length, 0);
+    });
+  });
+
+  describe('the assistant: replaced and flagged (the edge wrapper is still dropped silently)', () => {
+    test('grants.create number', async () => {
+      const r = await Commands.runExternal('grants.create', { name: 'G Assist', number: `GM 123${RLM} 4567 89` }, {}, trusted);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(grantNumber(r.id), 'GM 123_ 4567 89');
+      assert.deepEqual(r.hiddenCharacters, { count: 1, fields: ['number'] });
+      const edge = await Commands.runExternal('grants.create', { name: 'G Edge', number: `${RLM}GM 1` }, {}, trusted);
+      assert.equal(grantNumber(edge.id), '_GM 1', 'a mark at an end is no longer the one mark the strict rule keeps');
+      const wrapper = await Commands.runExternal('grants.create', { name: 'G Wrap', number: `${LRE}GM 2${PDF}` }, {}, trusted);
+      assert.equal(grantNumber(wrapper.id), 'GM 2');
+      assert.equal(wrapper.hiddenCharacters, undefined);
+    });
+    test('outputs.create doi and url', async () => {
+      const r = await Commands.runExternal('outputs.create', { projectId: PROJECT(), type: 'publication', title: 'A paper', doi: `10.1000/xyz${RLM}123`, url: `https://example.org/a${RLM}b` }, {}, trusted);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(output(r.id), { doi: '10.1000/xyz_123', url: 'https://example.org/a_b' });
+      assert.deepEqual(r.hiddenCharacters.fields.slice().sort(), ['doi', 'url']);
+    });
+  });
+
+  describe('a stored value that already holds a mark is left alone until that field changes', () => {
+    test('grants.update: an edit of the note echoes the number back and changes nothing, with no flag', () => {
+      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', ['Old Grant', `GM 12${RLM}3`, '']);
+      const id = DB.row("SELECT id FROM grants WHERE name='Old Grant'").id;
+      const r = Commands.run('grants.update', { id, name: 'Old Grant', number: `GM 12${RLM}3`, note: 'edited' }, ADMIN);
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.equal(grantNumber(id), `GM 12${RLM}3`);
+      assert.equal(r.hiddenCharacters, undefined);
+      assert.equal(flags().length, 0);
+      const changed = Commands.run('grants.update', { id, number: `GM 12${RLM}4` }, ADMIN);
+      assert.equal(grantNumber(id), 'GM 124');
+      assert.equal(changed.hiddenCharacters, undefined);
+    });
+    test('outputs.update: an edit of the title echoes the DOI and the web address back and changes neither', () => {
+      DB.run("INSERT INTO project_outputs (project_id, type, title, doi, url) VALUES (?,?,?,?,?)", [PROJECT(), 'publication', 'Old paper', `10.1000/ab${RLM}c`, `https://example.org/x${RLM}y`]);
+      const id = DB.row("SELECT id FROM project_outputs WHERE title='Old paper'").id;
+      const r = Commands.run('outputs.update', { id, title: 'Old paper 2', doi: `10.1000/ab${RLM}c`, url: `https://example.org/x${RLM}y` });
+      assert.equal(r.ok, true, JSON.stringify(r));
+      assert.deepEqual(output(id), { doi: `10.1000/ab${RLM}c`, url: `https://example.org/x${RLM}y` });
+      assert.equal(r.hiddenCharacters, undefined);
+      assert.equal(flags().length, 0);
+    });
+  });
+});

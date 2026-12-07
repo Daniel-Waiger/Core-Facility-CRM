@@ -123,10 +123,11 @@
   /* The order of a list that is sorted by a NAME or a CODE. The database sorts by the stored text, and while the assistant's contacts are hidden
      that text can hold a contact value that reads "[hidden]" to it: two records whose names differ only inside such a value would come back in
      the order of the value, which tells the assistant how a hidden value ranks. So, for an assistant whose contacts are hidden (and only then:
-     for everyone else the database's own order stands, untouched), a list is sorted by the text the assistant is SHOWN, ties by id, so the
-     order depends on nothing it cannot read. `key(row)` is the text(s) the row is sorted by, `id(row)` its id. */
+     for everyone else the database's own order stands, untouched), a list is sorted by the text the assistant is SHOWN (capitals folded, then exactly),
+     then by what else the row shows (`more(row)`), then by id, and by the place the row held only where the whole shown row is identical, so the
+     order depends on nothing it cannot read. `key(row)` is the text(s) the row is sorted by, `id(row)` its id, `more(row)` its other shown values. */
   // The one definition is in the core (h.byShown): the booking-conflict and refusal wordings and the lists use it too.
-  const byShown = (h, rows, key, id) => h.byShown(rows, key, id);
+  const byShown = (h, rows, key, id, more) => h.byShown(rows, key, id, more);
   // A record id given as a filter must exist: asking for the bookings of a person that is not there is a mistake to be told of, not an empty
   // answer (the same for every lookup, and for an assistant whose contacts are hidden: an id is not a contact value, so the answer says nothing a
   // caller could not learn from the id's own lookup).
@@ -714,7 +715,7 @@
       DB.rows("SELECT DISTINCT department AS d FROM people WHERE department IS NOT NULL AND TRIM(department) != ''").forEach((r) => set.add(r.d));
       return [...set].sort((a, b) => a.localeCompare(b));
     } },
-    'booking-tags': { about: 'The facility\'s tag list: tags already used on bookings, most used first. Not enforced: tags are free text. A tag that is not on this list is kept on the one booking it was sent with (a one-off tag) and does not appear here.', get: (h) => DB.bookingTagCounts(h.ctx.contactsHidden ? (t) => String(h.shown(t)).replace(/[A-Z]/g, (c) => c.toLowerCase()) : null).map((t) => t.tag) }
+    'booking-tags': { about: 'The facility\'s tag list: tags already used on bookings, most used first. Not enforced: tags are free text. A tag that is not on this list is kept on the one booking it was sent with (a one-off tag) and does not appear here.', get: (h) => DB.bookingTagCounts(h.ctx.contactsHidden ? (t) => { const s = String(h.shown(t)); return s.replace(/[A-Z]/g, (c) => c.toLowerCase()) + '\u0000' + s; } : null).map((t) => t.tag) }
   };
   const LIST_NAMES = Object.keys(LISTS);
 
@@ -740,7 +741,9 @@
       // lists are put so by h.vocabOrder (the built-in terms stay as the code wrote them), and the tags' tie-break by DB.bookingTagCounts.
       if (['pricing-tiers', 'labs', 'departments'].includes(input.name)) {
         values = byShown(h, values, (v) => v, (v) => 0);
-        if (details) details = byShown(h, details, (d) => d.name, (d) => d.id || 0);
+        // What a row shows besides its name decides next (a lab's discount percent and tier), then its id: two labs that read the same are ordered by what
+        // the answer shows of them, never by the value hidden in the name.
+        if (details) details = byShown(h, details, (d) => d.name, (d) => d.id || 0, (d) => [d.groupDiscountPct, d.overheadPct, d.isRetired ? 1 : 0, d.tier ? 1 : 0, d.tier ? d.tier.id : 0, d.tier ? d.tier.name : '', d.tier ? d.tier.overheadPct : 0]);
       }
       const data = { name: input.name, about: LISTS[input.name].about, values };
       if (details) data.details = details;

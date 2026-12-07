@@ -291,7 +291,9 @@ describe('5: a name that fits several labs is refused unless they bill the same'
     const r = await Commands.runExternal('bookings.create', { title: 'Lab', date: '2027-03-01', groupOrg: 'BIOLAB' }, {}, trusted);
     assert.equal(r.ok, false);
     // What the assistant typed is not quoted back (owner's ruling D1); the labs it must choose between are told, in one sentence whatever the reason.
-    assert.equal(r.errors[0].message, 'That lab does not match exactly one lab on the list. Send the exact name of one of: Bio Lab, biolab, BioLab, Core.');
+    // (Third review of 1.16.1: the labs are listed in the order of the shown text, capitals folded first and then exactly, so "BioLab" before "biolab"
+    // whatever the database holds; the stored order used to decide this tie.)
+    assert.equal(r.errors[0].message, 'That lab does not match exactly one lab on the list. Send the exact name of one of: Bio Lab, BioLab, biolab, Core.');
     assert.match(Commands.forPerson(r).errors[0].message, /^"BIOLAB" could be any of "biolab", "BioLab"\./, 'the person reads the whole of it');
   });
 

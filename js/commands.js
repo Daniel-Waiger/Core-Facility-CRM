@@ -589,7 +589,9 @@
   const WRAP_MAX = 64;             // C2: the longest run a balanced pair of direction controls may wrap
   const MARK_RUN = /[\u200E\u200F\u061C]{2,}/g;
   const MARK_RUN_MAX = 4;          // C1: how many different marks in a row are kept
-  // Everything that steers direction: the three marks, the embeddings, the overrides and the isolates.
+  // What a PERSON's identifier silently loses wherever it stands: the three marks (U+200E, U+200F, U+061C), the embeddings (U+202A-202C: the
+  // start of either kind and the pop) and the isolates (U+2066-2069). The two OVERRIDES (U+202D, U+202E) are deliberately NOT in it: nothing a
+  // chat app or Word adds is an override, so one is replaced and flagged like anywhere else (the safer behaviour).
   const IDENTIFIER_DIRECTION = /[\u200E\u200F\u061C\u202A-\u202C\u2066-\u2069]/g;
 
   const isLowSurrogate = (c) => c >= 0xDC00 && c <= 0xDFFF;
@@ -765,20 +767,39 @@
   const EMPTY_PAIR = /(?:[\u202A\u202B][ \t\u00A0]*\u202C|[\u2066-\u2068][ \t\u00A0]*\u2069)/g;
   // A pair round nothing (or round spaces) is dropped silently. At most four passes, so a chain of empty pairs nested
   // thousands deep costs four passes and the rest is flagged.
-  function dropEmptyPairs(t) {
+  // In a note (HTML) a blank entity ("&nbsp;") is a space too.
+  const EMPTY_PAIR_HTML = /(?:[\u202A\u202B](?:[ \t\u00A0]|&(?:nbsp|ensp|emsp|thinsp|#0*(?:32|160)|#[xX]0*(?:20|[aA]0));)*\u202C|[\u2066-\u2068](?:[ \t\u00A0]|&(?:nbsp|ensp|emsp|thinsp|#0*(?:32|160)|#[xX]0*(?:20|[aA]0));)*\u2069)/g;
+  function dropEmptyPairs(t, html) {
     if (!/[\u202A\u202B\u2066-\u2068]/.test(t)) return t;
+    const empty = html ? EMPTY_PAIR_HTML : EMPTY_PAIR;
     for (let pass = 0; pass < 4; pass++) {
-      const next = t.replace(EMPTY_PAIR, (pair) => pair.slice(1, -1));
+      const next = t.replace(empty, (pair) => pair.slice(1, -1));
       if (next === t) break;
       t = next;
     }
     return t;
   }
   /* The controls of `t` that are kept as pairs: a Map from the index of each to the index of its partner. */
-  function keptPairs(t) {
+  /* In a booking's note, which is HTML (`html`), a pair is a pair of what the reader SEES, and what the stored HTML must still be: a tag is not
+     text and an entity is one character, so the span is measured in text, and a pair is kept only when both of its controls sit in the SAME text
+     node, with no tag between them (third review of 1.16.1). A `<br>`, a `</p><p>` or a `<div>` is a line break, and a pair across one was
+     kept as though it were a line of its own; a `<b>` between the two left the stored HTML with an opener inside an element and its closer outside,
+     which the browser then reorders on its own; a pair round sixty letters and an empty `<b></b>` was flagged because the tag's characters
+     counted toward the 64. Now a tag anywhere between the controls (the same test directionMarksKept uses: "<" and a letter or "/", closed by a
+     ">") means the structure is replaced and flagged as a whole, as a line break always did, and an entity ("&nbsp;") counts as the one character
+     it stands for. */
+  const BLANK_ENTITY = /^&(?:nbsp|ensp|emsp|thinsp|#0*(?:32|160)|#[xX]0*(?:20|[aA]0));$/;
+  function keptPairs(t, html) {
     const kept = new Map();
     if (!/[\u202A-\u202E\u2066-\u2069]/.test(t)) return kept;
     const n = t.length;
+    // The next ">" at or after `from`, remembered so that the pairs of a long text with many "<" cost one pass between them, not one each.
+    let gt = -2; let gtFrom = 0;
+    const nextGt = (from) => {
+      if (from >= gtFrom && (gt === -1 || gt >= from)) return gt;
+      gtFrom = from; gt = t.indexOf('>', from);
+      return gt;
+    };
     let stack = [];
     let group = [];            // the pairs closed inside the outermost one that is open
     let depth = 0;             // the deepest level reached in it
@@ -789,6 +810,20 @@
       for (let k = from + 1; k < to; k++) {
         const c = t.charCodeAt(k);
         if (isLineBreakUnit(c)) return false;
+        if (html) {
+          if (c === 0x3C && k + 1 < n) {
+            const next = t.charCodeAt(k + 1);
+            if (((next >= 65 && next <= 90) || (next >= 97 && next <= 122) || next === 0x2F) && nextGt(k + 2) !== -1) return false;   // a tag between the two
+          } else if (c === 0x26) {
+            const len = entityLength(t, k);
+            if (len) {                                                  // an entity is the one character it stands for (and a blank one is no more to see than a blank)
+              if (++chars > WRAP_MAX) return false;
+              if (!BLANK_ENTITY.test(t.slice(k, k + len))) seen = true;
+              k += len - 1;
+              continue;
+            }
+          }
+        }
         if (isLowSurrogate(c)) continue;
         if (++chars > WRAP_MAX) return false;
         if (!seen && !isBlankChar(c) && !(c === 0x200E || c === 0x200F || c === 0x061C || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069))) seen = true;
@@ -847,13 +882,14 @@
     let t = s.replace(SILENT_CHARS, '');
     // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
     if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
-    // An IDENTIFIER (see identifierField): nothing that steers direction is kept in one. A person's are dropped silently
-    // wherever they stand; the assistant's are replaced and flagged (and `keptHere` below keeps no mark in one either).
+    // An IDENTIFIER (see identifierField): nothing that steers direction is kept in one. A person's marks, embeddings and isolates are
+    // dropped silently wherever they stand (an override is not in the pattern: it is replaced and flagged below); the assistant's are
+    // replaced and flagged, except the edge wrapper `dropEdges` takes off (and `keptHere` below keeps no mark in one either).
     if (person && ident) t = t.replace(IDENTIFIER_DIRECTION, '');
     // C2 and the edge rule. The pairs are found first, so the edge rule can tell a pair that wraps the whole value (a wrapper,
     // dropped with its end) from one that merely ends the value ("<Hebrew> <start>054...<end>"), which is kept; and found again
     // on what is left, because dropping changes the indexes.
-    if (person && !ident) { t = dropEmptyPairs(t); t = dropEdges(t, keptPairs(t)); } else t = dropEdges(t, null);
+    if (person && !ident) { t = dropEmptyPairs(t, html); t = dropEdges(t, keptPairs(t, html)); } else t = dropEdges(t, null);
     if (person && !ident) t = collapseMarks(t);                                            // C1: a run of the SAME mark is one
     let pairs = null;
     // The same question again, on what would now be stored: a bullet or a wrapper dropped from in front of
@@ -861,7 +897,13 @@
     // arrived alone. (Asked after every silent drop, not before them: "<bullet><RLM>" was kept as "<RLM>".)
     if (t !== s && INVISIBLE_ONLY.test(t)) return blankValue(t, lookup, replaced);
     if (lookup) t = t.replace(LOOKUP_DROP, '');
-    if (person && !ident) pairs = keptPairs(t);
+    if (person && !ident) {
+      pairs = keptPairs(t, html);
+      // The edge rule once more on what is left (third review of 1.16.1): a wrapper nested deeper than the structure rule keeps was cut down to
+      // four controls at each end by the first pass, and what is left, one pair that wraps the whole value, is a wrapper too and goes the same way.
+      // (Without this `<LRI>` x 5 + "a" + `<PDI>` x 5 was stored as `<LRI>a<PDI>`, a whole-value pair kept.)
+      if (pairs.size) { const rest = dropEdges(t, pairs); if (rest !== t) { t = rest; pairs = keptPairs(t, html); } }
+    }
     let count = 0;
     const parts = [];
     let kept = 0;            // everything before this index is already copied or replaced
@@ -944,19 +986,30 @@
   }
 
   /* IDENTIFIER fields (1.16.1, third review of the hidden-character rules): a person's email, mobile, Work ID, ORCID iD and Other ID
-     (at the top of a people command, and under `newPi` of a project command), and a project's code. A direction mark or control in
-     one is never kept, for either actor, because it changes what the identifier READS as and what is done with it: a mark in
+     (at the top of a people command, and under `newPi` of a project command), a project's code, a grant's number and a research output's
+     DOI and web address (third review: a kept mark made "GM 123\u200F 4567 89" read "GM 12389 4567" and broke a URL). A direction mark or
+     control in one is never KEPT, for either actor, because it changes what the identifier READS as and what is done with it: a mark in
      "dana\u200F.levi@lab.org" is copied into the address Email Attendees hands to the mail program (an address that is not one), a
-     mark in "054 123\u200F 4567 89" reads "054 12389 4567", one before "12 34" reads "34 12". For a person at the app they are
-     dropped silently, wherever they stand, the overrides included (nothing is stored, so nothing is hidden); for the assistant they
-     are replaced and flagged, the one mark the strict rule keeps at each end of a value included. A new field of this kind is named
-     here, by its path, so the rule lives in the core and no domain file has one of its own: `commands-hidden-characters-identifiers.test.js`
-     walks every command's schema and fails for a property of these names that this function does not name. */
+     mark in "054 123\u200F 4567 89" reads "054 12389 4567", one before "12 34" reads "34 12". What happens to it depends on who sent it.
+       - A person at the app: the three marks, the embeddings (U+202A-202C) and the isolates (U+2066-2069) are dropped SILENTLY, wherever
+         they stand (`IDENTIFIER_DIRECTION`; nothing is stored, so nothing is hidden). The two overrides (U+202D, U+202E) are NOT in that
+         set: one is replaced by "_" and flagged, as in every other field (the safer behaviour: nothing a chat app adds is an override).
+       - The assistant: a mark anywhere, a mark at either end of the value (the one the strict rule keeps in other fields) and a control
+         inside the value are replaced by "_" and flagged. Only the edge wrapper of the strict rule (`dropEdges`: up to four embedding,
+         override or isolate controls at each end, and a byte-order mark) is still dropped silently; it is the shape a chat app wraps a
+         copied value in.
+       - A stored identifier that already holds one is left alone until that field changes (`restoreEchoes`, "changed, not sent").
+     A new field of this kind is named here, by its path, so the rule lives in the core and no domain file has one of its own:
+     `commands-hidden-characters-identifiers.test.js` walks every command's schema and fails for a property of these names that this
+     function does not name. */
   const IDENTIFIER_PATH = /^(?:newPi\.)?(?:email|mobile|workId|orcid|otherId)$/;
   function identifierField(commandName, path) {
     if (typeof path !== 'string') return false;
     if (IDENTIFIER_PATH.test(path)) return true;
-    return path === 'code' && /^projects\./.test(String(commandName));
+    const command = String(commandName);
+    if (path === 'code') return /^projects\./.test(command);
+    if (path === 'number') return /^grants\./.test(command);
+    return (path === 'doi' || path === 'url') && /^outputs\./.test(command);
   }
 
   // The one field that holds HTML rather than text: a booking's `note` (see directionMarksKept). Its
@@ -1438,7 +1491,34 @@
 
   /* ---- the index of what is to be hidden ---- */
 
-  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), addresses: new Set(), maxLocal: 0, empty: true }; }
+  /* How long a stored value may be before it leaves the trie (third review of 1.16.1). The trie is walked from every character of the text
+     and the walk is as deep as the longest stored value that the text happens to repeat, so a stored email of 5,000 "a" and a note of
+     200,000 "a" cost a billion steps (17 seconds a lookup). A value of up to TRIE_DEPTH letters and digits (an email is at most 254
+     characters, an ID at most 100, and a new longer one is refused: people.create / people.update) keeps its place in the trie, whose walk
+     is then at most that deep; a LONGER one that an older version stored is looked for with a linear search of its own (`longs`, KMP: the
+     text is read once for each, whatever the length). It is hidden exactly as before. */
+  const TRIE_DEPTH = 100;
+  function newIndex() { return { trie: new Map(), longs: new Map(), phones: new Set(), tails: new Set(), addresses: new Set(), maxLocal: 0, empty: true }; }
+
+  // The KMP failure table of a pattern: fail[i] is the length of the longest proper prefix of A[0..i] that is also its suffix.
+  function failureTable(A) {
+    const fail = new Int32Array(A.length);
+    for (let i = 1, k = 0; i < A.length; i++) {
+      while (k > 0 && A[i] !== A[k]) k = fail[k - 1];
+      if (A[i] === A[k]) k++;
+      fail[i] = k;
+    }
+    return fail;
+  }
+  // Every index at which `long.A` ends in `text`, in one pass over the text (overlapping occurrences included).
+  function eachOccurrence(text, long, fn) {
+    const { A, fail } = long;
+    for (let i = 0, k = 0; i < text.length; i++) {
+      while (k > 0 && text[i] !== A[k]) k = fail[k - 1];
+      if (text[i] === A[k]) k++;
+      if (k === A.length) { fn(i); k = fail[k - 1]; }
+    }
+  }
 
   /* The forms a number is compared in. A number without its leading zeros, and with up to three digits (a country code) taken
      off the front, each at least 8 digits long, and each again without ITS leading zero (the trunk "0" that stands after a
@@ -1464,21 +1544,26 @@
     const view = makeView(String(raw == null ? '' : raw), false, false).text;
     const A = project(view).A;
     if (A.length < MIN_CONTACT_LENGTH) return;
-    let node = idx.trie;
-    for (let k = 0; k < A.length; k++) {
+    // A value longer than TRIE_DEPTH is looked for by its own linear search (see there). It is never "a number": a run of more than a hundred
+    // digits is not one that dates, times and thousands separators could be mistaken for, and the number rules would cost a copy of the run per hit.
+    const long = A.length > TRIE_DEPTH;
+    let node = long ? null : idx.trie;
+    for (let k = 0; !long && k < A.length; k++) {
       let next = node.get(A[k]);
       if (!next) { next = new Map(); node.set(A[k], next); }
       node = next;
     }
-    const numeric = kind !== 'orcid' && /^[0-9]+$/.test(A);
-    const entry = node.get('') || { numeric, at: false, free: false, raws: new Set() };
+    const numeric = !long && kind !== 'orcid' && /^[0-9]+$/.test(A);
+    const had = long ? idx.longs.get(A) : node.get('');
+    const entry = had || { numeric, at: false, free: false, raws: new Set() };
+    if (long && !had) { entry.long = { A, fail: failureTable(A) }; }
     entry.numeric = entry.numeric && numeric;
     // An address is found wherever it is written with its "@" (the whole run of address characters around it goes with it); an
     // ORCID iD, sixteen characters that nothing else is, wherever its digits stand ("id0000000218250097").
     if (view.includes('@')) entry.at = true;
     if (kind === 'orcid') entry.free = true;
     if (numeric) entry.raws.add(view.trim().replace(/\s+/g, ' '));
-    node.set('', entry);
+    if (long) idx.longs.set(A, entry); else node.set('', entry);
     idx.empty = false;
   }
 
@@ -1685,7 +1770,8 @@
         const starts = [];
         let s = q; let tooLong = false;
         while (s > 0 && MAILBOX_CHAR.test(V[s - 1])) {
-          if (q - s >= maxLocal) { tooLong = true; break; }
+          // One more step than the longest mailbox, so that an apostrophe right in front of a local part of exactly that length is reached (third review: `>=` stopped one short of it).
+          if (q - s > maxLocal) { tooLong = true; break; }
           s -= 1;
           if (/['\u2018\u2019\u02bc]/.test(V[s])) starts.push(s + 1);
         }
@@ -1703,7 +1789,7 @@
   function matchView(view, idx, ranges) {
     const V = view.text;
     const span = (a, b) => ranges.push([view.from[a], view.to[b - 1]]);
-    if (idx.trie.size) {
+    if (idx.trie.size || idx.longs.size) {
       const { A, pos } = project(V);
       const n = A.length;
       const at = (k) => scriptOf(V[pos[k]]);
@@ -1711,21 +1797,33 @@
       const edgeAfter = (m) => m === n - 1 || pos[m + 1] - pos[m] !== 1 || at(m + 1) !== at(m);
       // Every place a stored value is written, wherever it stands; which of them count is decided below.
       const hits = []; const endingAt = new Map(); const startingAt = new Map();
-      for (let k = 0; k < n; k++) {
-        let node = idx.trie;
-        for (let m = k; m < n; m++) {
-          node = node.get(A[m]);
-          if (!node) break;
-          const end = node.get('');
-          if (end === undefined) continue;
-          const hit = { k, m, end };
-          hits.push(hit);
-          if (!endingAt.has(m)) endingAt.set(m, []);
-          endingAt.get(m).push(hit);
-          if (!startingAt.has(k)) startingAt.set(k, []);
-          startingAt.get(k).push(hit);
+      const addHit = (k, m, end) => {
+        const hit = { k, m, end };
+        hits.push(hit);
+        if (!endingAt.has(m)) endingAt.set(m, []);
+        endingAt.get(m).push(hit);
+        if (!startingAt.has(k)) startingAt.set(k, []);
+        startingAt.get(k).push(hit);
+      };
+      if (idx.trie.size) {
+        for (let k = 0; k < n; k++) {
+          let node = idx.trie;
+          for (let m = k; m < n; m++) {
+            node = node.get(A[m]);
+            if (!node) break;
+            const end = node.get('');
+            if (end !== undefined) addHit(k, m, end);
+          }
         }
       }
+      // The values longer than TRIE_DEPTH: one linear pass over the text for each.
+      idx.longs.forEach((end) => eachOccurrence(A, end.long, (m) => addHit(m - end.long.A.length + 1, m, end)));
+      // (whether an "@" stands inside a span of V, without reading the span: a hit of a long value may be thousands of characters)
+      let atBefore = null;
+      const atIn = (a, b) => {
+        if (!atBefore) { atBefore = new Int32Array(V.length + 1); for (let q = 0; q < V.length; q++) atBefore[q + 1] = atBefore[q] + (V.charCodeAt(q) === 64 ? 1 : 0); }
+        return atBefore[b] - atBefore[a] > 0;
+      };
       if (hits.length) {
         // A value stands at the edge of a word; two written together with nothing between them ("EMP-77123EMP-88456") are
         // one run, whose edges are the edges of the pair, so the run is found whole.
@@ -1734,10 +1832,10 @@
         for (let m = n - 1; m >= 0; m--) endOk[m] = edgeAfter(m) || (startingAt.get(m + 1) || []).some((h) => endOk[h.m]) ? 1 : 0;
         hits.forEach(({ k, m, end }) => {
           let a = pos[k]; let b = pos[m] + 1;
-          const spelled = V.slice(a, b);
+          const spelled = end.long ? '' : V.slice(a, b);
           // An address is found wherever it stands, "@" and all: "לalice@x.org", "Emailalice@x.org", "alice@x.orgThanks". The whole
           // run of address characters around it is hidden with it.
-          if (end.at && spelled.includes('@')) {
+          if (end.at && (end.long ? atIn(a, b) : spelled.includes('@'))) {
             // (not across a tag: text on either side of markup is another piece of text)
             while (a > 0 && ADDRESS_CHAR.test(V[a - 1]) && view.to[a - 1] === view.from[a]) a -= 1;
             while (b < V.length && ADDRESS_CHAR.test(V[b]) && view.to[b - 1] === view.from[b]) b += 1;
@@ -1972,6 +2070,7 @@
     'retired': 'That record is retired and cannot be assigned to new work.',
     'self-trainer': 'A person cannot be their own trainer.',
     'staff-required': 'This booking category needs a facility staff member.',
+    'stored-time-invalid': 'A time already saved on this booking is not a valid time. Send a start and an end time.',
     'times-incomplete': 'Give both a start and an end time, or neither.',
     'times-required': 'A booking with instruments or facility staff needs a start and an end time.',
     'too-few': 'A list has too few entries.',
@@ -2403,16 +2502,36 @@
          assistant's contacts are hidden that text can hold a contact value that reads "[hidden]" to it: two names differing only inside
          such a value would come back in the order of the value, which tells the assistant how a hidden value ranks. So, for an assistant
          whose contacts are hidden (and only then: for everyone else the rows come back as they were, the same array), the rows are sorted by
-         the text the assistant is SHOWN, ties by id (then by place, which cannot be told apart from the text it reads). `key(row)` is the
-         text(s) a row is sorted by, `id(row)` its id (optional). */
-      byShown: (rows, key, id) => {
+         the text the assistant is SHOWN, in this order and no other (third review of 1.16.1: every earlier rule left a tie to the stored
+         order, and two names that read the same but for a capital were ordered by the value that was hidden in them):
+           1. the shown text(s) compared with capitals folded (A-Z only, as the database does);
+           2. the shown text(s) compared exactly, code unit by code unit, so "Zab [hidden]" always comes before "zab [hidden]";
+           3. `more(row)`, the OTHER things the row shows (a lab's discount percent and tier), each as the assistant reads it;
+           4. the id, when the caller has one;
+           5. the place the row was in, ONLY where the whole shown row is identical: then there is nothing in the answer the order could say.
+         `key(row)` is the text(s) a row is sorted by, `id(row)` its id (optional), `more(row)` the other shown values (optional; a number, a
+         text, null or an array of them). */
+      byShown: (rows, key, id, more) => {
         if (!ctx.contactsHidden) return rows;
         const lower = (t) => String(t == null ? '' : t).replace(/[A-Z]/g, (c) => c.toLowerCase());
-        const keyed = rows.map((r, i) => ({ r, i, k: [].concat(key(r)).map((t) => lower(h.shown(t))), id: id ? id(r) : 0 }));
-        keyed.sort((a, b) => {
-          for (let j = 0; j < a.k.length; j++) { if (a.k[j] < b.k[j]) return -1; if (a.k[j] > b.k[j]) return 1; }
-          return a.id < b.id ? -1 : a.id > b.id ? 1 : a.i - b.i;
+        const shownText = (t) => { const x = h.shown(t); return String(x == null ? '' : x); };
+        const cmp = (a, b) => {
+          if (a === b) return 0;
+          if (a == null) return -1;
+          if (b == null) return 1;
+          if (typeof a !== typeof b) return typeof a < typeof b ? -1 : 1;
+          return a < b ? -1 : 1;
+        };
+        const keyed = rows.map((r, i) => {
+          const texts = [].concat(key(r)).map(shownText);
+          const rest = more ? [].concat(more(r)).map((x) => (typeof x === 'string' ? shownText(x) : x)) : [];
+          return { r, i, lower: texts.map(lower), exact: texts, rest, id: id ? id(r) : 0 };
         });
+        const along = (a, b, field) => {
+          for (let j = 0; j < a[field].length; j++) { const c = cmp(a[field][j], b[field][j]); if (c) return c; }
+          return 0;
+        };
+        keyed.sort((a, b) => along(a, b, 'lower') || along(a, b, 'exact') || along(a, b, 'rest') || cmp(a.id, b.id) || a.i - b.i);
         return keyed.map((x) => x.r);
       },
 

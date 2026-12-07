@@ -50,6 +50,17 @@
   // be, unless it came from outside) is compared as the text it is.
   const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
 
+  /* The Lab / Group of a person. Like every box it is a single line, trimmed; but two labs on record may differ only by spaces at an edge ("BioLab" and
+     "BioLab" + a no-break space: a different lab, another discount, ruling B19), and trimming would turn the one into the other. For a person at the app,
+     text that arrives EXACTLY as a lab the facility already has is that lab, picked again, and is kept as it is (third review of 1.16.1); that also keeps a
+     stored lab whose text has an edge space exactly as it is when an Edit dialog sends it back. The assistant sends values without spaces around them,
+     so for it the value is trimmed as ever. */
+  function labText(raw, h) {
+    const text = h.line(raw, 'organization');
+    if (h.ctx.actor !== 'ai' && typeof raw === 'string' && raw !== text && Commands.knownLabs().includes(raw)) return raw;
+    return text;
+  }
+
   // The checks both add and edit make. Returns the values ready to store.
   function validate(v, h, current, patch) {
     // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
@@ -78,11 +89,21 @@
     const out = {
       name,
       type: h.vocab('PERSON_TYPES', clean(v.type, 'type'), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
-      organization: clean(v.organization, 'organization'), department: clean(v.department, 'department'), email: clean(v.email, 'email'),
+      organization: labText(v.organization, h), department: clean(v.department, 'department'), email: clean(v.email, 'email'),
       mobile: clean(v.mobile, 'mobile'), campus: clean(v.campus, 'campus'), note: clean(v.note, 'note'),
       workId: clean(v.workId, 'workId'), orcid, otherId: clean(v.otherId, 'otherId'),
       isStaff: v.isStaff ? 1 : 0, rate
     };
+    // How long an identifier may be (third review of 1.16.1): the longest an email address can be, and a generous length for a number or an ID.
+    // The scrubber that hides contact details looks for every stored value in every text it returns, so the length of a stored value is a
+    // cost; a value this long is not a real one. Judged on what CHANGED, like every rule on an edit: a longer value an older version stored
+    // stays as it is, stays editable in every other field, and is still hidden (the scrubber handles it in linear time).
+    [['email', 254, 'Email address'], ['mobile', 100, 'Mobile number'], ['workId', 100, 'Work ID'], ['otherId', 100, 'Other ID']].forEach(([field, max, label]) => {
+      if (out[field].length <= max) return;
+      const was = current ? fromRow(current)[field] : null;
+      if (was !== null && (out[field] === was || out[field] === String(was).trim())) return;
+      h.fail('too-long', `${label} can be at most ${max} characters`, field);
+    });
     // A new person needs one identifier. An edit is refused only when it takes away the LAST one a
     // person had: someone saved before this rule (with none) stays editable in every other field.
     const nowHas = hasIdentifier({ email: out.email, mobile: out.mobile, work_id: out.workId, orcid: out.orcid, other_id: out.otherId });

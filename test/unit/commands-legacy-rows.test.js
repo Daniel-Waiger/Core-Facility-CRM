@@ -501,3 +501,21 @@ describe('a stored text a dialog cannot hold comes back as stored (1.16.1, third
     assert.equal(row('projects', id).notes, 'ab');
   });
 });
+
+/* Third review of 1.16.1, finding 10: restoreFormEchoes compares a field with its OWN column of the record, never with another. The
+   mutation "compare with any column" passed every test. Here the Authors column holds a line break the control would change (CR LF) and a
+   character the cleaner replaces; the Note field arrives as the text the Authors control would send. It is another field, so it is NEW TEXT:
+   cleaned and flagged, and it keeps the line feed it arrived with (the stored Authors text, restored into it, would bring the CR back). */
+describe('a form echo is the field\'s OWN column and no other (1.16.1, third review)', () => {
+  test('a field that arrives as the form text of a DIFFERENT column of the same record is not restored: it is cleaned and flagged as new text', () => {
+    const authors = 'A. Cohen\u202E\r\nB. Levi';
+    const id = insert("INSERT INTO project_outputs (project_id, type, title, authors, note) VALUES (1, 'publication', 'Form Echo Output', ?, '')", [authors]);
+    const r = ok('outputs.update', { id, note: 'A. Cohen\u202E\nB. Levi' }, { actor: 'ui' });
+    assert.equal(row('project_outputs', id).note, 'A. Cohen_\nB. Levi', 'cleaned, and with the line feed it arrived with');
+    assert.deepEqual(r.hiddenCharacters, { count: 1, fields: ['note'] });
+    // and the same text in the field it BELONGS to is the echo of the stored text: restored, not cleaned, not flagged
+    const own = ok('outputs.update', { id, authors: 'A. Cohen\u202E\nB. Levi' }, { actor: 'ui' });
+    assert.equal(row('project_outputs', id).authors, authors);
+    assert.equal(own.hiddenCharacters, undefined);
+  });
+});

@@ -112,17 +112,42 @@
     };
   }
 
+  /* The booking's slot (date, start, end) as a save and the live clash line must BOTH read it, from ONE function so they cannot drift
+     (third review of 1.16.1): a field that is MISSING from what was sent is the STORED value, exactly as an edit means it. The Edit
+     dialog leaves a field out when its box cannot show the stored text (a date stored "2026/06/10", a start stored "9:7"), so a line
+     that read a missing field as blank would say "No conflicts" about a slot Save then refuses. A field that is sent, blank or null
+     included, is what was sent. A time that is the stored one apart from its leading zero IS the stored one (sameStoredTime).
+     With no stored booking (a new one) a missing field is blank. */
+  function slotOf(input, s) {
+    const pick = (key, stored) => (has(input, key) ? input[key] : (s ? stored : ''));
+    const slot = {
+      date: clean(pick('date', s && s.date)),
+      start: pick('start', s && (s.start_time || '')) || '',
+      end: pick('end', s && (s.end_time || '')) || ''
+    };
+    if (s) {
+      if (sameStoredTime(slot.start, s.start_time)) slot.start = s.start_time;
+      if (sameStoredTime(slot.end, s.end_time)) slot.end = s.end_time;
+    }
+    return slot;
+  }
+  // Whether the slot is where the stored booking already holds it (the date and both times), judged by the one rule a save and the live line share.
+  const slotAsStored = (s, slot) => (s.date || '') === slot.date && (s.start_time || '') === slot.start && (s.end_time || '') === slot.end;
+  // Whether advance notice is asked again: not when neither the date nor the start time moves.
+  const noticeKept = (s, slot) => (s.date || '') === slot.date && (s.start_time || '') === slot.start;
+
   // Input overlaid on what is stored (G5). With no `cur` (create) the defaults are the empty
   // New Booking dialog's. A list that is sent replaces the whole stored list; an omitted one is
   // kept. An omitted note or tag string is kept verbatim — not re-sanitised, not re-joined.
   function overlay(input, cur, h) {
     const s = cur ? cur.row : null;
     const pick = (key, fromStored, dflt) => (has(input, key) ? input[key] : (s ? fromStored : dflt));
+    const slot = slotOf(input, s);
     const v = {
       title: h.line(pick('title', s && s.title, ''), 'title'), // G17: a single-line box
-      date: clean(pick('date', s && s.date, '')),
-      start: pick('start', s && (s.start_time || ''), '') || '',
-      end: pick('end', s && (s.end_time || ''), '') || '',
+      date: slot.date,
+      start: slot.start,
+      end: slot.end,
       projectId: pick('projectId', s && s.project_id, null),
       grantId: pick('grantId', s && s.grant_id, null),
       groupOrg: h.line(pick('groupOrg', s && (s.group_org || ''), ''), 'groupOrg'),
@@ -147,9 +172,7 @@
       labRaw: has(input, 'groupOrg') ? input.groupOrg : undefined
     };
     if (s) {
-      // A time that is the stored one apart from its padding is the stored one (see padTime), for the booking and for each staff window.
-      if (sameStoredTime(v.start, s.start_time)) v.start = s.start_time;
-      if (sameStoredTime(v.end, s.end_time)) v.end = s.end_time;
+      // (The booking's own times were read by slotOf.) A staff window that is the stored one apart from its padding is the stored one (see padTime).
       v.staff = v.staff.map((st) => {
         const was = cur.staff.find((x) => x.id === st.id);
         if (!was) return st;
@@ -205,6 +228,19 @@
     const labs = h.labs();
     // A name that holds a hidden character is shown so that two look-alike names can be told apart.
     const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
+    // Two labs on the list that differ only by spaces or a line break at an edge ("BioLab" and "BioLab" + a no-break space) read the same once the
+    // single-line box has trimmed them, so a lab that was CHOSEN could never be told apart (third review of 1.16.1; ruling B19). The text as it ARRIVED,
+    // before the trim, says which: for a person at the app, text that is exactly a lab on the list IS that lab (the select sends an option's text as it
+    // is), so the booking moves to it and is re-priced. The assistant sends values without spaces around them, so a spelling it cannot give is a
+    // choice it cannot make: it is refused, and the person changes the lab in the app. A value that is no lab on the list as it arrived falls through
+    // to the rules below, and an untouched save (the exact echo of the stored text) is rule 0, which keeps the stored lab byte for byte.
+    if (sent && typeof raw === 'string' && raw !== value && labs.includes(raw)) {
+      if (h.ctx.actor !== 'ai') return raw;
+      if (labs.includes(value)) {
+        const keepsOwn = stored !== null && (stored === raw || stored === value);
+        return h.fail('invalid-value', `"${value}" could be either of two labs on the list that differ only by spaces at an edge: ${shown(value)} or ${shown(raw)}. Every value is sent without spaces around it, so this cannot be said; ask a person to change it in the app.${keepsOwn ? ' Leave the lab out to keep the one this booking holds.' : ''}`, 'groupOrg', LAB_NOTE(h, labs, keepsOwn));
+      }
+    }
     // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
     if (stored !== null && asLine(stored) === value) {
       // The Edit dialog sends the lab as stored until the person picks another (an exact echo: `raw` is the stored text, so nothing
@@ -314,6 +350,14 @@
   function timeProblems(v) {
     const out = [];
     const add = (code, message, field) => out.push({ code, message, field });
+    // One of the booking's OWN times is a stored text that is not a time ("9:7": an older version let it through, and the time box cannot show it, so
+    // the dialog leaves it out and an edit means the stored one). Every other rule below would judge a time that is not there, and say something
+    // about the OTHER time (a staff window "must lie inside the booking's 9:7-10:00"), so this is said first and alone, in plain words (third review of 1.16.1).
+    const notATime = [['start', v.start], ['end', v.end]].find(([, t]) => !!t && UI.timeToMinutes(t) === null);
+    if (notATime) {
+      add('stored-time-invalid', `The booking's ${notATime[0]} is stored as "${notATime[1]}", which is not a time. Type ${notATime[0] === 'end' ? 'an' : 'a'} ${notATime[0]} time first.`, notATime[0]);
+      return out;
+    }
     if (!!v.start !== !!v.end) {
       add('times-incomplete', 'Give both a start and an end time, or neither', v.start ? 'end' : 'start');
     } else if (!v.start && (v.instruments.length || v.staff.length)) {
@@ -551,6 +595,8 @@
      sentence joined to a stored name, or a stored limit, can never be hidden as part of a contact value. */
   function findClashes({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }, now) {
     if (!start || !end) return [];
+    // No day, no slot: a booking with no date holds no day, and would otherwise meet every other booking with no date (a save refuses it first: "Date is required").
+    if (!date) return [];
     start = padTime(start); end = padTime(end); // times are compared as text: "9:00" sorts after "10:00", so a time stored or sent without its zero is padded first
     if (UI.timeToMinutes(end) != null && UI.timeToMinutes(start) != null &&
         UI.timeToMinutes(end) <= UI.timeToMinutes(start)) {
@@ -991,15 +1037,14 @@
       }, REPEAT_FIELDS)
     },
     run(input, h) {
-      const date = input.date || '';
-      const start = input.start || '';
-      const end = input.end || '';
       const instrumentIds = input.instrumentIds || [];
       const staffIds = input.staffIds || [];
       const category = input.category || '';
       instrumentIds.forEach((id, i) => h.need('instruments', id, 'Instrument', `instrumentIds[${i}]`));
       staffIds.forEach((id, i) => h.need('people', id, 'Person', `staffIds[${i}]`));
       const stored = input.excludeId != null ? h.need('meetings', input.excludeId, 'Booking', 'excludeId') : null;
+      // The slot, read as a save of an edit reads it (slotOf): a date or time that was not sent is the stored one.
+      const { date, start, end } = slotOf(input, stored);
 
       // Mirrors renderBookingConflicts: an edit that keeps an old booking's category and its
       // (empty) staff does not warn, because bookings.update would not refuse it (BK-19).
@@ -1011,7 +1056,7 @@
       const instrumentStatus = instrumentStatusAdvisory(instrumentIds);
       const skipNotice = input.skipNotice != null
         ? input.skipNotice
-        : !!stored && stored.date === date && sameTimeText(stored.start_time, start);
+        : !!stored && noticeKept(stored, { date, start, end });
 
       // A repeat: every occurrence is checked, by the code create refuses with. A repeat that
       // cannot be expanded is an advisory, not an error — the date is checked on its own.
@@ -1030,7 +1075,7 @@
       // so in `existingOverlap`, which is a note and not a clash.
       let clash;
       let existingOverlap = '';
-      const slotKept = !!stored && dates.length === 1 && stored.date === date && sameTimeText(stored.start_time, start) && sameTimeText(stored.end_time, end) &&
+      const slotKept = !!stored && dates.length === 1 && slotAsStored(stored, { date, start, end }) &&
         sameIds(instrumentIds, DB.rows('SELECT instrument_id AS id FROM meeting_instruments WHERE meeting_id=?', [stored.id]).map((r) => r.id)) &&
         sameIds(staffIds, DB.rows('SELECT person_id AS id FROM meeting_staff WHERE meeting_id=?', [stored.id]).map((r) => r.id));
       if (slotKept) {
@@ -1173,10 +1218,10 @@
       // that already overlaps another, or breaks a limit an instrument has since been given, must
       // still be able to have its title changed.
       const instrumentIds = v.instruments.map((it) => it.id);
-      const slotMoved = s.date !== v.date || (s.start_time || '') !== v.start || (s.end_time || '') !== v.end ||
+      const slotMoved = !slotAsStored(s, v) ||
         !sameIds(instrumentIds, cur.instruments.map((it) => it.id)) || !sameIds(staffIds, cur.staff.map((st) => st.id));
       if (!locked && slotMoved) {
-        const skipNotice = s.date === v.date && (s.start_time || '') === v.start;
+        const skipNotice = noticeKept(s, v);
         const conflicts = findConflicts({ date: v.date, start: v.start, end: v.end, excludeId: id, instrumentIds, staffIds, skipNotice }, h.now());
         if (conflicts.length) h.fail('conflict', conflicts.join('; '));
       }
