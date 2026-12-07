@@ -118,7 +118,7 @@
       <table>
         <thead><tr><th>Detail</th><th>How the app compares it</th></tr></thead>
         <tbody>
-          <tr><td>Name</td><td>The app ignores capital letters, extra spaces at the start and the end, and invisible characters. The app does not ignore accents: <em>José</em> and <em>Jose</em> are two names. The app also ignores an underscore that it stored in place of a hidden character. A name that you paste with invisible marks around it still matches the name on record. <em>Émilie</em> and <em>émilie</em> match.</td></tr>
+          <tr><td>Name</td><td>The app ignores capital letters, extra spaces at the start and the end, and invisible characters. The app does not ignore accents: <em>José</em> and <em>Jose</em> are two names. The app also ignores underscores, because it stores an underscore in place of a hidden character. A name that you paste with invisible marks around it still matches the name on record. <em>Émilie</em> and <em>émilie</em> match.</td></tr>
           <tr><td>Email Address, Work ID, Other ID</td><td>The app ignores capital letters, extra spaces at the start and the end, and invisible characters. The app compares all other characters exactly, accents included. For example, <code>ab@x.org</code> and <code>a_b@x.org</code> are two different addresses.</td></tr>
           <tr><td>ORCID iD</td><td>The app compares the stored form. The way that you typed the ORCID iD does not matter.</td></tr>
           <tr><td>Mobile</td><td>The app compares the digits only. For example, <code>050-123 4567</code> and <code>0501234567</code> are the same number. The app never compares a number with fewer than seven digits, because such a number cannot identify a person.</td></tr>
@@ -197,7 +197,7 @@
       <p>A lab name is free text. If you type a name with a typo (for example "Bio-Photonics" and "BioPhotonics Lab"), the app has two labs. Each lab has its own row in <a href="settings-admin.html#group-discounts">Group Discounts</a> and its own line in Reports.</p>
       <p>Select a lab from the list when the lab exists. If a duplicate lab exists, you do not have to fix each person.</p>
       <div class="callout tip">
-        <p><strong>💡 Note.</strong> The <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool in Settings fixes a typo or merges two labs that are the same lab. In one step, it changes the lab of every person and of every past booking. The group discount and the pricing tier of the old lab move to the new name. If the target lab has its own discount or tier, the app keeps it and deletes the one of the old lab. The tool needs Admin Mode, and it does not change the charge of a past booking.</p>
+        <p><strong>💡 Note.</strong> The <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool in Settings fixes a typo or merges two labs that are the same lab. In one step, it changes the lab of every person and of every booking. The group discount and the pricing tier of the old lab move to the new name. If the target lab has its own discount or tier, the app keeps it and deletes the one of the old lab. The tool needs Admin Mode, and it does not change the charge of a past booking.</p>
       </div>
 
       <h3 id="lab-name-match">How the app finds a lab by name</h3>
@@ -206,7 +206,7 @@
         <li>The app looks for the exact name.</li>
         <li>If the name is not exact, the app ignores capital letters and invisible characters. The app does not ignore accents. If the name then fits one lab, that lab is the lab.</li>
         <li>If the name then fits more than one lab, the app does not guess, because the lab decides the discount. The app refuses and lists the labs that fit the name. Then you send the exact name.</li>
-        <li>If no lab fits, the app also ignores the underscore that it stored in place of a hidden character. If the name then fits one lab, that lab is the lab.</li>
+        <li>If no lab fits, the app also ignores underscores. If the name then fits one lab, that lab is the lab.</li>
         <li>If no lab fits, the app refuses the name and lists the labs.</li>
       </ol>
       <p>Two labs can differ only in capital letters (for example <em>BioLab</em> and <em>biolab</em>). The app chooses between them only if both labs have the same group discount and the same pricing tier. Otherwise the app refuses the name <em>BIOLAB</em>.</p>

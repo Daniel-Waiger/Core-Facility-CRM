@@ -49,7 +49,7 @@
         <li>An event on the calendar is a <strong>📅 booking</strong> (a session on the equipment of the facility) or a <strong>🎯 milestone</strong> (a project deadline, see <a href="milestones.html#add-a-milestone">Milestones</a>).</li>
         <li>In a day, the app sorts the events that have a time first, from earliest to latest. The events that have no time follow. A milestone has no time of its own, so it always follows.</li>
         <li><strong>Prev</strong> and <strong>Next</strong> move the view back or forward. They move one month in Month view and one week in Week or Timeline view. <strong>Today</strong> returns to the current month or week.</li>
-        <li><strong>Agenda</strong> is a separate button next to <strong>Today</strong>. It opens the <strong>Today's Agenda</strong> dialog. The dialog lists only the bookings and milestones of today (see <a href="dashboard.html#todays-agenda">Dashboard &amp; Today's Agenda</a>).</li>
+        <li><strong>Agenda</strong> is a separate button next to <strong>Today</strong>. It opens the <strong>Today's Agenda</strong> dialog. The dialog lists the milestones and bookings of today, the overdue milestones and the active projects (see <a href="dashboard.html#todays-agenda">Dashboard &amp; Today's Agenda</a>).</li>
         <li>Click an event to open it. A booking opens in the <strong>Edit Booking</strong> dialog (see <a href="#edit-a-booking">Editing an existing booking</a>). A milestone opens its own edit dialog. In this chapter, "empty space" means any place that is not an event.</li>
       </ul>
 
@@ -246,7 +246,7 @@
         <div class="ph">Snapshot pending — ../screenshots/15-booking-pickers.png</div>
         <figcaption>Each picker has badges above a list. Select an entry to add a badge. Click the remove control of a badge to remove the entry.</figcaption>
       </figure>
-      <p>Each picker also has a small <strong>search box</strong> above its list. Type a few letters. The list shows only the entries whose name matches. The search also looks at the lab and the department of a person, and the kind of an instrument. This is faster than a look through the whole list.</p>
+      <p>Each picker also has a small <strong>search box</strong> above its list. Type a few letters. The list shows only the entries whose name matches. The search also looks at the lab and the department of a person, and the kind of an instrument. For a person with no lab and no department, the search looks at the role. This is faster than a look through the whole list.</p>
       <figure class="shot">
         <img src="../screenshots/62-picker-search.png" alt="A booking picker's search box narrowing a dropdown to names matching the typed text" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -492,7 +492,7 @@
       <p>The app does not check a cancelled booking for conflicts. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
 
       <h3 id="edit-started-booking">A booking that has started</h3>
-      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking with Admin Mode off, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. With Admin Mode on, you choose to keep or waive the charge (see <a href="cancelling.html#waive-or-keep">Admin Mode's per-booking override</a>). Two edits of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking with Admin Mode off, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. With Admin Mode on, you choose to keep or waive a charge that is above 0 (see <a href="cancelling.html#waive-or-keep">Admin Mode's per-booking override</a>). Two edits of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
       <ul>
         <li>An edit that moves the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
         <li>An edit that makes the total of the booking go down.</li>
