@@ -263,11 +263,12 @@
       assistantOmit: typeof def.assistantOmit === 'function' ? def.assistantOmit : null,
       // `assistantFixed`: { place: true | [words] } — text that the CODE wrote, not a record and not the caller (a kind, a fixed sentence, a weekday,
       // the explanation of a list). A text at that place (a key, or a path of keys from the data, `^` in front for the whole path; a list is
-      // not a step) that is one of the words (or any text, with `true`) is given as it is: it holds nothing stored and nothing sent, so there
+      // not a step) that is one of the words (a list, or a function that returns one when it is asked, for words that are defined later; or ANY
+      // text, with `true`, only where the text cannot be listed and cannot be stored or sent: the machine's time zone) is given as it is: it holds nothing stored and nothing sent, so there
       // is nothing in it to hide, and hiding by value what the assistant already knows to expect would only tell it a value (ruling D1).
       // For a command whose answer is built (a change, a fromRequest lookup) anything else at the place is left out, as everywhere.
       assistantFixed: def.assistantFixed && typeof def.assistantFixed === 'object'
-        ? Object.fromEntries(Object.keys(def.assistantFixed).map((k) => [k, def.assistantFixed[k] === true ? true : [].concat(def.assistantFixed[k]).filter((w) => typeof w === 'string')]))
+        ? Object.fromEntries(Object.keys(def.assistantFixed).map((k) => [k, def.assistantFixed[k] === true || typeof def.assistantFixed[k] === 'function' ? def.assistantFixed[k] : [].concat(def.assistantFixed[k]).filter((w) => typeof w === 'string')]))
         : {},
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
@@ -1495,13 +1496,12 @@
   /* A mailbox written with a "+tag" (see addAddress), found without a pattern that can backtrack: from each "@" that has a domain after it,
      walk LEFT over the tag characters to the "+" signs, and from each "+" walk left again over mailbox characters (a "+" ends them) to the
      places the local part may begin: the start of that run of characters and the place after each apostrophe in it (an apostrophe in front is
-     a quotation mark as easily as part of the mailbox). A local part longer than any stored mailbox (and never longer than MAX_MAILBOX) is not
+     a quotation mark as easily as part of the mailbox). A local part longer than any stored mailbox (whatever that length is: there is no other limit) is not
      a mailbox, so its first character is not a start, but an apostrophe near enough to the "+" still is: ten thousand apostrophes in front
      of the address do not hide it. Every character is walked by one "@" and one "+" at most, so the cost is linear in the text. */
   const MAILBOX_CHAR = /[a-z0-9._%\-'\u2018\u2019\u02bc]/;
   const TAG_CHAR = /[a-z0-9._%+\-]/;
   const DOMAIN_AT = /[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9]/y;
-  const MAX_MAILBOX = 256;
   const MAX_GLUED_GROUP = 512;      // a run of digits longer than this is not a few numbers written together
 
   // Latin letters and digits read as one script, any other letter as another: where the script changes ("בEMP-77123") a
@@ -1557,7 +1557,7 @@
 
   // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org. Linear in the text (see PLUS_ADDRESS above).
   function plusAddresses(V, idx, span) {
-    const maxLocal = Math.min(MAX_MAILBOX, Math.max(64, idx.maxLocal));
+    const maxLocal = Math.max(64, idx.maxLocal);        // the longest STORED mailbox, whatever its length (a "+" ends the walk, so the cost stays linear)
     for (let at = V.indexOf('@'); at !== -1; at = V.indexOf('@', at + 1)) {
       DOMAIN_AT.lastIndex = at + 1;
       const dm = DOMAIN_AT.exec(V);
@@ -1928,8 +1928,8 @@
       const whole = spec.charAt(0) === '^';
       const at = whole ? spec.slice(1) : spec;
       if (!(whole ? path === at : (path === at || path.endsWith('.' + at)))) continue;
-      const allowed = fixed[spec];
-      if (allowed === true || allowed.includes(v)) return true;
+      const allowed = typeof fixed[spec] === 'function' ? fixed[spec]() : fixed[spec];
+      if (allowed === true || (Array.isArray(allowed) && allowed.includes(v))) return true;
     }
     return false;
   }
@@ -2285,6 +2285,31 @@
       // match the marker itself ("[hidden]" finds nothing).
       shown: (v) => (ctx.scrub && typeof v === 'string' ? ctx.scrub(v).split(HIDDEN_MARK).join('\u0001') : v),
 
+      /* The order of a list of stored texts (or of rows sorted by one). The database and localeCompare rank the STORED text, and while the
+         assistant's contacts are hidden that text can hold a contact value that reads "[hidden]" to it: two names differing only inside
+         such a value would come back in the order of the value, which tells the assistant how a hidden value ranks. So, for an assistant
+         whose contacts are hidden (and only then: for everyone else the rows come back as they were, the same array), the rows are sorted by
+         the text the assistant is SHOWN, ties by id (then by place, which cannot be told apart from the text it reads). `key(row)` is the
+         text(s) a row is sorted by, `id(row)` its id (optional). */
+      byShown: (rows, key, id) => {
+        if (!ctx.contactsHidden) return rows;
+        const lower = (t) => String(t == null ? '' : t).replace(/[A-Z]/g, (c) => c.toLowerCase());
+        const keyed = rows.map((r, i) => ({ r, i, k: [].concat(key(r)).map((t) => lower(h.shown(t))), id: id ? id(r) : 0 }));
+        keyed.sort((a, b) => {
+          for (let j = 0; j < a.k.length; j++) { if (a.k[j] < b.k[j]) return -1; if (a.k[j] > b.k[j]) return 1; }
+          return a.id < b.id ? -1 : a.id > b.id ? 1 : a.i - b.i;
+        });
+        return keyed.map((x) => x.r);
+      },
+
+      /* The terms of a managed list (DB.vocabList) in the order an assistant whose contacts are hidden may be told them: the built-in terms in
+         the order the code wrote them, then the facility's own terms (stored text) in order of what is shown. Everyone else gets `terms`. */
+      vocabOrder: (category, terms) => {
+        if (!ctx.contactsHidden) return terms;
+        const built = (global.CONST && global.CONST[category]) || [];
+        return terms.filter((t) => built.includes(t)).concat(h.byShown(terms.filter((t) => !built.includes(t)), (t) => t));
+      },
+
       // One yes answers one question. If a command asks two different things under the same
       // code — a namesake project title, then a namesake for the new PI it creates — the second
       // is asked in its turn: the Nth question with a code needs that code confirmed N times.
@@ -2372,7 +2397,7 @@
       // "Other" is the list's "add a new term" escape hatch in the form, never a storable value.
       vocab(category, value, opts) {
         const terms = DB.vocabList(category).filter((t) => t !== 'Other');
-        return h.oneOf(value, terms, Object.assign({ label: category }, opts));
+        return h.oneOf(value, terms, Object.assign({ label: category, said: h.vocabOrder(category, terms) }, opts));
       },
 
       // The same rule for a fixed list that is not a managed vocabulary (a status enum, a cost
@@ -2388,8 +2413,12 @@
         // is the stored value untouched, so re-saving cannot alter it.
         if (o.current != null && (value === o.current || value === String(o.current).trim())) return o.current;
         if (allowed.includes(value)) return value;
-        return stop('invalid-value', `"${value}" is not on the ${o.label || o.field} list. Choose one of: ${allowed.join(', ')}`, o.field,
-          { assistant: { message: pieces('That value is not on the list for this field. Choose one of: ', allowed, '.') } });
+        // `leaveOut`: a term that is on the list but that this command refuses on its own (a role only the project's PI field gives) is not
+        // offered in the refusal, for anyone.
+        const offered = o.leaveOut ? allowed.filter((t) => !o.leaveOut.includes(t)) : allowed;
+        const said = o.leaveOut && o.said ? o.said.filter((t) => !o.leaveOut.includes(t)) : (o.said || allowed);
+        return stop('invalid-value', `"${value}" is not on the ${o.label || o.field} list. Choose one of: ${offered.join(', ')}`, o.field,
+          { assistant: { message: pieces('That value is not on the list for this field. Choose one of: ', said, '.') } });
       },
 
       /* "Selectable = not retired OR already selected here" (CLAUDE.md, "History is preserved").

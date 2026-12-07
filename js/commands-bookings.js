@@ -193,11 +193,12 @@
   // list, could be several, or could be two spellings of the one the booking holds), with the labs on the list, which are stored.
   // When the lab the booking holds is the very one that was refused (it differs from a lab on the list only by spaces), the list
   // would send the assistant round in a circle: that refusal says to leave the lab out to keep the one the booking holds.
+  // The labs are listed in order of what is shown (h.byShown), never of the stored text, which can hold a contact value (the same order as lists.get).
   // The labs on the list are stored text, so they go in as pieces (Commands.pieces): each lab name is looked at on its own and never inside one
   // sentence with the code's words, where a contact value that runs across the joint could hide a lab name and so tell the assistant what it is.
-  const LAB_NOTE = (labs, keepsOwn) => ({ assistant: { message: keepsOwn
-    ? Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', labs, ', or leave the lab out to keep the one this booking holds.')
-    : Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', labs, '.') } });
+  const LAB_NOTE = (h, labs, keepsOwn) => ({ assistant: { message: keepsOwn
+    ? Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', h.byShown(labs, (l) => l), ', or leave the lab out to keep the one this booking holds.')
+    : Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', h.byShown(labs, (l) => l), '.') } });
 
   function checkLab(value, h, s, sent, raw) {
     const stored = s && s.group_org ? s.group_org : null;
@@ -214,7 +215,7 @@
       // cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
       if (sent && value && value !== stored && labs.includes(value)) {
         if (h.ctx.actor === 'ai') {
-          return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs, true));
+          return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(h, labs, true));
         }
         if (raw !== stored) return value;
       }
@@ -223,7 +224,7 @@
     if (!value) return '';
     if (stored !== null && stored === value) return stored;
     if (labs.includes(value)) return value;
-    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg', LAB_NOTE(labs));
+    const ambiguous = (list) => h.fail('invalid-value', `"${value}" could be any of ${list.map(shown).join(', ')}. Send the exact name of the lab.`, 'groupOrg', LAB_NOTE(h, labs));
     const exact = Commands.fold(value);
     const same = labs.filter((l) => Commands.fold(l) === exact);
     if (stored !== null && !same.includes(stored) && Commands.fold(stored) === exact) same.push(stored);
@@ -245,7 +246,7 @@
     if (near.length === 1) return near[0];
     if (!near.length && stored !== null && Commands.foldLoose(stored) === loose) return stored;
     if (near.length > 1) return ambiguous(near);
-    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg', LAB_NOTE(labs));
+    return h.fail('invalid-value', `"${value}" is not on the Group / Lab list. Choose one of: ${labs.map(shown).join(', ')}`, 'groupOrg', LAB_NOTE(h, labs));
   }
 
   function noRepeatedIds(h, list, field, what) {
@@ -1010,7 +1011,7 @@
       const instrumentStatus = instrumentStatusAdvisory(instrumentIds);
       const skipNotice = input.skipNotice != null
         ? input.skipNotice
-        : !!stored && stored.date === date && (stored.start_time || '') === start;
+        : !!stored && stored.date === date && sameTimeText(stored.start_time, start);
 
       // A repeat: every occurrence is checked, by the code create refuses with. A repeat that
       // cannot be expanded is an advisory, not an error — the date is checked on its own.

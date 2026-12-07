@@ -125,16 +125,8 @@
      the order of the value, which tells the assistant how a hidden value ranks. So, for an assistant whose contacts are hidden (and only then:
      for everyone else the database's own order stands, untouched), a list is sorted by the text the assistant is SHOWN, ties by id, so the
      order depends on nothing it cannot read. `key(row)` is the text(s) the row is sorted by, `id(row)` its id. */
-  const asciiLower = (t) => String(t == null ? '' : t).replace(/[A-Z]/g, (c) => c.toLowerCase());
-  function byShown(h, rows, key, id) {
-    if (!h.ctx.contactsHidden) return rows;
-    const keyed = rows.map((r, i) => ({ r, i, k: [].concat(key(r)).map((t) => asciiLower(h.shown(t))), id: id ? id(r) : 0 }));
-    keyed.sort((a, b) => {
-      for (let j = 0; j < a.k.length; j++) { if (a.k[j] < b.k[j]) return -1; if (a.k[j] > b.k[j]) return 1; }
-      return a.id < b.id ? -1 : a.id > b.id ? 1 : a.i - b.i;
-    });
-    return keyed.map((x) => x.r);
-  }
+  // The one definition is in the core (h.byShown): the booking-conflict and refusal wordings and the lists use it too.
+  const byShown = (h, rows, key, id) => h.byShown(rows, key, id);
   // A record id given as a filter must exist: asking for the bookings of a person that is not there is a mistake to be told of, not an empty
   // answer (the same for every lookup, and for an assistant whose contacts are hidden: an id is not a contact value, so the answer says nothing a
   // caller could not learn from the id's own lookup).
@@ -252,7 +244,7 @@
     name: 'people.get',
     title: 'Get Person',
     // The status of a training record is a word the code works out (valid, expired, pending), never a stored text: it is not hidden by value.
-    assistantFixed: { 'training.status': true },
+    assistantFixed: { 'training.status': ['valid', 'pending', 'expired'] }, // the three words DB.trainingStatusOn answers with
     description: 'Everything about one person, by the id from people.find: their details (email, mobile, workId, orcid and otherId read "[hidden]" when the person has one, unless the person has allowed the assistant to see contact details in the app\'s Settings), the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
     readOnly: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id, from people.find.' } }, required: ['id'] },
@@ -669,7 +661,7 @@
     name: 'facility.now',
     title: 'Today\'s Date and Time',
     // The weekdays are the code's own words and the time zone is the machine's: nothing stored, nothing sent.
-    assistantFixed: { weekday: true, timeZone: true },
+    assistantFixed: { weekday: ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], timeZone: true }, // the time zone is the runtime's: it cannot be listed, and nothing stored or sent reaches it
     description: 'Today\'s date, the weekday, the current local time and time zone, and the dates and weekdays of the next 7 days. Call it before using any relative date ("today", "tomorrow", "Thursday", "next week"), so the date you send is a real calendar day and not a guess.',
     readOnly: true,
     input: { type: 'object', properties: {} },
@@ -691,13 +683,14 @@
   // The values a field accepts. Managed lists come from DB.vocabList (built-ins plus the facility's
   // own terms, "Other" removed — it is the form's add-a-term button, never a storable value); the
   // fixed lists come straight from CONST. Each `about` says whether the storing command enforces it.
-  const managed = (category) => () => DB.vocabList(category).filter((t) => t !== 'Other');
+  // (While contacts are hidden the facility's own terms come in order of what is shown: h.vocabOrder.)
+  const managed = (category) => (h) => h.vocabOrder(category, DB.vocabList(category).filter((t) => t !== 'Other'));
   const fixed = (key) => () => (global.CONST[key] || []).filter((t) => t !== 'Other');
   const LISTS = {
     'project-status': { about: 'Status of a project. Enforced: projects.create, projects.update and projects.setStatus refuse a value not on this list.', get: managed('STATUS') },
     'priority': { about: 'Priority of a project. Enforced by projects.create and projects.update.', get: fixed('PRIORITY') },
     'funding': { about: 'Funding source of a project. Enforced by projects.create and projects.update.', get: managed('FUNDING') },
-    'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role.', get: () => managed('ROLE')().filter((t) => t !== 'Principal Investigator') },
+    'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role.', get: (h) => managed('ROLE')(h).filter((t) => t !== 'Principal Investigator') },
     'modality': { about: 'Modality / technique of a project or an instrument. Enforced by projects.create, projects.update, instruments.create and instruments.update.', get: managed('MODALITY') },
     'sample-type': { about: 'Sample type of a project. Enforced by projects.create and projects.update.', get: managed('SAMPLE') },
     'project-flags': { about: 'Flags a project can carry. Enforced by projects.create and projects.update (a flag the project already holds may stay).', get: fixed('FLAGS') },
@@ -721,7 +714,7 @@
       DB.rows("SELECT DISTINCT department AS d FROM people WHERE department IS NOT NULL AND TRIM(department) != ''").forEach((r) => set.add(r.d));
       return [...set].sort((a, b) => a.localeCompare(b));
     } },
-    'booking-tags': { about: 'The facility\'s tag list: tags already used on bookings, most used first. Not enforced: tags are free text. A tag that is not on this list is kept on the one booking it was sent with (a one-off tag) and does not appear here.', get: () => DB.bookingTagCounts().map((t) => t.tag) }
+    'booking-tags': { about: 'The facility\'s tag list: tags already used on bookings, most used first. Not enforced: tags are free text. A tag that is not on this list is kept on the one booking it was sent with (a one-off tag) and does not appear here.', get: (h) => DB.bookingTagCounts(h.ctx.contactsHidden ? (t) => String(h.shown(t)).replace(/[A-Z]/g, (c) => c.toLowerCase()) : null).map((t) => t.tag) }
   };
   const LIST_NAMES = Object.keys(LISTS);
 
@@ -729,7 +722,7 @@
     name: 'lists.get',
     title: 'Get Allowed Values',
     // What a list is called and what it says about itself are the code's own words (the values and the details are the facility's).
-    assistantFixed: { about: true, '^name': true, 'lists.name': true },
+    assistantFixed: { about: () => LIST_NAMES.map((n) => LISTS[n].about), '^name': () => LIST_NAMES, 'lists.name': () => LIST_NAMES },
     description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its "about" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).',
     readOnly: true,
     input: {
@@ -741,10 +734,10 @@
         const lists = LIST_NAMES.map((n) => ({ name: n, about: LISTS[n].about }));
         return { message: `${lists.length} lists`, data: { lists } };
       }
-      let values = LISTS[input.name].get();
+      let values = LISTS[input.name].get(h);
       let details = LISTS[input.name].details ? LISTS[input.name].details() : null;
-      // The lists that are kept in order of NAME are put in order of what is shown while contacts are hidden (see byShown); the others
-      // (the built-in lists, in the order they were written; the tags, most used first) do not rank by a name.
+      // The lists that are kept in order of NAME are put in order of what is shown while contacts are hidden (see byShown); the managed
+      // lists are put so by h.vocabOrder (the built-in terms stay as the code wrote them), and the tags' tie-break by DB.bookingTagCounts.
       if (['pricing-tiers', 'labs', 'departments'].includes(input.name)) {
         values = byShown(h, values, (v) => v, (v) => 0);
         if (details) details = byShown(h, details, (d) => d.name, (d) => d.id || 0);
@@ -769,7 +762,8 @@
     name: 'changes.list',
     title: 'Recent Changes',
     // Who made a change, by which command, to which kind of record: words the code writes (the change history holds them, but they are not a record's text).
-    assistantFixed: { actor: true, command: true, entity: true },
+    // Only the words themselves: a row whose actor, command or entity is anything else (a restored backup can hold any text there) is stored text.
+    assistantFixed: { actor: ['ui', 'ai'], command: () => Commands.list().map((c) => c.name), entity: () => Object.keys(ENTITIES).concat(Object.values(ENTITIES), ['']) },
     description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
     readOnly: true,
     input: {

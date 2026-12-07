@@ -2304,7 +2304,7 @@
   // Merge is case-insensitive with the first spelling encountered winning, same rule as
   // app.js's unionNames: meetings in id order first (so an earlier booking's casing wins over a
   // later one's), then any BOOKING_TAG vocab terms not yet seen (added at count 0).
-  function bookingTagCounts() {
+  function bookingTagCounts(rank) {
     const counts = new Map(); // lowercased tag -> { tag, count }
     const oneOff = new Set(oneOffRows().map((r) => foldTag(r.value)));
     const meetingRows = rows("SELECT tags FROM meetings WHERE TRIM(COALESCE(tags,''))!='' ORDER BY id");
@@ -2322,7 +2322,10 @@
       const key = t.toLowerCase();
       if (!counts.has(key)) counts.set(key, { tag: t, count: 0 });
     }
-    return Array.from(counts.values()).sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag));
+    // `rank(tag)` (optional) is the text a tie is broken by: the assistant, whose contacts are hidden, is given the tags in the order of what it
+    // is SHOWN (a tag can hold a contact value that reads "[hidden]"), never of the stored text. Without it: the stored text, as ever.
+    const tie = rank ? (a, b) => (rank(a.tag) < rank(b.tag) ? -1 : rank(a.tag) > rank(b.tag) ? 1 : 0) : (a, b) => a.tag.localeCompare(b.tag);
+    return Array.from(counts.values()).sort((a, b) => (b.count - a.count) || tie(a, b));
   }
 
   /* ---------------- One-off booking tags (owner's ruling B18) ----------------

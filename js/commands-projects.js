@@ -500,7 +500,7 @@
       // The dialog words a missing choice itself, so the schema does not require the field.
       if (!input.personId) h.fail('required', 'Please select a person', 'personId');
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person' });
-      const role = h.vocab('ROLE', h.line(input.role, 'role'), { field: 'role', label: 'Role on Project' });
+      const role = h.vocab('ROLE', h.line(input.role, 'role'), { field: 'role', label: 'Role on Project', leaveOut: [PI_ROLE] });
       if (DB.row('SELECT 1 AS x FROM project_people WHERE project_id=? AND person_id=?', [input.projectId, input.personId])) {
         h.fail('already-member', `${person.name} is already on this project's team`, 'personId');
       }

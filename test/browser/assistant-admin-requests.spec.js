@@ -2047,7 +2047,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         }
         return { times, lines: changes.groups.flatMap((g) => g.lines), everything: changes.everything };
       });
-      console.log('accounting of a rename of 1,003 of 5,003 bookings, ms per run:', r.times.join(', '));
+      if (process.env.CFT_TEST_TIMINGS) console.log('accounting of a rename of 1,003 of 5,003 bookings, ms per run:', r.times.join(', '));
       assert.deepEqual(r.lines, ['Attendee names on 1003 bookings follow the new name']);
       assert.equal(r.everything, false);
       assert.ok(Math.min(...r.times) < 1000, 'measured ' + r.times.join(', ') + ' ms');
