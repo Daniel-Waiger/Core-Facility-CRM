@@ -202,4 +202,72 @@ describe('Clearing a stored time that is not a time', { skip }, () => {
       });
     }
   });
+
+  /* The hint beside a stored text never promises it is kept when Save will clear it (1.16.1, fourth review). The wording is what Save will do:
+     "type a time to replace it" while the end is left out of what is sent, "saving will clear it" when it is sent blank. */
+  describe('the hint says what Save will do', () => {
+    const KEPT = (t) => `Stored: ${t} — not a time; type a time to replace it.`;
+    const CLEARS = (t) => `Stored: ${t} — not a time; saving will clear it.`;
+    const hints = () => page.evaluate(() => ['#bke-start', '#bke-end'].map((s) => { const h = document.querySelector(s).parentElement.querySelector('.stored-time-hint'); return h ? { text: h.textContent, hidden: h.hidden, bdi: !!h.querySelector('bdi') } : null; }));
+    test('two stored texts: type a time in End, clear it again: both hints say saving clears, and Save does', async () => {
+      const id = await make({ start: '10:00', end: '12:00' });
+      await sql("UPDATE meetings SET start_time='9:7', end_time='x1' WHERE id=?", [id]);
+      await openEdit(id);
+      let h = await hints();
+      assert.equal(h[0].text, KEPT('9:7')); assert.equal(h[1].text, KEPT('x1'));
+      await page.fill(`${T} #bke-end`, '11:00');
+      h = await hints();
+      assert.equal(h[1].hidden, true, 'a typed time hides its own hint');
+      assert.equal(h[0].text, KEPT('9:7'), 'the start text is still kept while the end holds a time');
+      await page.fill(`${T} #bke-end`, '');
+      h = await hints();
+      assert.equal(h[0].hidden, false); assert.equal(h[1].hidden, false);
+      assert.equal(h[0].text, CLEARS('9:7')); assert.equal(h[1].text, CLEARS('x1'));
+      assert.ok(h[0].bdi && h[1].bdi, 'the text stays in a bdi');
+      await save();
+      assert.deepEqual(await times(id), ['', '']);
+    });
+    test('one kept text and the other box cleared: the kept text\'s hint says saving clears it, and Save does', async () => {
+      const id = await make({ start: '10:00', end: '12:00' });
+      await sql("UPDATE meetings SET start_time='9:7', end_time='12:00' WHERE id=?", [id]);
+      await openEdit(id);
+      assert.equal((await hints())[0].text, KEPT('9:7'));
+      await page.fill(`${T} #bke-end`, '');
+      const h = await hints();
+      assert.equal(h[0].text, CLEARS('9:7'));
+      await save();
+      assert.deepEqual(await times(id), ['', '']);
+    });
+    test('typing the cleared box back restores the kept wording, and Save keeps the text', async () => {
+      const id = await make({ start: '10:00', end: '12:00' });
+      await sql("UPDATE meetings SET start_time='9:7', end_time='12:00' WHERE id=?", [id]);
+      await openEdit(id);
+      await page.fill(`${T} #bke-end`, '');
+      assert.equal((await hints())[0].text, CLEARS('9:7'));
+      await page.fill(`${T} #bke-end`, '12:00');
+      assert.equal((await hints())[0].text, KEPT('9:7'));
+      await save();
+      assert.equal((await times(id))[0], '9:7', 'the text the hint said was kept is kept');
+    });
+    test('a staff window: clearing the shown end makes the start text\'s hint say saving clears it, and Save does', async () => {
+      const id = await make({ start: '09:00', end: '17:00', inst: true, staff: true });
+      await sql("UPDATE meeting_staff SET start_time='9:7', end_time='11:00' WHERE meeting_id=?", [id]);
+      await openEdit(id);
+      const sh = () => text(`${T} #bke-bom-staff .stored-time-hint`);
+      assert.equal(await sh(), 'Start time. ' + KEPT('9:7'));
+      await page.fill(`${T} .bom-staff-end[data-id="${F.staff}"]`, '');
+      assert.equal(await sh(), 'Start time. ' + CLEARS('9:7'));
+      assert.equal(await page.evaluate(() => document.querySelector('#bke-bom-staff .stored-time-hint').hidden), false);
+      await save();
+      assert.deepEqual(await window(id), ['', '']);
+    });
+    test('a staff window left alone: the hint says kept, and the text stays', async () => {
+      const id = await make({ start: '09:00', end: '17:00', inst: true, staff: true });
+      await sql("UPDATE meeting_staff SET start_time='9:7', end_time='11:00' WHERE meeting_id=?", [id]);
+      await openEdit(id);
+      assert.equal(await text(`${T} #bke-bom-staff .stored-time-hint`), 'Start time. ' + KEPT('9:7'));
+      await save();
+      assert.deepEqual(await window(id), ['9:7', '11:00']);
+    });
+  });
 });
