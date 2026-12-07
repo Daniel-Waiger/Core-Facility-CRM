@@ -1213,6 +1213,7 @@
     wireGlobal();
     initRouting();
     startAssistantBridge();
+    watchDemoDay();
 
     if (!status.persistent) showTemporarySessionBanner();
 
@@ -1258,6 +1259,22 @@
   }
 
   /* ---------------- Global Event Delegation ---------------- */
+  /* The demo sandbox moves its dates to today when it opens (DB.shiftDemoDates). A tab left open past midnight would otherwise keep
+     yesterday as its day, and what a person adds the next morning would later be moved once more than it should. So, in the demo only,
+     the day is checked again when the tab comes back into view and once a minute, and the dates are moved as soon as the day changes.
+     Never while a dialog is open: an Edit dialog holds the dates it showed and would send them back one day off; the next check after
+     it closes does it. */
+  function watchDemoDay() {
+    if (!window.IS_DEMO) return;
+    const check = () => {
+      if (document.hidden || UI.topModal()) return;
+      try { if (DB.shiftDemoDates()) refresh(); } catch (e) { console.error('Could not bring the demo dates up to date', e); }
+    };
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('focus', check);
+    setInterval(check, 60 * 1000);
+  }
+
   function wireGlobal() {
     // Keyboard parity for non-native data-act controls (e.g. the calendar hour slots, which are
     // divs with role="button" tabindex="0"): Enter/Space activates them by re-dispatching a click

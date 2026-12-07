@@ -1235,6 +1235,14 @@ legitimately use `toISOString()`. Inside a command, "today" and "now" are `h.tod
 rule that depends on whether a booking has started can be tested at a fixed instant and an outside
 caller cannot move it.
 
+**The demo sandbox keeps up with today (1.16.2).** The seed counts its dates from `UI.today()` and records that day in `app_config`
+`demo_anchor_day`; the sandbox keeps its data between visits, so on every later open `seedSampleData()` (its "already has data" branch) calls
+`DB.shiftDemoDates()`, which moves every value that starts with a real calendar day, in every column named `date`, `at`, `*_date`, `*_at` or
+`*_on` of every table (found from `sqlite_master`, so a new table is covered), by the days since that anchor, keeping what follows the day (a
+time) as it is. A sandbox seeded before the anchor existed reads it back from project 1 (`PRJ-2026-001`, backdated 100 days by the seed).
+It refuses outside `IS_DEMO` and in a read-only tab, is all-or-nothing, and a failure never stops the sandbox opening (caught in `seedSampleData`). A demo tab left open past midnight checks the day again (`watchDemoDay` in `app.js`: on `visibilitychange`, `focus` and once a minute, never while a dialog is open, because an Edit dialog would send back the dates it showed), so what a person adds the next morning is not moved a second time (`test/browser/demo-dates.spec.js`, a fake clock). A day that would leave the years 1000-9999 is left as it is. A new date column in the seed needs a name of that shape, or it goes stale
+(`test/unit/demo-dates.test.js` compares the whole database before and after).
+
 Booking durations are minute arithmetic on `'HH:MM'` strings on a single day — no `Date` objects
 involved. `UI.timeToMinutes`, `UI.hoursBetween` and `UI.billableStaffHours` (the 1-hour floor,
 rounding up) live in `ui.js` precisely so `app.js`'s cost calculator and `reports.js`'s
