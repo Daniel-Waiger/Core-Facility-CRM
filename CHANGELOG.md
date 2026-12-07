@@ -54,7 +54,7 @@ This project uses [Semantic Versioning](https://semver.org/).
 - **A list that the assistant reads kept the same order whatever the hidden details were.** Names that read the same are sorted by the text that the assistant is shown, then by the fields it is shown, then by the record, so the order does not show how a hidden value ranks.
 - **A tagged email address after an apostrophe was not hidden when it was long.** It is now hidden whatever its length.
 - **An email address longer than 254 characters, and an ID or a phone number longer than 100 characters, are refused when you change them.** A stored value of that size stays editable until you change that field.
-- **A grant number, and the DOI and the web address of a research output, kept direction marks.** They are removed like the marks in an email address. A direction override is still replaced and flagged.
+- **A grant number, and the DOI and the web address of a research output, kept direction marks.** They are removed like the marks in an email address. A direction override in the middle of a value is still replaced and flagged; up to four direction controls at either end of a value (the wrapper a copied value comes in) are removed without a flag.
 - **A pair of direction controls in a booking note was kept across a line break or a paragraph break.** A pair is now kept only inside one line of one paragraph.
 - **A refusal did not name a stored start or end that is not a time.** The refusal now names the stored text, so you know which box to change.
 - **A project picker did not show that a project is archived.** The project lists of the New Booking and Edit Booking dialogs now say "(Archived)".

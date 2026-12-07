@@ -844,8 +844,10 @@ H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). Th
           mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, a project's code and, from round 3, a grant's number and a research output's
           DOI and web address). A kept mark inside an identifier changes what
           it reads as and what is done with it: Email Attendees copied the mark into the address, "054 123<RLM> 4567 89" displayed "054 12389 4567",
-          "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand (an override is still replaced and flagged); the
-          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. A stored identifier that holds
+          "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand; the
+          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. For both, an embedding, override or
+          isolate control INSIDE the value is replaced and flagged, while up to four at either END of the value (the wrapper a copied value comes in)
+          are removed without a flag (RLO + "1234" + PDF stores "1234"). A stored identifier that holds
           one is left alone until it is changed. The places that hand an identifier on strip hidden characters first (`UI.withoutHidden`): Email Attendees, the project code copy button and, from
           round 3, every export (the People sheet, the Activity Certificate, a project report's PI and team email, project codes, grant numbers, DOIs and
           web addresses; `idv` in js/exports.js). The stored value is never changed.

@@ -1895,11 +1895,37 @@
     if (!keepEnd) out.end = w.end || '';
     return out;
   }
-  // The line beside a time box that holds a stored text which is not a time ("9:7"): the box cannot show it, and it would otherwise look empty.
-  function storedTimeHint(stored, label) {
+  /* The line beside a time box that holds a stored text which is not a time ("9:7"): the box cannot show it, and it would otherwise look empty.
+     `clears` is true when Save will send that end blank (so the text is cleared): the wording then says so. It is worked out by
+     `repaintTimeHints` from `timesSent` / `windowSent`, the very functions Save uses, never from a second copy of their rule. */
+  function storedTimeHintText(t, label, clears) {
+    return `${label ? esc(label) + ' ' : ''}Stored: <bdi class="stored-time-text">${esc(UI.visibleText(t))}</bdi> \u2014 not a time; ${clears ? 'saving will clear it.' : 'type a time to replace it.'}`;
+  }
+  function storedTimeHint(stored, label, attrs) {
     const t = stored == null ? '' : String(stored);
     if (!t || timeShown(t)) return '';
-    return `<div class="faint small stored-time-hint">${label ? esc(label) + ' ' : ''}Stored: <bdi class="stored-time-text">${esc(UI.visibleText(t))}</bdi> \u2014 not a time; type a time to replace it.</div>`;
+    return `<div class="faint small stored-time-hint"${attrs || ''}>${storedTimeHintText(t, label, false)}</div>`;
+  }
+  // Repaints every stored-text hint of the open booking dialog (the booking's own boxes and each staff window) from what Save would send.
+  function repaintTimeHints(m, ids) {
+    const startEl = ids.start && m.querySelector('#' + ids.start);
+    const endEl = ids.end && m.querySelector('#' + ids.end);
+    if (startEl && endEl) {
+      const sent = timesSent(startEl, endEl);
+      [[startEl, sent.start], [endEl, sent.end]].forEach(([el, v]) => {
+        const hint = el.parentElement && el.parentElement.querySelector('.stored-time-hint');
+        if (!hint) return;
+        hint.hidden = el.value !== '';
+        hint.innerHTML = storedTimeHintText(String(el.dataset.stored || ''), '', v === '');
+      });
+    }
+    m.querySelectorAll('.stored-time-hint[data-staff-id]').forEach((hint) => {
+      const w = (m._bom && m._bom.staffWindows[hint.dataset.staffId]) || {};
+      const which = hint.dataset.which;
+      const sent = windowSent(w);
+      hint.hidden = !!w[which];
+      hint.innerHTML = storedTimeHintText(String(which === 'start' ? w.storedStart : w.storedEnd), which === 'start' ? 'Start time.' : 'End time.', sent[which] === '');
+    });
   }
   // Sets input[key] only when the date input says it should be sent.
   function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
@@ -3514,7 +3540,7 @@
       staffHost.innerHTML = !staffItems.length ? '<div class="faint small">No Facility Staff assigned yet.</div>' : staffItems.map((p) => {
         const win = m._bom.staffWindows[p.id] || {};
         // A stored window time the box cannot show says so, until the person types in that box.
-        const hint = (which) => (win[which + 'Touched'] ? '' : storedTimeHint(which === 'start' ? win.storedStart : win.storedEnd, which === 'start' ? 'Start time.' : 'End time.'));
+        const hint = (which) => storedTimeHint(which === 'start' ? win.storedStart : win.storedEnd, which === 'start' ? 'Start time.' : 'End time.', ` data-staff-id="${esc(String(p.id))}" data-which="${which}"`);
         return `<div class="mb-8"><div class="row" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
           <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
@@ -3524,6 +3550,7 @@
           <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
         </div>${hint('start')}${hint('end')}</div>`;
       }).join('');
+      repaintTimeHints(m, ids);
     }
   }
 
@@ -3748,15 +3775,14 @@
       // A booking's own start or end box: typing in it (and clearing it again) is a decision about a stored text it could not show (timeSent).
       if (e.target.id && (e.target.id === ids.start || e.target.id === ids.end)) {
         e.target.dataset.touched = '1';
-        const hint = e.target.parentElement && e.target.parentElement.querySelector('.stored-time-hint');
-        if (hint) hint.hidden = e.target.value !== '';
+        repaintTimeHints(m, ids);
       }
       const amtEl = e.target.closest('.bom-amount');
       if (amtEl) { m._bom.instrAmounts[amtEl.dataset.id] = Number(amtEl.value) || 0; recalc(); return; }
       const stEl = e.target.closest('.bom-staff-start');
-      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; m._bom.staffWindows[stEl.dataset.id].startTouched = true; recalc(); return; }
+      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; m._bom.staffWindows[stEl.dataset.id].startTouched = true; repaintTimeHints(m, ids); recalc(); return; }
       const etEl = e.target.closest('.bom-staff-end');
-      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; m._bom.staffWindows[etEl.dataset.id].endTouched = true; recalc(); return; }
+      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; m._bom.staffWindows[etEl.dataset.id].endTouched = true; repaintTimeHints(m, ids); recalc(); return; }
     });
   }
 
