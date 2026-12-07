@@ -91,7 +91,7 @@ describe('what is replaced and flagged', () => {
   });
 
   test('real people commands are covered with no rule of their own: a name and an email', () => {
-    const res = Commands.run('people.create', { name: 'Dana‮ Levi', email: 'dana⁦@x.org' }, ADMIN);
+    const res = Commands.run('people.create', { name: 'Dana‮ Levi', email: 'dana‮@x.org' }, ADMIN);
     const p = person(res.id);
     assert.deepEqual([p.name, p.email], ['Dana_ Levi', 'dana_@x.org']);
     assert.match(res.message, /^Registered Dana_ Levi 2 hidden characters were stored as _\.$/);

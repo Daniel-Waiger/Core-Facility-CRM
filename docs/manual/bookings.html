@@ -400,7 +400,13 @@
       </ul>
       <p>The check for conflicts with other bookings runs only if you change the date, the times, the instruments or the staff. You can still change the title of an old booking that already overlaps another booking.</p>
       <p>The old booking can have a time that an older version saved without its leading zero, for example <code>9:00</code>. The dialog shows <code>09:00</code>. The app keeps the stored <code>9:00</code> until you change that time. If you change it, the app stores the new time with its zero. The same is true for the times of a staff member.</p>
-      <p>The old booking can have a time that is not a time at all, for example <code>9:7</code>. The box of that time is blank. The app keeps the stored text until you type a time in the box.</p>
+      <p>The old booking can have a time that is not a time at all, for example <code>9:7</code>. The box of that time is blank. A line beside the box says <q data-app-text>Stored: 9:7 — not a time; type a time to replace it.</q> The box of a staff member's start or end has the same line, with <q data-app-text>Start time.</q> or <q data-app-text>End time.</q> in front. The app keeps the stored text until you change the box.</p>
+      <ul>
+        <li>To replace the text, type a time in the box.</li>
+        <li>To clear the start or the end of the booking, type in the box and then clear the box again. A booking that has instruments or staff needs both times, so clear both.</li>
+        <li>To make a staff member's time the whole booking, clear one box of that staff member. The app clears the other box too. The app then bills the staff member for the whole booking.</li>
+      </ul>
+      <p>The old booking can hold a lab with an unusual text, for example a lab that ends with a line break. When you save another change (the title, the note or the attendees), the booking keeps its lab, the discount of that lab and its saved total. The <strong>Group / Lab</strong> list shows the lab that the booking holds as the selected lab.</p>
       <p>The old booking can hold a grant that is no longer on record. The <strong>Grant</strong> list shows <strong>Grant no longer on record</strong> as the selected grant. The booking keeps the grant when you save another change.</p>
 
       <h3 id="cost-panel-kept-price">A kept price shows its saved lines</h3>

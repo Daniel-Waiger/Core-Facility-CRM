@@ -586,7 +586,10 @@
   const isMongolianSelector = (cp) => (cp >= 0x180B && cp <= 0x180D) || cp === 0x180F;
   const isNumberSign = (cp) => (cp >= 0x0600 && cp <= 0x0605) || cp === 0x06DD || cp === 0x08E2;
   const WRAP_MAX = 64;             // C2: the longest run a balanced pair of direction controls may wrap
-  const DIRECTION_RUN = /([\u200E\u200F\u061C])[\u200E\u200F\u061C]+/g;
+  const MARK_RUN = /[\u200E\u200F\u061C]{2,}/g;
+  const MARK_RUN_MAX = 4;          // C1: how many different marks in a row are kept
+  // Everything that steers direction: the three marks, the embeddings, the overrides and the isolates.
+  const IDENTIFIER_DIRECTION = /[\u200E\u200F\u061C\u202A-\u202C\u2066-\u2069]/g;
 
   const isLowSurrogate = (c) => c >= 0xDC00 && c <= 0xDFFF;
   const isHighSurrogate = (c) => c >= 0xD800 && c <= 0xDBFF;
@@ -740,39 +743,76 @@
     return false;
   }
 
-  /* C2: a BALANCED pair of direction embedding or isolate controls, round at most WRAP_MAX characters with no line
-     break and no other direction control inside, is dropped (what a chat app puts round a copied phone number or
-     address, and Word round a run of Hebrew in an English sentence). Each opener looks ahead at most WRAP_MAX
-     characters and stops at the first other direction control, so the whole pass is linear. A pair whose removal would
-     join two lone surrogate halves into one character is left for the scanner. */
+  /* C2: a BALANCED pair of direction embedding or isolate controls is KEPT, in place and unflagged, for a person. The
+     app draws its text left to right with no isolation of its own, so what a chat app or Word puts round a copied phone
+     number, a time range or "C++" in the middle of Hebrew is what makes it read the way it did where it was copied:
+     dropping it (the first version of this rule) displayed "4567 123 54 972+" for a wrapped phone number.
+     What is kept (`keptPairs`): an outermost pair, and the pairs properly nested in it to a depth of TWO, that
+       - match in kind (an embedding start U+202A / U+202B ends with U+202C, an isolate start U+2066 / U+2067 / U+2068
+         ends with U+2069) and in order;
+       - span at most WRAP_MAX characters from the outermost start to its end, with no line break in them and no override
+         (U+202D / U+202E) among its controls;
+       - hold at least one character that can be seen (a pair round nothing, or round spaces only, is dropped silently:
+         it reads as nothing, and storing it would carry a bit for no purpose).
+     Anything else about a structure is replaced and flagged AS A WHOLE: an unmatched or mismatched control, a third level
+     of nesting, a structure with an override or a line break in it, one longer than WRAP_MAX, an end with no start. The
+     scan is one pass with a stack, and each outermost span is measured to WRAP_MAX at most, so it is linear in the text.
+     The edge rule (`dropEdges`) still applies to a pair that wraps the WHOLE value (the start at one edge, the end at the
+     other): that is a wrapper, not a pair inside a sentence. */
   const isLineBreakUnit = (c) => c === 0x0A || c === 0x0D || c === 0x0B || c === 0x0C || c === 0x85 || c === 0x2028 || c === 0x2029;
-  function dropPairs(t) {
+  const WRAP_DEPTH = 2;            // C2: how deep a kept structure of pairs may nest
+  const EMPTY_PAIR = /(?:[\u202A\u202B][ \t\u00A0]*\u202C|[\u2066-\u2068][ \t\u00A0]*\u2069)/g;
+  // A pair round nothing (or round spaces) is dropped silently. At most four passes, so a chain of empty pairs nested
+  // thousands deep costs four passes and the rest is flagged.
+  function dropEmptyPairs(t) {
     if (!/[\u202A\u202B\u2066-\u2068]/.test(t)) return t;
+    for (let pass = 0; pass < 4; pass++) {
+      const next = t.replace(EMPTY_PAIR, (pair) => pair.slice(1, -1));
+      if (next === t) break;
+      t = next;
+    }
+    return t;
+  }
+  /* The controls of `t` that are kept as pairs: a Map from the index of each to the index of its partner. */
+  function keptPairs(t) {
+    const kept = new Map();
+    if (!/[\u202A-\u202E\u2066-\u2069]/.test(t)) return kept;
     const n = t.length;
-    const joins = (k) => isHighSurrogate(t.charCodeAt(k - 1)) && isLowSurrogate(t.charCodeAt(k + 1));
-    const parts = [];
-    let from = 0;
+    let stack = [];
+    let group = [];            // the pairs closed inside the outermost one that is open
+    let depth = 0;             // the deepest level reached in it
+    const reset = () => { stack = []; group = []; depth = 0; };
+    // Does t(from, to) satisfy the length, line-break and visible-character rules? (Stops at the first fault.)
+    const spanOk = (from, to) => {
+      let chars = 0; let seen = false;
+      for (let k = from + 1; k < to; k++) {
+        const c = t.charCodeAt(k);
+        if (isLineBreakUnit(c)) return false;
+        if (isLowSurrogate(c)) continue;
+        if (++chars > WRAP_MAX) return false;
+        if (!seen && !isBlankChar(c) && !(c === 0x200E || c === 0x200F || c === 0x061C || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069))) seen = true;
+      }
+      return seen;
+    };
     for (let i = 0; i < n; i++) {
       const c = t.charCodeAt(i);
-      if (!(c === 0x202A || c === 0x202B || (c >= 0x2066 && c <= 0x2068))) continue;
-      const closer = c < 0x2066 ? 0x202C : 0x2069;
-      let found = -1;
-      let chars = 0;
-      for (let j = i + 1; j < n; j++) {
-        const d = t.charCodeAt(j);
-        if (d === closer) { found = j; break; }
-        if (isLineBreakUnit(d) || (d >= 0x202A && d <= 0x202E) || (d >= 0x2066 && d <= 0x2069)) break;
-        if (!isLowSurrogate(d) && ++chars > WRAP_MAX) break;
+      if (c < 0x202A || (c > 0x202E && c < 0x2066) || c > 0x2069) continue;
+      if (c === 0x202D || c === 0x202E) { reset(); continue; }                       // an override: everything open is flagged
+      if (c === 0x202A || c === 0x202B || (c >= 0x2066 && c <= 0x2068)) {
+        stack.push({ at: i, embedding: c < 0x2066 });
+        if (stack.length > depth) depth = stack.length;
+        continue;
       }
-      if (found < 0) continue;
-      if (joins(i) || joins(found) || (found === i + 1 && isHighSurrogate(t.charCodeAt(i - 1)) && isLowSurrogate(t.charCodeAt(found + 1)))) continue;
-      parts.push(t.slice(from, i), t.slice(i + 1, found));
-      from = found + 1;
-      i = found;
+      const top = stack[stack.length - 1];
+      if (!top || top.embedding !== (c === 0x202C)) { reset(); continue; }              // an end with no start, or of the other kind
+      stack.pop();
+      group.push([top.at, i]);
+      if (stack.length) continue;
+      // The outermost pair is closed: the whole structure is kept or it is not.
+      if (depth <= WRAP_DEPTH && spanOk(top.at, i)) group.forEach(([a, b]) => { kept.set(a, b); kept.set(b, a); });
+      group = []; depth = 0;
     }
-    if (!parts.length) return t;
-    parts.push(t.slice(from));
-    return parts.join('');
+    return kept;
   }
 
   const isBlankChar = (c) => c === 0x20 || (c >= 0x09 && c <= 0x0D) || c === 0xA0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A)
@@ -798,22 +838,29 @@
   // `html`: the text is HTML (a booking's note), see directionMarksKept.
   // `person`: the text was typed or pasted by a person at the app (actor 'ui'), not sent by the assistant: C1-C3 of
   // "WHO SENDS THE TEXT". A lookup is never a person's: it is cleaned gently, as always.
-  function cleanHidden(s, lookup, replaced, html, person) {
+  function cleanHidden(s, lookup, replaced, html, person, ident) {
     person = !!person && !lookup;
+    ident = !!ident && !lookup;
     if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
     if (INVISIBLE_ONLY.test(s)) return blankValue(s, lookup, replaced);
     let t = s.replace(SILENT_CHARS, '');
     // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
     if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
-    // C2 before the edges, so that "<wrapper>a<end> and <wrapper>b<end>" loses both pairs and not just the outer two controls.
-    if (person) t = dropPairs(t);
-    t = dropEdges(t);
-    if (person && t.search(DIRECTION_RUN) >= 0) t = t.replace(DIRECTION_RUN, '$1');      // C1: a run of marks is one
+    // An IDENTIFIER (see identifierField): nothing that steers direction is kept in one. A person's are dropped silently
+    // wherever they stand; the assistant's are replaced and flagged (and `keptHere` below keeps no mark in one either).
+    if (person && ident) t = t.replace(IDENTIFIER_DIRECTION, '');
+    // C2 and the edge rule. The pairs are found first, so the edge rule can tell a pair that wraps the whole value (a wrapper,
+    // dropped with its end) from one that merely ends the value ("<Hebrew> <start>054...<end>"), which is kept; and found again
+    // on what is left, because dropping changes the indexes.
+    if (person && !ident) { t = dropEmptyPairs(t); t = dropEdges(t, keptPairs(t)); } else t = dropEdges(t, null);
+    if (person && !ident) t = collapseMarks(t);                                            // C1: a run of the SAME mark is one
+    let pairs = null;
     // The same question again, on what would now be stored: a bullet or a wrapper dropped from in front of
     // a lone direction mark (or a Braille blank) leaves a value that looks empty, exactly as if the mark had
     // arrived alone. (Asked after every silent drop, not before them: "<bullet><RLM>" was kept as "<RLM>".)
     if (t !== s && INVISIBLE_ONLY.test(t)) return blankValue(t, lookup, replaced);
     if (lookup) t = t.replace(LOOKUP_DROP, '');
+    if (person && !ident) pairs = keptPairs(t);
     let count = 0;
     const parts = [];
     let kept = 0;            // everything before this index is already copied or replaced
@@ -825,8 +872,8 @@
       const len = m[0].length;
       if (m[1]) continue;                                     // a flag emoji, kept whole
       const cp = m[0].codePointAt(0);
-      if (person && (isDirectionMark(cp) || keptForPerson(t, at, len, cp))) continue;
-      if (CONTEXTUAL.has(cp) && keptHere(t, at, len, cp, html)) continue;
+      if (person && (isDirectionMark(cp) || (pairs && pairs.has(at)) || keptForPerson(t, at, len, cp))) continue;
+      if (CONTEXTUAL.has(cp) && !(ident && isDirectionMark(cp)) && keptHere(t, at, len, cp, html)) continue;
       count++;
       if (replaced) replaced.push(m[0]);
       if (at !== runEnd) { if (at > kept) parts.push(t.slice(kept, at)); parts.push('_'); }
@@ -847,31 +894,68 @@
      direction marks that stand among them stay where they are (a mark there is judged by the usual
      rule afterwards). A control beyond the fourth at an end, or one inside the value, is left for the
      scanner, which flags it. */
-  function dropEdges(t) {
+  function dropEdges(t, pairs) {
     const n = t.length;
+    // The edge characters to drop: a byte-order mark, and a control among the first / last EDGE_CONTROLS_MAX. `zone` holds the
+    // controls (their indexes), so that a control of a kept pair can be told apart: the pair is dropped only when BOTH its ends
+    // are edge controls (it wraps the whole value); a pair that has one end inside the value stays whole.
+    const drop = [];
+    const zone = new Set();
     let i = 0;
     let controls = 0;
-    let head = '';
     for (; i < n; i++) {
       const c = t.charCodeAt(i);
-      if (c === 0xFEFF) continue;
-      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
-      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { head += t[i]; continue; }
+      if (c === 0xFEFF) { drop.push(i); continue; }
+      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; drop.push(i); zone.add(i); continue; }
+      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) continue;
       break;
     }
-    if (i >= n) return head;
-    let j = n - 1;
-    controls = 0;
-    let tail = '';
-    for (; j >= i; j--) {
-      const c = t.charCodeAt(j);
-      if (c === 0xFEFF) continue;
-      if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; continue; }
-      if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) { tail = t[j] + tail; continue; }
-      break;
+    const headEnd = i;
+    if (i < n) {
+      let j = n - 1;
+      controls = 0;
+      for (; j >= headEnd; j--) {
+        const c = t.charCodeAt(j);
+        if (c === 0xFEFF) { drop.push(j); continue; }
+        if (isEdgeControl(c) && controls < EDGE_CONTROLS_MAX) { controls++; drop.push(j); zone.add(j); continue; }
+        if (c === 0x200E || c === 0x200F || c === 0x061C || isBlankChar(c) && c !== 0x2800) continue;
+        break;
+      }
     }
-    if (head.length === i && tail.length === n - 1 - j) return t;       // nothing was dropped
-    return head + t.slice(i, j + 1) + tail;
+    const gone = drop.filter((k) => !(pairs && pairs.has(k) && !zone.has(pairs.get(k))));
+    if (!gone.length) return t;
+    gone.sort((x, y) => x - y);
+    let out = '';
+    let from = 0;
+    for (const k of gone) { out += t.slice(from, k); from = k + 1; }
+    return out + t.slice(from);
+  }
+
+  // C1: a run of the SAME mark in a row is one (silently); a run of different marks is kept as it is, to MARK_RUN_MAX, and cut there.
+  // (Collapsing "LRM RLM" to the first changed which way the text read.)
+  function collapseMarks(t) {
+    if (t.search(MARK_RUN) < 0) return t;
+    return t.replace(MARK_RUN, (run) => {
+      let out = '';
+      for (let k = 0; k < run.length; k++) if (run[k] !== out[out.length - 1]) out += run[k];
+      return out.length > MARK_RUN_MAX ? out.slice(0, MARK_RUN_MAX) : out;
+    });
+  }
+
+  /* IDENTIFIER fields (1.16.1, third review of the hidden-character rules): a person's email, mobile, Work ID, ORCID iD and Other ID
+     (at the top of a people command, and under `newPi` of a project command), and a project's code. A direction mark or control in
+     one is never kept, for either actor, because it changes what the identifier READS as and what is done with it: a mark in
+     "dana\u200F.levi@lab.org" is copied into the address Email Attendees hands to the mail program (an address that is not one), a
+     mark in "054 123\u200F 4567 89" reads "054 12389 4567", one before "12 34" reads "34 12". For a person at the app they are
+     dropped silently, wherever they stand, the overrides included (nothing is stored, so nothing is hidden); for the assistant they
+     are replaced and flagged, the one mark the strict rule keeps at each end of a value included. A new field of this kind is named
+     here, by its path, so the rule lives in the core and no domain file has one of its own: `commands-hidden-characters-identifiers.test.js`
+     walks every command's schema and fails for a property of these names that this function does not name. */
+  const IDENTIFIER_PATH = /^(?:newPi\.)?(?:email|mobile|workId|orcid|otherId)$/;
+  function identifierField(commandName, path) {
+    if (typeof path !== 'string') return false;
+    if (IDENTIFIER_PATH.test(path)) return true;
+    return path === 'code' && /^projects\./.test(String(commandName));
   }
 
   // The one field that holds HTML rather than text: a booking's `note` (see directionMarksKept). Its
@@ -887,7 +971,7 @@
      does not know. A field is named from the SCHEMA: a key the command does not have is reported
      as "(unknown field)", so a flag or a result never repeats text a caller made up. */
   function cleanDeep(v, path, shown, schema, st) {
-    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note', st.person);
+    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note', st.person, !st.lookup && identifierField(st.name, path));
     const apply = (container, key, at, name, sub) => {
       const r = cleanDeep(container[key], at, name, sub, st);
       if (r && r.text !== container[key]) {
@@ -952,6 +1036,35 @@
     });
   }
 
+  /* A stored text a DIALOG cannot hold. An Edit dialog shows a stored text through an HTML control, and the HTML parser changes what
+     a control can hold: a carriage return (or CR LF) becomes a line feed, a NUL becomes U+FFFD, and so does a lone surrogate half. So
+     an untouched box sends back the stored text as the control holds it, and a save of something else would rewrite the stored one
+     ("changed, not sent"). When a PERSON's dialog names a record (`id`) and a top-level text field arrives as the text the control would
+     hold for THAT record's stored text, it is that stored text coming back and is put back to it (the column of the field's own name
+     only, as for restoreEchoes; never for the assistant, who sends only what it changes). Only these three changes count: the other
+     things a control does (a one-line box drops its line breaks, a text area drops a first line feed) are what a person can also do by
+     deleting a character, so an edit that looks like them is an edit. The Group / Lab select is not covered by this: a lab that matches
+     no option sends "", so the dialog selects the stored lab by a mark (app.js, groupSelectField). */
+  const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+  const FORM_CHANGES = /[\r\0\uD800-\uDFFF]/;
+  const formText = (s) => s.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD').replace(LONE_SURROGATE, '\uFFFD');
+  function restoreFormEchoes(def, data) {
+    if (!data || typeof data !== 'object' || !Number.isInteger(data.id)) return;
+    if (!(def.input.properties && Object.prototype.hasOwnProperty.call(def.input.properties, 'id'))) return;
+    const table = DOMAIN_ENTITY[def.name.split('.')[0]];
+    if (!table) return;
+    let stored = null;
+    Object.keys(data).forEach((key) => {
+      const v = data[key];
+      if (typeof v !== 'string' || key === 'id') return;
+      if (!stored) stored = global.DB.row(`SELECT * FROM ${table} WHERE id=?`, [data.id]) || {};
+      const column = echoColumn(key);
+      const was = stored[column];
+      if (typeof was !== 'string' || was === v || !FORM_CHANGES.test(was)) return;
+      if (formText(was) === v) data[key] = was;
+    });
+  }
+
   /* A lab picked from the Lab / Group list. An old lab name may hold a character the cleaner would
      replace (it was stored before ruling H1), and the picker offers it as it is. A value that arrives
      EXACTLY as one of the labs the facility already has is that lab, chosen again: nothing new is stored
@@ -975,7 +1088,8 @@
   // Cleans `data` in place. Returns { tally } (empty when nothing was flagged); the tally is
   // summarised, with whatever a handler adds while it runs, by summarize().
   function cleanInput(def, data, ctx) {
-    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name), person: !!ctx && ctx.actor === 'ui' };
+    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name), person: !!ctx && ctx.actor === 'ui', name: def.name };
+    if (st.person) restoreFormEchoes(def, data);
     cleanDeep(data, '', '', def.input, st);
     if (st.changed.size && data && typeof data === 'object') {
       restoreEchoes(def, data, st, ctx);
@@ -1555,7 +1669,7 @@
     return [sa, sb];
   }
 
-  // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org. Linear in the text (see PLUS_ADDRESS above).
+  // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org. Linear in the text (a walk over the "@" signs, not a pattern that backtracks).
   function plusAddresses(V, idx, span) {
     const maxLocal = Math.min(MAX_MAILBOX, Math.max(64, idx.maxLocal));
     for (let at = V.indexOf('@'); at !== -1; at = V.indexOf('@', at + 1)) {
@@ -2842,5 +2956,5 @@
   }
 
   // `ASSISTANT_SAYS`: the fixed sentences an assistant whose contacts are hidden is told (a test reads them to see that every code has one).
-  global.Commands = { define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
+  global.Commands = { define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, identifierField, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
 })(window);

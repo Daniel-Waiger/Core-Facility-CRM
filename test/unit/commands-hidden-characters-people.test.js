@@ -5,8 +5,8 @@
  * carry planted or covert text. A PERSON at the app pastes ordinary Hebrew, Arabic, Russian and English from Word,
  * the web and chat apps, and the strict rule altered that text and recorded a flag against them. So:
  *   - the assistant (actor 'ai', every request through runExternal): unchanged, strict;
- *   - a person (actor 'ui'): C1 direction marks are kept wherever they stand (a run collapses to one, silently);
- *     C2 a balanced pair of direction embedding / isolate controls round up to 64 characters is dropped silently;
+ *   - a person (actor 'ui'): C1 direction marks are kept wherever they stand (a run of the same mark collapses to one, silently);
+ *     C2 a balanced pair of direction embedding / isolate controls round up to 64 characters is KEPT (1.16.1, third review);
  *     C3 an Arabic number sign before a digit, a joiner after a virama or between Indic letters, a variation
  *     selector after a Han ideograph or a kana, and a Mongolian free variation selector after a Mongolian letter
  *     are kept. Everything else is replaced and flagged for a person exactly as before.
@@ -197,41 +197,76 @@ describe('the assistant sends the same text: the strict rule applies exactly as 
   });
 });
 
-describe('C2: a balanced pair of direction controls round a short run is dropped for a person', () => {
+describe('C2: a balanced pair of direction controls round a short run is KEPT for a person (1.16.1, third review)', () => {
+  // The app draws its text left to right with no isolation of its own, so dropping a pair changed how the text READS.
   const PAIRS = [[LRE, PDF], [RLE, PDF], [LRI, PDI], [RLI, PDI], [FSI, PDI]];
   for (const [open, close] of PAIRS) {
-    test(`U+${open.codePointAt(0).toString(16).toUpperCase()} ... U+${close.codePointAt(0).toString(16).toUpperCase()} in the middle of an English sentence and of a Hebrew one`, () => {
+    test(`U+${open.codePointAt(0).toString(16).toUpperCase()} ... U+${close.codePointAt(0).toString(16).toUpperCase()} in the middle of an English sentence and of a Hebrew one stays where it is, with no flag`, () => {
       const a = asPerson(`Call ${open}+972 54 123 4567${close} tomorrow`);
-      assert.equal(a.text, 'Call +972 54 123 4567 tomorrow');
+      assert.equal(a.text, `Call ${open}+972 54 123 4567${close} tomorrow`, hex(a.text));
       assert.equal(a.hidden, null);
       assert.equal(a.rows, 0);
       const b = asPerson(`התקשר ${open}dana@lab.org${close} מחר`);
-      assert.equal(b.text, 'התקשר dana@lab.org מחר');
+      assert.equal(b.text, `התקשר ${open}dana@lab.org${close} מחר`);
       assert.equal(b.hidden, null);
     });
   }
 
-  test('several pairs in one value, and a pair at each end with another in the middle', () => {
-    assert.equal(asPerson(`${LRI}054-1${PDI} and ${LRI}055-2${PDI} and ${LRI}056-3${PDI}`).text, '054-1 and 055-2 and 056-3');
-    assert.equal(asPerson(`${RLE}שלום${PDF} ${LRE}Zeiss${PDF} ${RLE}עולם${PDF}`).text, 'שלום Zeiss עולם');
-    assert.equal(asPerson(`${RLI}${LRI}054${PDI}${PDI}`).hidden, null, 'two wrappers at the edge: the edge rule drops them');
+  test('the reviewer\'s three texts keep the pair, so they read as they did where they were copied', () => {
+    for (const text of [
+      `הטלפון של דנה ${LRI}+972 54 123 4567${PDI}`,          // the end of the pair is the very end of the value
+      `שעות ${LRI}10:00 - 12:00${PDI} בבוקר`,
+      `שפת ${LRI}C++${PDI} מעולה`,
+      `שעות ${LRI}10:00 - 12:00${PDI}`
+    ]) {
+      const r = asPerson(text);
+      assert.equal(r.text, text, hex(r.text));
+      assert.equal(r.hidden, null);
+      assert.equal(r.rows, 0);
+    }
   });
 
-  test('marks inside the wrapper are kept (C1), the wrapper is dropped', () => {
-    const r = asPerson(`דנה ${LRI}054${LRM}-123${PDI} שלום`);
-    assert.equal(r.text, `דנה 054${LRM}-123 שלום`);
+  test('a pair that wraps the WHOLE value is the wrapper of the edge rule and is dropped with its end', () => {
+    assert.equal(asPerson(`${LRI}+972 54 123 4567${PDI}`).text, '+972 54 123 4567');
+    assert.equal(asPerson(`${RLE}שלום עולם${PDF}`).text, 'שלום עולם');
+    assert.equal(asPerson(`${RLI}${LRI}054${PDI}${PDI}`).hidden, null, 'two wrappers at the edge: the edge rule drops them');
+    assert.equal(asPerson(`${RLI}${LRI}054${PDI}${PDI}`).text, '054');
+  });
+
+  test('several pairs in one value stay, and so does a pair at each end of the value', () => {
+    for (const text of [
+      `${LRI}054-1${PDI} and ${LRI}055-2${PDI} and ${LRI}056-3${PDI}`,
+      `${RLE}שלום${PDF} ${LRE}Zeiss${PDF} ${RLE}עולם${PDF}`
+    ]) {
+      const r = asPerson(text);
+      assert.equal(r.text, text, hex(r.text));
+      assert.equal(r.hidden, null);
+    }
+  });
+
+  test('marks inside a kept pair are kept too (C1)', () => {
+    const text = `דנה ${LRI}054${LRM}-123${PDI} שלום`;
+    const r = asPerson(text);
+    assert.equal(r.text, text);
     assert.equal(r.hidden, null);
   });
 
-  test('a run of exactly 64 characters is dropped; 65 is not', () => {
+  test('a pair round nothing, or round spaces only, is dropped silently', () => {
+    assert.equal(asPerson(`a ${LRI}${PDI} b`).text, 'a  b');
+    assert.equal(asPerson(`a ${RLE} ${PDF} b`).text, 'a   b');
+    assert.equal(asPerson(`a ${RLE}\t${PDF} b`).hidden, null);
+  });
+
+  test('a run of exactly 64 characters is kept; 65 is replaced and flagged', () => {
     const sixtyFour = 'a'.repeat(64);
-    assert.equal(asPerson(`x ${LRI}${sixtyFour}${PDI} y`).text, `x ${sixtyFour} y`);
+    assert.equal(asPerson(`x ${LRI}${sixtyFour}${PDI} y`).text, `x ${LRI}${sixtyFour}${PDI} y`);
     const r = asPerson(`x ${LRI}${'a'.repeat(65)}${PDI} y`);
     assert.equal(r.text, `x _${'a'.repeat(65)}_ y`);
     assert.equal(r.hidden.count, 2);
     // Characters, not UTF-16 units: 64 emoji are 64 characters.
     const emoji = '\u{1F600}'.repeat(64);
-    assert.equal(asPerson(`x ${LRI}${emoji}${PDI} y`).text, `x ${emoji} y`);
+    assert.equal(asPerson(`x ${LRI}${emoji}${PDI} y`).hidden, null);
+    assert.equal(asPerson(`x ${LRI}${'\u{1F600}'.repeat(65)}${PDI} y`).hidden.count, 2);
   });
 
   test('an unbalanced wrapper, a mismatched one and a stray end are replaced and flagged', () => {
@@ -240,7 +275,7 @@ describe('C2: a balanced pair of direction controls round a short run is dropped
       [`a ${PDI} b`, 'a _ b', 1],                                  // an end with no opener
       [`a ${LRE} b ${PDI} c`, 'a _ b _ c', 2],                     // the end of another kind
       [`a ${LRI} b ${PDF} c`, 'a _ b _ c', 2],
-      [`a ${LRI}b${PDI}${PDI} c`, 'a b_ c', 1]                     // one end too many
+      [`a ${LRI}b${PDI}${PDI} c`, `a ${LRI}b${PDI}_ c`, 1]         // one end too many: the pair stays, the stray end goes
     ]) {
       const r = asPerson(text);
       assert.equal(r.text, expected, hex(r.text));
@@ -249,13 +284,33 @@ describe('C2: a balanced pair of direction controls round a short run is dropped
     }
   });
 
-  test('a nested wrapper is not a pair: the outer controls are flagged (the inner pair, being balanced, is dropped)', () => {
-    const r = asPerson(`a ${LRE}b ${RLE}c${PDF} d${PDF} e`);
-    assert.equal(r.text, 'a _b c d_ e');
-    assert.equal(r.hidden.count, 2);
-    assert.equal(r.rows, 1);
-    const same = asPerson(`a ${LRI}b ${FSI}c${PDI} d${PDI} e`);
-    assert.equal(same.text, 'a _b c d_ e');
+  test('NESTING (as built): a properly nested structure of depth two stays; anything else in the structure is replaced and flagged as a whole', () => {
+    // depth 2, both kinds, properly nested: kept
+    for (const text of [
+      `a ${LRE}b ${RLE}c${PDF} d${PDF} e`,
+      `a ${LRI}b ${FSI}c${PDI} d${PDI} e`,
+      `x ${LRI}a ${RLI}b${PDI} c ${RLI}d${PDI}${PDI} y`       // two inner pairs side by side
+    ]) {
+      const r = asPerson(text);
+      assert.equal(r.text, text, hex(r.text));
+      assert.equal(r.hidden, null);
+    }
+    // depth 3: every control of the structure
+    const deep = asPerson(`x ${LRI}a ${RLI}b ${FSI}c${PDI} d${PDI} e${PDI} y`);
+    assert.equal(deep.text, 'x _a _b _c_ d_ e_ y');
+    assert.equal(deep.hidden.count, 6);
+    // a mismatch inside: the open ones and the stray end are all flagged, not just the outer
+    const mixed = asPerson(`a ${LRI}b ${LRE}c${PDI} d${PDI}`);
+    assert.equal(mixed.text, 'a _b _c_ d');                 // (the last end is at the edge of the value, where the edge rule drops it)
+    assert.equal(mixed.hidden.count, 3);
+    // an override inside a pair: the whole structure is flagged
+    const over = asPerson(`a ${LRI}b ${RLO}c${PDF} d${PDI} e`);
+    assert.equal(over.text, 'a _b _c_ d_ e');
+    assert.equal(over.hidden.count, 4);
+    // an outer pair that is too long: the inner one goes with it
+    const long = asPerson(`a ${LRI}${'b'.repeat(60)} ${RLI}c${PDI} d${PDI} e`);
+    assert.equal(long.hidden.count, 4);
+    assert.equal(long.rows, 1);
   });
 
   test('a wrapper round a run that holds a line break is not a pair', () => {
@@ -268,7 +323,7 @@ describe('C2: a balanced pair of direction controls round a short run is dropped
     for (const text of [`a ${LRO}b${PDF} c`, `a ${RLO}b${PDF} c`, `a ${RLO}evil${PDF}`, `${LRO}x${PDF} and y`]) {
       const r = asPerson(text);
       assert.ok(r.hidden && r.hidden.count >= 1, hex(r.text));
-      assert.ok(!/[\u202D\u202E]/.test(r.text), hex(r.text));
+      assert.ok(!/[‭‮]/.test(r.text), hex(r.text));
       assert.equal(r.rows, 1);
     }
     assert.equal(asPerson(`a ${RLO}b${PDF} c`).text, 'a _b_ c');
@@ -284,6 +339,19 @@ describe('C2: a balanced pair of direction controls round a short run is dropped
     assert.equal(five.hidden.count, 1);
   });
 
+  test('the assistant\'s rule is strict and unchanged: every such control inside a value is replaced and flagged, pairs included', async () => {
+    for (const [text, expected, count] of [
+      [`Call ${LRI}+972 54 123 4567${PDI} tomorrow`, 'Call _+972 54 123 4567_ tomorrow', 2],
+      [`שעות ${LRI}10:00 - 12:00${PDI} בבוקר`, 'שעות _10:00 - 12:00_ בבוקר', 2],
+      [`a ${LRI}b ${RLI}c${PDI} d${PDI} e`, 'a _b _c_ d_ e', 4],
+      [`x ${LRE}${'a'.repeat(10)}${PDF} y ${LRI}b${PDI} z`, `x _${'a'.repeat(10)}_ y _b_ z`, 4]
+    ]) {
+      const r = await asAssistant(text);
+      assert.equal(r.text, expected, hex(r.text));
+      assert.equal(r.hidden.count, count);
+    }
+  });
+
   test('a surrogate pair is never made by dropping a wrapper between two lone halves', () => {
     const r = asPerson(`a\uD83D${LRI}\uDE00${PDI}b`);
     assert.ok(r.hidden && r.hidden.count >= 1, hex(r.text));
@@ -292,12 +360,14 @@ describe('C2: a balanced pair of direction controls round a short run is dropped
 });
 
 describe('C1: direction marks for a person', () => {
-  test('a run of marks in a row collapses silently to the first', () => {
+  test('a run of the SAME mark in a row collapses silently to one; a run of different marks is kept as it is, to four', () => {
     for (const [text, expected] of [
       [`a${RLM}${RLM}${RLM} b`, `a${RLM} b`],
-      [`שלום${LRM}${RLM}${ALM} עולם`, `שלום${LRM} עולם`],
+      [`שלום${LRM}${RLM}${ALM} עולם`, `שלום${LRM}${RLM}${ALM} עולם`],              // different marks: each may change the direction, all kept
       [`${RLM}${RLM}דנה`, `${RLM}דנה`],
-      [`דנה${RLM}\u200B${RLM}\u00AD${LRM} x`, `דנה${RLM} x`]       // silent characters between them are dropped first
+      [`a${LRM}${LRM}${RLM}${RLM}${LRM} b`, `a${LRM}${RLM}${LRM} b`],               // adjacent copies of one mark are one
+      [`a${LRM}${RLM}${LRM}${RLM}${LRM}${RLM} b`, `a${LRM}${RLM}${LRM}${RLM} b`],   // beyond four different ones the first four stay
+      [`דנה${RLM}\u200B${RLM}\u00AD${LRM} x`, `דנה${RLM}${LRM} x`]                 // silent characters between them are dropped first
     ]) {
       const r = asPerson(text);
       assert.equal(r.text, expected, hex(r.text));

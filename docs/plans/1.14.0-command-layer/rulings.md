@@ -820,21 +820,42 @@ H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). Th
     changed it and recorded a flag against the person (a direction mark after a number or a bracket, a phone number wrapped in isolate
     controls inside a sentence). So the rule depends on the sender: actor `ai` (every request through runExternal) keeps the strict rule
     unchanged; actor `ui` (a person at the app) gets C1 to C3, below. A lookup is never a person's text and is cleaned as before.
-      C1  a direction mark (U+200E, U+200F, U+061C) is kept wherever it stands and is never flagged; several in a row collapse, silently, to the first.
-      C2  a matched pair of direction embedding or isolate controls (U+202A or U+202B to U+202C; U+2066 to U+2068 to U+2069) round at most 64
-          characters, with no line break and no other direction control inside, is dropped silently and the text stays. An unmatched pair, a
-          nested pair, a longer run and every override (U+202D, U+202E) are replaced and flagged as before.
+      C1  a direction mark (U+200E, U+200F, U+061C) is kept wherever it stands and is never flagged; a run of the SAME mark collapses, silently,
+          to one. A run of DIFFERENT marks is kept as it is, to four (the first version collapsed "LRM RLM" to the first, which can flip the
+          direction the text reads in).
+      C2  a matched pair of direction embedding or isolate controls (U+202A or U+202B to U+202C; U+2066 to U+2068 to U+2069) is KEPT, in place and
+          unflagged. The first version DROPPED it; the third review showed that changes how the text reads, because the app draws its text left
+          to right with no isolation of its own (a phone number inside Hebrew displayed "4567 123 54 972+", a time range "12:00 - 10:00", "C++"
+          "++C"). What is kept: an outermost pair, and pairs properly nested in it to a depth of two, matching in kind and order, spanning at most
+          64 characters with no line break and no override among them, round at least one visible character. Anything else in a structure
+          (an unmatched or mismatched control, a third level, an override, a line break, a longer span, a stray end) is replaced and flagged as a
+          whole. A pair round nothing or round spaces only is dropped silently. The edge rule (up to four controls at each end of a value) still
+          drops a pair that wraps the whole value; a pair with one end inside the value is kept whole.
       C3  kept where it does its job (`keptForPerson`): the Arabic number sign before a digit; a joiner or non-joiner right after a virama of
           Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam or Sinhala, and a joiner between two letters of
           those scripts; a variation selector after a Han ideograph or a kana; a Mongolian free variation selector after a Mongolian letter.
       Still replaced and flagged for a person: the characters that reorder text, an unmatched, nested or long wrapper, the hidden tag
         characters, and a value of only invisible characters and spaces (a name must not look empty).
       C4  every h.line and h.clean call in every js/commands-<domain>.js names its field, so a flag says which field held the characters; a
-          source scan in test/unit/commands-hidden-characters-people.test.js fails for one that does not.
+          source scan in test/unit/commands-hidden-characters-people.test.js fails for one that does not, and test/unit/commands-field-names.test.js
+          requires the name to be a property the same statement reads.
+      C5  IDENTIFIER fields never keep a direction character, for either actor (`identifierField` in the core, by field path: a person's email,
+          mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, and a project's code). A kept mark inside an identifier changes what
+          it reads as and what is done with it: Email Attendees copied the mark into the address, "054 123<RLM> 4567 89" displayed "054 12389 4567",
+          "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand (an override is still replaced and flagged); the
+          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. A stored identifier that holds
+          one is left alone until it is changed. The places that hand an address or a code on strip hidden characters first (`UI.withoutHidden`).
+      C6  A stored text an Edit dialog cannot hold (a carriage return, a NUL, a lone surrogate half: the HTML parser changes them in the control) is
+          put back as stored when a person's untouched control sends the changed form (`restoreFormEchoes`); the Group / Lab select is handled in the
+          dialog by a mark on the stored option (B19).
       THE COST, stated: a person at the app can now store a direction mark wherever it stands, and a kept mark can carry a hidden bit. The
         assistant cannot (its text is judged by the strict rule, and the approval dialog shows each such character in its request as a
         visible marker). fold and foldLoose still drop every one of these characters, so a kept mark cannot make two names differ.
-      To reverse it: make `person` false in `cleanDeep` and `h.cleanText` (js/commands.js); the strict rule is then the only rule again.
+        A kept PAIR adds the same kind of residual (whether a pair stands or not is a bit a person can choose); it is bounded by the 64-character,
+        depth-two rule above. The contact hiding reads the text through a view that drops these characters, so a contact value wrapped in a kept
+        pair is still hidden from the assistant (test/unit/commands-hidden-characters-pairs.test.js).
+      To reverse it: make `person` false in `cleanDeep`, in `h.cleanText` and in `settle` (js/commands.js); the strict rule is then the only rule
+        again. (`settle` re-cleans text a handler built for the actor, so it must follow, or a kept mark would be flagged there.)
 
 D1 (addendum, 1.16.1: the join class closed). The sixth review found that a sentence made of the code's own words and a stored text was hidden by
     value as ONE string, and a contact value is compared by its letters and digits with spaces and punctuation ignored, so an Other ID
@@ -863,7 +884,10 @@ D1 (addendum, 1.16.1: the join class closed). The sixth review found that a sent
         never registered or deleted for good are not recognised; an ID that is an ordinary word hides that word in every stored text (N1).
 
 B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agree about shapes an older version allowed.
-    B19  Moving a booking from a lab stored with a stray space ("BioLab ") to the listed lab ("BioLab") is a real change of lab and re-prices the
+    B19  (third review) The dialog selects the lab the booking holds by a MARK on its option (`data-stored`), never by the text, and sends the
+         stored text verbatim while that option is the chosen one: a lab stored with a carriage return or a NUL byte cannot be carried by an HTML
+         attribute, so a select matched by text found no option and an unrelated edit blanked the lab and re-priced the booking. Before that,
+         moving a booking from a lab stored with a stray space ("BioLab ") to the listed lab ("BioLab") is a real change of lab and re-prices the
          booking. The Edit dialog sends the lab as stored until a person picks another, so only an exact echo of the stored text keeps the stored
          lab (`labRaw` in `overlay`, the fifth argument of `checkLab`); for a person a value that equals the stored text only after trimming and
          is exactly a listed lab is a deliberate move; a save that leaves the lab alone changes nothing. For the assistant the same trimmed
@@ -873,10 +897,15 @@ B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agre
          (`holdsOverlap`, built on `findClashes`). The dialog shows the note in place of "No conflicts with existing bookings."
     B21  A time stored without its leading zero ("9:00") is the same time as "09:00" (`padTime`, `sameStoredTime`, `PADDED` in the overlap
          SQL): the dialog shows 09:00 and an unrelated edit leaves the stored text and the price alone; a time a person really changes is stored
-         padded. A stored text that is not a time at all ("9:7") is shown blank with its stored text beside it and left out of what is sent while
-         untouched, for the booking's own start and end and for each staff window; a staff entry that leaves out its start or end keeps what is
-         stored for a person already on the booking, and a blank one is still the whole booking window.
-    B22  Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking; the project pickers of the booking dialogs mark an archived
+         padded. A stored text that is not a time at all ("9:7") is shown blank with its stored text beside it ("Stored: 9:7 \u2014 not a time; type a time to
+         replace it.", a hint the 1.16.1 release only claimed and the third review found missing) and left out of what is sent while untouched,
+         for the booking's own start and end and for each staff window. It can be cleared: typing in the booking's own box and clearing it sends
+         the blank, and clearing one end of a staff window while the other end is such a stored text sends both ends blank (the whole booking
+         window). A staff entry that leaves out its start or end keeps what is stored for a person already on the booking, and a blank one is
+         still the whole booking window. Every ORDER BY on a time column goes through `DB.timeOrder`, the one padded expression (the Dashboard's
+         agenda listed "9:00" after "23:30").
+    B22  Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking, with one badge helper (`UI.cancelledBadge`: the same label,
+         class and tooltip on the card, in the dialog, in a project's bookings and in a person's and an instrument's activity); the project pickers of the booking dialogs mark an archived
          project; a booking keeps a grant that is no longer on record ("Grant no longer on record").
 
 Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):

@@ -4078,8 +4078,17 @@
     return global.UI.outputEffectiveDate(row);
   }
 
+  /* The SQL to ORDER BY (or compare) a booking's or a staff window's start or end time column. A time is stored as text, and an older
+     version could store one without its leading zero ("9:00"), which sorts after "10:00" and "23:30". The text of four characters
+     is padded, so every ORDER BY on such a column goes through this one expression (a unit test scans js/ for one that does not).
+     A text that is not a time at all ("9:7") still sorts as text, after the real times: it has no place in the day. */
+  function timeOrder(col) {
+    return `(CASE WHEN length(${col}) = 4 THEN '0' || ${col} ELSE ${col} END)`;
+  }
+
   global.DB = {
     boot,
+    timeOrder,
     get memoryMode() { return memoryMode; },
     get isDemo() { return !!global.IS_DEMO; },
     currentBytes,

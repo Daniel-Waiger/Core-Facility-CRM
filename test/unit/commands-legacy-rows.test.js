@@ -453,3 +453,51 @@ describe('every refusal comes before any question', () => {
     refusedFirst('instruments.update', { id: 1, name: 'prep b', supervisorIds: [ids.alice] }, 'not-staff');
   });
 });
+
+describe('bookings.update: a lab stored with a carriage return or a NUL byte keeps its spelling, its discount and its total (1.16.1, third review)', () => {
+  // The HTML parser turns a carriage return in an <option> value into a line feed and a NUL into U+FFFD, so the Edit dialog used to find no
+  // option for the stored lab and send "" (the app now selects the stored option by a mark and sends the stored text verbatim; see
+  // test/browser/booking-leftovers.spec.js). The command's half: the exact echo of the stored text is no change.
+  for (const text of ['BioLab\r', 'BioLab\r\n', 'BioLab\n', 'BioLab\0', '\tBioLab', 'BioLab ']) {
+    test(`${JSON.stringify(text)}: an untouched save, a title edit, a note edit and an attendees edit change neither the lab, the percent nor the total`, () => {
+      insert("INSERT INTO people (name, organization, type) VALUES ('Bio One', 'BioLab', 'Internal')");
+      DB.setGroupDiscount(text, 6);
+      const id = ok('bookings.create', { title: 'Old', date: '2027-03-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }], groupOrg: 'BioLab' }).id;
+      DB.run('UPDATE meetings SET group_org=?, group_discount_pct=6, total_cost=111.15 WHERE id=?', [text, id]);
+      const before = row('meetings', id);
+      const kept = () => { const m = row('meetings', id); return [m.group_org, m.group_discount_pct, m.total_cost, m.tier_id, m.tier_overhead_pct, m.category_staff_pct, m.subtotal]; };
+      const base = [before.group_org, 6, 111.15, before.tier_id, before.tier_overhead_pct, before.category_staff_pct, before.subtotal];
+      for (const edit of [{}, { title: 'Renamed' }, { note: 'a note' }, { attendeeIds: [ids.alice] }]) {
+        ok('bookings.update', Object.assign({ id, groupOrg: before.group_org }, edit), { actor: 'ui', admin: false });
+        assert.deepEqual(kept(), base, JSON.stringify(edit));
+      }
+      // the same edits with the lab left out, as the assistant sends them
+      ok('bookings.update', { id, title: 'Again' }, { actor: 'ui', admin: false });
+      assert.deepEqual(kept(), base);
+    });
+  }
+});
+
+describe('a stored text a dialog cannot hold comes back as stored (1.16.1, third review): the form echo', () => {
+  // A carriage return becomes a line feed, a NUL becomes U+FFFD, in the control an Edit dialog shows it in; the untouched control sends that.
+  test('a person\'s edit of the tags: the notes, with CR LF and a lone CR, are sent back as the text area holds them (line feeds) and are kept as stored', () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-1', 'Form Echo', 'Active', ?)", ['one\r\ntwo\rthree']);
+    ok('projects.update', { id, notes: 'one\ntwo\nthree', tags: 'edited' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'one\r\ntwo\rthree');
+    assert.equal(row('projects', id).tags, 'edited');
+  });
+  test('an edit that really changes the text is an edit, and the assistant never gets the allowance', async () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-2', 'Form Echo', 'Active', ?)", ['one\r\ntwo']);
+    ok('projects.update', { id, notes: 'one\ntwo and more' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'one\ntwo and more');
+    const other = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-3', 'Form Echo 3', 'Active', ?)", ['one\r\ntwo']);
+    const a = await Commands.runExternal('projects.update', { id: other, notes: 'one\ntwo' }, {}, { admin: false });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.equal(row('projects', other).notes, 'one\ntwo', 'the assistant sends what it changes: the text it sent is stored');
+  });
+  test('a text area where a person deletes a line break is an edit (a one-line box and a text area drop line breaks on their own, so those are not echoes)', () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-4', 'Form Echo 4', 'Active', ?)", ['a\nb']);
+    ok('projects.update', { id, notes: 'ab' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'ab');
+  });
+});

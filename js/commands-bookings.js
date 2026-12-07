@@ -95,7 +95,7 @@
   // stored text (sameStoredTime); one the person really changed is stored padded, as it arrives.
   const padTime = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t)); return m ? (m[1].length === 1 ? '0' : '') + m[1] + ':' + m[2] : String(t == null ? '' : t); };
   // The same, as SQL for a stored time column: "9:00" would sort after "10:00" as text.
-  const PADDED = (col) => `(CASE WHEN length(${col}) = 4 THEN '0' || ${col} ELSE ${col} END)`;
+  const PADDED = (col) => DB.timeOrder(col);   // one expression for every ORDER BY and comparison on a time column (js/db.js)
   const sameTimeText =(a, b) => padTime(a) === padTime(b);
   const sameStoredTime = (sent, stored) => !!sent && !!stored && sent !== stored && sameTimeText(sent, stored);
 
