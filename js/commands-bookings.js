@@ -56,7 +56,7 @@
     type: 'object',
     properties: {
       id: { type: 'integer', description: 'The facility staff member\'s person id.' },
-      start: { type: ['string', 'null'], format: 'time', description: 'Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking\'s own start–end.' },
+      start: { type: ['string', 'null'], format: 'time', description: 'Start of the time billed for this person (HH:MM). Give both start and end, or neither (blank or null) to bill the whole booking. Must lie inside the booking\'s own start–end. When editing, leave a time out to keep what is stored for a person already on the booking.' },
       end: { type: ['string', 'null'], format: 'time', description: 'End of the time billed for this person (HH:MM), or blank / null.' }
     },
     required: ['id'],
@@ -131,8 +131,14 @@
       attendeeIds: (has(input, 'attendeeIds') ? input.attendeeIds : (cur ? cur.attendeeIds : [])).slice(),
       instruments: (has(input, 'instruments') ? input.instruments : (cur ? cur.instruments : []))
         .map((it) => ({ id: it.id, amount: Number(it.amount) || 0 })),
+      // A staff entry that leaves out its start or end keeps what is stored for that person already on the booking (the Edit Booking dialog
+      // leaves out a window time it could not show); a blank or null one is the whole booking window, as before. Someone new has no stored time.
       staff: (has(input, 'staff') ? input.staff : (cur ? cur.staff : []))
-        .map((st) => ({ id: st.id, start: st.start || '', end: st.end || '' })),
+        .map((st) => {
+          const was = cur ? cur.staff.find((x) => x.id === st.id) : null;
+          const part = (k) => (has(st, k) || !was ? st[k] || '' : was[k]);
+          return { id: st.id, start: part('start'), end: part('end') };
+        }),
       groupDiscount: input.groupDiscount || '',
       // Whether the caller said anything about the lab (an edit that does not leaves the lab it holds alone).
       labSent: has(input, 'groupOrg'),
@@ -187,9 +193,11 @@
   // list, could be several, or could be two spellings of the one the booking holds), with the labs on the list, which are stored.
   // When the lab the booking holds is the very one that was refused (it differs from a lab on the list only by spaces), the list
   // would send the assistant round in a circle: that refusal says to leave the lab out to keep the one the booking holds.
+  // The labs on the list are stored text, so they go in as pieces (Commands.pieces): each lab name is looked at on its own and never inside one
+  // sentence with the code's words, where a contact value that runs across the joint could hide a lab name and so tell the assistant what it is.
   const LAB_NOTE = (labs, keepsOwn) => ({ assistant: { message: keepsOwn
-    ? `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}, or leave the lab out to keep the one this booking holds.`
-    : `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}.` } });
+    ? Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', labs, ', or leave the lab out to keep the one this booking holds.')
+    : Commands.pieces('That lab does not match exactly one lab on the list. Send the exact name of one of: ', labs, '.') } });
 
   function checkLab(value, h, s, sent, raw) {
     const stored = s && s.group_org ? s.group_org : null;
@@ -966,7 +974,7 @@
       existingOverlap: [EXISTING_OVERLAP_NOTE]
     },
     assistantOmit: () => ['conflicts', 'instrumentStatus'],
-    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. `byDate` (present only when there is a clash) lists each day that has one, with that day\'s clashes. While the person has not allowed the assistant to see contact details, the answer is terse: the staff and repeat warnings are not returned, and the clashes of a repeating booking come back day by day in `byDate` only, not as one sentence.',
+    description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. `byDate` (present only when there is a clash) lists each day that has one, with that day\'s clashes. For a booking being edited (`excludeId`) whose date, times, instruments and staff have not moved, no clash is reported, because saving does not check a slot that has not moved; if that booking already overlaps another booking, `existingOverlap` says so in a short note. While the person has not allowed the assistant to see contact details, the answer is terse. The clashes come as a list of entries in `clashes` (and in `byDate` for a repeating booking), not as sentences. Each entry gives the kind of clash, a fixed sentence for that kind, the instrument or staff member, the other booking\'s title, start and end times, and the limit in minutes or hours. The instruments marked Maintenance or Down come in `unavailable`, each with its name and status. The staff and repeat warnings are not returned.',
     readOnly: true,
     input: {
       type: 'object',

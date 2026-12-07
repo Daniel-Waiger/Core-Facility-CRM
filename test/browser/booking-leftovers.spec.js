@@ -152,6 +152,26 @@ describe('Booking leftovers: old stored shapes in the dialog and the agenda', { 
     assert.equal((await meeting(id)).end_time, '10:45');
   });
 
+  test('L2: a staff window time that is not a time ("9:7") is shown blank, marked with what is stored, and an unrelated edit leaves it as stored', async () => {
+    const id = await make({ title: 'Leftover Window', date: await day(84), start: '09:00', end: '11:00', instruments: [{ id: F.scope }], staff: [{ id: F.sid, start: '09:00', end: '10:00' }] });
+    await sql("UPDATE meeting_staff SET start_time='9:7' WHERE meeting_id=?", [id]);
+    const before = await meeting(id);
+    await openEdit(id);
+    assert.equal(await page.inputValue(`${T} .bom-staff-start[data-id="${F.sid}"]`), '');
+    assert.equal(await page.getAttribute(`${T} .bom-staff-start[data-id="${F.sid}"]`, 'data-stored'), '9:7');
+    await page.fill(`${T} #bke-title`, 'Leftover Window (renamed)');
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal(await page.evaluate((i) => DB.row('SELECT start_time FROM meeting_staff WHERE meeting_id=?', [i]).start_time, id), '9:7');
+    assert.equal((await meeting(id)).total_cost, before.total_cost);
+    // typing a time into the box is a change, and is stored as typed
+    await openEdit(id);
+    await page.fill(`${T} .bom-staff-start[data-id="${F.sid}"]`, '09:30');
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal(await page.evaluate((i) => DB.row('SELECT start_time FROM meeting_staff WHERE meeting_id=?', [i]).start_time, id), '09:30');
+  });
+
   test('D5: a booking holding a grant that is gone keeps it on an unrelated edit; the project list marks an archived project', async () => {
     const id = await make({ title: 'Leftover Grant', date: await day(83) });
     await sql('UPDATE meetings SET grant_id=99999 WHERE id=?', [id]);

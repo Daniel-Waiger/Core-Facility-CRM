@@ -7,10 +7,13 @@ your browser, and every change waits for you to press Allow there.
 
 Setup, in short:
 
-1. Install this file in Claude Desktop (Settings, Desktop app, Extensions, Advanced settings, Install Extension).
-2. In Core Facility Tracker, open Settings, find Assistant Connection, press Generate Code, and copy the code.
-3. Paste that code into this extension's Pairing Code setting.
-4. Back in the app, press Save Connection Settings and turn the connection on.
+1. In Core Facility Tracker, turn on Admin Mode (the switch in the top bar). The Assistant Connection card needs it to turn the connection on, to save its settings and to make, show or copy the code.
+2. Install this file in Claude Desktop (Settings, Desktop app, Extensions, Advanced settings, Install Extension).
+3. In Core Facility Tracker, open Settings, find Assistant Connection, press Generate Code, and copy the code.
+4. Paste that code into this extension's Pairing Code setting.
+5. Back in the app, press Save Connection Settings and turn the connection on.
+
+Turning the connection off never needs Admin Mode. A connection that is on keeps working when you turn Admin Mode off.
 
 By default Claude can do what a person without Admin Mode can do. If you switch on "Let the Assistant
 Request Admin Changes" in the app's Settings (it needs Admin Mode), Claude can also ask for changes that

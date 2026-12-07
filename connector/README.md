@@ -12,8 +12,10 @@ CFT_PAIRING_CODE="$(node -e "console.log(require('crypto').randomBytes(24).toStr
 ```
 
 It speaks MCP (JSON-RPC, one JSON object per line) on stdin/stdout and listens on
-`127.0.0.1:47821` for the tab. In the app: Settings, Assistant Connection, enter the port and the
-same pairing code, and turn it on. The app must be opened from a web address (`https://…` or
+`127.0.0.1:47821` for the tab. In the app: turn on Admin Mode first (the Assistant Connection card needs it to turn the
+connection on, to save the port or the code, and to make, show or copy the code; turning it off never does), then Settings,
+Assistant Connection, enter the port and the same pairing code, and turn it on. A connection that is on keeps working when
+Admin Mode is switched off. The app must be opened from a web address (`https://…` or
 `http://localhost`), not as a file, because the check below needs the browser's Web Crypto.
 
 | Setting | Meaning |
@@ -132,7 +134,7 @@ the same way. Rebuild after any change to `server.js`, `tools.json`, `manifest.j
 server whose `mcp_config` runs `node ${__dirname}/server/server.js`, and two `user_config` settings
 the person fills in when installing: **Pairing Code** (a required, sensitive string, passed as
 `CFT_PAIRING_CODE`; the helper says so in every answer if it has fewer than 20 characters) and **Port** (an optional number defaulting
-to 47821, passed as `CFT_PORT`). The app's Settings card has Generate Code and Copy so the person
+to 47821, passed as `CFT_PORT`). The app's Settings card has Generate Code and Copy (both need Admin Mode) so the person
 can make the code there and paste it into the extension. A Port left empty may reach the helper as
 the literal text `${user_config.port}` (UNVERIFIED how Claude Desktop substitutes an unset optional
 value); the helper treats that, and an empty value, as the default.

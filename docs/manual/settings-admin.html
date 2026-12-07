@@ -40,7 +40,8 @@
         <li>Rename or merge a lab/group everywhere it appears, in one step</li>
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
         <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
-        <li>Find the Assistant Connection card, and decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
+        <li>Find the Assistant Connection card, and know that you need Admin Mode to turn the connection on and to change its settings</li>
+        <li>Decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
         <li>Find the card that shows your version number</li>
       </ul>
     </section>
@@ -267,6 +268,7 @@
                 <li>Add a new term to a list.</li>
                 <li>Rename or merge a lab.</li>
                 <li>Restore a backup, clear all data and reset the demo sandbox.</li>
+                <li>Turn on the assistant connection, save its port and code, and make, show or copy its pairing code (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant see contact details (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant ask for changes that need Admin Mode (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Make the billing decisions inside a booking:
@@ -392,7 +394,8 @@
     <section>
       <h2 id="security-flags">Security Flags</h2>
       <p>Some characters are in the text, but the screen does not draw them. A hidden character can hide a message in a name that looks ordinary. A hidden character can also make text read in a different order from the way the app stores it. The app does not store these characters, with the exceptions in this section.</p>
-      <p>The app checks the text that you type into a dialog. The app also checks the text that an <a href="ai-assistant.html#hidden-characters">AI assistant</a> sends. The app stores each run of hidden characters as one underscore (<code>_</code>). The underscore shows you that something was there.</p>
+      <p>The app checks the text that you type or paste into a dialog. The app also checks the text that an <a href="ai-assistant.html#hidden-characters">AI assistant</a> sends. The two senders have two rules. A person at the app is judged by a gentler rule. The assistant is judged by the strict rule. This section gives the strict rule first. The section <a href="#flags-person">What a person at the app keeps</a> gives the difference.</p>
+      <p>The app stores each run of hidden characters as one underscore (<code>_</code>). The underscore shows you that something was there.</p>
       <p>The save continues. The message of the save adds a sentence such as <q data-app-text>2 hidden characters were stored as _.</q></p>
 
       <h3 id="flags-card">The Security Flags card</h3>
@@ -402,7 +405,7 @@
         <li><strong>Who</strong>: <em>Person at This Computer</em> or <em>Assistant</em>.</li>
         <li><strong>What</strong>: the action that the app did.</li>
         <li><strong>Record</strong>: the record that the action changed.</li>
-        <li><strong>Field</strong>: each field that held hidden characters. One line covers the whole save.</li>
+        <li><strong>Field</strong>: each field that held hidden characters. One line covers the whole save. The line names the field in every dialog.</li>
         <li><strong>Hidden Characters</strong>: the number of hidden characters.</li>
       </ul>
       <p>These rules apply to the flags:</p>
@@ -470,6 +473,25 @@
       </ul>
       <p>The kept marks can still carry a small amount of hidden data. Text that changes direction at nearly every letter carries the most. It carries about two bits for each change, which is roughly 300 bytes in 2,000 characters. Such text reads as gibberish. Each kept non-joiner and each kept emoji joiner or selector can carry one bit.</p>
 
+      <h3 id="flags-person">What a person at the app keeps</h3>
+      <p>A person pastes ordinary text from Word, a web page or a chat app. The strict rule changed some of that text and recorded a flag against the person. So the app uses a gentler rule for text that a person types or pastes in a dialog. The app keeps these characters, and it never flags them:</p>
+      <ul>
+        <li>A direction mark, wherever it stands. Several marks in a row become one mark.</li>
+        <li>The Arabic number sign right before a digit.</li>
+        <li>The joiner and the non-joiner that the half-letters of Hindi, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam and Sinhala need.</li>
+        <li>The variant selector that follows a Chinese character or a Japanese character in a name. The app also keeps the variant selector that follows a Mongolian letter.</li>
+      </ul>
+      <p>A matched pair of direction controls can stand round a short piece of text, for example a phone number that a chat app wrapped. The piece has 64 characters or fewer and no line break. The app removes the pair, keeps the text and does not flag it.</p>
+      <p>The app still replaces and flags these characters for a person:</p>
+      <ul>
+        <li>The characters that reorder text (the direction overrides).</li>
+        <li>A wrapper that has no match, a wrapper inside another wrapper, and a wrapper round a long piece of text.</li>
+        <li>The hidden tag characters.</li>
+        <li>A value that holds only invisible characters and spaces. A name then cannot look empty.</li>
+      </ul>
+      <p>The app judges the text of the assistant by the strict rule, as before. The assistant cannot store a direction mark that the strict rule does not keep.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The gentler rule has a cost. A person at the app can now store direction marks that carry hidden bits wherever they stand. The assistant cannot. The approval dialog shows every such character in the request of the assistant as a visible marker.</p></div>
+
       <h3 id="flags-removed">Characters that the app removes with no flag</h3>
       <p>These characters arrive with text that you paste from Word, PowerPoint, a PDF, a web page or a chat app. The app removes or changes them with no flag:</p>
       <ul>
@@ -496,7 +518,23 @@
     <section>
       <h2 id="assistant-connection">Assistant Connection</h2>
       <p>The <strong>Assistant Connection</strong> card connects the app to an <a href="ai-assistant.html">AI assistant in Claude Desktop</a>. The card has the switch, the helper port, the pairing code, the status line and the list of changes that the assistant made. The chapter <a href="ai-assistant.html">Using an AI Assistant</a> covers all of that.</p>
-      <p>Two controls on the card belong in this chapter. Each control needs Admin Mode to turn it on.</p>
+      <p>The card is a Settings card like the others. It needs Admin Mode for these actions:</p>
+      <ul>
+        <li>Turn on the connection.</li>
+        <li>Save the helper port or the pairing code (<strong>Save Connection Settings</strong>).</li>
+        <li>Make a new pairing code (<strong>Generate Code</strong>).</li>
+        <li>Show the pairing code (<strong>Show</strong>).</li>
+        <li>Copy the pairing code (<strong>Copy</strong>).</li>
+      </ul>
+      <p>These actions never need Admin Mode:</p>
+      <ul>
+        <li>Turn off the connection.</li>
+        <li>Hide the pairing code again (<strong>Hide</strong>).</li>
+        <li>Click <strong>Deny and Turn Off</strong> in a request dialog.</li>
+      </ul>
+      <p>Without Admin Mode, the controls that need it are grey. The card says: <q data-app-text>Turning the connection on, saving its settings and making, showing or copying the pairing code need Admin Mode. Turning the connection off never does.</q></p>
+      <p>A connection that is on keeps working when you turn off Admin Mode. Only a new request to turn it on needs Admin Mode.</p>
+      <p>Two more controls on the card belong in this chapter. Each control needs Admin Mode to turn it on.</p>
 
       <h3 id="assistant-contacts">Let the Assistant See Contact Details</h3>
       <p>The control <strong>Let the Assistant See Contact Details</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant sees <code>[hidden]</code> instead of these items for every person:</p>

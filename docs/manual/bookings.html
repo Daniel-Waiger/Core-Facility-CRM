@@ -129,7 +129,7 @@
             <tr><td><strong>Date</strong></td><td>The app pre-fills the date from your click.</td></tr>
             <tr><td><strong>Start Time</strong> and <strong>End Time</strong></td><td>If you clicked an hour in Week or Timeline view, the app pre-fills the times. The times decide the length of the booking. The length decides the cost (see <a href="#live-cost-panel">The live cost panel</a>). The times also decide if the booking conflicts with another booking (see <a href="#conflicts">Conflicts</a>).</td></tr>
             <tr><td><strong>Repeat</strong> (optional)</td><td>Leave the field blank to book one date. Fill it in to create bookings at equal intervals in one save (see <a href="#repeat-a-booking">Repeating a booking</a>).</td></tr>
-            <tr><td><strong>Project</strong> (optional)</td><td>Select the project for the session. Leave the field blank for a facility-wide session with no project. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm. Click <strong>Add Anyway</strong> to book onto the project.</td></tr>
+            <tr><td><strong>Project</strong> (optional)</td><td>Select the project for the session. Leave the field blank for a facility-wide session with no project. The list marks an archived project with <strong>(Archived)</strong> after its title. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm. Click <strong>Add Anyway</strong> to book onto the project.</td></tr>
             <tr><td><strong>Grant</strong> (optional)</td><td>If your facility tracks research grants separately from projects, select a grant for billing reconciliation. Leave the field blank if no grant applies to the booking.</td></tr>
             <tr><td><strong>Group/Lab</strong></td><td>Select the lab for the booking. The lab decides the standing discount of the booking. The lab also decides which people the <strong>Assign People</strong> list shows (see <a href="#group-lab-gate">The Group/Lab gate</a>).</td></tr>
             <tr><td><strong>Category</strong> (optional)</td><td>Select the kind of session, for example a sync, a consult, training, or an assisted session (see <a href="#booking-categories">Booking categories</a>).</td></tr>
@@ -207,6 +207,8 @@
       <ul>
         <li>A new booking gets the standing discount of its lab.</li>
         <li>An edited booking keeps the discount that the app saved with it. If you change the lab, the booking gets the standing discount of the new lab.</li>
+        <li>A lab that differs from the stored lab only by a stray space is another lab. Suppose a booking holds <code>BioLab </code> with a space at the end, and you choose <code>BioLab</code> from the list. This is a real change of lab. The app gives the booking the standing discount of <code>BioLab</code> and calculates the total again.</li>
+        <li>If you save the booking and leave the lab as it is, the app changes nothing about the lab. The stored lab, its discount and the saved total stay the same.</li>
         <li>Without Admin Mode, you cannot set a manual discount. You also cannot revoke or re-apply the discount of a lab.</li>
       </ul>
 
@@ -397,6 +399,9 @@
         <li>Anything else that changes the price: the lab, the category or a discount.</li>
       </ul>
       <p>The check for conflicts with other bookings runs only if you change the date, the times, the instruments or the staff. You can still change the title of an old booking that already overlaps another booking.</p>
+      <p>The old booking can have a time that an older version saved without its leading zero, for example <code>9:00</code>. The dialog shows <code>09:00</code>. The app keeps the stored <code>9:00</code> until you change that time. If you change it, the app stores the new time with its zero. The same is true for the times of a staff member.</p>
+      <p>The old booking can have a time that is not a time at all, for example <code>9:7</code>. The box of that time is blank. The app keeps the stored text until you type a time in the box.</p>
+      <p>The old booking can hold a grant that is no longer on record. The <strong>Grant</strong> list shows <strong>Grant no longer on record</strong> as the selected grant. The booking keeps the grant when you save another change.</p>
 
       <h3 id="cost-panel-kept-price">A kept price shows its saved lines</h3>
       <p>Open a booking and change nothing that affects the price. The panel shows the amount that the app saved for each instrument line and each staff line. The lines add up to the saved total, also if the rates changed since then.</p>
@@ -430,6 +435,7 @@
         <li>The booking overlaps with another booking on the <em>same day</em> that uses the <strong>same facility staff member</strong>.</li>
         <li>The booking breaks a limit of the instrument.</li>
       </ul>
+      <p>The box does not warn about a slot that the booking already holds. Suppose you open a booking and you do not move its date, times, instruments or staff. The box shows no conflict, because Save does not check that slot. If the booking already overlaps another booking, the box says <q data-app-text>This booking already overlaps another one. It was saved that way.</q> This is a note and not a conflict. If you move the booking, the box checks it as usual.</p>
       <p>The app tells you about a conflict two times:</p>
       <ul>
         <li><strong>While you type.</strong> When you fill in the date, the start time and the end time, a box appears under the pickers. The box shows <q data-app-text>No conflicts with existing bookings.</q> or names what has a conflict and why. If you change one of those fields or the instruments or the staff, the box checks again at once. The box never stops you from typing.</li>

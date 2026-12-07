@@ -138,7 +138,7 @@ that carries it out, for people, bookings, projects, milestones, instruments, tr
 service entries, custom fields and research outputs, lives in a command** in
 `js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
 is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
-tiers, category billing, the two cancellation rules, group discounts, vocabulary lists), including
+tiers, category billing, the two cancellation rules, group discounts, vocabulary lists, the Assistant Connection card's own settings), including
 `DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
 and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
@@ -156,8 +156,19 @@ files. Everything on the facility's side needs it: people (including a staff mem
 instruments, training records, grants, service entries, creating / archiving / restoring /
 duplicating a project, every Settings change (rates and tax, pricing tiers, category billing,
 group discounts and lab tiers, cancellation rules, list terms, category and lab renames, the grant
-display option), Restore Backup, Clear All Data and resetting the demo sandbox. Every screen,
-report and export, Export Backup, the theme, the tour and the Admin Mode switch itself stay open.
+display option, **the Assistant Connection card**), Restore Backup, Clear All Data and resetting the demo
+sandbox. Every screen, report and export, Export Backup, the theme, the tour and the Admin Mode switch itself stay open.
+
+**The Assistant Connection card is gated like every other Settings card** (1.16.1, ruling A1 addendum; it was
+left open by 1.15.0 and 1.16.0). Needing Admin Mode, each in `ADMIN_ACTS` and each through `requireAdmin`, with its control
+drawn disabled and the usual hint (`gate` / `gateField` in `views.js`, and one line on the card): `assistant-on` (turning the connection ON),
+`assistant-save` (Save Connection Settings: the port and the pairing code), `assistant-code-generate`, `assistant-code-copy`, `assistant-contacts-on`
+and `assistant-admin-on`; Show is checked in its own handler (`toggleAssistantCodeVisible`: hiding the code again never is). A code that was
+shown stays shown when the card is drawn again only while Admin Mode is on. Always open: `assistant-off`, `assistant-contacts-off`,
+`assistant-admin-off`, Hide and Deny and Turn Off. The check box is two acts, `assistant-on` and `assistant-off`, chosen when the card is drawn, so
+a control switched back on from the page still reaches `requireAdmin`. **A connection that is on keeps working when Admin Mode is switched
+off**: turning Admin Mode off is not a request to stop the assistant, and every change still waits for an Allow; a connection turned off for
+sending hidden characters (three strikes) still comes back only through Admin Mode. The browser spec is `assistant-card-admin.spec.js`.
 There is no login, so this is a safeguard on one browser, not access control; it is the permission
 level the app will use when users are managed later. It is held in three places, in this order:
 
@@ -199,7 +210,24 @@ a rule: a caller that never sees the form can send what the form never would. A 
 everything the form prevents (ruling G1). The dialog may *also* hint (the Edit Booking dialog's
 "needs Admin Mode" line), but the command is what refuses.
 
-**Hidden characters (ruling H1) are cleaned in ONE place, the core.** `Commands.run` and `runExternal`
+**Hidden characters (ruling H1) are cleaned in ONE place, the core, and the rule depends on WHO SENDS THE TEXT**
+(1.16.1, the H1 addendum in `rulings.md`, a DEFAULT the owner can reverse). What follows is the STRICT rule, which is the assistant's
+(`actor 'ai'`, every request through `runExternal`) and is unchanged. A PERSON at the app (`actor 'ui'`, `person` in `cleanHidden`,
+`st.person` in `cleanDeep`, `ctx.actor === 'ui'` in `h.cleanText`) pastes ordinary text from Word, the web and chat apps, and the strict
+position rules altered it and flagged the person, so for a person: **C1** a direction mark (U+200E, U+200F, U+061C) is kept wherever it
+stands and never flagged (several in a row collapse silently to the first); **C2** a BALANCED pair of direction embedding or isolate
+controls (`dropPairs`) round at most 64 characters, with no line break and no other direction control inside, is dropped silently and
+the text stays (an unmatched, nested or longer one, and every override U+202D/U+202E, is replaced and flagged as always); **C3** kept where
+it does its job (`keptForPerson`): the Arabic number sign before a digit, a joiner or non-joiner after a virama of the Indic scripts and a
+joiner between two of their letters, a variation selector after a Han ideograph or a kana, a Mongolian free variation selector after a
+Mongolian letter. Still replaced and flagged for a person: the characters that reorder text, an unmatched, nested or long wrapper, hidden
+tag characters, and a value of only invisible characters and spaces. **The stated cost:** a person at the app can now store a direction mark
+wherever it stands and a kept mark can carry a hidden bit; the assistant cannot, and the approval dialog shows each such character in its
+request as a marker. `fold` and `foldLoose` are unchanged, so a kept mark cannot make two names differ. **C4: every `h.line` and
+`h.clean` call in every `js/commands-<domain>.js` passes its field name** so a flag says which field held the characters (a source scan in
+`commands-hidden-characters-people.test.js` fails for one that does not). Everything below the next sentence describes the strict rule.
+
+`Commands.run` and `runExternal`
 clean every string anywhere in a command's input (any depth) before the handler sees it, for every
 actor, so a domain file has no rule of its own about them and a new text field needs nothing. The rule is
 "every `\p{Cf}`, `\p{Default_Ignorable_Code_Point}`, `\p{Cc}` and `\p{Co}` character, lone surrogate halves and
@@ -658,9 +686,26 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   call a number, no Allow. Counts, totals and names are in `data`. **The invariant: in the assistant's copy no number (count, total, id,
   amount, duration, percentage, index) is ever inside a string that is scrubbed by value** — a number travels as a JSON number (never
   scrubbed; the older wording "numbers are never hidden by value, so they confirm nothing" was true of those only) or inside a string that
-  comes verbatim from storage (stored text, or a stored limit in a clash sentence: "requires a minimum booking duration of 120 minutes" is the
-  instrument's own configuration, which the assistant cannot steer; it can read the same number as `bookingConstraints`, so a stored limit that
-  equals a contact value is the one thing that can still be told, see the ruling). A new lookup, a new `data` text or a new `assistantKeep` key
+  comes verbatim from storage (a stored text on its own). **A fixed word and a stored text, or a stored number, are never scrubbed as one
+  string** (1.16.1, sixth review, the join class): an Other ID `ON1220` runs across the word "on" and the start of a stored title "1220 review",
+  so a sentence "<fixed words> on "<title>"" read `[hidden]` exactly when the title was that one. So while contacts are hidden a clash is not a
+  sentence: `bookings.conflicts` gives `clashes` and `byDate[].clashes` from `findClashes` in `js/commands-bookings.js` (`findConflicts` is
+  `findClashes(...).map(c => c.text)`, so a person's wording is unchanged), each `{ kind, says, instrument | staff, title, start, end,
+  minutes | hours }`: `says` is `CLASH_SAYS[kind]` (a fixed sentence with no stored text and no number, declared in `assistantFixed`), the stored
+  names, titles and times are texts of their own (`assistantKeep`) and each limit is a JSON number, so a stored limit that equals a Work ID is
+  no longer told; the instruments marked Maintenance or Down come as `unavailable`; `conflicts`, `instrumentStatus` and the staff and repeat
+  advisories are left out of the assistant's copy; `existingOverlap` is a fixed sentence (`assistantFixed`). **`assistantFixed`** (a command's
+  `define` option) names the places where the CODE wrote the text (a kind, a weekday, a training status word, the explanation of a list): such a
+  text is given as it is and never hidden by value. **Wording that holds stored text is given in pieces**: `Commands.pieces(before, stored,
+  after)` for `assistant: { message }` (the refusal that lists the labs, `h.oneOf`'s list of allowed values), `noteText` in the core: the code's
+  words as they are, each stored text hidden on its own; a source scan in `commands-data-minimisation-joins.test.js` fails for an
+  `assistant: { message }` built from a template string or a `join` (the options of a choice are the code's own words and are the one
+  exception). The JOIN WALK in that file (`joinWalk`) plants every alphanumeric join of one to three adjacent pieces of every answer as a Work
+  ID, an Other ID and a mobile number and requires the answer not to change by a byte; a new lookup is covered by adding its request to
+  `REQUESTS` there. **Lists the assistant reads are sorted by the text it is shown** (`byShown` in `js/commands-queries.js`: the database sorts by
+  the stored text, which would rank a name that reads `[hidden]` by its hidden value; ties by id; for everyone else the database's order
+  stands), **an id filter that names a record that does not exist is refused `not-found`** (`needIds`), and a plus-tagged mailbox is found by a
+  walk that is linear in the text (`plusAddresses`, not a pattern that backtracks). A new lookup, a new `data` text or a new `assistantKeep` key
   must not write a count, an amount, a duration or an index into a string; the "steered numbers" walk
   (`steeredWalk` in `helpers/differential.js`: the request fixed, the STORED contact varied to every number the answer holds, every answer
   byte-identical) and the scan in `commands-data-minimisation-steered.test.js` (no digit run of four or more in any text of an answer unless
@@ -836,7 +881,8 @@ are a courtesy to it.
   person's `grant_users` and `instrument_staff` rows go; a renamed person's name is rewritten in `meetings.attendees`; a new one-off tag).
   The cause is fixed, not the cases: `hooksFor` in `js/bridge.js` gives the command layer TWO read-only hooks, `trusted.inspect` (inside the
   dry run: the state it leaves) and `trusted.settle` (`settleAfter` in `js/commands.js`: called synchronously right after the rollback with
-  what `inspect` returned, when the database is as it was, so no write can come between them) and compares the database ROW BY ROW, by
+  what `inspect` returned, when the database is as it was, so no write can come between them; it runs inside its OWN `DB.preview`, so whatever it
+  writes is rolled back with the rest, a `DB.transaction` it opens is refused, and a throw leaves the command's answer as it was) and compares the database ROW BY ROW, by
   primary key, column by column. **Every changed row is accounted for by one of three things, and nothing else may be ignored:** a field the
   request named and a reader shows (`coverageRules`: the record itself and its own derived columns `OWN_COLUMNS`, the list tables of
   `LIST_TABLES`, the tiers a `tierRates` names, `PRIMARY_LINK` for the four membership commands); a line of the new **Also Changes** section
@@ -846,24 +892,35 @@ are a courtesy to it.
   `test/unit/assistant-accounting.test.js` enumerates `sqlite_master` and fails for a table that is in none of those lists, so **a new table
   needs a `TABLE_SPECS` entry (or an IGNORED entry with its reason) in the same change**. A removal in Also Changes (a team member, a grant's
   user, an instrument's supervisor, an attendee, any deleted record; not `danger: false` bookkeeping such as a one-off tag) makes the dialog
-  a danger dialog (`removesSomething`). "Nothing will change." (with the small line that the change history still gets its entry) is shown
+  a danger dialog (`removesSomething`), and so does a list the REQUEST names that loses someone on it now (`listLosesSomeone` in `js/bridge.js`:
+  attendees, a booking's instruments and staff, a milestone's owners, a grant's users, an instrument's supervisors; tags and flags are no alarm;
+  read from the preview, or from the typed lists against the stored ones when the preview could not be read; the person is shown under
+  "Removed", and the red button must be Deny). **A booking's pricing tier, tier overhead and category staff share and its two discount percents
+  are NOT in `OWN_COLUMNS`:** a lab, a category or a time that changes the price changes them too, so each is an Also Changes line unless the request
+  named the column (a manual discount, `apply` or `revoke`), one line to a column (`perColumn` in `TABLE_SPECS`), a percent read as "25 percent". A
+  line about a record that sits inside another (a milestone, a file, a custom field, a service entry, a research output) names the project
+  ("First Data in Seed Live (P-1)"). When the preview cannot be read, ONE line says "The stored result could not be previewed; the values below
+  are as typed, and the other records this request changes could not be checked." (`PREVIEW_FAILED`), not two lines that could disagree. "Nothing will change." (with the small line that the change history still gets its entry) is shown
   when the whole-database difference is empty apart from IGNORED. The dialog marks its body `data-ar-tables` (every table that changed) and
   each Also Changes row `data-ar-table`, which the browser property test reads. An `after` that is not an object with `fields` (a Promise,
   anything else) is ignored like none (`validAfter`), and an `after` with no usable `changes` says "The other records this request changes
   could not be checked." and claims nothing. Also Changes is part of the HTML the Allow-time dry run compares. None of it reaches the
   assistant (`after` is not enumerable; the unit test greps the answer).
-  **How the rows are found without reading the database** (a 5,000-booking one costs 300 ms a pass; the whole accounting now adds about
-  10 ms there and about 15 ms on the demo data): `DB.previewWrites()` (`js/db.js`, kept only during a preview) logs every statement a dry run
+  **How the rows are found without reading the database** (a 5,000-booking one costs 300 ms a pass; the whole accounting usually adds
+  6–35 ms there, and about 0.1–0.2 s for a rename that touches 1,000 bookings, where rows are read in chunks of 500 up to 20,000 rowids and
+  a bigger statement reads its whole table): `DB.previewWrites()` (`js/db.js`, kept only during a preview) logs every statement a dry run
   made with SQLite's own count of the rows it changed (`total_changes()`: includes foreign-key actions and triggers, NOT an OR REPLACE
   conflict) and, where it can be certain, WHICH rows: an UPDATE or DELETE with a WHERE records the rowids that WHERE selects, read just
   before it ran (`readWhere`, which follows quotes and parentheses); `exact` when their number is the number of changes; a plain one-row
-  INSERT records its rowid; no WHERE, an upsert or a REPLACE records nothing. `planTables` then reads only those rows; a statement it cannot
+  INSERT records its rowid; no WHERE, an upsert, a REPLACE, **or a text of several statements** (`hasTail` in `js/db.js`: only the first statement
+  of such a text is compiled when it is prepared, so a read of its WHERE says nothing about the rest, and `db.exec` runs them all) records nothing,
+  and a statement that changed rows and names no table of the schema makes every table be read. `planTables` then reads only those rows; a statement it cannot
   localise reads its whole table; a count higher than the rows matched means a foreign-key action ran, and the declared CASCADE / SET NULL /
-  SET DEFAULT edges are followed (`pragma_foreign_key_list`) to whole child tables. **Why it cannot miss a write:** a statement changes only
-  the rows it matches in the table it names, plus what that table's declared foreign-key actions reach (which show as a count above the
-  match); there are no triggers (if one is ever added, every table is read); the log is trusted only when the statements' counts add up to
-  SQLite's count for the whole dry run (a write that bypassed `run()`, or REPLACE, which is not counted, would make every table be read: the
-  statement text is also checked for REPLACE); and the row COUNT of every table that was not read is compared as a last net. The unit test
+  SET DEFAULT edges are followed (`pragma_foreign_key_list`) to whole child tables. **Why it cannot miss a write:** a statement whose text holds ONE statement changes only the rows it matches in the table it names, plus what
+  that table's declared foreign-key actions reach (which show as a count above the match); a text of several statements is never localised (above),
+  and an OR REPLACE that deletes a second row is not counted by SQLite, which is why the statement text is also checked for REPLACE and such a
+  statement reads the tables it names; there are no triggers (if one is ever added, every table is read); the log is trusted only when the
+  statements' counts add up to SQLite's count for the whole dry run (a write that bypassed `run()` would make every table be read); and the row COUNT of every table that was not read is compared as a last net. The unit test
   compares the narrowed result with an independent full snapshot of the whole database, and with reading every table, for ~115 requests,
   and checks a mixed script of statements against full snapshots with rowids. **Any new write path must go through `DB.run` / `DB.rows`.**
   Tests: `assistant-accounting.test.js` (unit) and "Also Changes" in `assistant-admin-requests.spec.js` (the three PI cases, the delete
@@ -1067,6 +1124,35 @@ always drops and after-start always keeps; that was only the factory default.)
   `choice`). Its quantity and rate are locked while it is cancelled (S3). Since ruling A1 every
   service-entry command needs Admin Mode, which is why lowering a live entry's charge (S4) and
   waiving one have no separate check of their own and the no-Admin-Mode wording is gone.
+
+### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)
+
+The Edit Booking dialog sends the stored value of every field, so a rule on an edit compares with what is stored ("Sent versus changed"). Four more
+cases of it, each with a unit test in `commands-booking-leftovers.test.js` and a browser one in `booking-leftovers.spec.js`:
+
+- **The lab (ruling B19, `labRaw`).** `overlay` keeps the lab text EXACTLY as it arrived (`labRaw`) beside the trimmed one `h.line` makes, and `checkLab`
+  takes it as its fifth argument. A booking holding `BioLab ` (a stray space, another lab at another discount) keeps it when the value is an exact echo
+  of the stored text (`raw === stored`). The same text without its stray space, when a lab on the list is spelled exactly so, is a lab being CHOSEN:
+  for a person (actor `ui`) it is a deliberate move and the booking is re-priced with the new lab's discount (it used to answer "done" and change
+  nothing); for the assistant it is a choice between two labs that differ only by spaces, which a value without spaces cannot say, so it is refused
+  `invalid-value` (the wording says to leave the lab out to keep the one the booking holds). A save that leaves the lab alone changes nothing.
+- **An overlap the booking already holds (ruling B20, `existingOverlap`).** `bookings.update` does not clash-check a slot that has not moved, so
+  `bookings.conflicts` for an edit (`excludeId`) whose date, times, instruments and staff equal the stored ones (`slotKept`) reports no clash and,
+  when the booking already overlaps another live booking, adds `data.existingOverlap` ("This booking already overlaps another one. It was saved that
+  way."): a note, not a clash. `holdsOverlap` is built on `findClashes` (only the two "booked" kinds count, no limit), so there is one overlap rule.
+  For the assistant while contacts are hidden it is a fixed sentence declared in `assistantFixed`, never hidden by value. The dialog shows the note in
+  place of "No conflicts with existing bookings." (`#bke-existing-overlap`).
+- **Times stored without their zero (ruling B21, `padTime`).** `"9:00"` sorts after `"10:00"` as text, so the overlap SQL compares `PADDED(col)`
+  (`'0' || col` when the text is four characters long) and `findClashes` pads the times it is given. `sameStoredTime(sent, stored)`: a sent time
+  that is the stored one apart from its padding IS the stored one (`overlay`, for the booking's times and each staff window), so an unrelated edit
+  leaves the text, the price and the clash check alone; a time a person really changes is stored padded. The dialog shows `timeShown` (`09:00`) and
+  marks the box with `data-stored`. A stored text that is not a time at all (`"9:7"`) is shown blank and left OUT of what is sent while the box is
+  untouched (`timeSent`, and for a staff window `storedStart` / `storedEnd` with `startTouched` / `endTouched` in `m._bom.staffWindows`); a staff entry
+  that leaves out its `start` or `end` keeps what is stored for a person already on the booking (`overlay`), and a blank or null one is still the whole
+  booking window. A new Edit form with a time or a date must do the same.
+- **Screens.** Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking (a `Cancelled` badge, `Cancelled · charged` when the
+  charge stands, the row dim); the project `<select>` of both booking dialogs appends `(Archived)`; `grantSelectField(..., { keepMissing: true })` keeps
+  a grant id with no grant behind it as "Grant no longer on record".
 
 ### Dates are local calendar days, never UTC instants
 

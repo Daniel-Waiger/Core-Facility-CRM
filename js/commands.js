@@ -2842,5 +2842,5 @@
   }
 
   // `ASSISTANT_SAYS`: the fixed sentences an assistant whose contacts are hidden is told (a test reads them to see that every code has one).
-  global.Commands = { define, has, list, run, runExternal, forPerson, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
+  global.Commands = { define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
 })(window);

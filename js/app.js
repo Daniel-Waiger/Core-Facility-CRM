@@ -3448,8 +3448,8 @@
         return `<div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
           <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
-          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
-          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px"${dis} />
+          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}"${win.storedStart !== undefined ? dateStored(win.storedStart) : ''} placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
+          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}"${win.storedEnd !== undefined ? dateStored(win.storedEnd) : ''} placeholder="full booking" style="width:105px"${dis} />
           <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">—</span>
           <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
         </div>`;
@@ -3664,9 +3664,9 @@
       const amtEl = e.target.closest('.bom-amount');
       if (amtEl) { m._bom.instrAmounts[amtEl.dataset.id] = Number(amtEl.value) || 0; recalc(); return; }
       const stEl = e.target.closest('.bom-staff-start');
-      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; recalc(); return; }
+      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; m._bom.staffWindows[stEl.dataset.id].startTouched = true; recalc(); return; }
       const etEl = e.target.closest('.bom-staff-end');
-      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; recalc(); return; }
+      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; m._bom.staffWindows[etEl.dataset.id].endTouched = true; recalc(); return; }
     });
   }
 
@@ -3703,7 +3703,14 @@
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
     m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
-    (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: timeShown(row.start_time), end: timeShown(row.end_time) }; });
+    // A stored window time the box cannot show (it is not a time of day, "9:7") is kept beside the shown, blank one: while the person has not
+    // touched that box it is left out of what is sent, so the command keeps what is stored, the same as the booking's own start and end (timeSent).
+    (opts.staffDetails || []).forEach((row) => {
+      m._bom.staffWindows[row.person_id] = {
+        start: timeShown(row.start_time), end: timeShown(row.end_time),
+        storedStart: row.start_time == null ? '' : String(row.start_time), storedEnd: row.end_time == null ? '' : String(row.end_time)
+      };
+    });
 
     const refreshBom = () => { renderBomRows(m, ids); recomputeBomTotals(m, ids); renderBookingConflicts(m, ids); };
 
@@ -3774,7 +3781,12 @@
       input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
       input.staff = readTokenIds(m, 'staff').map((id) => {
         const w = m._bom.staffWindows[id] || {};
-        return { id, start: w.start || '', end: w.end || '' };
+        const entry = { id };
+        // A window time that was stored in a shape the box cannot show and is untouched is left out, so it stays as stored.
+        const keep = (shown, stored, touched) => !touched && !shown && !!stored && !timeShown(stored);
+        if (!keep(w.start, w.storedStart, w.startTouched)) entry.start = w.start || '';
+        if (!keep(w.end, w.storedEnd, w.endTouched)) entry.end = w.end || '';
+        return entry;
       });
       if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
       const disc = el('discount');

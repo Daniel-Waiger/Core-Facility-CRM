@@ -85,6 +85,29 @@ describe('D2: the live clash check agrees with Save about a slot that has not mo
     assert.equal(d.existingOverlap, NOTE);
     ok('bookings.update', { id: b, title: 'B renamed', date: '2027-03-01', start: '11:00', end: '12:30', instruments: [{ id: ids.scopeA }] });
   });
+  test('merged with the contact hiding: the assistant is given the note as a fixed sentence, no clash list, and no Other ID can hide or confirm it', async () => {
+    const ask = async (other) => {
+      DB.run("UPDATE people SET other_id=? WHERE id=?", [other, ids.sam]);
+      return Commands.runExternal('bookings.conflicts', { date: '2027-03-01', start: '11:00', end: '12:30', instrumentIds: [ids.scopeA], excludeId: b }, {}, { admin: false });
+    };
+    const base = await ask('QX-4417-R');
+    assert.equal(base.ok, true, JSON.stringify(base));
+    assert.equal(base.data.existingOverlap, NOTE);
+    assert.deepEqual(base.data.clashes, []);
+    assert.ok(!('conflicts' in base.data));
+    for (const guess of [NOTE.replace(/[^A-Za-z0-9]/g, ''), 'ALREADYOVERLAPSANOTHERONE', 'THISBOOKINGALREADYOVERLAPS']) {
+      assert.deepEqual(JSON.stringify(await ask(guess)), JSON.stringify(base), guess);
+    }
+  });
+  test('a moved slot for the assistant gives the structured clashes beside the padded-time overlap rule', async () => {
+    DB.run("UPDATE meetings SET start_time='9:00', end_time='10:30' WHERE id=?", [a]); // stored without the leading zero
+    const r = await Commands.runExternal('bookings.conflicts', { date: '2027-03-01', start: '10:00', end: '10:20', instrumentIds: [ids.scopeA] }, {}, { admin: false });
+    assert.equal(r.ok, true);
+    const hit = r.data.clashes.find((c) => c.kind === 'instrument-booked');
+    assert.ok(hit, JSON.stringify(r.data));
+    assert.equal(hit.title, 'A');
+    assert.ok(!('existingOverlap' in r.data));
+  });
   test('moved (a time or the instrument list): the clash is reported and Save refuses it, with no note', () => {
     for (const extra of [{ start: '11:30' }, { end: '12:00' }, { instrumentIds: [ids.scopeA, ids.prepB] }]) {
       const d = check(extra);
@@ -127,11 +150,49 @@ describe('D3: a stored time without its leading zero is the same time as the pad
     assert.equal(ok('bookings.price', sendBack()).data.frozen, true);
     assert.deepEqual(ok('bookings.conflicts', { date: '2027-03-01', start: '09:00', end: '10:30', instrumentIds: [ids.scopeA], staffIds: [ids.sam], excludeId: id }).data.conflicts, []);
   });
+  test('L2: a staff window time that is not a time at all ("9:7") stays as stored when the entry leaves it out; blank or a real time changes it', () => {
+    DB.run("UPDATE meeting_staff SET start_time='9:7', end_time='10:0' WHERE meeting_id=?", [id]);
+    DB.run("UPDATE meetings SET start_time='09:00', end_time='10:30' WHERE id=?", [id]);
+    const before = row(id);
+    const left = ok('bookings.update', { id, title: 'Again', staff: [{ id: ids.sam }] });
+    assert.equal(left.data.repriced, false, 'nothing that prices changed');
+    const win = () => DB.row('SELECT start_time, end_time FROM meeting_staff WHERE meeting_id=?', [id]);
+    assert.deepEqual([win().start_time, win().end_time], ['9:7', '10:0']);
+    assert.equal(row(id).total_cost, before.total_cost);
+    assert.equal(ok('bookings.price', { id, staff: [{ id: ids.sam }] }).data.frozen, true);
+    // a key sent as blank is the whole booking window, as it always was; the other key left out stays
+    ok('bookings.update', { id, staff: [{ id: ids.sam, start: '' , end: '' }] });
+    assert.deepEqual([win().start_time, win().end_time], ['', '']);
+    // a person who is new to the booking has nothing stored to keep
+    DB.run("UPDATE meeting_staff SET start_time='9:7' WHERE meeting_id=?", [id]);
+    ok('bookings.update', { id, staff: [{ id: ids.sam, start: '09:15', end: '10:00' }] });
+    assert.deepEqual([win().start_time, win().end_time], ['09:15', '10:00']);
+  });
   test('a time the person really changes is stored padded, and then the clash check runs', () => {
     const r = run('bookings.update', sendBack({ end: '11:00' })); assert.equal(r.ok, false, JSON.stringify(r)); assert.equal(r.errors[0].code, 'conflict');
     DB.run('UPDATE meetings SET is_cancelled=1 WHERE id=?', [other]);
     ok('bookings.update', sendBack({ start: '08:00', end: '09:45', staff: [{ id: ids.sam, start: '08:30', end: '09:30' }] }));
     assert.equal(row(id).start_time, '08:00');
     assert.equal(row(id).end_time, '09:45');
+  });
+});
+
+describe('L3: what the assistant is told about the clash check, in plain words', () => {
+  const text = () => Commands.list({ assistant: true }).find((c) => c.name === 'bookings.conflicts').description;
+  test('the tool text says the clashes come as a list of entries while contact details are hidden, and what an entry holds', () => {
+    const d = text();
+    assert.match(d, /clashes come as a list of entries/);
+    assert.match(d, /kind of clash, a fixed sentence for that kind, the instrument or staff member, the other booking's title, start and end times, and the limit in minutes or hours/);
+    assert.match(d, /instruments marked Maintenance or Down come in `unavailable`/);
+    assert.match(d, /not as sentences/);
+  });
+  test('the tool text says an edit whose slot has not moved reports no clash, and that a note says when it already overlaps another booking', () => {
+    const d = text();
+    assert.match(d, /date, times, instruments and staff have not moved, no clash is reported/);
+    assert.match(d, /already overlaps another booking, `existingOverlap` says so/);
+  });
+  test('the tool text for a staff window says a left-out time keeps what is stored', () => {
+    const d = JSON.stringify(Commands.list({ assistant: true }).find((c) => c.name === 'bookings.update').inputSchema);
+    assert.match(d, /leave a time out to keep what is stored/i);
   });
 });

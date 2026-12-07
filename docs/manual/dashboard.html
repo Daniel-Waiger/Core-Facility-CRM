@@ -93,7 +93,7 @@
       <p>The dialog has these sections:</p>
       <ul>
         <li><strong>Milestones Due Today</strong>: the milestones with today as the due date.</li>
-        <li><strong>Bookings Today</strong>: the bookings with today as the date.</li>
+        <li><strong>Bookings Today</strong>: the bookings with today as the date. The dialog marks a cancelled booking with a <strong>Cancelled</strong> badge. The badge reads <strong>Cancelled · charged</strong> if the charge stands. The row of a cancelled booking is dim.</li>
         <li><strong>Overdue Action Items</strong>: the overdue milestones. The section shows 10 milestones at most, with the earliest due date first. If no milestone is overdue, the dialog does not show this section.</li>
         <li><strong>Active Projects</strong>: the projects with the status <code>Active</code>. The section shows 6 projects at most.</li>
       </ul>
@@ -123,6 +123,7 @@
         <li>The project of the booking (<q data-app-text>Facility-wide</q> if the booking has no project)</li>
         <li>The instruments of the booking</li>
         <li>The staff of the booking</li>
+        <li>A <strong>Cancelled</strong> badge if the booking is cancelled. The badge reads <strong>Cancelled · charged</strong> if the charge stands. The tooltip of the badge says if the charge stands or if the app dropped it.</li>
       </ul>
       <p>Click a booking to open <strong>Edit Booking</strong>. The card leaves out the milestones and bookings of archived projects.</p>
       <p>The card does not have the overdue list or the active projects. To see them, click <strong>Agenda</strong> on the <strong>Calendar</strong> screen.</p>

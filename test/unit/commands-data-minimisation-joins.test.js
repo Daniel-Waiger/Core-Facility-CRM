@@ -330,3 +330,69 @@ describe('4. the steered walk over the clashes: every number the answer holds, s
     assert.ok(caught.problems.length > 0, 'a stored limit of 1440 inside a sentence is told by a Work ID of 1440');
   });
 });
+
+/* ---------------- 5. the wording a refusal gives (L1 of 1.16.1) ---------------- */
+
+describe('5. the wording of a refusal: a stored name is looked at on its own, never inside one sentence with the code\'s words', () => {
+  const labs = () => Commands.knownLabs();
+  const refuse = (trusted, groupOrg) => ext('bookings.create', { title: 'Join', date: '2027-03-01', groupOrg }, trusted);
+
+  test('the refusal of a lab lists the labs, and a contact value that runs across "of:" and a lab name hides nothing and tells nothing', async () => {
+    const names = labs();
+    assert.ok(names.length >= 2, 'the sample data has labs');
+    clearContacts();
+    const base = await refuse(HIDE, 'No Such Lab');
+    assert.equal(base.ok, false);
+    const text = base.errors[0].message;
+    names.forEach((n) => assert.ok(text.includes(n), `${n} is listed: ${text}`));
+    const tokens = tokensOf(text);
+    const guesses = new Set();
+    names.forEach((n) => {
+      const t = tokensOf(n);
+      ['of', 'one', 'oneof', 'name', 'list', 'lab'].forEach((w) => { guesses.add(w + t.join('')); guesses.add(w + t[0]); });
+      guesses.add(t.join('') + 'Send'); guesses.add(t.join('') + 'or');
+    });
+    tokens.forEach((a, i) => { if (tokens[i + 1]) guesses.add(a + tokens[i + 1]); });
+    const hay = storedTexts();
+    let planted = 0; const problems = [];
+    for (const g of [...guesses].filter((x) => norm(x).length >= 4 && !hay.includes(norm(x)))) {
+      for (const col of ['other_id', 'work_id']) {
+        clearContacts(); setContact(col, g); planted += 1;
+        const got = await refuse(HIDE, 'No Such Lab');
+        if (JSON.stringify(got) !== JSON.stringify(base)) problems.push(`${col}=${g}: ${got.errors[0].message}`);
+      }
+    }
+    clearContacts();
+    assert.ok(planted > 40, `planted only ${planted}`);
+    assert.deepEqual(problems.slice(0, 5), []);
+  });
+
+  test('a lab name that is itself a contact value is hidden, on its own, and the rest of the sentence is untouched', async () => {
+    const names = labs();
+    clearContacts(); setContact('other_id', names[0].replace(/\s+/g, '').toUpperCase().padEnd(4, 'X'));
+    const got = await refuse(HIDE, 'No Such Lab');
+    assert.ok(got.errors[0].message.includes(H) || !got.errors[0].message.includes(names[0]), 'the stored lab is hidden by value');
+    assert.ok(got.errors[0].message.startsWith('That lab does not match exactly one lab on the list. Send the exact name of one of: '));
+    clearContacts();
+  });
+
+  test('every wording the code gives for an assistant is pieces or words of its own: no stored text inside a template string', () => {
+    const fs = require('node:fs'); const path = require('node:path');
+    const dir = path.join(__dirname, '..', '..', 'js');
+    const bad = [];
+    fs.readdirSync(dir).filter((f) => /^commands.*\.js$/.test(f)).forEach((f) => {
+      const src = fs.readFileSync(path.join(dir, f), 'utf8');
+      // an `assistant: { message: ... }` whose text is a template string or a concatenation with a ${...} or a join is a sentence of words and stored text
+      const re = /assistant:\s*\{\s*message:\s*(`[^`]*`|[^}]*\.join\()/g;
+      let m;
+      while ((m = re.exec(src))) {
+        const body = m[1];
+        if (/\$\{/.test(body) || /\.join\(/.test(body)) {
+          if (f === 'commands.js' && /op\.value/.test(body)) continue; // the options of a choice are the code's own words ('keep', 'waive')
+          bad.push(`${f}: ${body.slice(0, 80)}`);
+        }
+      }
+    });
+    assert.deepEqual(bad, []);
+  });
+});
