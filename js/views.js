@@ -1964,6 +1964,112 @@
     </div>`;
   }
 
+  /* The Device Sync card (Settings). Drawn only where device sync can run: a cloud storage is built in
+     (Sync.status().available), this is not the demo sandbox and not a browser without storage. Every
+     string it shows that came from the sync engine (the account, a device name, a message) is
+     untrusted: it is escaped, and a device name has its hidden characters made visible. Setting up,
+     joining, changing the passphrase, resetting the cloud copy and settling a difference need Admin
+     Mode (app.js ADMIN_ACTS); Sync Now, Reconnect, Reload and turning sync off never do. A tab that is
+     read-only (the database is open in another tab) does not sync at all: the card says so and
+     offers nothing. */
+  const SYNC_READ_ONLY_HINT = 'This tab is read-only because the database is open in another tab. Device sync runs in that tab.';
+  function syncTabGate() { return global.DB.isReadOnly ? ` disabled data-read-only-gate title="${esc(SYNC_READ_ONLY_HINT)}"` : ''; }
+  // Whether device sync could run in this browser at all (a cloud storage is built in, not the demo
+  // sandbox, not the in-memory session). A read-only tab does not start the engine, so its status
+  // says "not available"; this is how it knows to draw the card that says why nothing can be done here.
+  function syncOffered() {
+    const S = global.Sync;
+    if (!S || global.IS_DEMO || typeof S.adapters !== 'function' || !S.adapters().length) return false;
+    try { return global.DB.isMemoryOnly() !== true; } catch (_) { return false; }
+  }
+  const syncWhen = (at) => { const d = new Date(at); return at && !isNaN(d.getTime()) ? d.toLocaleString() : ''; };
+  const syncName = (name) => esc(global.UI.visibleText(name || ''));
+  // One sentence per state, for the card's status line. Plain text; escaped where it is drawn.
+  function syncStateText(s) {
+    const msg = s.error && s.error.message ? s.error.message : '';
+    switch (s.state) {
+      case 'synced': return 'Up to date.';
+      case 'syncing': return 'Syncing…';
+      case 'offline': return 'Offline. Changes stay on this device and are sent when the connection returns.';
+      case 'needs-sign-in': return 'Signed out of the cloud storage. Reconnect to keep syncing; nothing is lost meanwhile.';
+      case 'update-ready': return 'Changes from another device are ready. They are applied as soon as the open dialog is closed.';
+      case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
+      case 'needs-app-update': return 'Another device uses a newer version of the app. Reload to update this one and keep syncing.';
+      case 'needs-rejoin': return msg || 'This device must join the synced copy again.';
+      case 'error': return 'Sync stopped: ' + (msg || 'something went wrong.') + ' It is tried again at the next check.';
+      default: return '';
+    }
+  }
+  function deviceSyncCard() {
+    const S = global.Sync;
+    if (!S || global.IS_DEMO) return '';
+    const s = S.status();
+    const readOnly = !!global.DB.isReadOnly;
+    if (!s.available && !(readOnly && syncOffered())) return '';
+    const head = `<div class="card-title">${ic('layers')} Device Sync</div>`;
+    const intro = '<div class="faint small mb-8">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
+    if (!s.available) {
+      return `
+    <div class="card mb-16" id="device-sync-card">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        <div class="admin-hint" id="sync-read-only" data-read-only-note>${esc(SYNC_READ_ONLY_HINT)}</div>
+        <button class="btn btn-secondary btn-sm" data-act="sync-now"${syncTabGate()}>${ic('clock')} Sync Now</button>
+      </div>
+    </div>`;
+    }
+    const note = adminNote('Setting up, joining, changing the passphrase, resetting the cloud copy and choosing which data to keep need Admin Mode. Sync Now, Reconnect and turning sync off never do.', 'sync-admin-note');
+    if (!s.enabled) {
+      return `
+    <div class="card mb-16" id="device-sync-card" data-sync-state="off">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        ${note}
+        <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync')}>${ic('layers')} Set Up Device Sync</button>
+      </div>
+    </div>`;
+    }
+    const adapter = S.adapters().find((a) => a.id === s.adapterId);
+    const rows = [
+      ['Cloud Storage', esc(adapter ? adapter.label : s.adapterId || '')],
+      ['Account', s.account ? esc(s.account) : '<span class="faint">Not signed in yet</span>'],
+      ['This Device', syncName(s.deviceName)],
+      ['Last Synced', syncWhen(s.lastSyncedAt) ? esc(syncWhen(s.lastSyncedAt)) : '<span class="faint">Not yet</span>'],
+    ];
+    // The one action that answers the state the card is in.
+    let stateAct = '';
+    if (s.state === 'needs-sign-in') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>`;
+    else if (s.state === 'conflict') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-resolve"${syncTabGate() || gate('choose which synced data to keep')}>${ic('alert')} Resolve</button>`;
+    else if (s.state === 'needs-app-update') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reload">${ic('compass')} Reload</button>`;
+    else if (s.state === 'needs-rejoin') {
+      stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync')}>${ic('layers')} ${s.error && s.error.code === 'no-vault' ? 'Set Up' : 'Join Again'}</button>`;
+    }
+    return `
+    <div class="card mb-16" id="device-sync-card" data-sync-state="${esc(s.state)}">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        ${note}
+        <div class="ar-list mb-8" id="sync-details">
+          ${rows.map(([k, v]) => `<div class="ar-row"><div class="ar-k">${k}</div><div class="ar-v">${v}</div></div>`).join('')}
+        </div>
+        <div class="assistant-status sync-status mb-8" id="sync-state" data-status="${esc(s.state)}" role="status">
+          <span class="ast-dot" aria-hidden="true"></span>
+          <span class="sync-state-text">${esc(syncStateText(s))}</span>
+        </div>
+        <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
+          ${stateAct}
+          <button class="btn btn-secondary btn-sm" data-act="sync-now"${syncTabGate()}>${ic('clock')} Sync Now</button>
+          <button class="btn btn-secondary btn-sm" data-act="sync-change-passphrase"${syncTabGate() || gate('change the sync passphrase')}>${ic('edit')} Change Passphrase</button>
+          <button class="btn btn-secondary btn-sm" data-act="sync-reset"${syncTabGate() || gate('reset the cloud copy')}>${ic('trash')} Reset Cloud Copy</button>
+          <button class="btn btn-ghost btn-sm" data-act="sync-off"${syncTabGate()}>${ic('x')} Turn Off Device Sync</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
   /* The Security Flags card (Settings). Visible to everyone; clearing it needs Admin Mode. Reads the
      security_flags table directly (the same way Recent Assistant Changes reads change_log): it holds
      no copy of any text, only when, who, which record and field, and how many characters. */
@@ -2039,6 +2145,7 @@
       FROM grants g ORDER BY g.is_retired ASC, g.name ASC`);
     const grantDisplay = global.DB.getConfig('grant_display', 'name');
     const assistant = assistantCard();
+    const deviceSync = deviceSyncCard();
     const securityFlags = securityFlagsCard();
     const bookingTags = bookingTagsCard();
     const tiers = global.DB.rows(`
@@ -2342,7 +2449,7 @@
       </div>
     </div>
 
-    ${assistant}
+    ${deviceSync}${assistant}
 
     ${bookingTags}
 
@@ -2389,6 +2496,8 @@
     adminGateField: gateField,
     adminNote,
     assistantCard,
+    deviceSyncCard,
+    syncStateText,
     navCalendar,
     calToday,
     statusBadge,

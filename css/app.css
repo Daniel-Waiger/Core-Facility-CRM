@@ -225,6 +225,20 @@ body {
 .saved-dot.readonly { color: var(--warning); }
 .saved-dot.readonly .dot { background: var(--warning); }
 @keyframes pulse { 0% { opacity: 0.5; } 50% { opacity: 1; } 100% { opacity: 0.5; } }
+/* Device sync indicator (beside the saved dot, only while this tab syncs). The state is in words; the dot says it again. */
+.sync-indicator { font: inherit; font-size: 12px; color: var(--text-muted); display: inline-flex; align-items: center; gap: 7px; background: none; border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.sync-indicator:hover { background: var(--surface-2); }
+.sync-indicator .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+.sync-indicator[data-state="syncing"] .dot { background: var(--primary); animation: pulse 1s infinite; }
+.sync-indicator[data-state="offline"] .dot, .sync-indicator[data-state="update-ready"] .dot { background: var(--warning); }
+.sync-indicator[data-state="needs-sign-in"], .sync-indicator[data-state="conflict"], .sync-indicator[data-state="needs-rejoin"],
+.sync-indicator[data-state="needs-app-update"], .sync-indicator[data-state="error"] { color: var(--danger); border-color: var(--danger); }
+.sync-indicator[data-state="needs-sign-in"] .dot, .sync-indicator[data-state="conflict"] .dot, .sync-indicator[data-state="needs-rejoin"] .dot,
+.sync-indicator[data-state="needs-app-update"] .dot, .sync-indicator[data-state="error"] .dot { background: var(--danger); }
+.sync-status[data-status="synced"] .ast-dot { background: var(--success); }
+.sync-status[data-status="syncing"] .ast-dot, .sync-status[data-status="offline"] .ast-dot, .sync-status[data-status="update-ready"] .ast-dot { background: var(--warning); }
+.sync-status[data-status="needs-sign-in"] .ast-dot, .sync-status[data-status="conflict"] .ast-dot, .sync-status[data-status="needs-rejoin"] .ast-dot,
+.sync-status[data-status="needs-app-update"] .ast-dot, .sync-status[data-status="error"] .ast-dot { background: var(--danger); }
 
 /* Admin Mode switch (top bar, every screen). The state is written in words ("On" / "Off"), the
    thumb position and a filled track say it again: colour is never the only signal. */
@@ -1050,6 +1064,7 @@ textarea.input { resize: vertical; min-height: 74px; }
   .topbar .crumb { font-size: 16px; }
   .saved-dot { font-size: 15px; }
   .saved-dot .dot { width: 9px; height: 9px; }
+  .sync-indicator { font-size: 15px; }
   .admin-switch { font-size: 15px; }
 
   .main-inner {

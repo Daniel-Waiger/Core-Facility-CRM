@@ -40,6 +40,9 @@
     // screen from the fresh copy.
     onMultiTabState(readOnly, opts) {
       UI.setSavedState(readOnly ? 'readonly' : 'saved');
+      // Device sync runs only in the tab that may write: a tab that lost that stops syncing at its next step, and a tab that gained it
+      // starts (see onSyncTabChange).
+      onSyncTabChange(readOnly, opts);
       if (readOnly) {
         showReadOnlyTabBanner();
         // `promoteFailed` means this tab was ALREADY read-only and just failed another attempt to
@@ -706,7 +709,7 @@
         };
         if (hasAnythingToClear()) {
           if (!requireAdmin('clear the data already in this browser')) return;
-          UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, and bookings currently stored in this browser. This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
+          UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, and bookings currently stored in this browser. This cannot be undone.' + syncReachSentence(), { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
             if (ok) proceed();
           });
         } else {
@@ -854,7 +857,7 @@
   async function performBackupDownload(kind) {
     const data = await DB.buildBackup();
     const json = JSON.stringify(data);
-    const namePart = kind === 'auto' ? 'autobackup' : kind === 'pre-restore' ? 'pre-restore-backup' : 'backup';
+    const namePart = kind === 'auto' ? 'autobackup' : kind === 'pre-restore' ? 'pre-restore-backup' : kind === 'pre-sync' ? 'pre-sync-backup' : 'backup';
     // UI.ymd, not toISOString().slice(0,10) — see CLAUDE.md's "Dates are local calendar days".
     // This one is not cosmetic: the silent auto-backup writes
     // `core-facility-autobackup-<dateStamp>.json` into the user's chosen folder, so a stamp that
@@ -899,6 +902,7 @@
     if (kind === 'auto') UI.storage.setItem('last-auto-backup-at', new Date().toISOString());
     UI.toast(kind === 'auto' ? 'Automatic backup downloaded (set a silent backup folder in Settings to skip the download prompt)'
       : kind === 'pre-restore' ? 'Safety copy of current data downloaded before restoring'
+      : kind === 'pre-sync' ? 'Safety copy of this device\u2019s data downloaded'
       : 'Complete backup exported');
   }
 
@@ -1209,9 +1213,14 @@
     const demoFirstOpen = window.IS_DEMO && !hasAnyData();
     if (window.IS_DEMO) await DB.seedSampleData();
 
+    // Device sync: fetch what another device sent before the first screen is drawn (at most 3 seconds), so a tablet opens on current
+    // data. Nothing waits when sync is not available here or not turned on.
+    await startDeviceSync({ atBoot: true });
+
     renderShell();
     wireGlobal();
     initRouting();
+    wireDeviceSync();
     startAssistantBridge();
     watchDemoDay();
 
@@ -1449,7 +1458,20 @@
     'assistant-code-generate': 'make a new pairing code',
     'assistant-code-copy': 'copy the pairing code',
     'assistant-contacts-on': 'let the assistant see contact details',
-    'assistant-admin-on': 'let the assistant request admin changes'
+    'assistant-admin-on': 'let the assistant request admin changes',
+    // Device Sync (a Settings card like the others): setting up or joining, changing the passphrase, resetting the cloud copy and choosing
+    // which data to keep after a difference need Admin Mode, both the control that opens each dialog and the dialog's own button. Sync Now,
+    // Reconnect, Reload and turning sync off are open to everyone (sync-now, sync-reconnect, sync-reload, sync-off).
+    'sync-setup': 'set up or join device sync',
+    'sync-setup-save': 'set up or join device sync',
+    'sync-join-save': 'set up or join device sync',
+    'sync-change-passphrase': 'change the sync passphrase',
+    'sync-passphrase-save': 'change the sync passphrase',
+    'sync-reset': 'reset the cloud copy',
+    'sync-reset-save': 'reset the cloud copy',
+    'sync-resolve': 'choose which synced data to keep',
+    'sync-keep-mine': 'choose which synced data to keep',
+    'sync-use-theirs': 'choose which synced data to keep'
   };
 
   // Single place wireGlobal's click handler routes every data-act exception through, sync or
@@ -1488,6 +1510,8 @@
       return await runCommandLoop(name, input, opts);
     } finally {
       commandBusy = false;
+      // A copy received from another device may have been waiting for the command to finish.
+      pokeSync();
     }
   }
   async function runCommandLoop(name, input, opts) {
@@ -1565,7 +1589,7 @@
         return;
       }
       case 'clear-data': {
-        UI.confirmModal('Clear All Facility Data', 'Are you sure you want to delete all projects, people, instruments, milestones, and bookings? This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then(async (yes) => {
+        UI.confirmModal('Clear All Facility Data', 'Are you sure you want to delete all projects, people, instruments, milestones, and bookings? This cannot be undone.' + syncReachSentence(), { danger: true, confirmText: 'Delete Everything' }).then(async (yes) => {
           if (yes && requireAdmin('clear all data')) {
             // Item 4 (second review): clearAllData() now propagates an upload-deletion failure
             // instead of swallowing it — report that honestly rather than claiming success.
@@ -1599,6 +1623,22 @@
       case 'assistant-contacts-off': return hideAssistantContacts();
       case 'assistant-admin-on': return allowAssistantAdmin(el);
       case 'assistant-admin-off': return stopAssistantAdmin();
+      case 'sync-setup': return startSyncSetup();
+      case 'sync-setup-save': return syncSetUpSave();
+      case 'sync-join-save': return syncJoinSave();
+      case 'sync-now': return syncNowClicked();
+      case 'sync-reconnect': return syncReconnect();
+      case 'sync-reload': return syncReload();
+      case 'sync-off': return syncTurnOff();
+      case 'sync-change-passphrase': return openSyncPassphraseDialog();
+      case 'sync-passphrase-save': return syncPassphraseSave();
+      case 'sync-reset': return openSyncResetDialog();
+      case 'sync-reset-save': return syncResetSave();
+      case 'sync-resolve': return openSyncConflictDialog();
+      case 'sync-keep-mine': return syncKeepMine();
+      case 'sync-use-theirs': return syncUseTheirs();
+      case 'sync-pass-toggle': return toggleSyncPassphrases(el);
+      case 'sync-indicator': return syncIndicatorClicked();
       case 'save-group-discounts': return saveGroupDiscounts();
       case 'save-category-policies': return saveCategoryPolicies();
       case 'rename-org': return renameOrgFromSettings();
@@ -4541,6 +4581,9 @@
     if (!file) return;
     const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '');
     if (!isPdf) { UI.toast('Drop a PDF file to log it as a research output.', 'error'); return; }
+    // The file's record is written before the file itself is stored: a copy received from another device in between would remove the
+    // file it does not know about. Device sync waits until this is done (see syncGateOpen).
+    fileImports += 1;
     try {
       const pid = Number(projectId) || ctx.project;
       const name = file.name;
@@ -4568,6 +4611,9 @@
       refresh();
     } catch (err) {
       handleActError(err);
+    } finally {
+      fileImports -= 1;
+      pokeSync();
     }
   }
 
@@ -4601,6 +4647,10 @@
   }
 
   async function fSave() {
+    fileImports += 1;
+    try { await fSaveNow(); } finally { fileImports -= 1; pokeSync(); }
+  }
+  async function fSaveNow() {
     const m = UI.topModal();
     const fileInput = m.querySelector('#f-file');
     const link = m.querySelector('#f-link').value.trim();
@@ -4745,7 +4795,7 @@
       // the auto-backup skip uses (hasAnyData), so an empty/fresh DB doesn't produce a pointless
       // download or hold up the confirm dialog with a promise that has nothing to protect.
       const willSafetyBackup = hasAnyData();
-      const body = `Restoring will replace your current database with the uploaded file (current → backup):<br><br>${previewRows}${meta ? `<br><br>${esc(meta)}` : ''}<br><br>${willSafetyBackup ? 'A safety copy of your current data will be downloaded first. ' : ''}Continue?`;
+      const body = `Restoring will replace your current database with the uploaded file (current → backup):<br><br>${previewRows}${meta ? `<br><br>${esc(meta)}` : ''}<br><br>${willSafetyBackup ? 'A safety copy of your current data will be downloaded first. ' : ''}${syncReachSentence().trim() ? syncReachSentence().trim() + ' ' : ''}Continue?`;
       const ok = await UI.confirmModal('Restore Facility Backup', body, { danger: true, confirmText: 'Restore' });
       if (!ok) return;
       if (!requireAdmin('restore a backup')) return;
@@ -4983,6 +5033,523 @@
     Bridge.setAdminRequestsAllowed(false);
     UI.toast('The assistant can no longer request admin changes');
     refresh();
+  }
+
+  /* ---------------- Device Sync (Settings card, top-bar indicator, conflict dialog) ----------------
+     The engine (js/sync.js) holds every rule: when to check, what to send, what to receive, when to ask. This is the screen's half: it
+     starts the engine in the one tab that may write, tells it when replacing the database is safe (the gate), draws the card, the
+     indicator and the dialogs, and redraws the screen after a copy from another device was applied. Nothing here is visible, and
+     nothing runs, unless a cloud storage is built in (Sync.status().available); none is before phase 5 of the plan
+     (docs/plans/device-sync-architecture.md), so today this changes nothing a person sees.
+     Every text the engine hands over (a device name, the account, a message) came from another device, the provider or an error,
+     and is escaped wherever it is drawn; a device name also has its hidden characters made visible (UI.visibleText).
+     A passphrase is read from its box and handed to the engine, and is never logged, shown in a toast, stored or echoed. */
+
+  // Test hook: a stand-in cloud storage, only when the page's harness set window.__CFT_TEST_HOOKS__ and handed an adapter over before
+  // the scripts loaded (test/browser/sync.spec.js). Read once, when this file loads. Nothing in the app sets either.
+  const SYNC_TEST_ADAPTER = (global.__CFT_TEST_HOOKS__ === true && global.__CFT_SYNC_TEST_ADAPTER__ && typeof global.__CFT_SYNC_TEST_ADAPTER__ === 'object')
+    ? global.__CFT_SYNC_TEST_ADAPTER__ : null;
+  let syncTestAdapterRegistered = false;
+  let syncRunning = false;      // the engine was started in this tab (and the tab may write)
+  let syncWired = false;
+  let syncActionBusy = false;   // one sync action from the screen at a time
+  let fileImports = 0;          // attachments being stored right now (their record is written before the file)
+  let syncPokeTimer = null;
+  // A tab that has just opened can learn a moment later that another tab of the app was already open and is the one that saves (the
+  // database's tab guard asks the other tabs). Sync waits that long before its first word to the cloud, so a second tab never syncs.
+  const SYNC_TAB_SETTLE_MS = 300;
+  const SYNC_BOOT_WAIT_MS = 3000;
+
+  const syncStatus = () => (global.Sync ? Sync.status() : { available: false, enabled: false, state: 'off' });
+  const syncOn = () => { const s = syncStatus(); return !!(s.available && s.enabled); };
+  // The sentence the confirmations of Clear All Data and Restore Backup gain while this device syncs.
+  function syncReachSentence() {
+    return syncOn() ? ' This change will also reach the other devices that sync with this one.' : '';
+  }
+  const syncTourRunning = () => !!document.querySelector('.tour-blocker, .tour-bubble');
+  // When a copy received from another device may replace the database: no dialog open (an Edit dialog would send back what it showed),
+  // no tour, no command running, no attachment being stored. Otherwise the copy waits and the indicator says an update is ready.
+  function syncGateOpen() {
+    return !UI.topDim() && !syncTourRunning() && !commandBusy && fileImports === 0;
+  }
+  // Tells the engine that a waiting copy may be applicable now (a dialog closed, a command finished...). Cheap; batched to one call.
+  function pokeSync() {
+    if (!syncRunning || syncPokeTimer) return;
+    syncPokeTimer = setTimeout(() => { syncPokeTimer = null; try { Sync.poke(); } catch (e) { console.error('Device sync', e); } }, 0);
+  }
+  const syncWait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function registerSyncTestAdapter() {
+    if (!SYNC_TEST_ADAPTER || syncTestAdapterRegistered) return;
+    syncTestAdapterRegistered = true;
+    try { Sync.registerAdapter(SYNC_TEST_ADAPTER); } catch (e) { console.error('The test cloud storage could not be registered', e); }
+  }
+
+  // Starts the engine in this tab when it may: not the demo sandbox, not a read-only tab. At boot it waits for the first check (at most
+  // SYNC_BOOT_WAIT_MS in all); when sync is not available or not turned on, nothing waits.
+  async function startDeviceSync(opts) {
+    if (!global.Sync || window.IS_DEMO) return;
+    registerSyncTestAdapter();
+    if (DB.isReadOnly) return;
+    const atBoot = !!(opts && opts.atBoot);
+    const t0 = Date.now();
+    Sync.setGate(syncGateOpen);
+    const started = Sync.start().then((s) => {
+      if (DB.isReadOnly) { Sync.stop(); return null; }
+      if (s && s.available) syncRunning = true;
+      return s;
+    }, (e) => { console.error('Device sync could not start', e); return null; });
+    const s = await Promise.race([started, syncWait(SYNC_BOOT_WAIT_MS).then(() => null)]);
+    if (!s || !s.available || !s.enabled) { paintSyncIndicator(); return; }
+    await syncWait(SYNC_TAB_SETTLE_MS);
+    if (DB.isReadOnly) { stopSyncHere(); return; }
+    if (atBoot) {
+      const left = SYNC_BOOT_WAIT_MS - (Date.now() - t0);
+      if (left > 0) await Sync.checkAtBoot(left);
+    } else {
+      Sync.syncNow();
+    }
+    paintSyncIndicator();
+  }
+
+  function stopSyncHere() {
+    syncRunning = false;
+    try { Sync.stop(); } catch (e) { console.error('Device sync', e); }
+    paintSyncIndicator();
+  }
+
+  // From onMultiTabState: a tab that may no longer write stops syncing (the engine also stops at its next step by itself); a tab that
+  // has just become the one that writes starts.
+  function onSyncTabChange(readOnly, opts) {
+    if (!global.Sync || window.IS_DEMO) return;
+    if (readOnly) {
+      if (syncRunning) stopSyncHere();
+      repaintSyncCard();
+    } else if (opts && opts.promoted) {
+      startDeviceSync({ atBoot: false }).then(() => { if (ctx.route === 'settings' && !UI.topDim()) refresh(); else repaintSyncCard(); });
+    }
+  }
+
+  // Called once, after the shell is drawn.
+  function wireDeviceSync() {
+    if (syncWired || !global.Sync || window.IS_DEMO) return;
+    syncWired = true;
+    Sync.onChange(() => { paintSyncIndicator(); repaintSyncCard(); });
+    Sync.onApplied(afterSyncApplied);
+    const check = () => { if (syncRunning && !document.hidden && syncOn()) Sync.syncNow(); };
+    document.addEventListener('visibilitychange', check);
+    global.addEventListener('online', check);
+    setInterval(check, 60 * 1000);
+    // A dialog closing and the tour ending both take an element off the page: that is when a waiting copy may be applied.
+    new MutationObserver((records) => {
+      for (const r of records) {
+        for (const n of r.removedNodes) {
+          if (n.classList && (n.classList.contains('modal-dim') || n.classList.contains('tour-blocker') || n.classList.contains('tour-bubble'))) { pokeSync(); return; }
+        }
+      }
+    }).observe(document.body, { childList: true });
+    paintSyncIndicator();
+  }
+
+  // A copy from another device replaced the database: draw the current screen again from it (a record shown here that the other device
+  // removed falls back to its list, as a stale link does) and say so.
+  function afterSyncApplied(info) {
+    if (!document.getElementById('view')) return;
+    onHashChange();
+    refreshTodayAgenda();
+    const name = info && typeof info.deviceName === 'string' && info.deviceName ? UI.visibleText(info.deviceName) : '';
+    UI.toast(name ? `Updated with changes from ${name}.` : 'Updated with changes from another device.');
+  }
+
+  /* The indicator beside the saved dot: drawn only while this tab syncs. It never flickers on the minute's check: a check that only
+     looks keeps the state it had (the engine reports "syncing" only while it sends or receives). */
+  const SYNC_LABELS = { synced: 'Synced', syncing: 'Syncing', offline: 'Offline', 'needs-sign-in': 'Reconnect to Sync', 'update-ready': 'Update Ready' };
+  function paintSyncIndicator() {
+    const dot = document.getElementById('saved-state');
+    if (!dot) return;
+    let el = document.getElementById('sync-indicator');
+    const s = syncStatus();
+    if (!(syncRunning && s.available && s.enabled && s.state !== 'off' && !DB.isReadOnly)) { if (el) el.remove(); return; }
+    if (!el) {
+      const wrap = document.createElement('span');
+      wrap.innerHTML = '<button type="button" class="sync-indicator" id="sync-indicator" data-act="sync-indicator"><span class="dot" aria-hidden="true"></span><span class="txt"></span></button>';
+      el = wrap.firstElementChild;
+      dot.parentNode.insertBefore(el, dot);
+    }
+    const label = SYNC_LABELS[s.state] || 'Needs Attention';
+    el.dataset.state = s.state;
+    el.querySelector('.txt').textContent = label;
+    el.title = s.state === 'needs-sign-in' ? 'Signed out of the cloud storage. Click to reconnect.' : (Views.syncStateText(s) || 'Device sync') + ' Click for Device Sync in Settings.';
+  }
+
+  function syncIndicatorClicked() {
+    if (syncStatus().state === 'needs-sign-in') return syncReconnect();
+    route('settings');
+    const card = document.getElementById('device-sync-card');
+    if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
+  }
+
+  // The card drawn again from the engine's status (it holds no box a person types in).
+  function repaintSyncCard() {
+    const card = document.getElementById('device-sync-card');
+    if (!card) return;
+    const wrap = document.createElement('div');
+    wrap.innerHTML = Views.deviceSyncCard();
+    const next = wrap.firstElementChild;
+    if (next) card.replaceWith(next); else card.remove();
+  }
+
+  // A read-only tab does not sync: every action says so (its controls are drawn disabled; this is for one switched back on).
+  function syncReadOnly() {
+    if (!DB.isReadOnly) return false;
+    UI.toast('This tab is read-only because the database is open in another tab. Device sync runs in that tab.', 'error');
+    return true;
+  }
+  function syncNotHere() {
+    if (syncReadOnly()) return true;
+    if (!syncRunning || !syncStatus().available) { UI.toast('Device sync is not available here.', 'error'); return true; }
+    return false;
+  }
+
+  // Runs one engine action with the dialog's buttons disabled; resolves to its answer, or null when another is still running.
+  async function syncAction(m, fn) {
+    if (syncActionBusy) return null;
+    syncActionBusy = true;
+    const buttons = m ? [...m.querySelectorAll('.foot .btn')] : [];
+    const was = buttons.map((b) => b.disabled);
+    buttons.forEach((b) => { b.disabled = true; });
+    try { return await fn(); } finally {
+      syncActionBusy = false;
+      buttons.forEach((b, i) => { b.disabled = was[i]; });
+    }
+  }
+
+  // What happens after an action the person started, when the engine found a difference it cannot settle alone.
+  function afterSyncAction(res) {
+    if (res && res.state === 'conflict') {
+      if (isAdminMode()) openSyncConflictDialog();
+      else UI.toast('This device and another device both changed the data. Turn on Admin Mode to choose which to keep.', 'error');
+    }
+  }
+
+  async function syncNowClicked() {
+    if (syncNotHere()) return;
+    const s = await Sync.syncNow();
+    if (s.state === 'conflict') return afterSyncAction(s);
+    if (s.state === 'synced') UI.toast('Up to date.');
+    else UI.toast(Views.syncStateText(s), ['offline', 'needs-sign-in', 'error', 'needs-rejoin', 'needs-app-update'].includes(s.state) ? 'error' : 'success');
+  }
+
+  async function syncReconnect() {
+    if (syncNotHere()) return;
+    const r = await syncAction(null, () => Sync.reconnect());
+    if (!r) return;
+    if (r.ok) { UI.toast('Reconnected to the cloud storage.'); afterSyncAction(r); }
+    else UI.toast(r.message || 'Could not reconnect. Try again.', 'error');
+  }
+
+  // A copy written by a newer version of the app is applied only by a newer app: reloading fetches it.
+  function syncReload() { location.reload(); }
+
+  async function syncTurnOff() {
+    if (syncNotHere()) return;
+    const yes = await UI.confirmModal('Turn Off Device Sync?',
+      'This device stops syncing. The data on this device stays as it is, and so does the copy in the cloud storage, which the other devices keep syncing with. To sync this device again later, join with the passphrase.',
+      { confirmText: 'Turn Off' });
+    if (!yes) return;
+    const r = await syncAction(null, () => Sync.turnOff());
+    if (!r) return;
+    if (!r.ok) { UI.toast(r.message || 'Device sync could not be turned off.', 'error'); return; }
+    UI.toast('Device sync is turned off on this device.');
+    refresh();
+  }
+
+  /* ---- Setting up, joining, the passphrase ---- */
+  const SYNC_FORGOTTEN = 'The passphrase cannot be recovered: without it nobody, not even this app, can open the copy in the cloud storage. If it is forgotten, sync has to be set up again from one device. Each device keeps its own data whatever happens to the cloud copy.';
+  const syncMin = () => (global.Sync && Sync.MIN_PASSPHRASE_LENGTH) || 12;
+  function syncPassField(id, label) {
+    return `<div class="field"><label for="${id}">${label}</label><input class="input" id="${id}" type="password" autocomplete="new-password" spellcheck="false" data-sync-pass /></div>`;
+  }
+  const syncShowToggle = () => `<button type="button" class="btn btn-secondary btn-sm" data-act="sync-pass-toggle" aria-pressed="false">${ic('eye')} <span>Show</span></button>`;
+  const syncNameField = () => '<div class="field"><label for="sync-device-name">This Device’s Name</label><input class="input" id="sync-device-name" maxlength="60" autocomplete="off" placeholder="e.g. Office PC or Lab Tablet" /></div>';
+
+  function toggleSyncPassphrases(el) {
+    const m = el && el.closest('.modal');
+    if (!m) return;
+    const show = el.getAttribute('aria-pressed') !== 'true';
+    m.querySelectorAll('[data-sync-pass]').forEach((i) => { i.type = show ? 'text' : 'password'; });
+    el.setAttribute('aria-pressed', show ? 'true' : 'false');
+    const label = el.querySelector('span');
+    if (label) label.textContent = show ? 'Hide' : 'Show';
+  }
+
+  // Reads a new passphrase and its repetition from the dialog; null (with the box marked and a toast) when they will not do.
+  function readNewSyncPassphrase(m, id, againId) {
+    const a = m.querySelector('#' + id); const b = m.querySelector('#' + againId);
+    if (Array.from(a.value).length < syncMin()) { a.classList.add('is-invalid'); UI.toast(`A passphrase needs at least ${syncMin()} characters.`, 'error'); return null; }
+    if (a.value !== b.value) { b.classList.add('is-invalid'); UI.toast('The two passphrases are not the same.', 'error'); return null; }
+    return a.value;
+  }
+  function readSyncDeviceName(m) {
+    const el = m.querySelector('#sync-device-name');
+    const v = el.value.trim();
+    if (!v) { el.classList.add('is-invalid'); UI.toast('Name this device, so the other devices can tell where a change came from.', 'error'); return null; }
+    return v;
+  }
+  // A refusal from the engine, said as a toast, with the box it is about marked.
+  function syncRefused(m, r, passId) {
+    UI.toast(r.message || 'Device sync could not do that.', 'error');
+    if (passId && (r.code === 'weak-passphrase' || r.code === 'wrong-passphrase' || r.code === 'invalid-passphrase')) {
+      const el = m && m.querySelector('#' + passId);
+      if (el) el.classList.add('is-invalid');
+    }
+  }
+
+  // Set Up (and Join Again): sign in to the cloud storage first, then offer to start the synced copy or to join the one that is there.
+  async function startSyncSetup() {
+    if (!requireAdmin('set up or join device sync')) return;
+    if (syncNotHere()) return;
+    const r = await syncAction(null, () => Sync.connect());
+    if (!r) return;
+    if (!r.ok) { UI.toast(r.message || 'Could not reach the cloud storage.', 'error'); return; }
+    if (r.vaultExists) openSyncJoinDialog(); else openSyncCreateDialog();
+  }
+
+  function openSyncCreateDialog() {
+    UI.openModal(`
+      <div class="head"><span class="modal-title">${ic('layers')} Set Up Device Sync</span></div>
+      <div class="body"><div class="stack" id="sync-setup-form">
+        <p class="mt-0 mb-0">Your cloud storage holds no synced copy yet, so this device starts one with its data. Then set up each other device with Join, using the same passphrase.</p>
+        ${syncNameField()}
+        ${syncPassField('sync-pass', 'Passphrase')}
+        ${syncPassField('sync-pass-again', 'Repeat Passphrase')}
+        <div class="row" style="gap:8px;align-items:center"><span class="faint small grow">At least ${syncMin()} characters. A few unrelated words are easy to remember and hard to guess.</span>${syncShowToggle()}</div>
+        <div class="admin-hint mb-0" id="sync-forgotten">${esc(SYNC_FORGOTTEN)}</div>
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-secondary" data-act="close">Cancel</button>
+        <button class="btn btn-primary" data-act="sync-setup-save">Set Up Device Sync</button>
+      </div>`, (m) => { const i = m.querySelector('#sync-device-name'); if (i) i.focus(); });
+  }
+
+  async function syncSetUpSave() {
+    if (!requireAdmin('set up or join device sync')) return;
+    if (syncNotHere()) return;
+    const m = UI.topModal();
+    if (!m || !m.querySelector('#sync-setup-form')) return;
+    const deviceName = readSyncDeviceName(m);
+    if (deviceName === null) return;
+    const passphrase = readNewSyncPassphrase(m, 'sync-pass', 'sync-pass-again');
+    if (passphrase === null) return;
+    const r = await syncAction(m, () => Sync.setUp({ passphrase, deviceName }));
+    if (!r) return;
+    if (!r.ok) { syncRefused(m, r, 'sync-pass'); return; }
+    UI.closeDim(m.closest('.modal-dim'));
+    UI.toast('Device sync is set up on this device.');
+    refresh();
+    afterSyncAction(r);
+  }
+
+  function openSyncJoinDialog() {
+    UI.openModal(`
+      <div class="head"><span class="modal-title">${ic('layers')} Join Device Sync</span></div>
+      <div class="body"><div class="stack" id="sync-join-form">
+        <p class="mt-0 mb-0">Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</p>
+        ${syncNameField()}
+        ${syncPassField('sync-join-pass', 'Passphrase')}
+        <div class="row" style="justify-content:flex-end">${syncShowToggle()}</div>
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-secondary" data-act="close">Cancel</button>
+        <button class="btn btn-primary" data-act="sync-join-save">Join Device Sync</button>
+      </div>`, (m) => { const i = m.querySelector('#sync-device-name'); if (i) i.focus(); });
+  }
+
+  async function syncJoinSave() {
+    if (!requireAdmin('set up or join device sync')) return;
+    if (syncNotHere()) return;
+    const m = UI.topModal();
+    if (!m || !m.querySelector('#sync-join-form')) return;
+    const deviceName = readSyncDeviceName(m);
+    if (deviceName === null) return;
+    const passEl = m.querySelector('#sync-join-pass');
+    if (!passEl.value) { passEl.classList.add('is-invalid'); UI.toast('Type the passphrase.', 'error'); return; }
+    const passphrase = passEl.value;
+    const r = await syncAction(m, () => Sync.join({ passphrase, deviceName }));
+    if (!r) return;
+    if (!r.ok) { syncRefused(m, r, 'sync-join-pass'); return; }
+    UI.closeDim(m.closest('.modal-dim'));
+    UI.toast('This device has joined device sync.');
+    refresh();
+    afterSyncAction(r);
+  }
+
+  function openSyncPassphraseDialog() {
+    if (!requireAdmin('change the sync passphrase')) return;
+    if (syncNotHere()) return;
+    UI.openModal(`
+      <div class="head"><span class="modal-title">${ic('edit')} Change Passphrase</span></div>
+      <div class="body"><div class="stack" id="sync-passphrase-form">
+        <p class="mt-0 mb-0">Every device that already syncs carries on without typing it again. A device that joins later needs the new passphrase; the old one stops working.</p>
+        <div class="field"><label for="sync-old-pass">Current Passphrase</label><input class="input" id="sync-old-pass" type="password" autocomplete="current-password" spellcheck="false" data-sync-pass /></div>
+        ${syncPassField('sync-new-pass', 'New Passphrase')}
+        ${syncPassField('sync-new-pass-again', 'Repeat New Passphrase')}
+        <div class="row" style="gap:8px;align-items:center"><span class="faint small grow">At least ${syncMin()} characters.</span>${syncShowToggle()}</div>
+        <div class="admin-hint mb-0">${esc(SYNC_FORGOTTEN)}</div>
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-secondary" data-act="close">Cancel</button>
+        <button class="btn btn-primary" data-act="sync-passphrase-save">Change Passphrase</button>
+      </div>`);
+  }
+
+  async function syncPassphraseSave() {
+    if (!requireAdmin('change the sync passphrase')) return;
+    if (syncNotHere()) return;
+    const m = UI.topModal();
+    if (!m || !m.querySelector('#sync-passphrase-form')) return;
+    const oldEl = m.querySelector('#sync-old-pass');
+    if (!oldEl.value) { oldEl.classList.add('is-invalid'); UI.toast('Type the current passphrase.', 'error'); return; }
+    const oldPassphrase = oldEl.value;
+    const passphrase = readNewSyncPassphrase(m, 'sync-new-pass', 'sync-new-pass-again');
+    if (passphrase === null) return;
+    const r = await syncAction(m, () => Sync.changePassphrase(oldPassphrase, passphrase));
+    if (!r) return;
+    if (!r.ok) { syncRefused(m, r, r.code === 'wrong-passphrase' ? 'sync-old-pass' : 'sync-new-pass'); return; }
+    UI.closeDim(m.closest('.modal-dim'));
+    UI.toast('The passphrase is changed.');
+    refresh();
+  }
+
+  // Reset Cloud Copy: a danger dialog (the red button is Cancel) that also asks for the new passphrase.
+  function openSyncResetDialog() {
+    if (!requireAdmin('reset the cloud copy')) return;
+    if (syncNotHere()) return;
+    UI.openModal(`
+      <div class="head"><span class="modal-title">${ic('alert')} Reset the Cloud Copy?</span></div>
+      <div class="body"><div class="stack" id="sync-reset-form">
+        <p class="mt-0 mb-0">This deletes every synced copy and attached file in the cloud storage and starts again from this device’s data, under a new passphrase. Every other device stops syncing until it joins again with the new passphrase. The data on each device is not touched. This cannot be undone.</p>
+        ${syncPassField('sync-reset-pass', 'New Passphrase')}
+        ${syncPassField('sync-reset-pass-again', 'Repeat New Passphrase')}
+        <div class="row" style="gap:8px;align-items:center"><span class="faint small grow">At least ${syncMin()} characters.</span>${syncShowToggle()}</div>
+        <div class="admin-hint mb-0">${esc(SYNC_FORGOTTEN)}</div>
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-danger" data-act="close">Cancel</button>
+        <button class="btn btn-secondary" data-act="sync-reset-save">Reset Cloud Copy</button>
+      </div>`);
+  }
+
+  async function syncResetSave() {
+    if (!requireAdmin('reset the cloud copy')) return;
+    if (syncNotHere()) return;
+    const m = UI.topModal();
+    if (!m || !m.querySelector('#sync-reset-form')) return;
+    const passphrase = readNewSyncPassphrase(m, 'sync-reset-pass', 'sync-reset-pass-again');
+    if (passphrase === null) return;
+    const r = await syncAction(m, () => Sync.resetCloud({ passphrase }));
+    if (!r) return;
+    if (!r.ok) { syncRefused(m, r, 'sync-reset-pass'); return; }
+    UI.closeDim(m.closest('.modal-dim'));
+    UI.toast('The cloud copy was started again from this device’s data. Join again on each other device with the new passphrase.', 'success', 6000);
+    refresh();
+  }
+
+  /* ---- The conflict dialog ---- */
+  const SYNC_REASONS = {
+    'both-changed': 'This device and another device both changed the data since they last matched.',
+    fork: 'Two devices sent their changes to the cloud storage at the same moment.',
+    unrelated: 'This device holds data that did not come from the synced copy (it was entered or restored here before joining, for example).',
+    'rolled-back': 'The copy in the cloud storage is older than the one this device last synced with (it may have been restored or partly removed).',
+  };
+  const SYNC_COUNTS = [['Projects', 'projects'], ['People', 'people'], ['Instruments', 'instruments'], ['Bookings', 'meetings'], ['Milestones', 'milestones']];
+  function syncSideRows(side, whenLabel, when) {
+    const rows = [['Device', side && side.deviceName ? esc(UI.visibleText(side.deviceName)) : '<span class="faint">Unnamed device</span>']];
+    rows.push([whenLabel, when ? esc(when) : '<span class="faint">Not known</span>']);
+    const counts = side && side.counts;
+    for (const [label, key] of SYNC_COUNTS) rows.push([label, counts && counts[key] != null ? esc(String(counts[key])) : '<span class="faint">Not known</span>']);
+    rows.push(['Newest Booking', side && side.newestBooking ? esc(side.newestBooking) : '<span class="faint">None</span>']);
+    return rows.map(([k, v]) => `<div class="ar-row"><div class="ar-k">${k}</div><div class="ar-v" data-sync-row="${esc(k)}">${v}</div></div>`).join('');
+  }
+  // Why "Use the Other Device's Data" cannot be chosen, or '' when it can.
+  function syncTheirsBlocked(c) {
+    const t = c.theirs;
+    if (!t) return 'There is no other copy to use.';
+    if (t.needsAppUpdate) return 'The other device’s copy was made by a newer version of the app. Reload this device to update it first.';
+    if (t.unreadable) return 'The other device’s copy cannot be opened on this device.';
+    if (!c.canUseTheirs) return 'The other device’s copy cannot be used on this device.';
+    return '';
+  }
+  const syncLocal = (at) => { const d = new Date(at); return at && !isNaN(d.getTime()) ? d.toLocaleString() : ''; };
+
+  function openSyncConflictDialog() {
+    if (!requireAdmin('choose which synced data to keep')) return;
+    if (syncNotHere()) return;
+    const s = syncStatus();
+    if (s.state !== 'conflict' || !s.conflict) { UI.toast('There is nothing to decide right now.', 'error'); return; }
+    const c = s.conflict;
+    const old = document.getElementById('sync-conflict');
+    if (old) UI.closeDim(old.closest('.modal-dim'));
+    const blocked = syncTheirsBlocked(c);
+    const keepGate = gateTip('choose which synced data to keep', 'Send this device’s data to the cloud storage; the other devices receive it');
+    const useGate = blocked ? ` disabled data-sync-blocked title="${esc(blocked)}"` : gateTip('choose which synced data to keep', 'Download a backup of this device’s data, then replace it with the other device’s');
+    UI.openModal(`
+      <div class="head"><span class="modal-title">${ic('alert')} Choose Which Data to Keep</span></div>
+      <div class="body"><div class="stack" id="sync-conflict" data-reason="${esc(c.reason)}">
+        <p class="mt-0 mb-0" id="sync-conflict-reason">${esc(SYNC_REASONS[c.reason] || 'This device and the cloud storage hold different data.')} Nothing is changed until you choose.</p>
+        <div class="grid cols-2">
+          <div><div style="font-weight:600" class="mb-8">This Device</div><div class="ar-list" id="sync-side-mine">${syncSideRows(c.mine, 'Last Synced', syncLocal(s.lastSyncedAt))}</div></div>
+          <div><div style="font-weight:600" class="mb-8">The Other Device</div><div class="ar-list" id="sync-side-theirs">${syncSideRows(c.theirs, 'Sent', c.theirs ? syncLocal(c.theirs.at) : '')}</div></div>
+        </div>
+        <div class="faint small">Keeping this device’s data sends it to the cloud storage, and the other devices take it at their next check: their own changes since they last matched are replaced. Using the other device’s data replaces this device’s changes; a backup file of this device’s data is downloaded first.</div>
+        ${blocked ? `<div class="admin-hint mb-0" id="sync-theirs-blocked">${esc(blocked)}</div>` : ''}
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-danger" data-act="close">Cancel</button>
+        <button class="btn btn-secondary" data-act="sync-keep-mine"${keepGate}>Keep This Device’s Data</button>
+        <button class="btn btn-secondary" data-act="sync-use-theirs"${useGate}>Use the Other Device’s Data</button>
+      </div>`);
+  }
+
+  async function syncKeepMine() {
+    if (!requireAdmin('choose which synced data to keep')) return;
+    if (syncNotHere()) return;
+    const m = UI.topModal();
+    const r = await syncAction(m, () => Sync.resolveConflict('mine'));
+    if (!r) return;
+    if (m) { const dim = m.closest('.modal-dim'); if (dim && dim.isConnected) UI.closeDim(dim); }
+    afterSyncResolve(r, 'This device’s data is kept and sent to the other devices.');
+  }
+
+  async function syncUseTheirs() {
+    if (!requireAdmin('choose which synced data to keep')) return;
+    if (syncNotHere()) return;
+    const s = syncStatus();
+    if (s.state !== 'conflict' || !s.conflict) { UI.toast('There is nothing to decide right now.', 'error'); return; }
+    const blocked = syncTheirsBlocked(s.conflict);
+    if (blocked) { UI.toast(blocked, 'error'); return; }
+    if (syncActionBusy) return;
+    // This device's changes are about to be discarded: a backup file of them first. If it cannot be made, nothing is changed.
+    try {
+      await performBackupDownload('pre-sync');
+    } catch (e) {
+      console.error('pre-sync backup failed', e);
+      UI.toast('The backup of this device’s data could not be saved, so nothing was changed: ' + (e && e.message ? e.message : String(e)), 'error');
+      return;
+    }
+    // Replacing the database does not wait for dialogs to close (the person chose it), so none may stay open over the new data.
+    UI.closeAllModals();
+    const r = await syncAction(null, () => Sync.resolveConflict('theirs'));
+    if (!r) return;
+    afterSyncResolve(r, 'This device now holds the other device’s data.');
+  }
+
+  function afterSyncResolve(r, said) {
+    if (r.ok) { UI.toast(said); refresh(); return; }
+    UI.toast(r.message || 'That could not be done.', 'error');
+    // The cloud copy changed while the person decided: show them the new situation.
+    if (r.code === 'conflict-changed' && syncStatus().state === 'conflict') openSyncConflictDialog();
+    else refresh();
   }
 
   // "Keep in List" on a one-off booking tag (owner's ruling B18): it becomes an ordinary term, which

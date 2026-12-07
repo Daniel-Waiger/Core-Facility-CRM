@@ -1,0 +1,132 @@
+/* sync-screen.test.js — the screen half of device sync (js/app.js, js/views.js), read as source.
+ *
+ * The browser spec test/browser/sync.spec.js is the proof that it works on two devices. These are the cheap checks that stay in front
+ * of it:
+ *   - Admin Mode is held in the three places CLAUDE.md names: every gated act is in ADMIN_ACTS, its handler calls requireAdmin before
+ *     it calls the engine, and the card draws its control through gate(); the open acts (Sync Now, Reconnect, Reload, turning off,
+ *     the indicator, Show) are NOT in ADMIN_ACTS;
+ *   - an adapter is registered only through the test hook, and only when window.__CFT_TEST_HOOKS__ is exactly true;
+ *   - a passphrase is never handed to a toast, the console, storage or an attribute;
+ *   - the boot waits for sync before the first screen, never for longer than the 3 seconds the plan allows.
+ */
+'use strict';
+
+const { test, describe } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { readSource, JS_DIR } = require('./helpers/load-module');
+
+const app = readSource('app');
+const views = readSource('views');
+
+// The body of `function name(...) {...}` or `async function name(...) {...}`, by brace matching.
+function bodyOf(src, name) {
+  const m = new RegExp(`function ${name}\\s*\\(`).exec(src);
+  assert.ok(m, `${name} exists`);
+  let i = src.indexOf('{', src.indexOf(')', m.index));
+  const start = i; let depth = 0;
+  for (; i < src.length; i++) { if (src[i] === '{') depth += 1; else if (src[i] === '}') { depth -= 1; if (!depth) break; } }
+  return src.slice(start, i + 1);
+}
+const adminActs = () => {
+  const m = /const ADMIN_ACTS = \{([\s\S]*?)\n  \};/.exec(app);
+  return new Map([...m[1].matchAll(/^\s*'([a-z-]+)': '([^']+)'/gm)].map((x) => [x[1], x[2]]));
+};
+const handlerOf = (act) => {
+  const m = new RegExp(`case '${act}': return (\\w+)\\(`).exec(bodyOf(app, 'handleAct'));
+  assert.ok(m, `handleAct has a case for ${act}`);
+  return m[1];
+};
+
+const GATED = {
+  'sync-setup': 'set up or join device sync',
+  'sync-setup-save': 'set up or join device sync',
+  'sync-join-save': 'set up or join device sync',
+  'sync-change-passphrase': 'change the sync passphrase',
+  'sync-passphrase-save': 'change the sync passphrase',
+  'sync-reset': 'reset the cloud copy',
+  'sync-reset-save': 'reset the cloud copy',
+  'sync-resolve': 'choose which synced data to keep',
+  'sync-keep-mine': 'choose which synced data to keep',
+  'sync-use-theirs': 'choose which synced data to keep',
+};
+const OPEN = ['sync-now', 'sync-reconnect', 'sync-reload', 'sync-off', 'sync-indicator', 'sync-pass-toggle'];
+
+describe('device sync: Admin Mode is held in the three places', () => {
+  test('every gated act is in ADMIN_ACTS with its words; the open ones are not', () => {
+    const acts = adminActs();
+    for (const [act, what] of Object.entries(GATED)) assert.equal(acts.get(act), what, act);
+    for (const act of OPEN) assert.ok(!acts.has(act), `${act} is open to everyone`);
+    for (const act of Object.keys(acts)) if (act.startsWith('sync-')) assert.ok(act in GATED, `${act} is listed here`);
+  });
+
+  test('each gated handler calls requireAdmin before it calls the engine, opens a dialog or reads a passphrase', () => {
+    for (const [act, what] of Object.entries(GATED)) {
+      const body = bodyOf(app, handlerOf(act));
+      const at = body.indexOf(`requireAdmin('${what}')`);
+      assert.ok(at >= 0, `${act}: its handler calls requireAdmin('${what}')`);
+      const ahead = body.slice(0, at);
+      assert.doesNotMatch(ahead, /Sync\.|UI\.openModal|performBackupDownload|\.value/, `${act}: something is done before requireAdmin`);
+    }
+  });
+
+  test('the card draws each gated control through the Admin Mode gate, and every control through the read-only gate', () => {
+    const card = bodyOf(views, 'deviceSyncCard');
+    for (const [act, what] of Object.entries(GATED)) {
+      if (!card.includes(`data-act="${act}"`)) continue;
+      const re = new RegExp(`data-act="${act}"\\$\\{syncTabGate\\(\\) \\|\\| gate\\('${what}'\\)\\}`);
+      assert.match(card, re, `${act} is drawn disabled without Admin Mode`);
+    }
+    for (const act of ['sync-now', 'sync-reconnect', 'sync-off']) {
+      assert.match(card, new RegExp(`data-act="${act}"\\$\\{syncTabGate\\(\\)\\}`), `${act}: open, but not in a read-only tab`);
+    }
+  });
+
+  test('the open handlers that act check the read-only tab first', () => {
+    for (const act of ['sync-now', 'sync-reconnect', 'sync-off']) {
+      assert.match(bodyOf(app, handlerOf(act)), /^\{\s*if \(syncNotHere\(\)\) return;/, act);
+    }
+  });
+});
+
+describe('device sync: the test hook and the passphrase', () => {
+  test('an adapter is registered only from the test hook, and only when __CFT_TEST_HOOKS__ is exactly true', () => {
+    const all = fs.readdirSync(JS_DIR).filter((f) => f.endsWith('.js')).map((f) => [f, readSource(f)]);
+    const callers = all.filter(([f, src]) => f !== 'sync.js' && /registerAdapter\(/.test(src)).map(([f]) => f);
+    assert.deepEqual(callers, ['app.js']);
+    assert.equal((app.match(/Sync\.registerAdapter\(/g) || []).length, 1);
+    assert.match(bodyOf(app, 'registerSyncTestAdapter'), /Sync\.registerAdapter\(SYNC_TEST_ADAPTER\)/);
+    assert.match(app, /const SYNC_TEST_ADAPTER = \(global\.__CFT_TEST_HOOKS__ === true && global\.__CFT_SYNC_TEST_ADAPTER__/);
+    assert.doesNotMatch(app.replace(/const SYNC_TEST_ADAPTER =[^;]*;/, ''), /__CFT_SYNC_TEST_ADAPTER__/, 'read in one place only');
+  });
+
+  test('a passphrase is never shown in a toast, logged, stored or put in an attribute', () => {
+    // The code of a call with its fixed words taken out (a sentence may say "passphrase"; only a value may not be passed).
+    const codeOf = (call) => call.replace(/'[^']*'/g, "''").replace(/`[^`]*`/g, (t) => (t.match(/\$\{[^}]*\}/g) || []).join(' '));
+    const fns = ['syncSetUpSave', 'syncJoinSave', 'syncPassphraseSave', 'syncResetSave', 'readNewSyncPassphrase', 'syncRefused', 'toggleSyncPassphrases'];
+    let seen = 0;
+    for (const fn of fns) {
+      const body = bodyOf(app, fn);
+      for (const call of body.match(/(UI\.toast|console\.\w+|UI\.storage\.setItem|localStorage\.setItem|setAttribute|dataset\.\w+\s*=)\(?[^;]*/g) || []) {
+        seen += 1;
+        assert.doesNotMatch(codeOf(call), /passphrase|Passphrase|\.value\b/, `${fn}: ${call}`);
+      }
+    }
+    assert.ok(seen >= 8, 'the calls were read');
+    // Only the engine gets it.
+    for (const fn of ['syncSetUpSave', 'syncJoinSave', 'syncResetSave']) assert.match(bodyOf(app, fn), /Sync\.(setUp|join|resetCloud)\(\{ passphrase(, deviceName)? \}\)/, fn);
+    assert.match(bodyOf(app, 'syncPassphraseSave'), /Sync\.changePassphrase\(oldPassphrase, passphrase\)/);
+  });
+
+  test('the first screen waits for sync at most 3 seconds, and boot asks it before drawing anything', () => {
+    assert.match(app, /const SYNC_BOOT_WAIT_MS = 3000;/);
+    const finish = bodyOf(app, 'finishBoot');
+    assert.ok(finish.indexOf('await startDeviceSync({ atBoot: true })') >= 0);
+    assert.ok(finish.indexOf('await startDeviceSync({ atBoot: true })') < finish.indexOf('renderShell()'), 'before the first screen');
+    const start = bodyOf(app, 'startDeviceSync');
+    assert.match(start, /Promise\.race\(\[started, syncWait\(SYNC_BOOT_WAIT_MS\)/, 'starting the engine is bounded too');
+    assert.match(start, /const left = SYNC_BOOT_WAIT_MS - \(Date\.now\(\) - t0\);\s*if \(left > 0\) await Sync\.checkAtBoot\(left\);/);
+    assert.match(start, /if \(!s \|\| !s\.available \|\| !s\.enabled\) \{ paintSyncIndicator\(\); return; \}/, 'nothing waits when sync is off or not here');
+  });
+});
