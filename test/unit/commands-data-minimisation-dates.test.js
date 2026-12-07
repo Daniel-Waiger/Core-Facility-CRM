@@ -112,7 +112,9 @@ describe('N1: a stored ID written as a time or a day does not blank a booking\'s
     DB.run("INSERT INTO milestones (id,project_id,name,due_date,status) VALUES (9,1,'Due','2026-06-10','pending')");
     assert.equal((await ext('projects.get', { id: 1 })).data.milestones.items.find((m) => m.id === 9).dueDate, '2026-06-10');
     const clash = (await ext('bookings.conflicts', { date: '2026-06-10', start: '21:45', end: '22:00', instrumentIds: [1] })).data;
-    assert.ok(clash.conflicts.some((c) => c.includes('21:30–22:30')), JSON.stringify(clash.conflicts));
+    // (W-B: while contacts are hidden the clash is given as pieces, not as a sentence: the stored times are times of their own)
+    assert.ok(clash.clashes.some((c) => c.kind === 'instrument-booked' && c.start === '21:30' && c.end === '22:30'), JSON.stringify(clash));
+    assert.ok(!('conflicts' in clash), 'no sentence is given');
     // beside other text the ID is still an ID: only a string that IS a day or a time is left alone
     assert.equal(await note('sign in at 21:30 sharp'), `sign in at ${H} sharp`);
     assert.equal(await note('badge 21:30'), `badge ${H}`);
@@ -127,9 +129,10 @@ describe('M1(b): what the caller sent never sits inside a string that is hidden 
     const right = await ask('2026-12-20', '2026-12-27');
     const wrong = await ask('2026-12-21', '2026-12-28');
     assert.equal(right.ok, true);
+    const minDuration = { kind: 'min-duration', says: 'The booking is shorter than the instrument\'s minimum booking duration, given in minutes.', instrument: 'Scope', minutes: 120 };
     assert.deepEqual(right.data.byDate, [
-      { date: '2026-12-20', conflicts: ['Scope requires a minimum booking duration of 120 minutes'] },
-      { date: '2026-12-27', conflicts: ['Scope requires a minimum booking duration of 120 minutes'] }
+      { date: '2026-12-20', clashes: [minDuration] },
+      { date: '2026-12-27', clashes: [minDuration] }
     ]);
     assert.ok(!('conflicts' in right.data), 'the sentence that holds the dates is not given');
     assert.equal(JSON.stringify(right).replace(/2026-12-2\d/g, 'D'), JSON.stringify(wrong).replace(/2026-12-2\d/g, 'D'), 'a right guess and a wrong guess read the same');
@@ -139,8 +142,10 @@ describe('M1(b): what the caller sent never sits inside a string that is hidden 
   test('a single day keeps its list of clashes, and says the day too', async () => {
     DB.run('UPDATE instruments SET min_duration_mins=120 WHERE id=1');
     const r = await ext('bookings.conflicts', { date: '2026-12-20', start: '09:00', end: '10:00', instrumentIds: [1] });
-    assert.deepEqual(r.data.conflicts, ['Scope requires a minimum booking duration of 120 minutes']);
-    assert.deepEqual(r.data.byDate, [{ date: '2026-12-20', conflicts: ['Scope requires a minimum booking duration of 120 minutes'] }]);
+    const minDuration = { kind: 'min-duration', says: 'The booking is shorter than the instrument\'s minimum booking duration, given in minutes.', instrument: 'Scope', minutes: 120 };
+    assert.deepEqual(r.data.clashes, [minDuration]);
+    assert.deepEqual(r.data.byDate, [{ date: '2026-12-20', clashes: [minDuration] }]);
+    assert.ok(!('conflicts' in r.data), 'W-B: the sentence is not given while contacts are hidden');
   });
 
   test('a person at the app and an assistant allowed contact details read the series sentence as before, with the days beside it', async () => {
@@ -156,7 +161,7 @@ describe('M1(b): what the caller sent never sits inside a string that is hidden 
   test('a clash with a stored booking names the stored title and the stored times, hidden by value, for every day of a series', async () => {
     DB.run("UPDATE meetings SET title='Imaging with alice.levi@lab-example.org' WHERE id=1");
     const r = await ext('bookings.conflicts', { date: '2026-06-10', start: '09:00', end: '10:00', instrumentIds: [1], repeatUntil: '2026-06-17' });
-    assert.deepEqual(r.data.byDate, [{ date: '2026-06-10', conflicts: [`Scope is already booked 09:00–10:00 on "Imaging with ${H}"`] }]);
+    assert.deepEqual(r.data.byDate, [{ date: '2026-06-10', clashes: [{ kind: 'instrument-booked', says: 'The instrument is already booked in an overlapping slot that day.', instrument: 'Scope', title: `Imaging with ${H}`, start: '09:00', end: '10:00' }] }]);
   });
 
   test('the audit: no string of any answer holds a date, a time or a number the caller sent beside other text', async () => {
@@ -232,11 +237,13 @@ describe('S1: a contact value inside text the assistant is given as stored reads
   test('bookings.conflicts: an instrument\'s name, a staff member\'s name and a booking\'s title in the clash sentences and the status warning', async () => {
     setup();
     const r = await ext('bookings.conflicts', { date: '2026-06-10', start: '09:00', end: '10:00', instrumentIds: [1], staffIds: [2] });
-    assert.deepEqual(r.data.conflicts, [
-      `Scope ${H} is already booked 09:00–10:00 on "Imaging with ${H}"`,
-      `Ben ${H} is already booked 09:00–10:00 on "Imaging with ${H}"`
+    // W-B: each stored text is hidden on its own, in a piece of its own, and no sentence is given
+    assert.deepEqual(r.data.clashes.map((c) => [c.kind, c.instrument, c.staff, c.title]), [
+      ['instrument-booked', `Scope ${H}`, undefined, `Imaging with ${H}`],
+      ['staff-booked', undefined, `Ben ${H}`, `Imaging with ${H}`]
     ]);
-    assert.deepEqual(r.data.instrumentStatus, [`Scope ${H} is currently marked "Maintenance"`]);
+    assert.deepEqual(r.data.unavailable, [{ instrument: `Scope ${H}`, status: 'Maintenance' }]);
+    assert.ok(!('conflicts' in r.data) && !('instrumentStatus' in r.data));
     assert.ok(!/EMP-77123|alice\.levi|765-4321/i.test(JSON.stringify(r)));
   });
 
