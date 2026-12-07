@@ -3,6 +3,8 @@
   'use strict';
   const C = global.CONST;
   const esc = global.UI.esc;
+  // A stored time as a list shows it: 09:00, never 9:00; a text that is not a time as itself, its hidden characters made visible. Escaped.
+  const tl = (t) => esc(global.UI.timeShown(t) || global.UI.visibleText(t));
   const ic = global.UI.icon;
   const fmt = global.UI.fmtDate;
   const today = global.UI.today;
@@ -46,7 +48,7 @@
   function msQuickRow(m, badgeCls, badgeLabel, dateStyle) {
     return `
             <div class="row milestone-quick-row">
-              <div class="grow row-link" data-goto="project" data-id="${m.project_id}">
+              <div class="grow row-link" data-goto="project" data-id="${esc(m.project_id)}">
                 <div class="font-medium">${esc(m.name)}</div>
                 <div class="faint small">${esc(m.project_title)}</div>
               </div>
@@ -126,9 +128,10 @@
               ${bookingsToday.length ? bookingsToday.map((m) => {
                 const start = m.start_time ? m.start_time : 'All day';
                 const end = m.start_time && m.end_time ? m.end_time : '';
+                const startShown = m.start_time ? tl(start) : 'All day';
                 return `
                 <div class="row milestone-quick-row ${m.is_cancelled ? 'row-retired' : ''}" data-act="edit-booking" data-id="${m.id}" style="cursor:pointer">
-                  <span class="mono small">${esc(start)}${end ? '–' + esc(end) : ''}</span>
+                  <span class="mono small">${startShown}${end ? '–' + tl(end) : ''}</span>
                   <div class="grow">
                     <div class="font-medium">${esc(m.title)}</div>
                     <div class="faint small">${m.project_title ? esc(m.project_title) : 'Facility-wide'}${m.instruments ? ' · ' + esc(m.instruments) : ''}${m.staff ? ' · ' + esc(m.staff) : ''}</div>
@@ -509,7 +512,7 @@
             <div class="output-links">
               ${doiHref ? `<a class="file-link" href="${esc(doiHref)}" target="_blank" rel="noopener noreferrer">DOI ${ic('external')}</a>` : ''}
               ${global.UI.isSafeUrl(o.url) ? `<a class="file-link" href="${esc(o.url)}" target="_blank" rel="noopener noreferrer">Link ${ic('external')}</a>` : ''}
-              ${o.file_kind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${o.file_id}" data-name="${esc(o.file_name)}">Download</button>` : ''}
+              ${o.file_kind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${esc(o.file_id)}" data-name="${esc(o.file_name)}">Download</button>` : ''}
               ${o.file_kind === 'link' && global.UI.isSafeUrl(o.file_path) ? `<a class="file-link" href="${esc(o.file_path)}" target="_blank" rel="noopener noreferrer" data-tooltip="${esc(o.file_path)}">File ${ic('external')}</a>` : ''}
               <span class="del" role="button" tabindex="0" aria-label="Delete Output" data-act="output-del" data-id="${o.id}" title="Delete Output">${ic('x')}</span>
             </div>
@@ -536,7 +539,7 @@
               <div class="row">
                 <span class="font-medium grow">${esc(global.UI.retiredName(i.name, i.is_retired))}</span>
                 <span class="badge neutral">${esc(i.status)}</span>
-                <button class="btn btn-ghost btn-sm" data-act="remove-project-instrument" data-id="${i.instrument_id}" title="Remove Instrument">${ic('trash')}</button>
+                <button class="btn btn-ghost btn-sm" data-act="remove-project-instrument" data-id="${esc(i.instrument_id)}" title="Remove Instrument">${ic('trash')}</button>
               </div>
               <div class="faint small mt-8">${esc(i.kind || 'Facility Instrument')}</div>
             </div>`).join('')}
@@ -587,7 +590,7 @@
                   <td class="font-medium small">${esc(m.title)}${m.is_cancelled ? ' ' + global.UI.cancelledBadge(m) : ''}${tagChips(m.tags)}</td>
                   <td class="small">${bookingGrantStr ? esc(bookingGrantStr) : '<span class="faint">—</span>'}</td>
                   <td class="small">${tierStr === '—' ? '<span class="faint">—</span>' : esc(tierStr)}</td>
-                  <td class="mono small faint">${fmt(m.date)}${m.start_time ? ' ' + esc(m.start_time) + (m.end_time ? '–' + esc(m.end_time) : '') : ''}</td>
+                  <td class="mono small faint">${fmt(m.date)}${m.start_time ? ' ' + tl(m.start_time) + (m.end_time ? '–' + tl(m.end_time) : '') : ''}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(m.subtotal || 0))}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(m.total_before_tax || 0))}</td>
                   <td class="mono font-medium" style="text-align:right">${waived ? `<span class="faint" style="text-decoration:line-through">${esc(global.UI.fmtMoney(m.total_cost || 0))}</span>` : esc(global.UI.fmtMoney(m.total_cost || 0))}</td>
@@ -608,12 +611,12 @@
                   : '';
                 return `
                 <tr class="${e.is_cancelled ? 'row-retired' : ''}">
-                  <td class="font-medium small">${esc(e.description)}${e.is_cancelled ? ` <span class="badge neutral" data-tooltip="${waived ? 'Cancelled — charge dropped, not counted in Project Costs' : 'Cancelled — charge stands and counts toward Project Costs'}">Cancelled${waived ? '' : ' · charged'}</span>` : ''}</td>
+                  <td class="font-medium small">${esc(e.description)}${e.is_cancelled ? ' ' + global.UI.cancelledEntryBadge(e) : ''}</td>
                   <td class="small">${e.person_name ? esc(global.UI.retiredName(e.person_name, e.person_retired)) : '<span class="faint">—</span>'}</td>
                   <td class="small">${e.instrument_name ? esc(global.UI.retiredName(e.instrument_name, e.instrument_retired)) : '<span class="faint">—</span>'}</td>
                   <td class="small">${entryGrantStr ? esc(entryGrantStr) : '<span class="faint">—</span>'}</td>
                   <td class="mono small faint">${fmt(e.date)}</td>
-                  <td class="mono small" style="text-align:right">${e.qty || 0}</td>
+                  <td class="mono small" style="text-align:right">${esc(e.qty || 0)}</td>
                   <td class="small">${esc(e.unit || '')}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(e.rate || 0))}</td>
                   <td class="mono font-medium" style="text-align:right">${waived ? `<span class="faint" style="text-decoration:line-through">${esc(global.UI.fmtMoney(e.total_cost || 0))}</span>` : esc(global.UI.fmtMoney(e.total_cost || 0))}</td>
@@ -924,7 +927,7 @@
               ${activity.map((m) => `
                 <tr class="${m.is_cancelled ? 'row-retired' : ''}">
                   <td class="mono small">${fmt(m.date)}</td>
-                  <td class="mono small faint">${m.start_time ? esc(m.start_time) + (m.end_time ? '–' + esc(m.end_time) : '') : '—'}</td>
+                  <td class="mono small faint">${m.start_time ? tl(m.start_time) + (m.end_time ? '–' + tl(m.end_time) : '') : '—'}</td>
                   <td class="small font-medium">${esc(m.title)}</td>
                   <td class="small">${m.project_title ? esc(m.project_title) : 'Facility-wide'}</td>
                   <td class="faint small">${m.instruments ? esc(m.instruments) : '—'}</td>
@@ -1125,7 +1128,7 @@
     if (!i) return emptyState('cpu', 'Instrument not found', 'This instrument may have been deleted.');
 
     const dv = (v) => (v ? esc(v) : '—');
-    const dvUnit = (n, unit) => (n ? `${n} ${unit}` : '—');
+    const dvUnit = (n, unit) => (n ? `${esc(n)} ${unit}` : '—');
 
     const supervisors = global.DB.row(`
       SELECT GROUP_CONCAT(pe.name || CASE WHEN pe.is_retired THEN ' (Retired)' ELSE '' END, ', ') AS names
@@ -1148,10 +1151,10 @@
         JOIN meeting_people mp ON mp.meeting_id=m.id
         WHERE mi.instrument_id=? AND m.is_cancelled=0 AND m.date>=? AND m.date<=?`, [i.id, from, to]).n;
       return `
-        <div class="card stat" data-tile="${prefix}-bookings" data-value="${r.bookings}"><span class="n">${r.bookings}</span><span class="l">Bookings</span></div>
-        <div class="card stat" data-tile="${prefix}-hours" data-value="${r.hours}"><span class="n">${Math.round(r.hours * 100) / 100}</span><span class="l">Booked Hours</span></div>
-        <div class="card stat" data-tile="${prefix}-users" data-value="${users}"><span class="n">${users}</span><span class="l">Distinct Users</span></div>
-        <div class="card stat" data-tile="${prefix}-charges" data-value="${r.revenue}"><span class="n">${esc(global.UI.fmtMoney(r.revenue))}</span><span class="l">Line Charges</span></div>`;
+        <div class="card stat" data-tile="${prefix}-bookings" data-value="${esc(r.bookings)}"><span class="n">${r.bookings}</span><span class="l">Bookings</span></div>
+        <div class="card stat" data-tile="${prefix}-hours" data-value="${esc(r.hours)}"><span class="n">${Math.round(r.hours * 100) / 100}</span><span class="l">Booked Hours</span></div>
+        <div class="card stat" data-tile="${prefix}-users" data-value="${esc(users)}"><span class="n">${users}</span><span class="l">Distinct Users</span></div>
+        <div class="card stat" data-tile="${prefix}-charges" data-value="${esc(r.revenue)}"><span class="n">${esc(global.UI.fmtMoney(r.revenue))}</span><span class="l">Line Charges</span></div>`;
     }
     // Whole calendar month / year, exactly the ranges the Reports screen's "This Month" and
     // "This Year" presets use (see setPreset in reports.js), so the two screens agree on the
@@ -1255,7 +1258,7 @@
               ${upcoming.map((m) => `
                 <tr class="row-link" data-act="edit-booking" data-id="${m.id}">
                   <td class="mono small">${fmt(m.date)}</td>
-                  <td class="mono small faint">${m.start_time ? esc(m.start_time) + (m.end_time ? '–' + esc(m.end_time) : '') : '—'}</td>
+                  <td class="mono small faint">${m.start_time ? tl(m.start_time) + (m.end_time ? '–' + tl(m.end_time) : '') : '—'}</td>
                   <td class="small font-medium">${esc(m.title)}</td>
                   <td class="small">${m.users ? esc(m.users) : '—'}</td>
                   <td class="faint small">${m.assisted ? esc(m.assisted) : '—'}</td>
@@ -1279,7 +1282,7 @@
                 <tr class="${m.is_cancelled ? 'row-retired' : ''}">
                   <td class="small">${m.users ? esc(m.users) : '—'}</td>
                   <td class="mono small">${fmt(m.date)}</td>
-                  <td class="mono small faint">${m.start_time ? esc(m.start_time) + (m.end_time ? '–' + esc(m.end_time) : '') : '—'}</td>
+                  <td class="mono small faint">${m.start_time ? tl(m.start_time) + (m.end_time ? '–' + tl(m.end_time) : '') : '—'}</td>
                   <td class="mono small faint">${durationLabel(m.start_time, m.end_time)}</td>
                   <td class="faint small">${m.assisted ? esc(m.assisted) : '—'}</td>
                   <td class="faint small">${notePreview(m.note)}</td>
@@ -1308,7 +1311,7 @@
                   : status === 'pending' ? ' <span class="badge neutral">Not Yet Valid</span>' : '';
                 return `
                 <tr>
-                  <td class="row-link small font-medium" data-goto="person" data-id="${rec.person_id}">${esc(global.UI.retiredName(rec.person_name, rec.person_retired))}</td>
+                  <td class="row-link small font-medium" data-goto="person" data-id="${esc(rec.person_id)}">${esc(global.UI.retiredName(rec.person_name, rec.person_retired))}</td>
                   <td><span class="badge primary">${esc(rec.level)}</span></td>
                   <td class="mono small faint">${fmt(rec.trained_on)}</td>
                   <td class="small">${rec.trainer_name ? esc(global.UI.retiredName(rec.trainer_name, rec.trainer_retired)) : '—'}</td>
@@ -1442,11 +1445,9 @@
     // of their own so they sort alongside the untimed group in whatever order the query returned.
     for (const day of Object.keys(byDay)) {
       byDay[day].sort((a, b) => {
-        const at = a.start_time || '', bt = b.start_time || '';
-        if (!at && !bt) return 0;
-        if (!at) return 1;
-        if (!bt) return -1;
-        return at < bt ? -1 : at > bt ? 1 : 0;
+        // By the time of day, not by the text ("10:00" < "8:30" < "9:00" as text). A blank time, or a text that is not a time, goes last.
+        const at = global.UI.timeOrderKey(a.start_time), bt = global.UI.timeOrderKey(b.start_time);
+        return at === bt ? 0 : at < bt ? -1 : 1;
       });
     }
     return byDay;
@@ -1470,11 +1471,14 @@
     const cls = `ev ${e.kind === 'mt' ? 'mt' : e.status === 'done' ? 'done' : ''} ${e.cancelled ? 'ev-cancelled' : ''}`;
     const dataAttrs = `data-act="${e.kind === 'mt' ? 'edit-booking' : 'edit-milestone'}" data-id="${e.id}"`;
     const tagList = global.UI.parseTags(e.tags).join(', ');
-    const title = `title="${e.start_time ? e.start_time + (e.end_time ? '–' + e.end_time : '') + ' ' : ''}${esc(e.name)}${tagList ? ' [' + esc(tagList) + ']' : ''}${e.project_title ? ' (' + esc(e.project_title) + ')' : ''}"`;
+    // Times are shown as a list shows them (09:00, never 9:00), and a stored text that is not a time as itself with its hidden characters made visible.
+    const shownTime = (t) => global.UI.timeShown(t) || global.UI.visibleText(t);
+    const timeTip = e.start_time ? shownTime(e.start_time) + (e.end_time ? '\u2013' + shownTime(e.end_time) : '') + ' ' : '';
+    const title = `title="${esc(timeTip + e.name + (tagList ? ' [' + tagList + ']' : '') + (e.project_title ? ' (' + e.project_title + ')' : ''))}"`;
     if (!compactable) {
       return `
       <div class="${cls}" style="${styleAttr || ''}" ${dataAttrs} ${title}>
-        ${icon} ${e.start_time ? `<span class="mono" style="font-size:10px">${esc(e.start_time)}</span> ` : ''}${esc(e.name)}${tagChips(e.tags)}
+        ${icon} ${e.start_time ? `<span class="mono" style="font-size:10px">${esc(shownTime(e.start_time))}</span> ` : ''}${esc(e.name)}${tagChips(e.tags)}
       </div>`;
     }
     // Resource Timeline chips: a short booking's box (a few percent of a day column) can be too
@@ -1488,8 +1492,8 @@
     // keyboard-reachable too, not just mouse-hover.
     return `
       <div class="${cls}" style="${styleAttr || ''}" ${dataAttrs} ${title} tabindex="0" role="button">
-        <span class="ev-label-full">${icon} ${e.start_time ? `<span class="mono" style="font-size:10px">${esc(e.start_time)}</span> ` : ''}${esc(e.name)}${tagChips(e.tags)}</span>
-        <span class="ev-label-compact">${icon} <span class="mono" style="font-size:10px">${esc(e.start_time || '')}</span></span>
+        <span class="ev-label-full">${icon} ${e.start_time ? `<span class="mono" style="font-size:10px">${esc(shownTime(e.start_time))}</span> ` : ''}${esc(e.name)}${tagChips(e.tags)}</span>
+        <span class="ev-label-compact">${icon} <span class="mono" style="font-size:10px">${esc(shownTime(e.start_time || ''))}</span></span>
         <span class="ev-label-icon">${icon}</span>
       </div>`;
   }
