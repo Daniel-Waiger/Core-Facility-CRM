@@ -138,15 +138,34 @@ describe('The booking dialog asks the way Save will see the booking', { skip }, 
     } finally { await unspy(); }
   });
 
-  test('F8 (needs the command change): the clash line of a booking stored with the start "9:7" shows the overlap with its neighbour', async () => {
+  /* The stored start "9:7" is not a time, so the slot of this booking was never comparable with its neighbour's. What the dialog must do is
+     agree with Save: a rename keeps the slot (no clash line, and Save stores it, the start untouched); a change of the end re-reads the times,
+     so the dialog names the stored start under the total and Save refuses with the same sentence. */
+  test('F8: a booking stored with the start "9:7": the dialog says what Save says, for a rename and for a changed end', async () => {
     const a = await make({});
     const b = await make({ title: 'Ask Neighbour 4', start: '11:00', end: '13:00' });
     await sql('UPDATE meetings SET date=(SELECT date FROM meetings WHERE id=?) WHERE id=?', [a, b]);
     await sql("UPDATE meetings SET start_time='9:7' WHERE id=?", [a]);
+    const stored = () => page.evaluate((i) => DB.row('SELECT title, start_time, end_time FROM meetings WHERE id=?', [i]), a);
+    const SAYS = 'The booking\'s start is stored as "9:7", which is not a time. Type a start time first.';
+
     await openEdit(a);
     await page.fill(`${T} #bke-title`, 'Ask renamed again');
     await page.waitForTimeout(150);
-    assert.match(await text(`${T} #bke-conflicts`), /Conflict/);
+    assert.doesNotMatch(await text(`${T} #bke-conflicts`), /Conflict/);
+    assert.equal(await text(`${T} #bke-bom-problems`), '');
+    await page.click(`${T} [data-act="booking-edit-save"]`);
+    await page.waitForTimeout(250);
+    assert.deepEqual(await stored(), { title: 'Ask renamed again', start_time: '9:7', end_time: '12:00' });
+
+    await openEdit(a);
+    await page.fill(`${T} #bke-end`, '12:30');
+    await page.waitForTimeout(150);
+    assert.ok((await text(`${T} #bke-bom-problems`)).includes(SAYS), 'the dialog names the stored start before Save');
+    await page.click(`${T} [data-act="booking-edit-save"]`);
+    await page.waitForTimeout(250);
+    assert.ok(await page.$(`${T} #bke-title`), 'the refused save leaves the dialog open');
+    assert.deepEqual(await stored(), { title: 'Ask renamed again', start_time: '9:7', end_time: '12:00' });
   });
 
   test('F8: a stored start "9:7" with the End box cleared is asked as both blank, the way Save sends it', async () => {
