@@ -1159,15 +1159,15 @@ describe('the cloud fails at every step', () => {
         x.a.edit('a1');
         return Object.assign(x.w, { a: x.a, b: x.b, target: x.a });
       },
-      operate: (w) => w.a.engine.resetCloud({ passphrase: 'fresh start', iterations: FAST }),
+      operate: (w) => w.a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST }),
       finish: async (w, { result }) => {
         assert.deepEqual(w.a.records(), ['a0', 'a1'], 'a reset never touches this device\'s data');
-        if (!result.ok) assert.equal((await w.a.engine.resetCloud({ passphrase: 'fresh start', iterations: FAST })).ok, true);
+        if (!result.ok) assert.equal((await w.a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST })).ok, true);
         // The reset itself is done; if the fault hit the send that follows it, the next check sends copy 1.
         assert.equal((await w.a.sync()).state, 'synced');
         assert.equal(w.cloud.names().filter(isKey).length, 1);
         assert.equal(w.snapNames().length, 1);
-        assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start')).records, ['a0', 'a1']);
+        assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start again')).records, ['a0', 'a1']);
         assert.equal((await w.b.sync()).state, 'needs-rejoin');
       },
     });
@@ -1497,19 +1497,19 @@ describe('a receive whose attachments were left half done (the database stores t
 
   test('joining again (after a reset elsewhere) keeps the note: the device does not send its data as if it were whole', async () => {
     const { w, a, b, cloud } = await diedInBetween();
-    assert.equal((await a.engine.resetCloud({ passphrase: 'fresh start', iterations: FAST })).ok, true);
+    assert.equal((await a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST })).ok, true);
     assert.equal((await b.sync()).state, 'needs-rejoin');
     // Joining stores a fresh state, but what was still due is carried into it, and the first check finishes the job from the
     // new folder (the PC sent the file again when it reset). Had the note been dropped, the tablet's data would go out
     // listing no attachment.
     const calls = b.adapter.calls.get;
-    assert.deepEqual(await b.join({ passphrase: 'fresh start' }), { ok: true, state: 'conflict' });
+    assert.deepEqual(await b.join({ passphrase: 'fresh start again' }), { ok: true, state: 'conflict' });
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
     assert.equal(b.stored().uploadsDue, null);
     assert.ok(b.adapter.calls.get >= calls + 2, 'the key file and the attachment were fetched');
     const uploads = cloud.uploads.length;
     assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
-    assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start')).header.uploads, [SCAN]);
+    assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start again')).header.uploads, [SCAN]);
     assert.equal(cloud.uploads.length, uploads + 1, 'one copy, and the attachment was already there');
     await a.sync();
     assert.deepEqual(a.fake.uploadNames(), [SCAN]);
@@ -1761,17 +1761,57 @@ describe('the passphrase', () => {
   test('a wrong old passphrase, an empty new one, and a device that is not set up are refused, and nothing changes', async () => {
     const { w, a, cloud } = await pcAndTablet();
     const before = cloud.names();
-    assert.equal((await a.engine.changePassphrase('wrong', 'new')).code, 'wrong-passphrase');
+    assert.equal((await a.engine.changePassphrase('wrong', 'a new passphrase')).code, 'wrong-passphrase');
     assert.equal((await a.engine.changePassphrase(PASS, '')).code, 'invalid-passphrase');
     assert.deepEqual(cloud.names(), before);
     const c = w.device('Laptop');
     assert.equal((await c.engine.changePassphrase(PASS, 'new')).code, 'not-set-up');
   });
 
+  test('a NEW passphrase needs 12 characters (set up, change, reset); one typed to unlock (join, the old one of a change) is never measured', async () => {
+    const SAYS = 'A passphrase needs at least 12 characters.';
+    const ELEVEN = 'eleven char';
+    assert.equal(Sync.MIN_PASSPHRASE_LENGTH, 12);
+
+    // Setting up: refused before the cloud is asked anything, and nothing is written.
+    const w = createWorld(Sync);
+    const a = w.device('PC', { records: ['a0'] });
+    await a.engine.connect();
+    const calls = { ...a.adapter.calls };
+    assert.deepEqual(await a.setUp({ passphrase: ELEVEN }), { ok: false, code: 'weak-passphrase', message: SAYS });
+    assert.deepEqual(await a.setUp({ passphrase: '\u{1F512}'.repeat(11) }), { ok: false, code: 'weak-passphrase', message: SAYS }, 'counted in characters, not in code units');
+    assert.deepEqual(a.adapter.calls, calls);
+    assert.deepEqual(w.cloud.names(), []);
+    assert.equal(a.fake.stored.sync.size, 0);
+    assert.equal(a.state(), 'off');
+    assert.equal((await a.setUp({ passphrase: 'twelve chars' })).ok, true, 'exactly 12 is enough');
+
+    // Changing it: the new one is measured, the old one is not.
+    const before = w.cloud.names();
+    assert.deepEqual(await a.engine.changePassphrase('twelve chars', 'short'), { ok: false, code: 'weak-passphrase', message: SAYS });
+    assert.equal((await a.engine.changePassphrase('short', 'a long enough passphrase')).code, 'wrong-passphrase', 'a short OLD passphrase is only wrong, never weak');
+    assert.deepEqual(w.cloud.names(), before);
+
+    // Joining: a short passphrase is only ever wrong, and one chosen before the rule still opens the vault.
+    const b = w.device('Tablet');
+    await b.engine.connect();
+    assert.equal((await b.join({ passphrase: 'short' })).code, 'wrong-passphrase');
+    const old = await Sync.crypto.changePassphrase(new TextDecoder().decode(w.cloud.read(Sync.names.currentKey(w.cloud.names()))), 'twelve chars', 'old', { iterations: FAST });
+    w.cloud.write(Sync.names.key(9, 'oldpass1'), new TextEncoder().encode(JSON.stringify(old)));
+    assert.equal((await b.join({ passphrase: 'old' })).ok, true, 'a short passphrase from before the rule still joins');
+    assert.equal((await a.engine.changePassphrase('old', 'a long enough passphrase')).ok, true, 'and can be changed to a longer one');
+
+    // Resetting: the new passphrase is measured, and nothing in the folder is touched.
+    const now = w.cloud.names();
+    assert.deepEqual(await a.engine.resetCloud({ passphrase: ELEVEN, iterations: FAST }), { ok: false, code: 'weak-passphrase', message: SAYS });
+    assert.deepEqual(w.cloud.names(), now);
+    assert.equal(a.state(), 'synced');
+  });
+
   test('two devices change it at the same moment: one takes effect, the other is told and removes its file', async () => {
     const { w, a, b, cloud } = await pcAndTablet();
     const ha = a.adapter.pause('list', { nth: 2 }); const hb = b.adapter.pause('list', { nth: 2 });
-    const pa = a.engine.changePassphrase(PASS, 'from the PC'); const pb = b.engine.changePassphrase(PASS, 'from the tablet');
+    const pa = a.engine.changePassphrase(PASS, 'from the PC desk'); const pb = b.engine.changePassphrase(PASS, 'from the tablet now');
     await ha.reached; await hb.reached;
     ha.release(); hb.release();
     const [ra, rb] = await Promise.all([pa, pb]);
@@ -1780,7 +1820,7 @@ describe('the passphrase', () => {
     assert.equal(cloud.names().filter(isKey).length, 1);
     const c = w.device('Laptop');
     await c.engine.connect();
-    assert.equal((await c.join({ passphrase: ra.ok ? 'from the PC' : 'from the tablet' })).ok, true);
+    assert.equal((await c.join({ passphrase: ra.ok ? 'from the PC desk' : 'from the tablet now' })).ok, true);
     a.edit('a1'); await w.settle({ list: [a, b] });
     assert.deepEqual(b.records(), ['a0', 'a1']);
   });
@@ -1794,7 +1834,7 @@ describe('resetting the cloud copy', () => {
     b.edit('b-not-sent-yet');
     const oldVault = a.stored().vaultId;
     const oldNames = cloud.names();
-    assert.deepEqual(await a.engine.resetCloud({ passphrase: 'fresh start', iterations: FAST }), { ok: true, state: 'synced' });
+    assert.deepEqual(await a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST }), { ok: true, state: 'synced' });
     for (const n of oldNames) assert.ok(!cloud.has(n), `${n} is gone`);
     const keys = cloud.names().filter(isKey);
     assert.equal(keys.length, 1);
@@ -1803,7 +1843,7 @@ describe('resetting the cloud copy', () => {
     const snaps = w.snapNames().map(N.parseSnap);
     assert.equal(snaps.length, 1); assert.equal(snaps[0].seq, 1); assert.deepEqual(snaps[0].parents, ['0']);
     assert.equal(cloud.names().filter(isFile).length, 1, 'this device\'s attachment went up again, sealed for the new vault');
-    assert.deepEqual((await w.readCopy(snaps[0].name, 'fresh start')).records, ['a0', 'a1']);
+    assert.deepEqual((await w.readCopy(snaps[0].name, 'fresh start again')).records, ['a0', 'a1']);
     assert.deepEqual(a.records(), ['a0', 'a1']);
 
     // The other device: stopped, told why, its data untouched, and it never writes to the folder.
@@ -1821,7 +1861,7 @@ describe('resetting the cloud copy', () => {
     assert.equal((await b.engine.resolveConflict('mine')).code, 'no-conflict');
     assert.equal((await b.join({ passphrase: PASS })).code, 'wrong-passphrase');
     // Joining again: it holds data, so it is asked which side to keep.
-    const r = await b.join({ passphrase: 'fresh start' });
+    const r = await b.join({ passphrase: 'fresh start again' });
     assert.deepEqual(r, { ok: true, state: 'conflict' });
     assert.equal(b.status().conflict.reason, 'unrelated');
     await b.engine.resolveConflict('mine');
@@ -1838,9 +1878,9 @@ describe('resetting the cloud copy', () => {
     let r = await c.engine.resetCloud({ passphrase: '' });
     assert.equal(r.code, 'invalid-passphrase');
     assert.equal(cloud.names().filter(isKey).length, 1, 'nothing was touched');
-    r = await c.engine.resetCloud({ passphrase: 'chosen anew', deviceName: 'Laptop', iterations: FAST });
+    r = await c.engine.resetCloud({ passphrase: 'chosen anew today', deviceName: 'Laptop', iterations: FAST });
     assert.deepEqual(r, { ok: true, state: 'synced' });
-    assert.deepEqual((await w.readCopy(w.tips()[0], 'chosen anew')).records, ['the right data']);
+    assert.deepEqual((await w.readCopy(w.tips()[0], 'chosen anew today')).records, ['the right data']);
     assert.equal((await a.sync()).state, 'needs-rejoin');
     assert.deepEqual(a.records(), ['a0']);
   });
@@ -2274,17 +2314,17 @@ describe('Sync.start() and the screen-facing functions', () => {
       assert.equal(S.status().conflict.theirs.deviceName, 'Tablet 2');
       assert.deepEqual(await S.resolveConflict('mine'), { ok: true, state: 'synced' });
       assert.equal((await S.checkAtBoot(3000)).state, 'synced');
-      assert.deepEqual(await S.changePassphrase(PASS, 'next'), { ok: true });
+      assert.deepEqual(await S.changePassphrase(PASS, 'the next passphrase'), { ok: true });
       assert.equal((await S.reconnect()).ok, true);
       assert.equal((await S.connect('memory')).vaultExists, true);
-      assert.deepEqual(await S.resetCloud({ passphrase: 'again', iterations: FAST }), { ok: true, state: 'synced' });
+      assert.deepEqual(await S.resetCloud({ passphrase: 'again, from the top', iterations: FAST }), { ok: true, state: 'synced' });
       assert.equal((await tablet.syncNow()).state, 'needs-rejoin');
       assert.deepEqual(await S.turnOff(), { ok: true });
       assert.equal(S.status().state, 'off'); assert.equal(S.status().available, true);
       // Turning off signed out: joining again starts with connecting.
-      assert.equal((await S.join({ passphrase: 'again', deviceName: 'PC' })).code, 'sign-in-needed');
+      assert.equal((await S.join({ passphrase: 'again, from the top', deviceName: 'PC' })).code, 'sign-in-needed');
       assert.equal((await S.connect('memory')).vaultExists, true);
-      assert.equal((await S.join({ passphrase: 'again', deviceName: 'PC' })).ok, true);
+      assert.equal((await S.join({ passphrase: 'again, from the top', deviceName: 'PC' })).ok, true);
       S.stop();
       assert.deepEqual(S.status(), OFF);
       assert.deepEqual(fake.problems, []);

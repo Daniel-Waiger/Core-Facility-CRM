@@ -752,6 +752,7 @@
   const KEEP_COPIES = 20;       // cleanup keeps this many steps of history behind the newest copy
   const MAX_ROUNDS = 6;         // decisions inside one check (take up an own upload, look again, decide again)
   const MAX_RERUNS = 8;         // checks the engine may start by itself, one after another
+  const MIN_PASSPHRASE = 12;    // characters a NEW passphrase needs (set up, change, reset); joining is never checked
   const ADAPTER_FUNCTIONS = ['signIn', 'signOut', 'account', 'list', 'get', 'put', 'remove'];
   const PORT_FUNCTIONS = ['localRev', 'hasUnsavedChanges', 'snapshot', 'replaceDatabase', 'onPersisted', 'inspectBytes',
     'isMemoryOnly', 'listUploadNames', 'getUpload', 'saveUpload', 'deleteUpload', 'liveSummary'];
@@ -958,7 +959,17 @@
     'unknown-adapter': 'That cloud storage is not available in this app.',
     'already-set-up': 'Turn sync off on this device before choosing another cloud storage.',
     'bad-state': 'What this device remembers about sync cannot be used. Join the synced copy again on this device.',
+    'weak-passphrase': 'A passphrase needs at least 12 characters.',
   };
+
+  // Whether a NEW passphrase is too short to be chosen. Counted in characters as a person sees
+  // them (an emoji is one). An empty or missing one is left to the vault, which answers "Type a
+  // passphrase." A passphrase that is only being TYPED to unlock (joining, the old one of a
+  // change) is never measured: it was chosen before this rule, and refusing it would lock a
+  // device out of its own data.
+  function tooShort(p) {
+    return typeof p === 'string' && p.length > 0 && Array.from(p).length < MIN_PASSPHRASE;
+  }
 
   /* Builds one engine. See the top of this section for what `db` and `adapter` are.
    *   appVersion  this app's version ("1.16.2"); a copy written by a newer one is not applied
@@ -1783,6 +1794,7 @@
         const o = isPlainObject(opts) ? opts : {};
         const no = mayWrite();
         if (no) return no;
+        if (tooShort(o.passphrase)) return refuse('weak-passphrase', SAYS['weak-passphrase']);
         if (!signedIn) await signIn(false);
         let folder = await listFolder();
         if (currentKey(folder.names())) return refuse('vault-exists', SAYS['vault-exists']);
@@ -1926,6 +1938,7 @@
         if (!enabledNow()) return refuse('not-set-up', SAYS['not-set-up']);
         const no = mayWrite();
         if (no) return no;
+        if (tooShort(newPassphrase)) return refuse('weak-passphrase', SAYS['weak-passphrase']);
         if (!signedIn) await signIn(false);
         let folder = await listFolder();
         if (!(await checkKey(folder))) return refuse(problem.code, problem.message);
@@ -1965,6 +1978,7 @@
         const o = isPlainObject(opts) ? opts : {};
         const no = mayWrite();
         if (no) return no;
+        if (tooShort(o.passphrase)) return refuse('weak-passphrase', SAYS['weak-passphrase']);
         if (!signedIn) await signIn(false);
         const folder = await listFolder();
         const all = folder.names();
@@ -2190,6 +2204,7 @@
     names,
     decide,
     mergeParents,
+    MIN_PASSPHRASE_LENGTH: MIN_PASSPHRASE,
     prunable,
     nextSeq,
     tips: tipNames,
