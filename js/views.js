@@ -1874,6 +1874,7 @@
   // tab that may write). A tab that is read-only because the database is open elsewhere could change what the connected tab does while
   // its own card shows something else, so it cannot change them: the controls are disabled and say why.
   const READ_ONLY_HINT = 'This tab is read-only because the database is open in another tab. Change the assistant settings in the other tab.';
+  const CONNECTION_WHAT = 'change the assistant connection settings';
   function tabGate() { return global.DB.isReadOnly ? ` disabled data-read-only-gate title="${esc(READ_ONLY_HINT)}"` : ''; }
   function assistantCard() {
     const B = global.Bridge;
@@ -1890,32 +1891,35 @@
       <div class="card-body">
         <div class="faint small mb-8">Lets an AI assistant in Claude Desktop look up and change your facility records, through a small helper program running on this computer. Every change the assistant asks for must be allowed here first. Unless you turn on \u201CLet the Assistant Request Admin Changes\u201D below, it works like a person without Admin Mode: it can make and change bookings and work inside existing projects, but not change people, instruments, grants, service entries, new projects or settings.</div>
         ${global.DB.isReadOnly ? `<div class="admin-hint" id="assistant-read-only" data-read-only-note>${esc(READ_ONLY_HINT)}</div>` : ''}
+        ${adminNote('Turning the connection on, saving its settings and making, showing or copying the pairing code need Admin Mode. Turning the connection off never does.', 'assistant-connection-note')}
         <div class="row mb-8">
           <div class="grow"><div style="font-weight:600">Assistant Connection (this browser only)</div></div>
           <label class="row" style="cursor:pointer;gap:8px">
-            <input type="checkbox" id="assistant-on" ${on ? 'checked' : ''} data-act="assistant-toggle"${tabGate()} />
+            ${on
+    ? `<input type="checkbox" id="assistant-on" checked data-act="assistant-off"${tabGate()} />`
+    : `<input type="checkbox" id="assistant-on" data-act="assistant-on"${tabGate() || gateField('turn on the assistant connection')} />`}
             <span class="small font-medium">${on ? 'On' : 'Off'}</span>
           </label>
         </div>
         <div class="grid cols-2">
           <div class="field">
             <label for="assistant-port">Helper Port</label>
-            <input class="input" id="assistant-port" type="number" min="1" max="65535" step="1" value="${esc(B.port())}" />
+            <input class="input" id="assistant-port" type="number" min="1" max="65535" step="1" value="${esc(B.port())}"${gateField(CONNECTION_WHAT)} />
           </div>
           <div class="field">
             <label for="assistant-code">Pairing Code</label>
             <div class="row">
-              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="At least 20 characters" />
-              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-toggle" data-act="assistant-code-toggle" aria-controls="assistant-code" aria-pressed="false">${ic('eye')} Show</button>
+              <input class="input grow" id="assistant-code" type="password" autocomplete="off" spellcheck="false" value="${esc(B.code())}" placeholder="At least 20 characters"${gateField(CONNECTION_WHAT)} />
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-toggle" data-act="assistant-code-toggle" aria-controls="assistant-code" aria-pressed="false"${gate('show the pairing code')}>${ic('eye')} Show</button>
             </div>
             <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
-              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-generate" data-act="assistant-code-generate">${ic('sparkles')} Generate Code</button>
-              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-copy" data-act="assistant-code-copy">${ic('copy')} Copy</button>
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-generate" data-act="assistant-code-generate"${gate('make a new pairing code')}>${ic('sparkles')} Generate Code</button>
+              <button class="btn btn-secondary btn-sm" type="button" id="assistant-code-copy" data-act="assistant-code-copy"${gate('copy the pairing code')}>${ic('copy')} Copy</button>
             </div>
             <div class="faint small mt-8">The same code must be in the extension's settings in Claude Desktop. Generate one here, copy it, paste it there, then save.</div>
           </div>
         </div>
-        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save"${tabGate()}>${ic('check')} Save Connection Settings</button>
+        <button class="btn btn-primary btn-sm mt-8" data-act="assistant-save"${tabGate() || gate(CONNECTION_WHAT)}>${ic('check')} Save Connection Settings</button>
         <div class="assistant-status mt-12" id="assistant-status" data-status="${esc(status)}" role="status">
           <span class="ast-dot" aria-hidden="true"></span>
           <span class="assistant-status-text">${esc(B.describe(status))}</span>

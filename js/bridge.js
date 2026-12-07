@@ -554,7 +554,7 @@
       if (!dry.ok) return notice ? notifyIfAdminLost(dry) : dry;
       const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
       const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
-      const danger = dialogIsDanger(def, mine, wouldAsk);
+      const danger = dialogIsDanger(def, input, mine, wouldAsk);
       const shown = approvalHtml(def, input, mine, wouldAsk, danger, '');
       const yes = await askPerson(state, notice ? approvalHtml(def, input, mine, wouldAsk, danger, notice) : shown);
       if (state.withdrawn) return declined(name);
@@ -566,7 +566,7 @@
       if (!fresh.ok) return notifyIfAdminLost(fresh);
       const freshMine = Commands.forPerson(fresh);
       const freshAsk = Array.isArray(freshMine.wouldAsk) ? freshMine.wouldAsk : [];
-      const freshDanger = dialogIsDanger(def, freshMine, freshAsk);
+      const freshDanger = dialogIsDanger(def, input, freshMine, freshAsk);
       if (approvalHtml(def, input, freshMine, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
 
       // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
@@ -594,7 +594,26 @@
   // change that needs Admin Mode (ruling A2: those are the changes the facility's side makes).
   // A dialog is also a danger dialog when the change takes something away that the request did not name (a team member, a grant's user, an
   // instrument's supervisor, an attendee: the "Also Changes" lines), whether or not the command is marked as one that removes.
-  const dialogIsDanger = (def, mine, wouldAsk) => !!def.destructive || mine.needsAdmin === true || wouldAsk.some((q) => q && q.danger) || removesSomething(mine.after);
+  // And when a list the request itself names (attendees, a booking's instruments or staff, a milestone's owners, a grant's users, an instrument's
+  // supervisors) loses someone that is on it now: the dialog shows the person under "Removed", and the red button must be Deny as it is for any removal.
+  // Tags and flags are no people or instruments and are no alarm. Read from what the dry run left behind; when that could not be read, from what was
+  // typed against what is stored now (a person typed out of the list is removed whatever the command then makes of it).
+  function listLosesSomeone(def, input, after) {
+    if (/\.create$/.test(def.name)) return false;
+    try {
+      const before = readState(def, input, Number.isInteger(input.id) ? input.id : null, null);
+      if (validAfter(after)) return describeInput(def, input, before, after).rows.some((r) => Array.isArray(r.removed) && r.removed.length > 0);
+      const spec = EDITS[String(def.name).split('.')[0]];
+      return !!spec && Object.keys(spec.lists).some((key) => {
+        const was = before.fields[key];
+        const sent = input[key];
+        if (!was || !Array.isArray(was.ids) || !Array.isArray(sent)) return false;
+        const sentIds = sent.map((v) => String(v && typeof v === 'object' ? v.id : v));
+        return was.ids.some((id) => !sentIds.includes(String(id)));
+      });
+    } catch (_) { return false; }
+  }
+  const dialogIsDanger = (def, input, mine, wouldAsk) => !!def.destructive || mine.needsAdmin === true || wouldAsk.some((q) => q && q.danger) || removesSomething(mine.after) || listLosesSomeone(def, input, mine.after);
 
   // Admin Mode (or the setting) went off between the dialog and Allow: nothing was run. The assistant is told admin-required, in
   // its fixed sentence; the person is told here, in words.
@@ -1087,7 +1106,7 @@
     return { fields, totals };
   }
 
-  const PREVIEW_FAILED = 'The stored result could not be previewed; the values below are as typed.';
+  const PREVIEW_FAILED = 'The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.';
   const NOTE_DIFFERS = 'What is stored is not what was typed. The stored value is the one that will be saved.';
   const NOTE_NO_READER = 'As typed: the app cannot read this back from the saved record.';
   const NOT_SHOWN = 'Current value not shown';
@@ -1267,14 +1286,15 @@
   const COLUMN_LABEL = {
     pi_id: 'Principal Investigator', is_staff: 'Facility Staff', work_id: 'Work ID', other_id: 'Other ID', orcid: 'ORCID iD', is_retired: 'Retired',
     retired_at: 'Retired On', is_archived: 'Archived', archived_at: 'Archived On', is_cancelled: 'Cancelled', cancelled_at: 'Cancelled On',
-    billing_retained: 'Charge Kept', group_org: 'Lab', group_discount_pct: 'Group Discount Percent', discount_pct: 'Manual Discount Percent',
-    tier_id: 'Pricing Tier', tier_overhead_pct: 'Tier Overhead Percent', category_staff_pct: 'Category Staff Percent', total_cost: 'Total',
+    billing_retained: 'Charge Kept', group_org: 'Lab', group_discount_pct: 'Group Discount', discount_pct: 'Manual Discount',
+    tier_id: 'Pricing Tier', tier_overhead_pct: 'Tier Overhead', category_staff_pct: 'Category Staff Share', total_cost: 'Total',
     total_before_tax: 'Total Before Tax', acknowledges_facility: 'Acknowledges the Facility', rate_unit: 'Rate Unit', cost_unit: 'Cost Unit',
     min_duration_mins: 'Minimum Minutes', max_duration_mins: 'Maximum Minutes', min_gap_mins: 'Minimum Gap Minutes', min_notice_hours: 'Minimum Notice Hours',
-    staff_pct: 'Staff Percent', requires_staff: 'Needs Staff', follow_assisted: 'Follows Assisted', one_off: 'One-Off', overhead_pct: 'Overhead Percent', qty: 'Quantity',
+    staff_pct: 'Staff Share', requires_staff: 'Needs Staff', follow_assisted: 'Follows Assisted', one_off: 'One-Off', overhead_pct: 'Overhead', qty: 'Quantity',
     pi: 'Principal Investigator'
   };
   const BOOLEAN_COLUMN = /^(?:is_.+|billing_retained|acknowledges_facility|requires_staff|follow_assisted|one_off)$/;
+  const PERCENT_COLUMN = /_pct$/;
   const titleCase = (s) => String(s).split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
   // A column that points at a record is called by what it points at: `trainer_id` is Trainer.
   const columnLabel = (c) => COLUMN_LABEL[c] || titleCase(FK_KIND[c] ? c.replace(/_id$/, '') : c);
@@ -1285,10 +1305,11 @@
     instruments: ['instruments', (r) => r.name],
     projects: ['projects', (r) => r.title + ' (' + r.code + ')'],
     grants: ['grants', (r) => r.name],
-    milestones: ['milestones', (r) => r.name],
+    // A record that sits inside another is named with it ("First Data in Seed Live (P-1)"), so a line about it never leaves out which one.
+    milestones: ['milestones', (r, n) => r.name + ' in ' + n('projects', r.project_id)],
     meetings: ['meetings', (r) => (r.title || '(untitled)') + (r.date ? ', ' + r.date : '')],
     pricing_tiers: ['pricing_tiers', (r) => r.name],
-    files: ['files', (r) => r.name]
+    files: ['files', (r, n) => r.name + ' in ' + n('projects', r.project_id)]
   };
   const none = (v) => (v === null || v === undefined || v === '' ? '(none)' : visible(String(v)));
   const joinAnd = (list) => list.join('; ');
@@ -1301,12 +1322,12 @@
     people: { label: 'People', name: (r) => r.name },
     grants: { label: 'Grants', name: (r) => r.name },
     instruments: { label: 'Instruments', name: (r) => r.name },
-    milestones: { label: 'Milestones', name: (r, n) => r.name + ' (' + n('projects', r.project_id) + ')' },
-    meetings: { label: 'Bookings', name: (r) => (r.title || '(untitled)') + (r.date ? ', ' + r.date : '') },
-    files: { label: 'Files', name: (r, n) => r.name + ' (' + n('projects', r.project_id) + ')' },
-    kv: { label: 'Custom Fields', name: (r, n) => none(r.key) + ' (' + n('projects', r.project_id) + ')' },
-    service_entries: { label: 'Service Entries', name: (r) => (r.description ? r.description : '(no description)') + (r.date ? ', ' + r.date : '') },
-    project_outputs: { label: 'Research Outputs', name: (r) => (r.title ? r.title : '(untitled)') + ' (' + r.type + ')' },
+    milestones: { label: 'Milestones', name: (r, n) => r.name + ' in ' + n('projects', r.project_id) },
+    meetings: { label: 'Bookings', name: (r) => (r.title || '(untitled)') + (r.date ? ', ' + r.date : ''), perColumn: true },
+    files: { label: 'Files', name: (r, n) => r.name + ' in ' + n('projects', r.project_id) },
+    kv: { label: 'Custom Fields', name: (r, n) => none(r.key) + ' in ' + n('projects', r.project_id) },
+    service_entries: { label: 'Service Entries', name: (r, n) => (r.description ? r.description : '(no description)') + (r.date ? ', ' + r.date : '') + (r.project_id ? ' in ' + n('projects', r.project_id) : '') },
+    project_outputs: { label: 'Research Outputs', name: (r, n) => (r.title ? r.title : '(untitled)') + ' (' + r.type + ')' + (r.project_id ? ' in ' + n('projects', r.project_id) : '') },
     person_instrument_training: { label: 'Training Records', name: (r, n) => n('people', r.person_id) + ' on ' + n('instruments', r.instrument_id) },
     pricing_tiers: { label: 'Pricing Tiers', name: (r) => r.name },
     group_tiers: { label: 'Lab Tiers', name: (r) => 'Lab ' + r.org },
@@ -1385,18 +1406,25 @@
   }
 
   // The rows of a table by their primary key (a table with none by its rowid): Map(key -> row). `scope` is 'all', or the rowids to read.
-  const MAX_ROWIDS = 400;
+  // A statement that touched more rows than this reads its whole table instead of naming them; the rows named are read a chunk at a time.
+  const MAX_ROWIDS = 20000;
+  const CHUNK = 500;
   function scanTable(info, scope) {
     const bare = info.pk.length === 0;
     const some = scope && scope !== 'all' ? Array.from(scope) : null;
-    const list = global.DB.rows('SELECT ' + (bare ? 'rowid AS "__rowid", ' : '') + '* FROM ' + quoteName(info.name)
-      + (some ? ' WHERE rowid IN (' + (some.length ? some.map(() => '?').join(', ') : 'NULL') + ')' : ''), some || []);
     const out = new Map();
-    list.forEach((r) => {
+    const take = (list) => list.forEach((r) => {
       const key = bare ? '#' + r.__rowid : JSON.stringify(info.pk.map((c) => r[c]));
       if (bare) delete r.__rowid;
       out.set(key, r);
     });
+    const head = 'SELECT ' + (bare ? 'rowid AS "__rowid", ' : '') + '* FROM ' + quoteName(info.name);
+    if (!some) { take(global.DB.rows(head)); return out; }
+    if (!some.length) { take(global.DB.rows(head + ' WHERE rowid IN (NULL)')); return out; }
+    for (let i = 0; i < some.length; i += CHUNK) {
+      const part = some.slice(i, i + CHUNK);
+      take(global.DB.rows(head + ' WHERE rowid IN (' + part.map(() => '?').join(', ') + ')', part));
+    }
     return out;
   }
   const keyOf = (info, row) => JSON.stringify(info.pk.map((c) => row[c]));
@@ -1439,6 +1467,7 @@
         });
       }
     };
+    let unnamed = false;
     log.statements.filter((s) => s.changes > 0).forEach((s) => {
       const del = /\b(?:delete|replace)\b/i.test(s.sql);
       const upd = /\b(?:update|replace)\b/i.test(s.sql);
@@ -1450,9 +1479,12 @@
         return;
       }
       const named = new Set((String(s.sql).match(/[A-Za-z_][A-Za-z0-9_]*/g) || []).map((w) => byLower.get(w.toLowerCase())).filter(Boolean));
+      // A text that changed rows and names no table of the schema cannot be placed: every table is read.
+      if (!named.size) unnamed = true;
       named.forEach((t) => take(t, 'all'));
       if (del || upd) named.forEach((t) => reach(t, del, upd));
     });
+    if (unnamed) return whole('a statement that names no table');
     return { all: false, scopes, tables: everything.filter((t) => scopes.has(t)), reason: '' };
   }
 
@@ -1473,10 +1505,13 @@
       if (!cache.has(k)) cache.set(k, global.DB.row('SELECT * FROM ' + quoteName(entry[0]) + ' WHERE id = ?', [id]));
       return cache.get(k);
     };
-    return (side) => (kind, id) => {
-      const r = row(kind, id, side);
-      if (r) return visible(NAMED[kind][1](r));
-      return id === null || id === undefined ? '(none)' : '#' + id + ' (not on record)';
+    return (side) => {
+      const n = (kind, id) => {
+        const r = row(kind, id, side);
+        if (r) return visible(NAMED[kind][1](r, n));
+        return id === null || id === undefined ? '(none)' : '#' + id + ' (not on record)';
+      };
+      return n;
     };
   }
 
@@ -1485,6 +1520,7 @@
     if (value === null || value === undefined || value === '') return '(none)';
     if (FK_KIND[col]) return n(FK_KIND[col], value);
     if (BOOLEAN_COLUMN.test(col)) return value ? 'Yes' : 'No';
+    if (PERCENT_COLUMN.test(col) && isFinite(Number(value))) return Number(value) + ' percent';
     return visible(String(value));
   }
 
@@ -1511,7 +1547,10 @@
   // Columns of the record itself that a command rewrites and the dialog shows by another name (the totals, the charge, who stands in the attendee text,
   // the retired or archived mark the command's own title announces).
   const OWN_COLUMNS = {
-    bookings: ['attendees', 'subtotal', 'total_before_tax', 'total_cost', 'tier_id', 'tier_overhead_pct', 'category_staff_pct', 'discount_pct', 'group_discount_pct'],
+    // The pricing tier and the discount and share percents a booking is saved with are NOT in this list: a lab, a category or a time that changes
+    // the price changes them too (a booking of another lab is Industry and 25 percent), and the dialog says so under Also Changes unless the request
+    // itself named the column (a manual discount, "apply" or "revoke" for the group discount: `spec.cols` adds those below).
+    bookings: ['attendees', 'subtotal', 'total_before_tax', 'total_cost'],
     'bookings.cancel': ['is_cancelled', 'cancelled_at', 'billing_retained'], 'bookings.reinstate': ['is_cancelled', 'cancelled_at', 'billing_retained'],
     serviceEntries: ['total_cost'],
     'serviceEntries.cancel': ['is_cancelled', 'cancelled_at', 'billing_retained'], 'serviceEntries.reinstate': ['is_cancelled', 'cancelled_at', 'billing_retained'],
@@ -1651,9 +1690,10 @@
         const left = c.cols.filter((col) => !rulesHere.some((r) => r.kinds.includes('changed') && r.test(c.after) && (r.cols === null || r.cols.has(col))));
         if (!left.length) { covered.push(name); return; }
         if (name === 'meetings' && left.length === 1 && left[0] === 'attendees') { nameOnly.push(c.after); return; }
-        const t = lineOf('changed', c.before, c.after, left);
-        if (t === null) { missed.changed += 1; return; }
-        add(name, groupOf(c.after), t, false);
+        // A record whose columns each mean something of their own (a booking's tier and discounts) says one line to a column.
+        const ts = spec && spec.perColumn ? left.map((one) => lineOf('changed', c.before, c.after, [one])) : [lineOf('changed', c.before, c.after, left)];
+        if (ts.some((t) => t === null)) { missed.changed += 1; return; }
+        ts.forEach((t) => add(name, groupOf(c.after), t, false));
       });
       if (nameOnly.length) {
         add(name, label, nameOnly.length === 1
@@ -1962,6 +2002,7 @@
     api.describeInput = describeInput;
     // The accounting of "Also Changes": the hooks themselves, and the lists the guard test reads.
     api.hooksFor = hooksFor;
+    api.listLosesSomeone = listLosesSomeone;
     api.accounting = { TABLE_SPECS, IGNORED_TABLES, IGNORED_COLUMNS, EDITS, PRIMARY_LINK, readSchema, planTables, scanTable, validAfter, validChanges };
   }
   global.Bridge = Object.freeze(api);

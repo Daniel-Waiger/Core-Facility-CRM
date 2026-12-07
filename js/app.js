@@ -1423,7 +1423,13 @@
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
     'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
-    // Turning the switch OFF (assistant-contacts-off) is open to everyone; only turning it on is gated.
+    // Turning a switch OFF (assistant-off, assistant-contacts-off, assistant-admin-off) is open to everyone; only turning it on is gated.
+    // The connection card is a Settings card like the others (ruling A1): turning the connection on, saving its port and code, and making or
+    // copying the code need Admin Mode. Showing the code is checked in its own handler (hiding it again is never refused).
+    'assistant-on': 'turn on the assistant connection',
+    'assistant-save': 'change the assistant connection settings',
+    'assistant-code-generate': 'make a new pairing code',
+    'assistant-code-copy': 'copy the pairing code',
     'assistant-contacts-on': 'let the assistant see contact details',
     'assistant-admin-on': 'let the assistant request admin changes'
   };
@@ -1563,7 +1569,8 @@
       case 'toggle-admin-mode': return toggleAdminMode();
       case 'save-billing-rates': return saveBillingRates();
       case 'save-cancellation-rules': return saveCancellationRules();
-      case 'assistant-toggle': return toggleAssistant(el);
+      case 'assistant-on': return turnOnAssistant(el);
+      case 'assistant-off': return turnOffAssistant(el);
       case 'clear-security-flags': return clearSecurityFlags();
       case 'keep-tag': return keepOneOffTag(el.dataset.tag);
       case 'assistant-save': return saveAssistantSettings();
@@ -4674,7 +4681,8 @@
     // What the person had typed and not saved is theirs; a value that was just saved elsewhere is shown only if they had not touched the box.
     if (port2 && typing.port !== null && port && port.defaultValue !== undefined && typing.port !== String(port.defaultValue)) port2.value = typing.port;
     if (code2 && typing.code !== null && code && typing.code !== String(code.defaultValue)) code2.value = typing.code;
-    if (code2 && typing.type === 'text') toggleAssistantCodeVisible(document.getElementById('assistant-code-toggle'));
+    // A code that was being shown stays shown after the card is drawn again (restoring it is no new request to see it) only while Admin Mode is on.
+    if (code2 && typing.type === 'text' && isAdminMode()) toggleAssistantCodeVisible(document.getElementById('assistant-code-toggle'), true);
     if (typing.focus) { const f = document.getElementById(typing.focus); if (f && f.focus) f.focus(); }
   }
 
@@ -4719,6 +4727,7 @@
 
   function saveAssistantSettings() {
     if (assistantReadOnly(null)) return;
+    if (!requireAdmin('change the assistant connection settings')) return;
     const fields = readAssistantFields();
     if (!fields) return;
     Bridge.saveSettings(fields);
@@ -4726,22 +4735,27 @@
     refresh();
   }
 
-  function toggleAssistant(el) {
+  // Turning the connection ON needs Admin Mode (owner's ruling A1: every Settings change does), here as well as in the dispatcher, because a
+  // control switched back on from the page must do nothing. A connection that is already on keeps working when Admin Mode is turned off.
+  function turnOnAssistant(el) {
     if (assistantReadOnly(el, Bridge.enabled())) return;
-    if (el.checked) {
-      // A connection turned off for sending hidden characters (three times) comes back only through
-      // a person with Admin Mode, and only then are the mark and the count cleared.
-      if (Bridge.suspended() && !requireAdmin('turn the assistant connection back on')) { el.checked = false; return; }
-      const fields = readAssistantFields();
-      if (!fields) { el.checked = false; return; }
-      if (Bridge.suspended()) Bridge.clearSuspension();
-      Bridge.saveSettings(fields);
-      Bridge.setEnabled(true);
-      UI.toast('Assistant connection turned on');
-    } else {
-      Bridge.setEnabled(false);
-      UI.toast('Assistant connection turned off');
-    }
+    if (!requireAdmin('turn on the assistant connection')) { if (el) el.checked = false; return; }
+    const fields = readAssistantFields();
+    if (!fields) { if (el) el.checked = false; return; }
+    // A connection turned off for sending hidden characters (three times) comes back only through a person with Admin Mode (checked above),
+    // and only then are the mark and the count cleared.
+    if (Bridge.suspended()) Bridge.clearSuspension();
+    Bridge.saveSettings(fields);
+    Bridge.setEnabled(true);
+    UI.toast('Assistant connection turned on');
+    refresh();
+  }
+
+  // Turning it OFF is the safe action and is open to everyone.
+  function turnOffAssistant(el) {
+    if (assistantReadOnly(el, Bridge.enabled())) return;
+    Bridge.setEnabled(false);
+    UI.toast('Assistant connection turned off');
     refresh();
   }
 
@@ -4840,6 +4854,7 @@
   }
 
   function generateAssistantCode() {
+    if (!requireAdmin('make a new pairing code')) return;
     const input = document.getElementById('assistant-code');
     if (!input) return;
     if (!(global.crypto && global.crypto.getRandomValues)) {
@@ -4858,16 +4873,19 @@
   }
 
   function copyAssistantCode() {
+    if (!requireAdmin('copy the pairing code')) return;
     const input = document.getElementById('assistant-code');
     if (!input) return;
     if (!input.value.trim()) { UI.toast('There is no code to copy yet. Generate one first.', 'error'); return; }
     return UI.copyToClipboard(input.value.trim(), 'Pairing code copied');
   }
 
-  function toggleAssistantCodeVisible(el) {
+  // The code is a secret: showing it needs Admin Mode (the same words as the control's hint); hiding it again never does.
+  function toggleAssistantCodeVisible(el, force) {
     const input = document.getElementById('assistant-code');
     if (!input) return;
     const show = input.type === 'password';
+    if (show && force !== true && !requireAdmin('show the pairing code')) return;
     input.type = show ? 'text' : 'password';
     el.setAttribute('aria-pressed', show ? 'true' : 'false');
     el.innerHTML = `${ic(show ? 'x' : 'eye')} ${show ? 'Hide' : 'Show'}`;
