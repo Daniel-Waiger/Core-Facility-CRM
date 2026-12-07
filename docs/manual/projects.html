@@ -49,7 +49,7 @@
         <li>Click <strong>New Project</strong>. The button is in the sidebar and at the top of the Projects screen. The <strong>Initiate Facility Project</strong> dialog opens.</li>
         <li>Type a title in the <strong>Project Title</strong> field. This is the only field that you must fill in.</li>
         <li>If the PI is on the list, select the PI in the <strong>Principal Investigator (PI)</strong> list.</li>
-        <li>If the PI is new, register the PI in the same dialog (see <a href="#inline-pi">Registering a new PI inline</a>).</li>
+        <li>If the PI is new, register the PI in this dialog (see <a href="#inline-pi">Register a new PI here</a>).</li>
         <li>Fill in the other fields that apply (see the table below).</li>
         <li>Click <strong>Create Project</strong>. The app creates the project with an automatic code and opens its detail screen.</li>
       </ol>
@@ -100,13 +100,14 @@
       </ul>
       <ol class="steps">
         <li>In the <strong>Initiate Facility Project</strong> dialog, find the card <strong>Or Register New Person / PI Now</strong>.</li>
-        <li>Type the first name in <strong>First Name</strong> and the last name in <strong>Last Name</strong>.</li>
+        <li>Type the first name in <strong>First Name</strong>.</li>
+        <li>Type the last name in <strong>Last Name</strong>.</li>
         <li>If you know them, set <strong>Position / Role</strong> and <strong>Lab / Group / Company</strong>. The default position is <code>PI</code>.</li>
         <li>Type at least one identifier in the <strong>Identifiers</strong> group.</li>
         <li>Fill in the rest of the project as usual.</li>
         <li>Click <strong>Create Project</strong>. The app registers the person and creates the project in one step.</li>
       </ol>
-      <p>If you type a name in this card, the app ignores the choice in the <strong>Principal Investigator (PI)</strong> list. If the app refuses the person or the project, it saves neither. If a person with the same name exists, the app asks if this is a different person (see <a href="people-labs.html#telling-people-apart">Telling two people apart</a>).</p>
+      <p>If you type a name in this card, the app ignores the choice in the <strong>Principal Investigator (PI)</strong> list. If the app refuses the person or the project, it saves neither. If a person with the same name exists, the app asks if this is a different person (see <a href="people-labs.html#telling-people-apart">How the app tells two people apart</a>).</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A brand-new project is often exactly when you meet a brand-new PI — requiring you to go create their person record first, then come back to the project form, would just be a detour. The PI you register or pick here is automatically added to the project's team with the role "Principal Investigator," so you don't have to add them a second time in <a href="#team">Team</a>.</p></div>
       <div class="callout tip"><p><strong>💡 Note.</strong> This card covers the name, the position, the lab and the five identifiers. To add the department, the campus, the Facility Staff check box or the hourly rate, open the full record afterward from <a href="people-labs.html#add-a-person">People &amp; Labs</a>.</p></div>
     </section>
@@ -150,7 +151,7 @@
         <figcaption>One click on a button changes the status. The highlighted button is the current status of the project.</figcaption>
       </figure>
 
-      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Open one of the sample projects and click through a couple of statuses on its quick-status bar. Then check the Projects registry — its Status filter and the badge next to the project's name update to match immediately.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Open one of the sample projects and click through a couple of statuses on its quick-status bar. Then go back to the Projects screen — the Status column on the project's row already shows the new status, and the Status filter finds the project under it.</p></div>
     </section>
 
     <section>
@@ -175,13 +176,14 @@
 
     <section>
       <h2 id="metadata-tags">Metadata and tags</h2>
-      <p>A project has tags. Tags are short labels that you can search and filter. A project can also have any number of custom metadata fields (see <a href="#custom-fields">Custom fields</a>).</p>
+      <p>A project has tags. Tags are short labels that you can search for. A project can also have any number of custom metadata fields (see <a href="#custom-fields">Custom fields</a>).</p>
       <ol class="steps">
         <li>Open the project.</li>
         <li>Click <strong>Edit Project</strong>.</li>
         <li>In the <strong>Tags (comma-separated)</strong> field, type short labels. Separate them with commas.</li>
         <li>Click <strong>Save Changes</strong>. The <strong>Metadata &amp; Tags</strong> card shows the tags. The search box on the Projects screen finds them.</li>
       </ol>
+      <p>The list on the Projects screen does not show the tags. Its <strong>Modality / Tags</strong> column shows the modality, the sample type and the flags of each project.</p>
       <p>A tag can be any label that is useful to your facility. Examples: <code>grant-funded</code>, <code>priority</code> or the name of an instrument. To remove a tag, delete it from the field and save.</p>
 
       <figure class="shot">
@@ -200,7 +202,8 @@
       <ol class="steps">
         <li>Open the detail screen of the project.</li>
         <li>On the <strong>Metadata &amp; Tags</strong> card, click <strong>Add Field</strong>. The <strong>Add Custom Metadata Field</strong> dialog opens.</li>
-        <li>Type a label in <strong>Field Name / Key</strong> and a value in <strong>Value</strong>. You must fill in both fields.</li>
+        <li>Type a label in <strong>Field Name / Key</strong>.</li>
+        <li>Type a value in <strong>Value</strong>. You must fill in both fields.</li>
         <li>Click <strong>Add Field</strong>.</li>
       </ol>
       <p>To change a field, click the <strong>Edit Field</strong> icon on its row.</p>
@@ -236,9 +239,10 @@
       <ol class="steps">
         <li>Click <strong>Edit Project</strong>.</li>
         <li>Select the new PI in the <strong>Principal Investigator (PI)</strong> list.</li>
-        <li>If the person is not in the list, click <strong>New Member</strong> beside the list and register the person. The list selects the new person. The dialog keeps what you typed.</li>
-        <li>Click <strong>Save Changes</strong>. The app takes the previous PI off the team. The app adds the new PI with the role <code>Principal Investigator</code>.</li>
+        <li>If the person is not in the list, click <strong>New Member</strong> and register the person. This needs Admin Mode. The list selects the new person. The dialog keeps what you typed.</li>
+        <li>Click <strong>Save Changes</strong>. The app adds the new PI to the team with the role <code>Principal Investigator</code>. If the new PI is on the team already, the app changes the role of the new PI to <code>Principal Investigator</code>.</li>
       </ol>
+      <p>If the role of the previous PI on the team is <code>Principal Investigator</code>, the app takes the previous PI off the team. If the previous PI has a different role, the previous PI stays on the team.</p>
 
       <figure class="shot">
         <img src="../screenshots/07-team-collaborators.png" alt="Team section of a project listing members and their roles" loading="lazy"
@@ -259,7 +263,7 @@
         <table>
           <thead><tr><th>Type</th><th>Use it for</th><th>Label of the Reference field</th></tr></thead>
           <tbody>
-            <tr><td><code>publication</code></td><td>A paper, poster or preprint from the work.</td><td>Journal / Citation</td></tr>
+            <tr><td><code>publication</code></td><td>A paper or preprint from the work.</td><td>Journal / Citation</td></tr>
             <tr><td><code>thesis</code></td><td>A dissertation or degree thesis that is based on the work.</td><td>Institution / Degree</td></tr>
             <tr><td><code>dataset</code></td><td>A deposited dataset, raw or processed, that came from the images of the project.</td><td>Repository / Accession</td></tr>
             <tr><td><code>software</code></td><td>Code, a pipeline or a tool from the project.</td><td>Repository / Version</td></tr>
@@ -362,7 +366,8 @@
         <li>Click <strong>Duplicate</strong>. The <strong>Duplicate Project</strong> dialog opens.</li>
         <li>Click <strong>Duplicate</strong> in the dialog. The app creates the copy with the title <q data-app-text>... (Copy)</q> and opens it.</li>
         <li>Click <strong>Edit Project</strong> in the copy.</li>
-        <li>Change the title, the dates and the status as needed.</li>
+        <li>Type the new title in <strong>Project Title</strong>.</li>
+        <li>If the dates or the status of the new project are different, change them.</li>
         <li>Click <strong>Save Changes</strong>.</li>
       </ol>
 
@@ -408,7 +413,7 @@
         <li>Read the dialog. It lists what the project holds. If the project has a billed amount, the dialog gives the amount.</li>
         <li>Click <strong>Archive</strong> in the dialog. The app archives the project and opens the Projects screen.</li>
       </ol>
-      <p>The archived project leaves the dashboard and the main registry. Its detail screen shows a banner that says the project is archived. The dialog lists these items when the project has them:</p>
+      <p>The archived project leaves the Dashboard and the main list of the Projects screen. Its detail screen shows a banner that says the project is archived. The dialog lists these items when the project has them:</p>
       <ul>
         <li>Team members</li>
         <li>Assigned instruments</li>
@@ -424,7 +429,7 @@
         <li>If Admin Mode is off, turn it on.</li>
         <li>On the Projects screen, select the <strong>Show archived</strong> check box.</li>
         <li>Open the project.</li>
-        <li>Click <strong>Restore</strong>. The app returns the project to the active registry at once.</li>
+        <li>Click <strong>Restore</strong>. The app returns the project to the main list of the Projects screen at once.</li>
       </ol>
 
       <figure class="shot">
@@ -470,7 +475,7 @@
       <h2 id="check-yourself">Check yourself</h2>
       <details class="quiz-q" data-layer="explain"><summary>You create a new project for a PI who isn't in your People directory yet. Do you need to add them as a person first?</summary><p>No — the New Project form lets you register a new PI by name right there. They're added to your People directory and to the project's team as "Principal Investigator" automatically.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>You duplicate a project that has 12 bookings and 3 uploaded files. How many bookings and files does the new copy start with?</summary><p>Zero of each. Duplicating deliberately does not copy meetings/bookings or files and attachments — only the setup (fields, team, instruments, custom fields, and milestones with statuses and due dates reset).</p></details>
-      <details class="quiz-q" data-layer="explain"><summary>You try to archive a project and the dialog offers to permanently Delete it instead. What does that tell you?</summary><p>That the project has zero references anywhere — nobody on the team, not even a PI, no setup, no instruments, milestones, bookings, files, custom fields, or research outputs. A true delete is only ever offered when there's no history to protect; anything with history gets archived instead.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You try to archive a project and the dialog offers to permanently Delete it instead. What does that tell you?</summary><p>That the project has zero references anywhere — nobody on the team, no instruments, milestones, bookings, service entries, files, custom fields, or research outputs. A true delete is only ever offered when there's no history to protect; anything with history gets archived instead.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>You log a research output but don't know its exact date yet, so you leave the Date field blank. Does it sink to the bottom of the project's output list?</summary><p>No. An output with no date sorts by the day you logged it, not by an empty value — so it lands with the other recent entries instead of falling to the end of the list.</p></details>
     </section>
 

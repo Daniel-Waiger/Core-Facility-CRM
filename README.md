@@ -43,7 +43,7 @@ flowchart TB
     RATES["Per-tier instrument rates"]
     DISC["Standing lab discounts"]
     CAT["Category rules<br/>what % of staff time bills"]
-    VAT["VAT"]
+    TAX["Tax"]
   end
 
   DASH["Dashboard<br/>what needs attention now"]
@@ -92,7 +92,7 @@ flowchart TB
   booking costs *at the moment you save it*, and the resulting figures are stored on the booking
   itself. Changing a tier or a rate next month never silently reprices work you already did.
 - **Service entries are billed exactly as you type them** — quantity × rate. Tiers, lab discounts,
-  overhead and VAT do not apply to them; bookings are the only thing the billing settings reprice.
+  overhead and tax do not apply to them; bookings are the only thing the billing settings reprice.
 - **The reports and the exports do not do their own arithmetic.** Both read the same figures from
   the same place, so a number you exported and a number you read off the screen cannot disagree.
 - **None of this is on a server.** Every box above is stored in one real database that lives inside
@@ -114,10 +114,10 @@ flowchart TB
 - **A Real Database, Inside the Browser:** Your data lives in a genuine SQLite database that runs in the browser itself (`sql.js`) and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
 - **Welcome & Onboarding Experience:**
   - **Demo Sandbox & Walkthrough:** Opens a realistic bioimaging facility dataset (Multiphoton, STED, Lightsheet, etc.), with an interactive step-by-step tour, in its own separate browser tab — kept in its own storage, so it can never touch your real records.
-  - **Start Fresh (Empty Workspace):** One click sets up a clean, empty database, ready for your own records.
+  - **Start Fresh (Empty Workspace):** The **Start with Clean Database** button sets up a clean, empty database, ready for your own records. If the browser already holds records, it needs Admin Mode and asks you to confirm first.
 - **Everything You Track (add it, find it, change it):**
-  - **Projects:** Title, unique project code generation (`PRJ-YYMM-###`), status lifecycle (`Initiated` → `Active` → `On-hold` → `Completed` → `Archived`), priority, funding sources, modality/techniques, sample types, risk flags, timelines, tags, and notes. Includes inline researcher/PI registration.
-  - **Milestones:** Deliverables with due dates, notes, assigned staff and collaborators, assigned instruments, and a status you advance with one click (`pending` → `in-progress` → `done`). The project's overall progress is worked out from them.
+  - **Projects:** Title, unique project code generation (`PRJ-YYMM-###`), a status you set from a Quick Status bar (by default `Initiated`, `Submitted for review`, `Under review`, `Kickoff scheduled`, `Active`, `On-hold`, `Completed`, `Invoiced`, `Paid` and `Archived`; Admin Mode adds your own), priority, funding sources, modality/techniques, sample types, risk flags, timelines, tags, and notes. Includes inline researcher/PI registration. Creating a project needs Admin Mode; editing one does not.
+  - **Milestones:** Deliverables with due dates, notes, assigned staff and collaborators, assigned instruments, and a status (`pending`, `in-progress` or `done`) that you set by clicking the status marker and choosing from a small dialog. The project's overall progress is worked out from them.
   - **Team & Lab Registry:** Principal Investigators, lab members, postdoctoral fellows, students, and core technicians with Lab/Group/Company affiliations.
   - **Core Instruments:** Microscopes, cytometers, workstations, and equipment tracking with operational status (`Available`, `In-use`, `Maintenance`, `Down`). This status does not hard-block bookings — an instrument marked `Down` or `Maintenance` can still be booked — but booking one now warns you and asks for confirmation first, so it's a speed bump rather than a silent gap.
   - **Meetings, Bookings & Consultations:** Consultation notes, known attendee tagging with lab affiliations, inline attendee registration, discussion summaries, and next step action items. Each entry can carry a **Category** (sync, consult, training, assisted session — extensible), which is what lets the reports count consults and split facility hours by activity; it is optional: untagged entries get an explicit "(uncategorized)" slice in the activity mix, and simply aren't consults, so they never enter the consult counts.
@@ -126,26 +126,26 @@ flowchart TB
   - **Attachments & Links:** Local file storage (embedded safely in IndexedDB) and network/cloud link management.
 - **Calendar — Month, Week and Timeline:** A month grid of milestone deadlines and bookings, an hourly **Week** grid (with an all-day lane for milestones and untimed bookings), and a per-instrument **Timeline** with one lane per instrument across the week. Month and Week share one query and one event-chip renderer, so they can't caption the same day differently; Timeline is per-instrument by nature, so its lanes show only bookings that have an instrument attached, and no milestones. Clicking an empty **hour slot** in Week or Timeline starts a booking pre-filled with that date and hour — plus, in Timeline, that lane's instrument (skipped for a retired instrument, which still shows its history but takes no new work); clicking a month cell or an all-day lane pre-fills the date only.
 - **Scheduling With Guardrails:** Bookings are conflict-checked **as you type** and hard-blocked at save by the very same rule set, so the advisory can never drift from the gate. Each instrument can carry an optional minimum/maximum session duration, a minimum gap between bookings, and a minimum advance notice (0 = unconstrained). **Recurring bookings** repeat every N weeks until a date (capped at 52 occurrences), with every occurrence conflict-checked up front so the save is all-or-nothing — the as-you-type advisory only reads the first one. A cancelled booking releases its slot; reinstating one re-checks that slot for conflicts before it starts holding it again, waiving only the advance-notice rule, which a slot booked long ago can no longer satisfy.
-- **Collapsible Navigation & Adaptive Theme:** Compact icon-only sidebar mode and smart next-theme switcher (`🌙 Dark Mode` / `☀️ Light Mode`).
-- **Search & Live Filtering:** Search by project title, code, PI name, modality, funding, sample type, or tags.
+- **Collapsible Navigation & Adaptive Theme:** Compact icon-only sidebar mode and a theme button that offers the other theme (**Dark Mode** or **Light Mode**).
+- **Search & Live Filtering:** Search projects by title, code, PI name, modality, funding, sample type, tags or notes.
 - **Billing, Rates, Grants & Service Entries:**
   - **Pricing tiers:** named overhead tiers (e.g. Internal / Academia / Industry) assigned per lab/group, with optional per-instrument rate overrides. The tier and percent resolved at save are **snapshotted onto the booking**, so a later rate change never silently reprices past work.
   - **Per-category staff billing:** each booking category sets what percent of a Facility Staff member's normal rate it bills — a consult can bill **0%** while the staff member stays properly assigned to the session — and whether that category requires a staff assignee before it can be saved.
-  - **Grants:** name, number, note and an allowed-users list; pickable on projects and bookings, shown by name *or* by number facility-wide via one Settings toggle, and carried into Project Costs and the project and facility-wide exports for reconciliation (on the Reports workbook it rides along on the Service Entries sheet).
+  - **Grants:** name, number, note and an allowed-users list; pickable on projects and bookings (the users are listed for reference and do not restrict either), shown by name *or* by number facility-wide via one Settings toggle, and carried into Project Costs and the project and facility-wide exports for reconciliation (on the Reports workbook it rides along on the Service Entries sheet).
   - **Standalone service entries:** technician time, sample prep or per-unit items billed outside any booking (quantity × rate into a frozen cost snapshot), counted into Project Costs, the reports and the exports alongside bookings.
   - **Configurable cancellation rules:** whether a before-start or an after-start cancellation's charge still counts toward Project Costs is a per-facility setting, defaulting to the app's original behaviour (before = dropped, after = kept); changing it needs Admin Mode.
-- **Reports & Utilization:** A date-ranged reporting screen answering the questions a facility actually gets asked — instrument hours and revenue, facility-staff time per instrument, spend per project and per lab, consults per instrument and month, standalone service entries, an **instrument stewardship scorecard** grouped by supervising staff (bookings, hours, revenue, distinct and new users, projects served, facility-wide sessions, consults), **breadth** (how many labs and people you serve, and how many are new, with per-lab consult attribution behind an off-by-default toggle) and an **activity mix** splitting facility hours by whichever categories are tagged on bookings, plus a **consult-to-output funnel** with a conversion rate at every stage and two medians — time from project created to first booking, and from first booking to first research output. Two rules hold everywhere: booked hours exclude cancelled bookings (a cancellation releases the slot, so the instrument was never occupied), and money follows the Project Costs rule — a cancelled booking's charge counts only if it was retained. Staff time is reported both as hours actually worked and as hours billed, since billing rounds up to whole hours.
+- **Reports & Utilization:** A date-ranged reporting screen answering the questions a facility actually gets asked — instrument hours and revenue, facility-staff time per instrument, spend per project and per lab, consults per instrument and month, standalone service entries, an **instrument stewardship scorecard** grouped by supervising staff (bookings, hours, revenue, distinct and new users, projects served, facility-wide sessions, consults), **breadth** (how many labs and people you serve, and how many are new, with per-lab consult attribution behind an off-by-default toggle) and an **activity mix** splitting facility hours by whichever categories are tagged on bookings, a **Booking Tags** card (bookings and hours per tag), plus a **consult-to-output funnel** with a conversion rate at every stage and two medians — time from project created to first booking, and from first booking to first research output. Two rules hold everywhere: booked hours exclude cancelled bookings (a cancellation releases the slot, so the instrument was never occupied), and money follows the Project Costs rule — a cancelled booking's charge counts only if it was retained. Staff time is reported both as hours actually worked and as hours billed, since billing rounds up to whole hours.
 - **Charts, and a Custom Report Generator:** Utilization, funnel and activity-mix cards each carry an inline SVG chart (hand-drawn, no chart library, themed light/dark) that reads the exact same numbers as the table beneath it. A **Custom Report** builder lets you pick an entity, the columns you want and a date range, preview it live, and export precisely that — driven from the same aggregation code as the screen, so a figure you exported and a figure you read off a card can never disagree. (One entity, the row-level Bookings listing, exists only inside the custom builder — it has no card of its own.)
 - **Multi-Format Report Export:**
-  - **XLSX:** Three workbooks, all via SheetJS. Per project: Overview, Milestones, Team, Instruments, Meetings, Service Entries, Files, Research Outputs. Facility-wide ("Export All", and the copy the silent auto-backup drops beside the JSON): Projects, Milestones, People, Instruments, Meetings, Bookings & Costs, Service Entries, Research Outputs. The Reports screen has its own workbook — a **Notes** sheet first, carrying each table's caveats, then utilization, staff time, staff × instrument, projects & groups, stewardship, consults, service entries, breadth, activity mix and funnel, plus a Per-Lab Consults sheet when that opt-in toggle is on.
+  - **XLSX:** Five kinds of workbook, all via SheetJS. Per project: Overview, Milestones, Team, Instruments, Meetings, Service Entries, Files, Research Outputs. Facility-wide ("Export All", and the copy the silent auto-backup drops beside the JSON): Projects, Milestones, People, Instruments, Meetings, Bookings & Costs, Service Entries, Research Outputs, and a closing Notes sheet. The Reports screen has its own workbook — a **Notes** sheet first, carrying each table's caveats, then utilization, staff time, staff × instrument, projects & groups, stewardship, consults, service entries, breadth, activity mix, booking tags and funnel, plus a Per-Lab Consults sheet when that opt-in toggle is on. A person's profile has **Export Activity Certificate** (Details, Training, Bookings and Projects sheets), and a Custom Report exports its own data sheet with a Notes sheet.
   - **DOCX:** Formatted Word document summary via `docx`.
   - **PDF:** Multi-page paginated report with headers, footers, and page numbers via `jsPDF`.
-- **Single-File Backup & Recovery:** Export your entire facility database (including attached files) into a self-contained `.json` backup file and restore it on any machine anytime. An automatic backup also runs roughly once every 24 hours while the app is open (toggleable in Settings), so you're never relying solely on browser storage — in Chrome/Edge, point it at the app's folder once and it writes silently into a `backups/` subfolder there with no download prompts; otherwise it falls back to a normal file download.
-- **Admin Mode Is the Permission Level:** A switch in the top bar of every screen (off by default). With it off you can make, edit, cancel and reinstate bookings and work inside an existing project — its details and status, milestones, team, instruments, custom fields, research outputs and files. Everything on the facility's side needs it on: people, instruments, training records, grants and service entries, creating / archiving / duplicating projects, every Settings change, restoring a backup and clearing data. Reports, exports and Export Backup stay open. There are no accounts, so it is a safeguard on one browser, not access control; an assistant connected to the app gets exactly a person-without-Admin-Mode's reach unless you switch on **Let the Assistant Request Admin Changes** (Settings, Assistant Connection, needs Admin Mode and a confirmation), and even then it only asks: every change waits for your **Allow**.
+- **Single-File Backup & Recovery:** Export your entire facility database (including attached files) into a self-contained `.json` backup file and restore it on any machine anytime (restoring needs Admin Mode). An automatic backup also runs roughly once every 24 hours while the app is open (toggleable in Settings), so you're never relying solely on browser storage — in Chrome/Edge, point it at the app's folder once and it writes silently into a `backups/` subfolder there with no download prompts; otherwise it falls back to a normal file download.
+- **Admin Mode Is the Permission Level:** A switch in the top bar of every screen (off by default). With it off you can make, edit, cancel and reinstate bookings and work inside an existing project — its details and status, milestones, team, instruments, custom fields, research outputs and files. Everything on the facility's side needs it on: people, instruments, training records, grants and service entries, creating / archiving / duplicating projects, every Settings change, restoring a backup and clearing data. Every screen, report and export, Export Backup, the theme and the tour stay open. There are no accounts, so it is a safeguard on one browser, not access control; an assistant connected to the app gets exactly a person-without-Admin-Mode's reach unless you switch on **Let the Assistant Request Admin Changes** (Settings, Assistant Connection, needs Admin Mode and a confirmation), and even then it only asks: every change waits for your **Allow**.
 - **Modern SaaS Minimalist UI:** Hand-written CSS design system with Dark/Light theme switching, toast feedback, custom brand favicon, and guided onboarding tour.
-- **Telling People Apart, Hidden Text, and One-Off Tags:** Every person needs at least one of five identifiers (email, mobile, Work ID, ORCID iD or Other ID), and the app asks before it creates a second record for someone who shares one. Characters that are not drawn on screen but can hide text are never stored: they become an underscore, the attempt is listed under **Security Flags** in Settings, and an assistant that sends them three times has its connection turned off. A new booking tag typed without Admin Mode stays on that booking (a **one-off tag**) instead of joining the facility's tag list.
+- **Telling People Apart, Hidden Text, and One-Off Tags:** A new person needs at least one of five identifiers (email, mobile, Work ID, ORCID iD or Other ID), and the app asks before it creates a second record for someone who has the same name or shares one of them. The comparison ignores capital letters and invisible characters, but not accents: *José* and *Jose* are two names. Characters that are not drawn on screen but can hide text are not stored: each run of them becomes one underscore (a few that ordinary Hebrew, Arabic and emoji text needs are kept where they do a job), the attempt is listed under **Security Flags** in Settings, and an assistant that sends them three times has its connection turned off. A new booking tag typed without Admin Mode stays on that booking (a **one-off tag**) instead of joining the facility's tag list.
 - **History Is Never Destroyed:** People and instruments are **retired**, projects are **archived**, and bookings are **cancelled** — never deleted — so who attended a session, which instrument ran it, who was PI, and the billing behind every cost snapshot all survive. Retired and archived records are labelled wherever they appear, drop out of the pickers for new work, stay put on everything they already belong to, and can be restored at any time. A cancelled booking stays logged with its line items and frees its instrument slot; whether its charge still counts toward Project Costs depends on whether it had already started, with Admin Mode able to waive a late cancellation's charge. Only records nothing references at all can still be deleted outright.
-- **A Change History, and Groundwork for Assistant Tools:** Every change to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs is now recorded in a change history kept in the same database — when it happened, that it was made in the app, which action it was, and a one-line summary — with the newest 2,000 kept, and what was typed into a record wiped from the history if that record is later deleted for good. There is no screen for the history yet. Behind it, all of these rules now live in one place that every dialog goes through, so that the assistant connection makes changes under exactly the same rules as the dialogs, asking you first every time.
+- **A Change History, and One Set of Rules:** Every change to people, bookings, projects, milestones, instruments, training, grants, service entries, custom fields and research outputs is recorded in a change history kept in the same database — when it happened, whether it was made in the app or by the assistant, which action it was, and a one-line summary — with the newest 2,000 kept, and what was typed into a record wiped from the history if that record is later deleted for good. Settings lists the **Recent Assistant Changes**, and the assistant can look the history up; there is no screen for the whole history. All of these rules live in one place that every dialog and the assistant connection go through, so the assistant makes changes under exactly the same rules as the dialogs, and asks you first every time. Settings changes, list terms and project files are not part of this history.
 
 ---
 
@@ -189,7 +189,7 @@ A selection follows.
 
 <img src="docs/screenshots/04-project-header.png" width="720" alt="Project header with status lifecycle and export actions">
 
-*Figure 6 — Project header: unique project code, PI, timeline, priority/status badges, one-click lifecycle stage buttons, and inline XLSX/DOCX/PDF export/delete actions.*
+*Figure 6 — Project header: unique project code, PI, timeline, priority/status badges, one-click Quick Status buttons, and inline XLSX/DOCX/PDF export and archive actions.*
 
 <img src="docs/screenshots/06-metadata-tags.png" width="420" alt="Metadata and custom fields"> <img src="docs/screenshots/07-team-collaborators.png" width="420" alt="Team and collaborators">
 
@@ -201,7 +201,7 @@ A selection follows.
 
 <img src="docs/screenshots/09-milestones.png" width="720" alt="Milestones and deliverables timeline">
 
-*Figure 9 — Milestones & Deliverables timeline: due dates, status (done/in-progress/pending/overdue), and assigned owners/instruments per deliverable. Clicking a status node cycles its state.*
+*Figure 9 — Milestones & Deliverables timeline: due dates, status (done/in-progress/pending/overdue), and assigned owners/instruments per deliverable. Clicking a status marker opens a dialog where you choose its status.*
 
 <img src="docs/screenshots/10-meetings.png" width="720" alt="Meetings and consultation notes">
 
@@ -276,7 +276,7 @@ way round is what makes the billing and the reports come out right.
 
 **Assign People** — the researchers the session is *for*: the PI, the student, whoever is bringing
 the samples. They are recorded as attendees and are **never billed by the hour**. A booking starts
-by picking its **Group / Lab**, and this picker is scoped to that group, because at institute scale
+by picking its **Group / Lab**, and this picker is scoped to that group (the **Show all labs** box under it lifts the limit for one booking), because at institute scale
 a dropdown listing every person in the building is unusable. So book under the group the *user*
 belongs to — that is also what determines which standing lab discount applies to the session.
 
@@ -292,8 +292,8 @@ which is also where their hourly rate lives. Nothing else — not their Role, no
 not their Department — has any effect on it.
 
 That means you do **not** need a separate "STAFF" group to make staff assignable. Tick the box on
-each core staff member once, and from then on they are available on every booking regardless of
-which group the booking itself is under. On the People list, the **Facility Staff** column shows
+each core staff member once (this edit of a person needs Admin Mode), and from then on they are
+available on every booking regardless of which group the booking itself is under. On the People list, the **Facility Staff** column shows
 who is flagged, and the **Facility staff only** filter shows just them.
 
 Un-ticking the box takes someone out of the picker for *new* assignments but leaves every booking
@@ -336,17 +336,26 @@ plain words.
 
 **Set it up (short version)**
 
-1. Open the app from a web address (`https://…` or `http://localhost`), not as a file: the
-   connection does not work from a file. Then **Settings → Assistant Connection → Generate Code →
-   Copy**.
-2. In Claude Desktop: **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced
-   settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
-   (Menu names come from Anthropic's published instructions and may differ in your version.)
-3. Back in the app, check that **Helper Port** matches the extension's Port. Both default to
-   47821. Press **Save Connection Settings**, then switch **Assistant Connection** on. If you
-   change the code or the port later while the connection is on, press **Save Connection
-   Settings** again. If the browser asks about devices on your local network, choose Allow.
-   Keep the tab open while you use it.
+1. Open the app from a web address (`https://…` or `http://localhost`), not as a file. The
+   connection does not work from a file.
+2. In the app, go to **Settings**, then **Assistant Connection**, and press **Generate Code**.
+3. Press **Copy**.
+4. In Claude Desktop, go to **Settings → Desktop app**. Next to Extensions, press **Manage**, then
+   open **Advanced settings** and press **Install Extension…**. (These names come from Anthropic's
+   published instructions. They can differ in your version.)
+5. Select the `.mcpb` file and follow the prompts.
+6. Paste the code into **Pairing Code** in the extension's settings.
+7. Make sure that **Helper Port** in the app is the same as **Port** in the extension. Both are
+   47821 unless you change them.
+8. In the app, press **Save Connection Settings**.
+9. Select the **Assistant Connection** switch to turn it on. If your browser asks about devices on
+   your local network, choose **Allow**.
+10. Keep the tab open while you use the assistant. If you change the code or the port later while
+    the connection is on, press **Save Connection Settings** again.
+
+The assistant connection was tested only in Chromium (Chrome's browser engine) with the app opened
+from `localhost`. Edge was not tested. Firefox and Safari can block a page that connects to a
+program on your computer.
 
 The full steps, the status lines, troubleshooting and an honest list of what has not been tested
 are in the manual chapter
@@ -391,6 +400,8 @@ Core-Facility-CRM/
 ├── sw.js                 # Service worker — offline app-shell cache (https only)
 ├── .nojekyll             # Tells GitHub Pages to serve all files verbatim
 ├── favicon.svg           # Brand logo favicon
+├── favicon.ico           # Favicon for browsers that ask for .ico
+├── icons/                # Home-screen and favicon images (PNG)
 ├── css/
 │   └── app.css           # Modern SaaS Minimalist design system
 ├── js/
@@ -418,11 +429,14 @@ Core-Facility-CRM/
 │   └── screenshots/      # README screenshots (not required to run the app)
 ├── connector/            # The MCP server: the Claude Desktop extension (plain Node, nothing to install) and the file built from it
 │   └── dist/             # core-facility-connector.mcpb — the file you install in Claude Desktop
+├── test/                 # Unit and browser tests (see test/README.md)
+├── CHANGELOG.md          # Every release, newest first
+├── ROADMAP.md            # Planned work
 ├── LICENSE               # MIT License
 └── README.md             # Documentation
 ```
 
-> **`index.html`, `manifest.json`, `sw.js`, `favicon.svg`, `css/`, `js/`, and `libs/` are the entire runtime app** — that's what needs to travel together (see [Sharing With Colleagues](#sharing-the-app-with-colleagues)). Everything else (`docs/`, `test/`, `LICENSE`, `README.md`) is documentation and tests only.
+> **`index.html`, `manifest.json`, `sw.js`, `favicon.svg`, `favicon.ico`, `icons/`, `css/`, `js/`, and `libs/` are the entire runtime app** — that's what needs to travel together (see [Sharing With Colleagues](#sharing-the-app-with-colleagues)). Everything else (`docs/`, `connector/`, `test/`, `LICENSE`, `README.md`) is documentation, tests and the optional assistant connection only.
 
 ### Tests
 
@@ -448,8 +462,8 @@ file guards — and for what they deliberately do not prove.
 
 1. Download or clone this repository.
 2. Double-click `index.html` to open it in your browser.
-3. Choose **Open Demo Sandbox** to explore a separate practice copy of the app with sample data and a guided tour, or **Start Fresh** to begin with an empty database.
-4. Click **"New Project"** in the sidebar to start tracking projects!
+3. Choose **Open Demo Sandbox** to explore a separate practice copy of the app with sample data and a guided tour, or **Start with Clean Database** (under Start Fresh) to begin with an empty database.
+4. To start tracking projects, turn on Admin Mode with the switch in the top bar, then click **New Project** in the sidebar.
 
 > If your browser blocks storage for local files, the app will tell you so on a **"Storage unavailable"** screen instead of showing a blank page — follow the on-screen steps, or run the local server below.
 
@@ -479,7 +493,7 @@ Browsers only allow permanent saving (IndexedDB) in a "secure context" — an `h
 
 ### If you open it as a file anyway
 
-The app still opens, but you'll get a **"Storage unavailable"** screen explaining the situation, with a **"Continue Anyway (Temporary Session)"** option. In that mode a warning banner stays visible and **nothing is saved when you close the tab** — use **Settings → Export Backup** before closing if you want to keep anything.
+The app still opens, but it shows a **"Storage unavailable"** screen that explains the situation, with a **"Continue Anyway (Temporary Session)"** option. In that mode a warning banner stays visible and **nothing is saved when you close the tab**. Use **Settings → Export Backup** before you close the tab if you want to keep anything.
 
 ---
 
@@ -520,12 +534,14 @@ index.html
 manifest.json
 sw.js
 favicon.svg
+favicon.ico
+icons/
 css/
 js/
 libs/
 ```
 
-`LICENSE`, `README.md`, and `docs/` are documentation only and can be left out.
+`LICENSE`, `README.md`, `docs/` and `test/` are documentation and tests only and can be left out. `connector/` is needed only for the optional assistant connection.
 
 **How to share it:**
 
@@ -541,14 +557,14 @@ No installation, server, or account is required. Note that **sharing the app is 
 
 ### Your data is per-device — there is no sync
 
-All project data, attachments, and metadata remain **100% local to your machine**. No data is ever sent to external cloud servers or third parties.
+All project data, attachments, and metadata remain **100% local to your machine**. The app sends no data to external cloud servers or third parties. The one thing that can leave your computer is what an AI assistant reads, if you switch on the optional assistant connection (see [AI Assistant Connection](#ai-assistant-connection-mcp-server)): that goes to the company that runs the assistant.
 
 Because of that, please be clear on what this means in practice:
 
 - Data lives in **one browser on one device**. Your tablet and your laptop each hold a **separate, independent database**.
 - **Hosting the app does not share data.** Two people opening the same hosted link each get their own private database — you will not see each other's projects.
 - There is **no multi-user or live collaboration.** The app is designed for single-device use.
-- The only way to move data between devices or people is **Settings → Export Backup** → send/copy the `.json` file → **Restore from Backup** on the other device.
+- The only way to move data between devices or people is **Settings → Export Backup** → send/copy the `.json` file → **Restore from Backup** on the other device (restoring needs Admin Mode).
 
 The app states this up front on first run so it's never a surprise.
 

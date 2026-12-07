@@ -23,10 +23,10 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 17 · Appendix A</p>
       <h1>Rough Edges &amp; Workarounds</h1>
-      <p class="lede">Every quirk in the app that's worth knowing about ahead of time, in one place — what you'll notice, why it happens, and what to do about it.</p>
+      <p class="lede">This page lists each known quirk of the app in one place. For each quirk, it says what you see, why it happens, and what to do.</p>
     </header>
 
-    <section class="learn-box">
+    <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Recognize the app's known rough edges before they surprise you</li>
@@ -36,62 +36,65 @@
       </ul>
     </section>
 
-    <p>None of the items below are bugs waiting to be fixed by clicking around differently — they're deliberate trade-offs, simple app behavior, or small gaps that are easiest to just know about. Nothing here will lose your data as long as you follow the workaround.</p>
+    <p>The items below are not bugs. Each item is a deliberate trade-off, a simple behavior of the app, or a small gap. Nothing here loses your data if you follow the workaround.</p>
 
     <section>
       <h2 id="recently-smoothed-out">Recently smoothed out</h2>
-      <p>A handful of rough edges that used to live in this appendix have since been fixed. Their old anchors are kept below (in case something elsewhere still links to one) but each now just points you to where the improved behavior is documented.</p>
+      <p>The app no longer has the rough edges in this section. The old anchors stay, in case a link elsewhere points to one of them. Each item tells you where the current behavior is explained.</p>
       <ul>
-        <li id="no-back-button"><strong>The browser's Back button now works.</strong> Screens have their own addresses, and Back/Forward move between them properly. See <a href="getting-started.html#make-yourself-comfortable">Getting Started</a>.</li>
-        <li id="cross-lab"><strong>Adding someone from a different lab no longer takes a two-step dance.</strong> A "Show all labs" toggle next to Assign People lists everyone at once. See <a href="bookings.html#group-lab-gate">the Group/Lab gate</a>.</li>
-        <li id="single-instrument-nag"><strong>The "Single Instrument Booking?" prompt can now be turned off.</strong> A "Don't ask me again" checkbox on the prompt, and a matching Settings toggle to bring it back. See <a href="bookings.html#single-instrument-prompt">the single-instrument prompt</a>.</li>
-        <li id="new-lab-lost"><strong>A new lab or department name now sticks right away.</strong> It's saved the moment you type it with "+ Add New," even if you go on to cancel the form. See <a href="people-labs.html#labs-departments">Labs &amp; departments</a>.</li>
-        <li id="lab-typos"><strong>A misspelled lab name is now easy to fix everywhere at once.</strong> The Rename / Merge Lab tool renames a lab across every person, its discount row, and past bookings in one step. See <a href="settings-admin.html#rename-lab">Rename a lab or group</a>.</li>
-        <li id="reports-no-charts"><strong>Reports now draws charts, not just tables.</strong> The Instrument Utilization, Funnel, and Activity Mix cards each draw a bar chart alongside their table. See <a href="reports.html">Reports &amp; Utilization</a>.</li>
-        <li id="calendar-one-month"><strong>The calendar isn't limited to one month at a time anymore.</strong> A Week view and a resource Timeline view sit alongside the original month grid, and the "Today" button now jumps the grid straight back to the current day/week — Today's Agenda is its own separate "Agenda" button next to it. See <a href="bookings.html#calendar-views">Month, Week, and Timeline</a>.</li>
-        <li id="conflicts-on-save"><strong>Booking conflicts now show up while you're still filling out the form.</strong> A live, as-you-type advisory checks the same instrument/staff overlap rule used at save time, so you see a clash before you click save, not only after. See <a href="bookings.html#conflicts">Conflicts</a>.</li>
+        <li id="no-back-button"><strong>The Back button of the browser works.</strong> Each screen has its own address. The Back button and the Forward button move between screens. See <a href="getting-started.html#make-yourself-comfortable">Getting Started</a>.</li>
+        <li id="cross-lab"><strong>You can add a person from a different lab in one step.</strong> The <strong>Show all labs</strong> check box is next to <strong>Assign People</strong>. It lists the people of all labs at the same time. See <a href="bookings.html#group-lab-gate">the Group/Lab gate</a>.</li>
+        <li id="single-instrument-nag"><strong>You can turn off the <q data-app-text>Single Instrument Booking?</q> prompt.</strong> The prompt has a <strong data-app-text>Don't ask me again</strong> check box. The <strong>Ask about single-instrument bookings</strong> check box in Settings turns the prompt on again. See <a href="bookings.html#single-instrument-prompt">the single-instrument prompt</a>.</li>
+        <li id="new-lab-lost"><strong>A new lab name or department name stays in the list at once.</strong> With Admin Mode on, the app saves the name when you add it with <strong>+ Add New</strong>. This is true also if you then cancel the dialog that you fill in. See <a href="people-labs.html#labs-departments">Labs &amp; departments</a>.</li>
+        <li id="lab-typos"><strong>You can correct a misspelled lab name everywhere in one action.</strong> The <strong>Rename / Merge Lab</strong> tool renames a lab on every person, in the discount row of the lab and on past bookings. See <a href="settings-admin.html#rename-lab">Rename a lab or group</a>.</li>
+        <li id="reports-no-charts"><strong>Reports draws charts and tables.</strong> The <strong>Instrument Utilization</strong>, <strong>Funnel: Consult to Output</strong> and <strong>Activity Mix</strong> cards each draw a bar chart with their table. See <a href="reports.html">Reports &amp; Utilization</a>.</li>
+        <li id="calendar-one-month"><strong>The Calendar shows more than one month.</strong> The <strong>Week</strong> view and the <strong>Timeline</strong> view are next to the <strong>Month</strong> view. The <strong>Today</strong> button goes back to the current month or week. <strong>Agenda</strong> is a separate button next to it. See <a href="bookings.html#calendar-views">Month, Week, and Timeline</a>.</li>
+        <li id="conflicts-on-save"><strong>The booking dialog shows a conflict while you fill it in.</strong> The app checks the overlap of instruments and staff as you type. The same rule applies at save. You see a clash before you click <strong>Save Booking</strong>. See <a href="bookings.html#conflicts">Conflicts</a>.</li>
       </ul>
     </section>
 
     <section>
-      <h2 id="no-undo">There's still no general undo button</h2>
-      <p><strong>What you'll notice:</strong> once you confirm an action — delete, clear, retire — there's no "undo" to bring it back. Confirmation dialogs are the only safety net before the action happens.</p>
-      <p><strong>Why it happens:</strong> the app doesn't keep a history of past states to roll back to; it simply is whatever's currently in the database. It does keep a <a href="big-ideas.html#asks-first">change history</a> — a short record of each change made in a dialog — but that is a list of what happened, not a way to reverse it, and there is no screen to read it yet.</p>
-      <p><strong>Workaround:</strong> make backups a habit, not an afterthought. Export a backup before any big change, and turn on <a href="backups-exports.html#auto-backup">Automatic Daily Backup</a> (and, if you're on Chrome or Edge, the <a href="backups-exports.html#silent-folder">silent backup folder</a>) so you're always a few clicks from a recent copy. One safety net is now automatic: right before a restore replaces your data, the app downloads a safety copy of what you currently have — see <a href="#restore-replaces">below</a> and <a href="backups-exports.html#restore">Restoring a backup</a>.</p>
+      <h2 id="no-undo">There is no general undo button</h2>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Export a backup before you delete a record or clear data. The app cannot reverse a delete or a clear. If you have no backup, the data is lost.</p></div>
+      <p><strong>What you will notice:</strong> after you confirm a delete or a clear, the app has no undo button. Before the action, the confirmation dialog is the only protection.</p>
+      <p><strong>Why it happens:</strong> the app does not keep past states of your data to go back to. It holds only the current data. The app does keep a <a href="big-ideas.html#asks-first">change history</a>. It is a short record of each change that you make in a dialog and each change that the assistant makes. The change history lists what occurred. It cannot reverse a change. The app has no screen for the whole change history.</p>
+      <p>Some actions have their own reverse action. You can restore a retired person or instrument and an archived project. You can reinstate a cancelled booking.</p>
+      <p><strong>Workaround:</strong> export a backup before each large change. Turn on <a href="backups-exports.html#auto-backup">Automatic Daily Backup</a>. In Chrome or Edge, you can also use the <a href="backups-exports.html#silent-folder">silent backup folder</a>. Then a recent copy of your data is always near. The app also downloads a safety copy of your current data before a restore replaces the data. See <a href="#restore-replaces">below</a> and <a href="backups-exports.html#restore">Restoring a backup</a>.</p>
     </section>
 
     <section>
       <h2 id="restore-replaces">Restoring a backup still replaces everything, with no merge</h2>
-      <p><strong>What you'll notice:</strong> restoring an older backup file wipes out anything you've entered since — there's no option to keep both sets of data.</p>
-      <p><strong>Why it happens:</strong> a restore fully swaps the database out from under the app; there's no reliable, automatic way to merge two independent sets of projects and bookings.</p>
-      <p><strong>Workaround:</strong> the app now downloads a safety copy of your current data automatically right before a restore replaces it (skipped only when there's nothing in the database yet) — so you're covered even if you forget. It's still worth exporting a fresh backup of your current data yourself before restoring anything else, so you know exactly where the file is and what it's called. See <a href="backups-exports.html#restore">Restoring a backup</a>.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Export a backup of your current data before you restore an older backup. The restore deletes all data that you entered after the older backup.</p></div>
+      <p><strong>What you will notice:</strong> when you restore an older backup file, the app deletes all data that you entered since the backup. The app has no option to keep both sets of data.</p>
+      <p><strong>Why it happens:</strong> a restore replaces the whole database of the app. The app has no reliable way to merge two independent sets of projects and bookings.</p>
+      <p><strong>Workaround:</strong> before a restore replaces your data, the app downloads a safety copy of your current data. The app skips the safety copy only when the app has no data. Export a backup yourself also. Then you know the name of the file and where it is. See <a href="backups-exports.html#restore">Restoring a backup</a>.</p>
     </section>
 
     <section>
       <h2 id="silent-backup-regrant">The silent backup folder can lose permission after a restart</h2>
-      <p><strong>What you'll notice:</strong> silent backups stop showing up in the folder you chose, with no error to explain why.</p>
-      <p><strong>Why it happens:</strong> Chrome and Edge can forget the permission you granted to write into that folder once the browser itself restarts — this is a browser-level privacy protection, not something the tracker controls.</p>
-      <p><strong>Workaround:</strong> open <strong>Settings</strong> and click <strong>Re-enable</strong> under the Silent Backup Folder option to grant access again. See <a href="backups-exports.html#silent-folder">The silent backup folder</a>.</p>
+      <p><strong>What you will notice:</strong> the automatic backups do not go to the folder that you chose. The app downloads them as normal files. The app shows <q data-app-text>Automatic backup downloaded (set a silent backup folder in Settings to skip the download prompt)</q>. The <strong>Silent Backup Folder</strong> setting says that the folder needs permission again.</p>
+      <p><strong>Why it happens:</strong> after the browser restarts, Chrome and Edge can forget the permission that you gave to write to the folder. This is a privacy protection of the browser. The app does not control it.</p>
+      <p><strong>Workaround:</strong> click <strong>Settings</strong>. In the <strong>Silent Backup Folder</strong> setting, click <strong>Re-enable</strong>. This gives the permission again. See <a href="backups-exports.html#silent-folder">The silent backup folder</a>.</p>
     </section>
 
     <section>
       <h2 id="email-copy-paste">"Emailing" attendees is really copy, paste, and send yourself</h2>
-      <p><strong>What you'll notice:</strong> the Email Attendees feature opens a blank email in your own mail app instead of sending anything itself, and you have to paste the recipients, subject, and body in yourself.</p>
-      <p><strong>Why it happens:</strong> this is deliberate, not a bug — the tracker has no server of its own that could send mail on your behalf, and mail-app links have a length limit too short to reliably carry a pre-filled message. See <a href="email-attendees.html#why-no-send">Why it can't just send the email</a>.</p>
-      <p><strong>Workaround:</strong> use the three copy buttons in the dialog, then paste each one — recipients, subject, body — into the blank email the app opened for you.</p>
+      <p><strong>What you will notice:</strong> the <strong>Email Attendees</strong> feature opens a blank email in your mail program. It does not send anything. You must paste the addresses, the subject and the body into the email yourself.</p>
+      <p><strong>Why it happens:</strong> this is deliberate and not a bug. The app has no server that can send mail for you. Links to a mail program have a length limit that is too short for a pre-filled message. See <a href="email-attendees.html#why-no-send">Why the app cannot send the email for you</a>.</p>
+      <p><strong>Workaround:</strong> use the three copy buttons in the dialog. Copy each field, then paste it into the blank email that the app opened. The fields are <strong>Attendees</strong>, <strong>Subject</strong> and <strong>Body</strong>.</p>
     </section>
 
     <section>
-      <h2 id="forced-retire">You can't force-delete a person or instrument that has history</h2>
-      <p><strong>What you'll notice:</strong> the same button that deletes a person or instrument with no history instead retires one that has any — you never get a choice to override that and delete anyway.</p>
-      <p><strong>Why it happens:</strong> this is deliberate — deleting a record with history would silently break every past booking, project, or milestone that refers to it. See <a href="big-ideas.html#retire-vs-delete">Retire vs. delete</a>.</p>
-      <p><strong>Workaround:</strong> if you're trying to merge two duplicate records (say, the same person entered twice), retire the duplicate rather than trying to delete it — the retired one stays visible on its old records but drops out of pickers for new work.</p>
+      <h2 id="forced-retire">You cannot force-delete a person or instrument that has history</h2>
+      <p><strong>What you will notice:</strong> one button deletes a person or instrument that has no history. The same button retires a person or instrument that has history. You cannot override this and delete the record.</p>
+      <p><strong>Why it happens:</strong> this is deliberate. If you delete a record that has history, every past booking, project or milestone that refers to the record loses information. See <a href="big-ideas.html#retire-vs-delete">People and instruments retire and are not deleted</a>.</p>
+      <p><strong>Workaround:</strong> to merge two duplicate records (for example, the same person entered two times), retire the duplicate. The retired record stays visible on its old records. It does not appear in the lists for new work.</p>
     </section>
 
     <section>
       <h2 id="other-small-things">Other small things worth knowing</h2>
       <ul>
-        <li><strong>Reports' export is still spreadsheet-only:</strong> the charts on screen (see <a href="#reports-no-charts">above</a>) don't change what you get when you export — the Reports screen's export button always produces an XLSX spreadsheet of the underlying tables, with no DOCX/PDF option and no image of the charts themselves. See <a href="reports.html">Reports &amp; Utilization</a>.</li>
+        <li><strong>The export of Reports makes only a spreadsheet.</strong> The charts on the screen (see <a href="#reports-no-charts">above</a>) do not change the export. The <strong>Export XLSX</strong> button of the Reports screen always makes an XLSX spreadsheet of the tables. The export has no DOCX option, no PDF option and no image of the charts. See <a href="reports.html">Reports &amp; Utilization</a>.</li>
       </ul>
     </section>
 

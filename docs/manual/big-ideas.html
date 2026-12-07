@@ -44,7 +44,7 @@
 
     <section>
       <h2 id="your-data-lives-here">Your data lives in this browser, on this device</h2>
-      <p>The app has no company server and no account. The app does not send data over the internet while you use it. The app saves everything that you type (every project, person and booking) in your browser. The browser keeps the data on the computer or tablet that you use.</p>
+      <p>The app has no company server and no account. The app does not send data over the internet while you use it. The one exception is the assistant connector, which is off until you turn it on (see <a href="ai-assistant.html">Using an AI Assistant</a>). The app saves everything that you type (every project, person and booking) in your browser. The browser keeps the data on the computer or tablet that you use.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> That design is what lets the app run entirely offline, install like a normal program, and work even with no internet connection at all. The trade-off is that "your data" really means "the data in this one browser" — nothing more, nothing less.</p></div>
       <p>If you open the app in a <em>different</em> browser, the app is empty. If you open the app on a <em>different</em> computer or tablet, the app is also empty. Two browsers on the same computer (for example, Chrome and Firefox) keep two separate sets of data.</p>
       <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> If you have two browsers installed, open the tracker in one, open the demo sandbox, then open the tracker's address in the other browser. You'll see it start empty — proof that each browser keeps its own private copy.</p></div>
@@ -70,12 +70,12 @@
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Deleting is meant only for a genuine mistake — a duplicate entry, a typo — that has nothing riding on it yet. The moment a record has real history attached, deleting it would falsify that history, so the app protects it by retiring instead.</p></div>
       <p>The app offers a permanent delete only when a person or instrument has <strong>zero</strong> references. A reference is a record that names the person or instrument, for example a project, a booking or a milestone.</p>
       <p>If the person or instrument has any history, the same button retires the record. You cannot force a delete on a record with history. If you have true duplicates, retire the extra record. See <a href="people-labs.html#retire-restore">People &amp; Labs</a> and <a href="instruments.html#retire-restore">Instruments</a>.</p>
-      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, open <strong>People &amp; Labs</strong> and try retiring one of the facility staff members who has bookings. Notice the dialog tells you exactly where they appear before you confirm — and that a "Show retired" toggle is the only way to see them again afterward.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, open <strong>People &amp; Labs</strong> and turn on Admin Mode and try retiring one of the facility staff members who has bookings. Notice the dialog tells you exactly where they appear before you confirm — and that, on the People &amp; Labs list, a "Show retired" toggle is the only way to see them again afterward.</p></div>
     </section>
 
     <section>
       <h2 id="archive">Projects archive in the same way that people retire</h2>
-      <p>The same idea applies to a whole project. The app does not delete a finished or cancelled project. The app <strong>archives</strong> the project.</p>
+      <p>The same idea applies to a whole project. The app does not delete a finished or cancelled project. The app <strong>archives</strong> the project. The app deletes a project only when the project has nothing in it. That is, it has no team, instruments, milestones, bookings, service entries, files, custom fields or research outputs.</p>
       <p>An archived project does not appear on the dashboard or in the everyday project list. Every milestone, booking and cost of the project stays. You can restore the project at any time. See <a href="projects.html#archive-restore">Archive &amp; restore</a>.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A project's cost history is real billing history. Archiving lets your active list stay focused on live work, without ever throwing away the record of what was billed and when.</p></div>
     </section>
@@ -90,8 +90,8 @@
     <section>
       <h2 id="cost-snapshots">A booking's cost is frozen the moment you save it</h2>
       <p>When you save a booking, the app calculates the cost at that time. The app uses the rates, the overhead and the tax of that day. The app saves the total in the booking.</p>
-      <p>If you later change the hourly rate or the overhead percentage, each saved booking keeps its <em>original</em> total. Only new bookings use the new numbers. See <a href="costs-math.html#worked-example">How Costs Are Calculated</a>.</p>
-      <p>If you edit the times, instruments, staff, lab, category or a discount of a booking, the app calculates the cost again at the current rates.</p>
+      <p>If you later change the hourly rate or the overhead percentage, each saved booking keeps its <em>original</em> total. This is true until you change a field that sets the price of that booking. Only new bookings and those edits use the new numbers. See <a href="costs-math.html#worked-example">How Costs Are Calculated</a>.</p>
+      <p>Some edits of a booking make the app calculate the cost again at the current rates. These are edits of the times, instruments, amounts, staff, lab, category or a discount.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Imagine invoicing a lab for a session from six months ago, and the total silently changes because you updated this year's tax rate. Freezing the cost at save time is what makes a booking's total trustworthy as a real historical bill, not a number that drifts.</p></div>
     </section>
 
@@ -114,7 +114,7 @@
 
     <section>
       <h2 id="admin-mode">Admin Mode is the permission level, not a lock on the app</h2>
-      <p>Admin Mode is a switch in the top bar of every screen. The switch is also in Settings. Admin Mode decides which changes you can make. The app starts with Admin Mode off.</p>
+      <p>Admin Mode is a switch in the top bar of every screen. The switch is also in Settings. Admin Mode decides which changes you can make. Admin Mode is off until you turn it on. The app keeps the position of the switch in this browser.</p>
       <p>With Admin Mode off, you can do these things:</p>
       <ul>
         <li>Make, edit, cancel and reinstate bookings.</li>
@@ -126,9 +126,9 @@
       <ul>
         <li>Change people, instruments, training records, grants and service entries.</li>
         <li>Create, archive, restore or duplicate a project.</li>
-        <li>Change a setting in Settings.</li>
+        <li>Change a setting in Settings, or add a new term to a list.</li>
         <li>Click <strong>Restore from Backup</strong> or <strong>Clear All Data</strong>.</li>
-        <li>Make a billing decision inside a booking. These decisions are a manual discount, a revoke or re-apply of the discount of a lab, and a waiver of a charge.</li>
+        <li>Make a billing decision inside a booking. These decisions are a manual discount, a revoke or re-apply of the discount of a lab, and a waiver of a charge. Two edits of a booking after its start time are also billing decisions. One is a move to a time in the future. The other is a change that makes the charge lower.</li>
       </ul>
       <p>The assistant cannot use Admin Mode unless you let it ask. Without that permission, the assistant has the same reach as a person without Admin Mode. To let the assistant ask, select <strong>Let the Assistant Request Admin Changes</strong> in Settings and turn on Admin Mode. Even then, the assistant only asks. You must allow each change. See <a href="settings-admin.html#admin-mode">Settings, Admin Mode &amp; Discounts</a>.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> Admin Mode is not a login and is not a security feature. The app has no accounts and no passwords. Anyone at the browser can turn Admin Mode on or off. Use Admin Mode to show that you do facility administration now. Do not use it as access control.</p></div>
@@ -149,32 +149,32 @@
         <li>Instruments, training, grants and service entries.</li>
         <li>Custom fields and research outputs.</li>
       </ul>
-      <p>The change history does not hold Settings changes (for example billing rates and pricing tiers).</p>
+      <p>The change history does not hold Settings changes (for example billing rates and pricing tiers). It does not hold the files of a project.</p>
       <p>Each line of the change history has four items:</p>
       <ul>
         <li>The time of the change.</li>
-        <li>The fact that you made the change in the app.</li>
+        <li>Who made the change: you in the app, or the assistant.</li>
         <li>The action.</li>
         <li>A one-line summary.</li>
       </ul>
       <p>The app records every save. This includes a save that changed nothing. The app keeps the newest 2,000 changes. As new lines arrive, the app drops the older lines. At 40 to 100 changes a day, 2,000 changes are about 20 to 50 workdays of history. This is only an estimate.</p>
       <p>When you delete a record for good, the app removes the text that you typed into the record from the change history. Examples are an email address or a note. The line that says that the change occurred stays.</p>
-      <p>The app has no screen for the change history. The change history cannot undo a change (see <a href="rough-edges.html#no-undo">No undo</a>).</p>
+      <p>The app has no screen for the whole change history. The <strong>Assistant Connection</strong> card in Settings shows the last 10 changes that the assistant made, under <strong>Recent Assistant Changes</strong>. The change history cannot undo a change (see <a href="rough-edges.html#no-undo">No undo</a>).</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> For those records, every rule now lives in one place that every dialog goes through, rather than being repeated in each one. That is what makes the change history possible, and it is what lets the assistant connector make changes under exactly the same rules as the dialogs, asking you first. See <a href="ai-assistant.html">Using an AI Assistant</a>.</p></div>
     </section>
 
     <section>
       <h2 id="add-new">"Other" in a dropdown really means "Add New"</h2>
-      <p>Several lists in the app hold the values that already exist. Examples are the role of a person, the modality of a project and the name of a lab. Each of these lists has an option at the bottom.</p>
-      <p>This option is not a value that is called "Other". When you select the option, a dialog opens. Type a new value in the dialog. The new value joins the list for next time.</p>
-      <p>A new term in a list is a change for the whole facility. The change needs <a href="settings-admin.html#admin-mode">Admin Mode</a>. With Admin Mode off, the app disables the <strong>Add New</strong> buttons. If you select "Other", the app tells you that the change needs Admin Mode.</p>
+      <p>Several lists in the app hold the values that already exist. Examples are the position of a person, the modality of a project and the lab of a person. Next to each of these lists is an <strong>Add New</strong> button. Click it to open a dialog. Type a new value in the dialog. The new value joins the list for next time.</p>
+      <p>Many of these lists also have the option "Other" at the bottom. The app does not save "Other" as a value. When you select "Other", the same dialog opens.</p>
+      <p>A new term in a list is a change for the whole facility. The change needs <a href="settings-admin.html#admin-mode">Admin Mode</a>. With Admin Mode off, the app disables the <strong>Add New</strong> buttons. If you select "Other", the app tells you that the change needs Admin Mode and puts back the value that the list had before.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A tracker with a growing pile of records labeled literally "Other" would be useless for filtering and reporting later. Typing the real value in immediately keeps your data specific from the start.</p></div>
       <div class="callout tip"><p><strong>💡 Note.</strong> The app saves a new lab or department name to the shared list at once. This occurs also if you cancel the dialog that you fill in. See <a href="people-labs.html#labs-departments">Labs &amp; departments</a>. To correct a typo later, see <a href="settings-admin.html#rename-lab">Rename a lab or group</a>.</p></div>
       <figure class="shot">
         <img src="../screenshots/18-add-new-value.png" alt="A dropdown open showing existing values plus an Add New option at the bottom" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/18-add-new-value.png</div>
-        <figcaption>When you select <strong>+ Add New</strong>, a dialog opens for a new value. The app does not save the word "Other".</figcaption>
+        <figcaption>When you click <strong>Add New</strong> or select "Other", a dialog opens for a new value. The app does not save the word "Other".</figcaption>
       </figure>
     </section>
 
@@ -188,7 +188,7 @@
       <h2 id="check-yourself">Check yourself</h2>
       <details class="quiz-q" data-layer="explain"><summary>You export a backup on Monday, keep working all week, then on Friday you accidentally restore Monday's file. What happens to the week's work?</summary><p>It's gone — restoring replaces the whole database with the backup file's contents, it doesn't merge. That's why you should export a fresh backup of the current data before restoring an older one.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>Why can't you just delete a facility staff member who has run 30 past bookings?</summary><p>Because deleting them would erase who ran those 30 bookings from history. The app retires them instead — hidden from pickers for new work, but every past record stays intact and readable.</p></details>
-      <details class="quiz-q" data-layer="explain"><summary>You raise your facility's tax rate today. Does that change what last month's bookings show as their total cost?</summary><p>No. Each booking's cost is calculated and frozen the moment it's saved. Only bookings created after the rate change use the new rate; old bookings keep their original total.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You raise your facility's tax rate today. Does that change what last month's bookings show as their total cost?</summary><p>No. Each booking's cost is calculated and frozen the moment it's saved. Only bookings created after the rate change, and old bookings whose times, instruments, amounts, staff, lab, category or discount you edit, use the new rate; every other old booking keeps its original total.</p></details>
     </section>
 
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>

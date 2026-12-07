@@ -435,3 +435,48 @@ describe('M9: renameOrganization also renames/merges the vocab ORG entry', () =>
     assert.deepEqual(DB.vocabList('ORG'), ['New Lab Name'], 'no duplicate, no leftover old entry');
   });
 });
+
+/* 1.16.1: the Rename / Merge Lab dialog said the old lab's discount and tier "will be dropped"
+ * whenever the target lab existed, but renameOrganization drops each one only when the TARGET has
+ * its own (otherwise it moves). countOrgRefs(old, target) now reports the two target flags the
+ * dialog decides by, and renameOrganization decides by the very same reading. */
+describe('1.16.1: countOrgRefs(old, target) tells the rename dialog what renameOrganization will do', () => {
+  test('target lab exists (people) with no discount and no tier: both of the old lab\'s move', async () => {
+    const { DB } = await freshDb();
+    DB.run("INSERT INTO people (name, type, organization) VALUES ('A', 'PI', 'Old Lab'), ('B', 'PI', 'Target Lab')");
+    DB.run("INSERT INTO pricing_tiers (name) VALUES ('Academic')");
+    DB.run("INSERT INTO group_discounts (org, percent) VALUES ('Old Lab', 15)");
+    DB.run("INSERT INTO group_tiers (org, tier_id) VALUES ('Old Lab', 1)");
+    const refs = DB.countOrgRefs('Old Lab', 'Target Lab');
+    assert.equal(refs.hasDiscount, true);
+    assert.equal(refs.hasTier, true);
+    assert.equal(refs.targetHasDiscount, false);
+    assert.equal(refs.targetHasTier, false);
+    const result = DB.renameOrganization('Old Lab', 'Target Lab');
+    assert.ok(result.discountMoved && !result.merged);
+    assert.ok(result.tierMoved && !result.tierMerged);
+    assert.equal(DB.row("SELECT percent FROM group_discounts WHERE org='Target Lab'").percent, 15);
+    assert.equal(DB.row("SELECT tier_id FROM group_tiers WHERE org='Target Lab'").tier_id, 1);
+  });
+
+  test('target has its own discount but no tier: the discount is dropped, the tier moves (each independently)', async () => {
+    const { DB } = await freshDb();
+    DB.run("INSERT INTO pricing_tiers (name) VALUES ('Academic')");
+    DB.run("INSERT INTO group_discounts (org, percent) VALUES ('Old Lab', 15), ('Target Lab', 5)");
+    DB.run("INSERT INTO group_tiers (org, tier_id) VALUES ('Old Lab', 1)");
+    const refs = DB.countOrgRefs('Old Lab', 'Target Lab');
+    assert.equal(refs.targetHasDiscount, true);
+    assert.equal(refs.targetHasTier, false);
+    const result = DB.renameOrganization('Old Lab', 'Target Lab');
+    assert.ok(result.merged && !result.discountMoved);
+    assert.ok(result.tierMoved && !result.tierMerged);
+    assert.equal(DB.row("SELECT percent FROM group_discounts WHERE org='Target Lab'").percent, 5, 'the target\'s own discount is kept');
+    assert.equal(DB.row("SELECT COUNT(*) AS n FROM group_discounts WHERE org='Old Lab'").n, 0);
+  });
+
+  test('without a target, countOrgRefs answers as before (no target flags)', async () => {
+    const { DB } = await freshDb();
+    const refs = DB.countOrgRefs('Nobody');
+    assert.deepEqual(refs, { peopleCount: 0, bookingsCount: 0, hasDiscount: false, hasTier: false });
+  });
+});

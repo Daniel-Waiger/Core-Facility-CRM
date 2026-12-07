@@ -73,7 +73,8 @@
         <li>Open the booking from the Calendar or from the <strong>Meetings</strong> list of a project. The <strong>Edit Booking</strong> dialog opens.</li>
         <li>Click <strong>Cancel Booking</strong>. A confirmation dialog opens.</li>
         <li>Read the sentence in the dialog. It says if the charge drops or stands, from the rule that applies.</li>
-        <li>Click <strong>Cancel Booking</strong> in the confirmation dialog. To keep the booking, click <strong>Keep Booking</strong>.</li>
+        <li>If you want to cancel the booking, click <strong>Cancel Booking</strong> in the confirmation dialog.</li>
+        <li>If you want to keep the booking, click <strong>Keep Booking</strong> in the confirmation dialog.</li>
       </ol>
       <p>Sometimes the booking is a started booking with a charge above 0, and Admin Mode is on. Then a dialog with three buttons opens in place of the confirmation dialog.</p>
       <figure class="shot">
@@ -116,7 +117,7 @@
         <li><strong>Cancel &amp; Keep Charge</strong>: the app cancels the booking. The charge still counts, because the facility held the slot.</li>
       </ul>
       <p>For a booking that did not start, only the <strong>Before Start Time</strong> rule decides. There is no override for one booking.</p>
-      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Turn on Admin Mode (Settings → Admin Mode). Open the demo sandbox, find a past booking with a cost above zero, and cancel it — you should see the three-way choice. Try Cancel &amp; Waive Charge, then check the project's Costs card: the row should show as cancelled with its amount struck through and counted as 0.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> Turn on Admin Mode (the switch in the top bar). Open the demo sandbox, find a past booking with a cost above zero, and cancel it — you should see the three-way choice. Try Cancel &amp; Waive Charge, then check the project's Costs card: the row should show as cancelled with its amount struck through and counted as 0.</p></div>
     </section>
 
     <section>
@@ -127,8 +128,9 @@
         <li><strong>Start Time</strong> and <strong>End Time</strong>.</li>
         <li><strong>Group / Lab</strong>.</li>
         <li><strong>Category</strong>.</li>
-        <li><strong>Manual Discount</strong> (Admin Mode only).</li>
-        <li>The instrument picker and the staff picker.</li>
+        <li><strong>Manual Discount %</strong> (Admin Mode only).</li>
+        <li>The instrument picker and the staff picker, with their amounts and billing windows.</li>
+        <li>The <strong>Revoke</strong> and <strong>Apply</strong> buttons of the group discount (Admin Mode only). The app does not show them.</li>
       </ul>
       <p>A note above the <em>Cost &amp; Time Breakdown</em> says: <q data-app-text>This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.</q></p>
       <p>You can still edit these details:</p>

@@ -70,6 +70,10 @@ describe('labels: UI.unitLabel', () => {
   test('a facility-added (unknown) unit value falls through unchanged, since UNIT is user-extensible', () => {
     assert.equal(UI.unitLabel('per-slide'), 'per-slide');
   });
+
+  test("'other' reads 'per item': it is billed cost x the number typed, so it is not a flat rate", () => {
+    assert.equal(UI.unitLabel('other'), 'per item');
+  });
 });
 
 describe('labels: UI.msStatusLabel', () => {

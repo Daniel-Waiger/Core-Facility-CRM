@@ -3,6 +3,17 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.16.1] — 2026-12-07
+
+### Fixed
+- **The Overdue Milestones count on the Dashboard stopped at 10.** The number showed how many overdue milestones the list under it showed, and that list shows only the 10 earliest, so a facility with 25 overdue milestones read "10". The number now counts every overdue milestone of a project that is not archived. When a list on the Dashboard shows only its first 10, a line under it now says so, for example "Showing the 10 earliest of 25." The Upcoming Milestones list does the same.
+- **Today's Agenda & Focus listed archived projects.** The dialog that the Agenda button opens showed milestones, bookings and active projects of archived projects, while the Today's Agenda card on the Dashboard leaves them out. The dialog now leaves them out too; a booking for the whole facility (with no project) is still listed. Its Overdue Action Items and Active Projects counts now count every one, not only the ones listed, and a line under each list says when it shows only the first ones ("Showing the 10 earliest of 25.", "Showing the 6 most recently updated of 9.").
+- **Rename / Merge Lab said the old lab's discount and pricing tier would be dropped when they would move.** When you merge a lab into a lab that already exists, the old lab's standing discount moves to it unless that lab already has its own discount, and the same for the pricing tier, each one on its own. The confirmation said "will be dropped" for both whenever the lab existed. It now says what will really happen to each one.
+- **Four small wording and control corrections.** The confirmations of Clear All Data and Start with Clean Database named only projects, people, instruments, milestones and bookings; they now also name the grants, service entries, training records, files and change history that are deleted with them. The Group Discounts card said a lab's discount applies to a booking whose project's PI belongs to the lab; it applies to a booking whose Group / Lab is that lab, and the card now says so. An instrument billed by the unit "other" was labelled "flat rate" although its cost is multiplied by the number typed on the booking; it now reads "per item", on screen and in exports. The Revoke and Apply buttons of a group discount no longer show while a booking's billing fields are locked, for example when the booking was reinstated in another tab while its dialog stayed open.
+
+### Changed
+- The user manual is rewritten to the writing rules of Simplified Technical English and checked line by line against the app.
+
 ## [1.16.0] — 2026-12-05
 
 ### Added

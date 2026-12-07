@@ -32,7 +32,7 @@
         <li>Read the four dashboard tiles and know exactly what each one counts</li>
         <li>Jump straight from a milestone on the dashboard to its project</li>
         <li>Set a milestone's status directly without leaving the dashboard</li>
-        <li>Open Today's Agenda for a same-day view of milestones and bookings</li>
+        <li>Open Today's Agenda for a same-day view of milestones and bookings, plus overdue milestones and active projects</li>
         <li>Log a session or edit a booking directly from the agenda</li>
       </ul>
     </section>
@@ -59,13 +59,13 @@
           <tbody>
             <tr><td>Total Projects</td><td>All projects that are not archived</td></tr>
             <tr><td>Active</td><td>Projects that are not archived and have the status <code>Active</code></td></tr>
-            <tr><td>Overdue Milestones</td><td>Milestones in projects that are not archived, with a due date before today and a status that is not <code>done</code>. The tile counts 10 at most.</td></tr>
+            <tr><td>Overdue Milestones</td><td>All milestones in projects that are not archived, with a due date before today and a status that is not <code>done</code></td></tr>
             <tr><td>Completed</td><td>Projects that are not archived and have the status <code>Completed</code></td></tr>
           </tbody>
         </table>
       </div>
 
-      <p>The <strong>Overdue Milestones</strong> tile counts the rows of the <strong>Overdue Milestones</strong> list below it. That list shows 10 milestones at most. If 11 or more milestones are overdue, the tile shows 10. The list shows the oldest due dates first.</p>
+      <p>The <strong>Overdue Milestones</strong> tile counts all overdue milestones. The <strong>Overdue Milestones</strong> list below the tile shows 10 milestones at most, with the oldest due dates first. If 11 or more milestones are overdue, the tile shows a larger number than the list. A line under the list then tells you that the list shows the 10 earliest of all overdue milestones.</p>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Archived projects are excluded from every dashboard number, not just hidden from the list — see <a href="big-ideas.html#archive">Archive</a>. The dashboard is meant to answer "what's live right now," so old, wound-down work never inflates or muddies these counts.</p></div>
     </section>
@@ -73,18 +73,16 @@
     <section>
       <h2 id="upcoming-overdue">Upcoming and overdue milestones</h2>
       <p>Below the tiles are two lists of milestones. The <strong>Upcoming Milestones (Next 30 Days)</strong> list shows milestones with a due date from today to 30 days after today. The <strong>Overdue Milestones</strong> list shows milestones with a due date before today.</p>
-      <p>Each list shows 10 milestones at most, with the earliest due date first. Both lists leave out milestones that are done and milestones of archived projects.</p>
+      <p>Each list shows 10 milestones at most, with the earliest due date first. If more milestones match, a line under the list gives the number of all of them. Both lists leave out milestones that are done and milestones of archived projects.</p>
       <ol class="steps">
         <li>Find the milestone in one of the two lists.</li>
-        <li>Choose what you want to do. The two choices are in the list below.</li>
+        <li>If you want to open the project of the milestone, click the <strong>name</strong> of the milestone. The project opens.</li>
+        <li>If you want to change the status of the milestone, click the <strong>status badge</strong>. A dialog opens with the statuses <strong>Pending</strong>, <strong>In Progress</strong>, and <strong>Done</strong>.</li>
+        <li>In the status dialog, click the status that you want. You stay on the Dashboard.</li>
       </ol>
-      <ul>
-        <li>To open the project of the milestone, click the <strong>name</strong> of the milestone. The project opens.</li>
-        <li>To change the status of the milestone, click the <strong>status badge</strong>. A dialog opens with the statuses <strong>Pending</strong>, <strong>In Progress</strong>, and <strong>Done</strong>. Click the status that you want. You stay on the Dashboard.</li>
-      </ul>
       <div class="callout tip"><p><strong>💡 Note.</strong> The dialog lets you select any status in one click, from any current status. See <a href="milestones.html#status-cycle">Setting a milestone's status</a>.</p></div>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> "Overdue" always means the due date is in the past <em>and</em> the milestone isn't done yet — a milestone due yesterday but already finished simply doesn't appear here. That keeps the overdue list a genuine to-do list, not a historical record.</p></div>
-      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, find a milestone in the Overdue list and click its status badge once or twice to mark it done. Watch it disappear from Overdue — and the dashboard's Overdue tile count drop by one.</p></div>
+      <div class="callout try" data-layer="explain"><p><strong>🧪 Try it.</strong> In the demo sandbox, find a milestone in the Overdue list and click its status badge and then click <strong>Done</strong>. Watch it disappear from Overdue — and the dashboard's Overdue tile count drop by one.</p></div>
     </section>
 
     <section>
@@ -94,9 +92,10 @@
       <ul>
         <li><strong>Milestones Due Today</strong>: the milestones with today as the due date.</li>
         <li><strong>Bookings Today</strong>: the bookings with today as the date.</li>
-        <li><strong>Overdue Action Items</strong>: the overdue milestones. The section shows 10 milestones at most, with the earliest due date first. If no milestone is overdue, the dialog does not show this section.</li>
-        <li><strong>Active Projects</strong>: the projects with the status <code>Active</code>. The section shows 6 projects at most.</li>
+        <li><strong>Overdue Action Items</strong>: the overdue milestones, with a due date before today and a status that is not <code>done</code>. The number in the title counts all overdue milestones. The section shows 10 milestones at most, with the earliest due date first. If no milestone is overdue, the dialog does not show this section.</li>
+        <li><strong>Active Projects</strong>: the projects with the status <code>Active</code>. The number in the title counts all of these projects. The section shows 6 projects at most, with the project that changed last first.</li>
       </ul>
+      <p>The dialog leaves out archived projects, and the milestones and bookings of archived projects, as the Dashboard does. A booking that has no project stays in the dialog. If a section shows fewer records than its number, a line under the section tells you so.</p>
       <ol class="steps">
         <li>Click <strong>Calendar</strong> in the sidebar.</li>
         <li>Click <strong>Agenda</strong>. The <strong>Today's Agenda &amp; Focus</strong> dialog opens.</li>
@@ -124,13 +123,13 @@
         <li>The instruments of the booking</li>
         <li>The staff of the booking</li>
       </ul>
-      <p>Click a booking to open <strong>Edit Booking</strong>. The card leaves out the milestones and bookings of archived projects.</p>
+      <p>A cancelled booking stays on the card with the badge <strong>Cancelled</strong>. Click a booking to open <strong>Edit Booking</strong>. The card leaves out the milestones and bookings of archived projects.</p>
       <p>The card does not have the overdue list or the active projects. To see them, click <strong>Agenda</strong> on the <strong>Calendar</strong> screen.</p>
     </section>
 
     <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
-      <details class="quiz-q" data-layer="explain"><summary>A project was archived last month. Does it count toward the "Total projects" tile?</summary><p>No. Archived projects are excluded from every dashboard tile and feed — the dashboard only reflects non-archived, currently-live work.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>A project was archived last month. Does it count toward the "Total Projects" tile?</summary><p>No. Archived projects are excluded from every dashboard tile and feed — the dashboard only reflects non-archived, currently-live work.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>A milestone was due yesterday but you already marked it done. Will it show up in the dashboard's Overdue feed?</summary><p>No. Overdue means the due date has passed AND the milestone is not yet done. Once it's marked done, it drops out of Overdue regardless of its due date.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>You click "Today" on the Calendar screen expecting the month grid to jump to today's date. What actually happens?</summary><p>The calendar moves to the current month or week, as you expect. The Today's Agenda dialog opens only when you click the Agenda button next to Today.</p></details>
     </section>

@@ -68,9 +68,14 @@
         <li><strong>Owners</strong>: the people who are responsible for the milestone. You select them in <strong>Assign Responsible People</strong>. A milestone can have more than one owner.</li>
         <li><strong>Instruments</strong>: the equipment that the milestone depends on or concerns. You select them in <strong>Assign Core Instruments</strong>. A milestone does not need an instrument.</li>
       </ul>
-      <p>To change the owners or the instruments of a milestone, click the edit icon on the row of the milestone. Then click <strong>Save Milestone</strong>.</p>
+      <p>To change the owners or the instruments of a milestone, do these steps:</p>
+      <ol class="steps">
+        <li>Click the edit icon on the row of the milestone. The <strong>Edit Milestone</strong> dialog opens.</li>
+        <li>Click a name or an instrument to select it. Click a selected name or instrument again to remove it.</li>
+        <li>Click <strong>Save Milestone</strong>.</li>
+      </ol>
       <div class="callout why" data-layer="explain">
-        <p><strong>🔍 Why it works this way.</strong> If you retire a person or an instrument (see <a href="people-labs.html#retire-restore">People & Labs</a> and <a href="instruments.html#retire-restore">Instruments</a>), they don't disappear from milestones that already list them — a retired person keeps showing as an owner chip on the milestones they were already assigned to. This is deliberate: the milestone is a historical record of who was responsible, and that fact doesn't change just because the person has since left. The only thing retiring affects is whether they show up as a choice for <em>new</em> assignments — a retired person or instrument will not appear in the picker's dropdown list, but their existing chip stays put and stays visible.</p>
+        <p><strong>🔍 Why it works this way.</strong> If you retire a person or an instrument (see <a href="people-labs.html#retire-restore">People & Labs</a> and <a href="instruments.html#retire-restore">Instruments</a>), they don't disappear from milestones that already list them — a retired person keeps showing as an owner chip on the milestones they were already assigned to. This is deliberate: the milestone is a historical record of who was responsible, and that fact doesn't change just because the person has since left. The only thing retiring affects is whether they show up as a choice for <em>new</em> assignments — a retired person or instrument will not appear as a choice for a new milestone, but their existing chip stays put and stays visible (also in the Edit Milestone dialog).</p>
       </div>
     </section>
 
@@ -111,6 +116,7 @@
         <li>The <strong>Overdue Action Items</strong> section of Today's Agenda</li>
         <li>The project page, where an <strong>Overdue</strong> badge shows next to the status badge</li>
       </ul>
+      <p>The Dashboard and Today's Agenda leave out the milestones of archived projects. Each list shows only the 10 earliest milestones. The tile and the heading of the Today's Agenda section count all of them.</p>
       <p>When you mark a milestone as done, the milestone leaves all of these places at once.</p>
       <div class="callout try" data-layer="explain">
         <p><strong>🧪 Try it.</strong> Open the demo sandbox (Settings → Open Demo Sandbox — see <a href="getting-started.html#sample-data">Getting Started</a>), then open a project with milestones and set one due date to yesterday without marking it done. Go to the Dashboard and confirm it now appears in the overdue feed.</p>
@@ -125,7 +131,7 @@
         <li>Find the milestone in the <strong>Milestones &amp; Deliverables</strong> card of the project.</li>
         <li>Click the trash icon on the row of the milestone. The <strong>Delete Milestone</strong> dialog opens.</li>
         <li>Read the dialog. The red button is <strong>Cancel</strong>. The <strong>Delete</strong> button is not red.</li>
-        <li>Click <strong>Delete</strong>. The app shows the message <q data-app-text>Milestone removed</q></li>
+        <li>Click <strong>Delete</strong>. The app shows the message <q data-app-text>Milestone removed</q>.</li>
       </ol>
       <figure class="shot">
         <img src="../screenshots/38-delete-milestone-confirm.png" alt="Delete milestone confirmation dialog with a red Cancel button and a plain Delete button" loading="lazy"

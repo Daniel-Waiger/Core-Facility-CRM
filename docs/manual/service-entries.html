@@ -107,10 +107,12 @@
       <h2 id="cancelling-a-service-entry">Cancelling, not deleting</h2>
       <p>A service entry has no delete button. You cannot delete an entry. To take an entry off the books, you cancel it. This is the same idea as in <a href="cancelling.html">how to cancel a booking</a>. The entry stays on the record, and you decide if its charge still counts.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Decide about the charge before you cancel an entry. No rule decides it for you. The charge of a booking follows the <a href="cancelling.html#settings-rule">cancellation rules</a> of your facility, which depend on the start time of the booking. A service entry has no start time, so its charge stands unless you waive it. If you click <strong>Cancel &amp; Waive Charge</strong>, the app drops the charge.</p></div>
+      <p>Only a person with Admin Mode can cancel an entry. Thus without Admin Mode, nobody can drop the charge of a service entry.</p>
       <ol class="steps">
         <li>Open the entry from the <strong>Project Costs</strong> card or from the <strong>Service Entries</strong> card on the Reports screen.</li>
         <li>Click <strong>Cancel Entry</strong>. A dialog opens.</li>
-        <li>If the charge is more than zero, click <strong>Cancel &amp; Waive Charge</strong> or <strong>Cancel &amp; Keep Charge</strong>. Waive drops the charge. Keep keeps it.</li>
+        <li>If the charge is more than zero and you want to drop the charge, click <strong>Cancel &amp; Waive Charge</strong>.</li>
+        <li>If the charge is more than zero and you want to keep the charge, click <strong>Cancel &amp; Keep Charge</strong>.</li>
         <li>If you do not want to cancel the entry, click <strong>Keep Entry</strong>. The app does not change the entry.</li>
         <li>If the total of the entry is zero, the dialog has no charge decision. Click <strong>Cancel Entry</strong> to confirm.</li>
       </ol>
@@ -119,9 +121,9 @@
       <p>Two more rules stop other ways to remove a charge:</p>
       <ul>
         <li><strong>A cancelled entry is locked for money.</strong> Its <strong>Quantity</strong> and <strong>Rate</strong> fields are gray, with a note, until you click <strong>Reinstate</strong>. You can still edit the description, the date, the project, the grant, the staff member and the instrument.</li>
-        <li><strong>Lowering the charge of an active entry needs Admin Mode.</strong> Every other change to a service entry needs Admin Mode too. Without this rule, a person can set the Quantity to 0 and then cancel the entry. The charge then vanishes.</li>
+        <li><strong>Lowering the charge of an active entry needs Admin Mode.</strong> Every other change to a service entry needs Admin Mode too. Thus without Admin Mode, a person cannot set the <strong>Quantity</strong> to 0 and then cancel the entry to remove the charge.</li>
       </ul>
-      <p><strong>Older entries stay editable.</strong> An older entry can have no description, no date, an empty unit or a negative figure. It can also have a staff member, an instrument or a grant that does not exist now. You can open the entry and change its other details. The rules apply only to the value that you change. The app calculates the total again only when you change the <strong>Quantity</strong> or the <strong>Rate</strong>.</p>
+      <p><strong>Older entries stay editable.</strong> An older entry can have no description, no date, an empty unit or a negative quantity or rate. It can also have a staff member, an instrument or a grant that does not exist now. You can open the entry and change its other details. The rules apply only to the value that you change. The app calculates the total again only when you change the <strong>Quantity</strong> or the <strong>Rate</strong>.</p>
     </section>
 
     <section>

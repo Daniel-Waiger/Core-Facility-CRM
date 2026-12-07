@@ -48,10 +48,10 @@
         <p><strong>🧮 Rule 1 (occupancy and hours): a cancelled booking never happened.</strong> The app does not count a cancelled booking in the hours of any instrument or staff member. The slot of the booking is free again. This is the same as the rule that frees the slot for a new booking (see <a href="cancelling.html#reinstate">Cancelling &amp; Billing Rules</a>).</p>
       </div>
       <div class="callout math">
-        <p><strong>🧮 Rule 2 (money): a charge counts unless the booking is cancelled and its charge is waived.</strong> The app counts the charge of a booking in the revenue totals unless the booking is cancelled and the charge is waived. A cancelled booking with a kept charge still counts. This is the same as the decision table in <a href="cancelling.html#decision-table">Cancelling &amp; Billing Rules</a>.</p>
+        <p><strong>🧮 Rule 2 (money): a charge counts unless the booking is cancelled and its charge is not kept.</strong> The app counts the charge of a booking in the revenue totals unless the booking is cancelled and the app did not keep the charge. The cancellation rule can drop the charge, or a person with Admin Mode can waive it. A cancelled booking with a kept charge still counts. This is the same as the decision table in <a href="cancelling.html#decision-table">Cancelling &amp; Billing Rules</a>.</p>
       </div>
       <div class="callout why" data-layer="explain">
-        <p><strong>🔍 Why it works this way.</strong> These two rules can point in different directions on the same booking, and that's intentional. A booking cancelled <em>after</em> its start time, with its charge kept, is a real example: the facility held that instrument's time (so it should count as revenue — the slot really was occupied and paid for), but the booking never actually ran a session (so it shouldn't count as occupied hours — nobody was using the instrument). That booking adds money to the Money card but zero hours to the Instrument card. It looks inconsistent until you remember these are two separate questions: "did this booking cost the facility anything?" and "was equipment actually in use?"</p>
+        <p><strong>🔍 Why it works this way.</strong> These two rules can point in different directions on the same booking, and that's intentional. A booking cancelled <em>after</em> its start time, with its charge kept, is a real example: the facility held that instrument's time (so it should count as revenue — the slot really was occupied and paid for), but the booking never actually ran a session (so it shouldn't count as occupied hours — nobody was using the instrument). That booking adds money to the Projects &amp; Groups card (and to Line Charges on the Instrument card) but zero hours to the Instrument card. It looks inconsistent until you remember these are two separate questions: "did this booking cost the facility anything?" and "was equipment actually in use?"</p>
       </div>
       <div class="callout tip">
         <p><strong>💡 Note.</strong> Every card on this screen follows both rules. A service entry follows only the money rule, because it has no schedule slot.</p>
@@ -94,7 +94,7 @@
 
     <section>
       <h2 id="instrument-card">Card 1: Instrument utilization</h2>
-      <p>This card has one row for each instrument that has bookings in the date range. The columns are:</p>
+      <p>This card has one row for each instrument that has bookings in the date range. If all the bookings of an instrument in the range are cancelled, the row shows 0 bookings. The columns are:</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Column</th><th>What it shows</th></tr></thead>
@@ -106,7 +106,7 @@
           </tbody>
         </table>
       </div>
-      <p><strong>Line Charges</strong> is the amount before the lab discount, the manual discount, the overhead and the tax of the booking. The app calculates these once for the whole booking, not for each line. For this reason, <strong>Line Charges</strong> does not match <strong>Total Cost</strong> for the same bookings on the <strong>Projects &amp; Groups</strong> card. It also does not match the Costs card of the project.</p>
+      <p><strong>Line Charges</strong> is the sum of the charge lines before the lab discount, the manual discount, the overhead and the tax of the booking. The app calculates these once for the whole booking, not for each line. For this reason, <strong>Line Charges</strong> does not match <strong>Total Cost</strong> for the same bookings on the <strong>Projects &amp; Groups</strong> card. It also does not match the Costs card of the project.</p>
       <div class="callout tip">
         <p><strong>💡 Note.</strong> A booking that uses two instruments at the same time counts the full time for each instrument. A 2-hour booking with two instruments adds 2 hours to each instrument. Both instruments are in use for the whole 2 hours, so the app does not count the time two times.</p>
       </div>
@@ -115,7 +115,7 @@
 
     <section>
       <h2 id="staff-card">Card 2: Facility staff time</h2>
-      <p>This card has one row for each Facility Staff member. The columns are:</p>
+      <p>This card has one row for each staff member who is on a booking in the date range. A Facility Staff member with no booking in the range has no row. The columns are:</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Column</th><th>What it shows</th></tr></thead>
@@ -162,7 +162,7 @@
       <p>Both tables have the columns <strong>Bookings</strong>, <strong>Hours</strong> and <strong>Total Cost</strong>. <strong>Bookings</strong> and <strong>Hours</strong> follow Rule 1. <strong>Total Cost</strong> follows Rule 2.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> <strong>Facility-wide</strong> is not a real project. The app uses this label for bookings that have no project. To see how you choose the project of a booking, see <a href="bookings.html#book-a-session">Booking a Session</a>.</p></div>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Not every booking is tied to a specific research project — general facility maintenance sessions, walk-in demos, and the like still need to be tracked, so they're grouped under "Facility-wide" instead of being forced onto a project they don't belong to. Lab/Group is optional on a booking in a way project isn't always, so a booking genuinely missing that field is left out of the By-Lab table rather than inventing a fake "unknown lab" bucket.</p></div>
-      <div class="callout tip"><p><strong>💡 Note.</strong> A service entry that belongs to a project adds its charge to the <strong>Total Cost</strong> of the project in the <strong>By Project</strong> table. See the Service Entries card. The entry adds no booking and no hours, because it never held a schedule slot.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> A service entry adds its charge to the <strong>Total Cost</strong> of its project in the <strong>By Project</strong> table. A service entry with no project adds its charge to the <strong>Facility-wide</strong> row. See the Service Entries card. The entry adds no booking and no hours, because it never held a schedule slot.</p></div>
     </section>
 
     <section>
@@ -273,7 +273,7 @@
     </section>
 
     <section>
-      <h2 id="booking-tags-card">Booking Tags</h2>
+      <h2 id="booking-tags-card">Card 10: Booking tags</h2>
       <p>This card counts the bookings and the booked hours for each tag. It has one row for each tag. The columns are:</p>
       <div class="table-wrap">
         <table>
@@ -289,7 +289,7 @@
     </section>
 
     <section>
-      <h2 id="funnel-card">Card 10 (Funnel: Consult to Output)</h2>
+      <h2 id="funnel-card">Card 11: Funnel from consult to output</h2>
       <p>This card follows facility activity through six stages, from a first conversation to a published result. It shows a bar, a count and a conversion percentage for each stage.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Do not read the six stages as one group of projects that gets smaller. The stages count different things: consults and outputs are events, milestone changes are edits, and the other stages are projects. A conversion percentage can be more than 100% (for example, more milestone edits than active projects). This is not an error. The count of a stage is not a part of the count of the stage before it.</p></div>
       <div class="table-wrap">
@@ -300,7 +300,7 @@
             <tr><td><strong>Project Created</strong></td><td>The projects that you created in the range.</td></tr>
             <tr><td><strong>Active (First Booking)</strong></td><td>The projects whose first booking that is not cancelled falls in the range. The project can have any creation date. A project that you created last year and booked for the first time in the range counts here. The stage is not limited to the projects of <strong>Project Created</strong>.</td></tr>
             <tr><td><strong>Milestones Progressing</strong></td><td>The number of milestone edits in the range. This is not a count of projects. Any change to a milestone counts, not only a change of status. A project with three milestones edited in the range adds three, not one.</td></tr>
-            <tr><td><strong>Completed</strong></td><td>The projects with the status Completed and the archived projects. The app dates a project by its end date. If the project is archived, the app uses the archive date. If a completed project has neither date, a narrow range leaves it out, and the card tells you how many projects it left out. The range <strong>All Time</strong> does not leave it out.</td></tr>
+            <tr><td><strong>Completed</strong></td><td>The projects with the status Completed and the archived projects. The app dates a project by its end date. If the project has no end date and is archived, the app uses the archive date. If a completed project has neither date, a narrow range leaves it out, and the card tells you how many projects it left out. The range <strong>All Time</strong> does not leave it out.</td></tr>
             <tr><td><strong>Research Output</strong></td><td>The outputs in the range that you logged on the Research Outputs card of a project (publications, acknowledgements, datasets and similar).</td></tr>
           </tbody>
         </table>
@@ -347,11 +347,11 @@
       </div>
       <ol class="steps">
         <li>Click <strong>Custom Report</strong>. The builder opens.</li>
-        <li>Select an <strong>entity</strong> from the list under the steps.</li>
+        <li>Under <strong>Entity</strong>, select the entity that you want. The list after these steps names each entity.</li>
         <li>Type a start date in the <strong>From</strong> field.</li>
         <li>Type an end date in the <strong>To</strong> field. The fields start with the range of the main screen. Your change does not change the main screen.</li>
         <li>Select the check box of each column that you want in the table.</li>
-        <li>Click <strong>Preview</strong>. The builder shows the first 50 rows.</li>
+        <li>Click <strong>Preview</strong>. The builder shows the first 50 rows. The preview also changes when you change the entity, the dates or the columns.</li>
         <li>Click <strong>Export XLSX</strong>. The app downloads every row.</li>
       </ol>
       <p>The entities are:</p>
@@ -374,7 +374,7 @@
         <div class="ph">Snapshot pending — ../screenshots/69-custom-report.png</div>
         <figcaption>The Instrument Utilization entity with every column selected. The preview table changes when you change the columns.</figcaption>
       </figure>
-      <p>The builder remembers the entity and the columns of your last use. It opens with them the next time. It does not remember the date range. The range always starts from the range of the main screen.</p>
+      <p>When you click <strong>Preview</strong> or <strong>Export XLSX</strong>, the builder remembers the entity and the columns. It opens with them the next time. It does not remember the date range. The range always starts from the range of the main screen.</p>
     </section>
 
     <section>
@@ -395,7 +395,7 @@
         <li>Set the date range.</li>
         <li>Click <strong>Export XLSX</strong>. The app downloads a spreadsheet.</li>
       </ol>
-      <p>The spreadsheet has one sheet for each card. The sheets are in this order:</p>
+      <p>The spreadsheet has one sheet for each card. It also has a <code>Notes</code> sheet and, if you select it, a <code>Per-Lab Consults</code> sheet. The sheets are in this order:</p>
       <ol>
         <li><code>Notes</code></li>
         <li><code>Instrument Utilisation</code></li>

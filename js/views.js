@@ -57,6 +57,19 @@
             </div>`;
   }
 
+  // The Dashboard's milestone lists (and the Today's Agenda dialog's overdue list) show this many.
+  const MS_LIST_LIMIT = 10;
+
+  // COUNT(*) over a "FROM … WHERE …" clause, so a count shares its condition with the list it counts.
+  function countRows(fromWhere, params) {
+    return (global.DB.row(`SELECT COUNT(*) AS n ${fromWhere}`, params) || {}).n || 0;
+  }
+
+  // The line under a list that was cut to its first rows, worded like the other "Showing …" hints.
+  function listCutNote(shown, total, what = 'earliest') {
+    return total > shown ? `<div class="faint small mt-8">Showing the ${shown} ${what} of ${total}.</div>` : '';
+  }
+
   function dashboard() {
     const now = today();
     const counts = {};
@@ -66,18 +79,25 @@
     const total = Object.values(counts).reduce((a, b) => a + b, 0);
     const active = counts['Active'] || 0;
 
+    // The two milestone lists show at most MS_LIST_LIMIT rows (the earliest); the Overdue tile and
+    // each list's "Showing the N earliest of M." line count every match with the SAME condition and
+    // no limit, so a facility with 25 overdue milestones reads 25, not the list's 10.
     const winStr = global.UI.todayPlusDays(30);
+    const upcomingWhere = `p.is_archived=0 AND m.due_date IS NOT NULL AND m.due_date >= ? AND m.due_date <= ? AND m.status != 'done'`;
     const upcoming = global.DB.rows(`
       SELECT m.id, m.name, m.due_date, m.status, p.id as project_id, p.title as project_title
       FROM milestones m JOIN projects p ON p.id = m.project_id
-      WHERE p.is_archived=0 AND m.due_date IS NOT NULL AND m.due_date >= ? AND m.due_date <= ? AND m.status != 'done'
-      ORDER BY m.due_date ASC LIMIT 10`, [now, winStr]);
+      WHERE ${upcomingWhere}
+      ORDER BY m.due_date ASC LIMIT ${MS_LIST_LIMIT}`, [now, winStr]);
+    const upcomingTotal = countRows(`FROM milestones m JOIN projects p ON p.id = m.project_id WHERE ${upcomingWhere}`, [now, winStr]);
 
+    const overdueWhere = `p.is_archived=0 AND m.due_date IS NOT NULL AND m.due_date < ? AND m.status != 'done'`;
     const overdue = global.DB.rows(`
       SELECT m.id, m.name, m.due_date, m.status, p.id as project_id, p.title as project_title
       FROM milestones m JOIN projects p ON p.id = m.project_id
-      WHERE p.is_archived=0 AND m.due_date IS NOT NULL AND m.due_date < ? AND m.status != 'done'
-      ORDER BY m.due_date ASC LIMIT 10`, [now]);
+      WHERE ${overdueWhere}
+      ORDER BY m.due_date ASC LIMIT ${MS_LIST_LIMIT}`, [now]);
+    const overdueTotal = countRows(`FROM milestones m JOIN projects p ON p.id = m.project_id WHERE ${overdueWhere}`, [now]);
 
     const agendaDate = global.UI.fmtLongDate(new Date());
 
@@ -99,7 +119,7 @@
     <div class="grid cols-4 mb-16">
       <div class="card stat"><span class="n">${total}</span><span class="l">Total Projects</span></div>
       <div class="card stat"><span class="n" style="color:var(--primary)">${active}</span><span class="l">Active</span></div>
-      <div class="card stat"><span class="n" style="color:var(--danger)">${overdue.length}</span><span class="l">Overdue Milestones</span></div>
+      <div class="card stat"><span class="n" style="color:var(--danger)">${overdueTotal}</span><span class="l">Overdue Milestones</span></div>
       <div class="card stat"><span class="n" style="color:var(--success)">${counts['Completed'] || 0}</span><span class="l">Completed</span></div>
     </div>
     <div class="grid cols-2">
@@ -107,12 +127,14 @@
         <div class="card-title">${ic('target')} Upcoming Milestones (Next 30 Days)</div>
         <div class="card-body">
           ${upcoming.length ? upcoming.map((m) => msQuickRow(m, m.status === 'in-progress' ? 'primary' : 'neutral', global.UI.msStatusLabel(m.status))).join('') : emptyState('calendar', 'Nothing due soon', 'No pending milestones in the next 30 days.')}
+          ${listCutNote(upcoming.length, upcomingTotal)}
         </div>
       </div>
       <div class="card">
         <div class="card-title" style="color:var(--danger)">${ic('alert')} Overdue Milestones</div>
         <div class="card-body">
           ${overdue.length ? overdue.map((m) => msQuickRow(m, 'danger', global.UI.msStatusLabel('overdue'), 'color:var(--danger)')).join('') : emptyState('check', 'All clear', 'No overdue milestones across any active project.')}
+          ${listCutNote(overdue.length, overdueTotal)}
         </div>
       </div>
     </div>
@@ -2298,7 +2320,7 @@
         </div>
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Group (Lab / Organization) Discounts &amp; Pricing Tiers</div>
-        <div class="faint small mb-8">A standing discount percent per lab, auto-applied on a booking whose project's PI belongs to that lab (see the booking's Cost &amp; Time Breakdown) — applies to time-billed instrument cost only. The tier picks which overhead percent that same booking uses; "No tier (legacy)" keeps pricing at the Internal + External overhead sum from Billing Rates above.</div>
+        <div class="faint small mb-8">A standing discount percent per lab, auto-applied on a booking whose Group / Lab is that lab (see the booking's Cost &amp; Time Breakdown) — applies to time-billed instrument cost only. The tier picks which overhead percent that same booking uses; "No tier (legacy)" keeps pricing at the Internal + External overhead sum from Billing Rates above.</div>
         ${adminOn ? '' : '<div class="faint small mb-8" id="cfg-group-admin-hint">Turn on Admin Mode (the switch in the top bar) to change group discounts and tiers.</div>'}
         ${orgs.length ? orgs.map((org) => {
           const currentTierId = global.DB.getGroupTierId(org);
@@ -2361,6 +2383,9 @@
 
   global.Views = {
     dashboard,
+    MS_LIST_LIMIT,
+    countRows,
+    listCutNote,
     projects,
     setProjectFilter,
     projectDetail,

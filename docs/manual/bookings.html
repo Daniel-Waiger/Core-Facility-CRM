@@ -49,8 +49,8 @@
         <li>An event on the calendar is a <strong>📅 booking</strong> (a session on the equipment of the facility) or a <strong>🎯 milestone</strong> (a project deadline, see <a href="milestones.html#add-a-milestone">Milestones</a>).</li>
         <li>In a day, the app sorts the events that have a time first, from earliest to latest. The events that have no time follow. A milestone has no time of its own, so it always follows.</li>
         <li><strong>Prev</strong> and <strong>Next</strong> move the view back or forward. They move one month in Month view and one week in Week or Timeline view. <strong>Today</strong> returns to the current month or week.</li>
-        <li><strong>Agenda</strong> is a separate button next to <strong>Today</strong>. It opens the <strong>Today's Agenda</strong> dialog. The dialog lists only the bookings and milestones of today (see <a href="dashboard.html#todays-agenda">Dashboard &amp; Today's Agenda</a>).</li>
-        <li>Click an event to open it. A booking opens for editing (see <a href="#edit-a-booking">Editing an existing booking</a>). A milestone opens its own edit dialog. In this chapter, "empty space" means any place that is not an event.</li>
+        <li><strong>Agenda</strong> is a separate button next to <strong>Today</strong>. It opens the <strong>Today's Agenda</strong> dialog. The dialog lists the milestones and bookings of today, the overdue milestones and the active projects (see <a href="dashboard.html#todays-agenda">Dashboard &amp; Today's Agenda</a>).</li>
+        <li>Click an event to open it. A booking opens in the <strong>Edit Booking</strong> dialog (see <a href="#edit-a-booking">Editing an existing booking</a>). A milestone opens its own edit dialog. In this chapter, "empty space" means any place that is not an event.</li>
       </ul>
 
       <figure class="shot">
@@ -107,7 +107,7 @@
         <li>Select the view that you want (see <a href="#calendar-views">Month, Week, and Timeline</a>).</li>
         <li>Click the empty space for the date or hour that you want. The <strong>New Booking</strong> dialog opens with the values of your click.</li>
       </ol>
-      <p>Do not click a booking. A booking opens for editing (see <a href="#edit-a-booking">Editing an existing booking</a>).</p>
+      <p>Do not click a booking. A booking opens in the <strong>Edit Booking</strong> dialog (see <a href="#edit-a-booking">Editing an existing booking</a>).</p>
       <figure class="shot">
         <img src="../screenshots/50-calendar-date.png" alt="A calendar day chip on the exact day that was clicked to start the booking" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -131,7 +131,7 @@
             <tr><td><strong>Repeat</strong> (optional)</td><td>Leave the field blank to book one date. Fill it in to create bookings at equal intervals in one save (see <a href="#repeat-a-booking">Repeating a booking</a>).</td></tr>
             <tr><td><strong>Project</strong> (optional)</td><td>Select the project for the session. Leave the field blank for a facility-wide session with no project. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm. Click <strong>Add Anyway</strong> to book onto the project.</td></tr>
             <tr><td><strong>Grant</strong> (optional)</td><td>If your facility tracks research grants separately from projects, select a grant for billing reconciliation. Leave the field blank if no grant applies to the booking.</td></tr>
-            <tr><td><strong>Group/Lab</strong></td><td>Select the lab for the booking. The lab decides the standing discount of the booking. The lab also decides which people the <strong>Assign People</strong> list shows (see <a href="#group-lab-gate">The Group/Lab gate</a>).</td></tr>
+            <tr><td><strong>Group / Lab</strong></td><td>Select the lab for the booking. The lab decides the group discount of the booking. The lab also decides which people the <strong>Assign People</strong> list shows (see <a href="#group-lab-gate">The Group/Lab gate</a>).</td></tr>
             <tr><td><strong>Category</strong> (optional)</td><td>Select the kind of session, for example a sync, a consult, training, or an assisted session (see <a href="#booking-categories">Booking categories</a>).</td></tr>
             <tr><td><strong>Tags</strong> (optional)</td><td>Type or select tags for the specifics of the session (see <a href="#booking-categories">Booking categories</a>).</td></tr>
             <tr><td><strong>Assign People</strong>, <strong>Assign Instruments</strong> and <strong>Assign Facility Staff</strong></td><td>Add the attendees, the instruments and the facility staff (see <a href="#pickers">The three pickers and how badges work</a>).</td></tr>
@@ -183,7 +183,7 @@
 
     <section>
       <h2 id="group-lab-gate">The Group/Lab gate and why the people picker locks</h2>
-      <p>The <strong>Assign People</strong> list is locked until you choose a <strong>Group/Lab</strong> for the booking. The list does not open. A reminder flashes: <q data-app-text>Choose Group/Lab First — or tick Show all labs</q></p>
+      <p>The <strong>Assign People</strong> list is locked until you choose a <strong>Group / Lab</strong> for the booking. The list does not open. A reminder flashes: <q data-app-text>Choose Group/Lab First — or tick Show all labs</q>.</p>
       <figure class="shot">
         <img src="../screenshots/35-booking-group-required-lock.png" alt="The Assign People dropdown locked, showing a Choose Group/Lab First message" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -195,25 +195,25 @@
       </div>
       <p>There are two ways to unlock the people picker:</p>
       <ul>
-        <li><strong>Select a Project first.</strong> The app replaces the content of the <strong>Group/Lab</strong> field with the lab of the PI of the project. The people picker unlocks at once. If the project has no PI, or the PI has no lab, the field becomes blank.</li>
+        <li><strong>Select a Project first.</strong> The app replaces the content of the <strong>Group / Lab</strong> field with the lab of the PI of the project. The people picker unlocks at once. If the project has no PI, or the PI has no lab, the field becomes blank.</li>
         <li><strong>Select a Group/Lab directly.</strong> Use this way if the booking has no project, for example a facility-wide session.</li>
       </ul>
       <div class="callout tip">
-        <p><strong>💡 Note.</strong> The <strong>Assign Facility Staff</strong> list does not use the Group/Lab filter. Any facility staff member can run a session for any lab. The list always shows each person that has the Facility Staff check box. Only the <strong>Assign People</strong> list uses the filter.</p>
+        <p><strong>💡 Note.</strong> The <strong>Assign Facility Staff</strong> list does not use the Group/Lab filter. Any facility staff member can run a session for any lab. The list always shows each person that has the Facility Staff check box and is not retired. Only the <strong>Assign People</strong> list uses the filter.</p>
       </div>
 
       <h3 id="lab-discount">The lab and its discount</h3>
-      <p>The <strong>Group/Lab</strong> field decides which standing discount of a lab applies to the cost of the booking (see <a href="settings-admin.html#group-discounts">Settings, Admin Mode &amp; Discounts</a>). The field offers only the labs on the list.</p>
+      <p>The <strong>Group / Lab</strong> field decides which group discount of a lab applies to the cost of the booking (see <a href="settings-admin.html#group-discounts">Settings, Admin Mode &amp; Discounts</a>). The field offers the labs of the people in the directory and the labs on the list of labs. In an edit, it also offers the lab that the booking already has.</p>
       <ul>
-        <li>A new booking gets the standing discount of its lab.</li>
-        <li>An edited booking keeps the discount that the app saved with it. If you change the lab, the booking gets the standing discount of the new lab.</li>
+        <li>A new booking gets the group discount of its lab.</li>
+        <li>An edited booking keeps the discount that the app saved with it. If you change the lab, the booking gets the group discount of the new lab.</li>
         <li>Without Admin Mode, you cannot set a manual discount. You also cannot revoke or re-apply the discount of a lab.</li>
       </ul>
 
       <h3 id="show-all-labs">Adding someone from a different lab: "Show all labs"</h3>
-      <p>The <strong>Show all labs</strong> check box is next to the <strong>Assign People</strong> list. If you select it, the list shows people from every lab and not only the lab in <strong>Group/Lab</strong>. The check box also works before you choose a Group/Lab. It removes the lock.</p>
+      <p>The <strong>Show all labs</strong> check box is below the <strong>Assign People</strong> list. If you select it, the list shows people from every lab and not only the lab in <strong>Group / Lab</strong>. The check box also works before you choose a Group/Lab. It removes the lock.</p>
       <ol class="steps">
-        <li>Select <strong>Show all labs</strong> above the <strong>Assign People</strong> list.</li>
+        <li>Select <strong>Show all labs</strong> below the <strong>Assign People</strong> list.</li>
         <li>Open the list. The list shows everyone in the directory, in all labs.</li>
         <li>Select the person that you need. The badge of the person appears as usual.</li>
       </ol>
@@ -236,7 +236,7 @@
       </ul>
       <ol class="steps">
         <li>Open the list of a picker.</li>
-        <li>Select an entry. The entry appears as a badge below the list.</li>
+        <li>Select an entry. The entry appears as a badge above the list.</li>
         <li>Repeat for each entry that you need. Each entry becomes its own badge.</li>
         <li>To remove an entry, click the small remove control on its badge.</li>
       </ol>
@@ -246,7 +246,7 @@
         <div class="ph">Snapshot pending — ../screenshots/15-booking-pickers.png</div>
         <figcaption>Each picker has badges above a list. Select an entry to add a badge. Click the remove control of a badge to remove the entry.</figcaption>
       </figure>
-      <p>Each picker also has a small <strong>search box</strong> above its list. Type a few letters of a name. The list shows only the names that match. This is faster than a look through the whole list.</p>
+      <p>Each picker also has a small <strong>search box</strong> above its list. Type a few letters. The list shows only the entries whose name matches. The search also looks at the lab and the department of a person, and the kind of an instrument. In <strong>Assign People</strong>, for a person with no lab and no department, the search looks at the role. This is faster than a look through the whole list.</p>
       <figure class="shot">
         <img src="../screenshots/62-picker-search.png" alt="A booking picker's search box narrowing a dropdown to names matching the typed text" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -281,12 +281,13 @@
 
     <section>
       <h2 id="single-instrument-prompt">The "Single Instrument Booking?" prompt</h2>
-      <p>The first time that you select an instrument in a new booking, the app asks <strong>Single Instrument Booking?</strong></p>
+      <p>When you select an instrument and it is the only instrument on the booking, the app asks <strong>Single Instrument Booking?</strong> This occurs in the <strong>New Booking</strong> dialog and in the <strong>Edit Booking</strong> dialog.</p>
       <ul>
         <li>Click <strong>Yes</strong> if the booking uses only that instrument. The <strong>Assign Instruments</strong> list locks, so you cannot add a second instrument. To unlock the list, remove the badge of the instrument.</li>
         <li>Click <strong>No</strong> if you want to add more instruments to the booking.</li>
       </ul>
-      <p>The dialog has a <strong>Don't ask me again</strong> check box. Select it before you answer. Then the app does not ask again for future bookings. The <strong>Assign Instruments</strong> list stays unlocked, the same as with the answer <strong>No</strong>.</p>
+      <p>The dialog has a <strong>Don't ask me again</strong> check box. Select it before you answer. Then the app does not ask again for future bookings.</p>
+      <p>Your answer still applies to this booking. If you click <strong>Yes</strong>, the list locks. If you click <strong>No</strong>, the list stays unlocked. Later bookings always have an unlocked list.</p>
       <div class="callout tip">
         <p><strong>💡 Note.</strong> To turn the prompt on again, open <strong>Settings → Preferences</strong>. Turn on <strong>Ask about single-instrument bookings</strong>. See <a href="settings-admin.html#preferences">Settings, Admin Mode &amp; Discounts</a>.</p>
       </div>
@@ -299,7 +300,7 @@
       <h2 id="booking-categories">Booking categories</h2>
       <p>Category is an optional field. It tells what kind of session this was. It does not tell which instrument or project the session used. Examples are a quick sync, a consult, a training session, or a session where a staff member assisted all the time.</p>
       <p>The app has four categories: <strong>sync</strong>, <strong>consult</strong>, <strong>training</strong>, and <strong>assisted session</strong>. To add a term for your facility, click <strong>+ Add New</strong> beside the label of the field. This needs Admin Mode. It is the same way that you add a new Modality or Department in other places of the app. Leave the field blank for a plain session.</p>
-      <p>The category lets the <a href="reports.html">Reports &amp; Utilization</a> screen count consults separately from time on instruments. It also lets the screen split the hours of facility staff by activity. The reports need the category for this.</p>
+      <p>The category lets the <a href="reports.html">Reports &amp; Utilization</a> screen count consults separately from time on instruments. It also lets the <strong>Activity Mix</strong> card split the booked hours by category. The reports need the category for this.</p>
       <figure class="shot">
         <img src="../screenshots/63-category-billing.png" alt="The booking form's Category field with a warning that this category requires a facility staff member" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -313,8 +314,8 @@
         <p><strong>💡 Note.</strong> Settings decides which categories need staff. Settings also decides if the staff time of a category bills at a lower percent of the normal rate. This chapter covers only the booking dialog. See <a href="settings-admin.html">Settings, Admin Mode &amp; Discounts</a> for the category policies.</p>
       </div>
       <p>A category names the one kind of session. The <strong>Tags</strong> field on the same dialog records as many specifics as apply. Examples are a super-resolution mode, an analysis package, or a sample-prep route. You can select as many tags as you need. Each tag is a small badge that you remove with its &times;.</p>
-      <p>Type in the <strong>Tags</strong> field. A list shows every tag that is in use. Each tag shows the number of bookings that carry it, with cancelled bookings included. This shows if you reuse a known tag or make a new tag.</p>
-      <p>If what you typed is not a tag in the list, a <strong>Create</strong> option appears. The option appears also while close matches are in the list. If text stays in the box when you leave the field, the app adds the text as a tag. For the rules about a new tag, see <a href="#one-off-tags">One-off tags</a>.</p>
+      <p>Type in the <strong>Tags</strong> field. A list shows every tag on the tag list and every other tag that a booking uses. The list does not show one-off tags. Each tag shows the number of bookings that carry it, with cancelled bookings included. This shows if you reuse a known tag or make a new tag.</p>
+      <p>If what you typed is not a tag in the list, a <strong>Create</strong> option appears. The option appears also while close matches are in the list. If text stays in the box when you press Enter or leave the field, the app adds a tag. If the text is the same as a tag in the list, or matches only one tag, the app adds that tag. Otherwise, the app adds the text as a new tag. For the rules about a new tag, see <a href="#one-off-tags">One-off tags</a>.</p>
       <h3 id="one-off-tags">One-off tags</h3>
       <p>The tag list belongs to the facility. A person with Admin Mode decides what is in the list. The result of a save depends on Admin Mode.</p>
       <div class="table-wrap">
@@ -327,7 +328,7 @@
         </table>
       </div>
       <p>Without Admin Mode, the save still works. The dialog tells you about the one-off tag under the <strong>Tags</strong> field. The text is <q data-app-text>A new tag you type here is kept on this booking only. Only Admin Mode can add a tag to the list.</q> The message after the save gives the same facts in one sentence.</p>
-      <p>If you type the same one-off tag on another booking, the tag becomes the one-off tag of that booking too. The booking that holds a one-off tag keeps and shows it through every edit. Reports and exports that count bookings by tag include the one-off tag.</p>
+      <p>Without Admin Mode, if you type the same one-off tag on another booking, the tag becomes the one-off tag of that booking too. With Admin Mode, the tag joins the list when you save the other booking. The booking that holds a one-off tag keeps and shows it through every edit. Reports and exports that count bookings by tag include the one-off tag.</p>
       <p>The <strong>Settings</strong> screen has a <strong>Booking Tags</strong> card. The card shows the tag list. A separate part, <strong>One-Off Tags</strong>, shows each one-off tag and the number of bookings that use it. With Admin Mode, click <strong>Keep in List</strong> to change a one-off tag into an ordinary tag. The app removes a one-off tag by itself when no booking uses it. <strong>Clear All Data</strong> also removes the one-off tags.</p>
     </section>
 
@@ -338,10 +339,10 @@
         <table>
           <thead><tr><th>Limit</th><th>What the app checks</th></tr></thead>
           <tbody>
-            <tr><td><strong>Min Duration</strong> (minutes)</td><td>The booking must be at least this long on that instrument.</td></tr>
-            <tr><td><strong>Max Duration</strong> (minutes)</td><td>The booking must not be longer than this on that instrument.</td></tr>
-            <tr><td><strong>Min Gap</strong> (minutes)</td><td>Another booking on the same instrument must not start or end closer than this to the booking that you save.</td></tr>
-            <tr><td><strong>Min Notice</strong> (hours)</td><td>The start time of the booking must be at least this many hours from now.</td></tr>
+            <tr><td><strong>Min Duration (mins)</strong></td><td>The booking must be at least this long on that instrument.</td></tr>
+            <tr><td><strong>Max Duration (mins)</strong></td><td>The booking must not be longer than this on that instrument.</td></tr>
+            <tr><td><strong>Min Gap (mins)</strong></td><td>Another booking on the same instrument must not start or end closer than this to the booking that you save.</td></tr>
+            <tr><td><strong>Min Notice (hours)</strong></td><td>The start time of the booking must be at least this many hours from now.</td></tr>
           </tbody>
         </table>
       </div>
@@ -357,7 +358,7 @@
         <p><strong>💡 Note.</strong> A booking with no start time and no end time skips all the checks of this chapter. Every check needs the times. Only a booking with no instruments and no facility staff can have no times (a plain note or meeting entry). The app refuses an instrument booking or a staff booking with no start and end time. A booking with no times holds no slot, so it has nothing to conflict with.</p>
       </div>
       <div class="callout why" data-layer="explain">
-        <p><strong>🔍 Why an edit can skip the Min Notice check.</strong> Editing an existing booking without changing its date or start time never re-checks Min Notice — so you can go back and add a note to a session from last month without the app complaining that "last month" isn't 24 hours away from now. Change the date or start time and the notice check applies again like normal. Min Duration, Max Duration, and Min Gap always apply, on a new booking and on any edit.</p>
+        <p><strong>🔍 Why an edit can skip the Min Notice check.</strong> Editing an existing booking without changing its date or start time never re-checks Min Notice — so you can go back and add a note to a session from last month without the app complaining that "last month" isn't 24 hours away from now. Change the date or start time and the notice check applies again like normal. Min Duration, Max Duration, and Min Gap always apply to a new booking. On an edit they apply when you change the date, the times, the instruments or the staff.</p>
       </div>
     </section>
 
@@ -375,12 +376,13 @@
       <h3 id="cost-panel-problems">Problems before you save</h3>
       <p>The panel lists the problems of the booking before you save. It still shows a total. It lists each problem under the total, in the words that Save uses. When you fix the problems, the list disappears. The panel lists these problems:</p>
       <ul>
-        <li>A start time with no end time.</li>
+        <li>A start time with no end time, or an end time with no start time.</li>
         <li>An instrument or a staff member on a booking with no times.</li>
-        <li>An end time before the start time.</li>
+        <li>An end time that is not after the start time.</li>
         <li>A staff member with billing hours that have only one end.</li>
-        <li>A staff member with billing hours that run backwards or are outside the booking.</li>
+        <li>A staff member with billing hours that do not end after they start, or that are outside the booking.</li>
       </ul>
+      <p>A negative amount, or a manual discount below 0 or above 100, is different. The panel shows the message in place of the total. A cancelled booking shows no list of problems.</p>
 
       <h3 id="cost-panel-older-bookings">Bookings saved by an older version</h3>
       <p>An older version of the app can save a booking in a shape that the rules now refuse. These are examples:</p>
@@ -390,7 +392,7 @@
         <li>A negative amount.</li>
         <li>A staff member with hours that have only one end.</li>
       </ul>
-      <p>You can open such a booking. You can edit and save its title, notes, attendees and other details. The app lists no problem and refuses nothing. The rules apply only to the part that you change.</p>
+      <p>You can open such a booking. You can edit and save its title, notes, attendees and other details. The panel lists no problem for the old shape, and the app does not refuse the save because of it. The rules apply only to the part that you change.</p>
       <p>If you change one of these, you must put the whole booking right before it saves:</p>
       <ul>
         <li>The times, the instruments, the amounts or the staff.</li>
@@ -432,9 +434,11 @@
       </ul>
       <p>The app tells you about a conflict two times:</p>
       <ul>
-        <li><strong>While you type.</strong> When you fill in the date, the start time and the end time, a box appears under the pickers. The box shows <q data-app-text>No conflicts with existing bookings.</q> or names what has a conflict and why. If you change one of those fields or the instruments or the staff, the box checks again at once. The box never stops you from typing.</li>
+        <li><strong>While you type.</strong> When you fill in the date, the start time and the end time, a box appears under the pickers. The box shows <q data-app-text>No conflicts with existing bookings.</q> or names what has a conflict and why. If you change one of those fields, the instruments, the staff or the category, the box checks again at once. The box never stops you from typing.</li>
         <li><strong>At Save.</strong> The app does the same check again. This time the check is final. If a conflict remains, the app refuses the save and shows an error that names what overlaps.</li>
       </ul>
+      <p>The box also shows warnings that are not conflicts. A warning tells you that an instrument has the status Maintenance or Down. A warning also tells you that the category needs a facility staff member. These warnings show also before you type the times.</p>
+      <p>At Save, if an instrument has the status Maintenance or Down, the app asks <strong>Instrument Not Available</strong>. Click <strong>Book Anyway</strong> to save the booking. In an edit, the app asks only if you change the instruments or the booking has not started.</p>
       <figure class="shot">
         <img src="../screenshots/52-live-conflicts.png" alt="The booking form's live conflict box warning about an overlapping booking while the form is still open" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -451,7 +455,7 @@
         <p><strong>🔍 Why it works this way.</strong> This is a hard rule, not a suggestion — it stops the same microscope, or the same technician, from being double-booked to two sessions at once. If you need to free up a slot that's blocking you, cancelling the booking that's in the way frees it immediately: <strong>a cancelled booking never blocks a conflict check</strong>, even if it hasn't been deleted. See <a href="cancelling.html#decision-table">Cancelling & Billing Rules</a> for how cancelling works.</p>
       </div>
       <p><strong>A booking with a repeat.</strong> The conflict box checks every date of the Repeat schedule and not only the first date. If some dates have a conflict, the box names each date. The message starts with <q data-app-text>Conflicts on 2 date(s) —</q> and it is the same sentence that Save uses to refuse the booking. If you change the <strong>Repeat</strong> weeks or the until date, the box checks again.</p>
-      <p>If the app cannot create the schedule, the box says so. The box checks only the first date until you fix the schedule. The app cannot create a schedule if the until date is before the booking date. It also cannot create a schedule that makes more than 52 bookings. The all-or-nothing check still runs at Save (see <a href="#repeat-a-booking">Repeating a booking</a>).</p>
+      <p>If the app cannot create the schedule, the box says so. The box checks only the first date until you fix the schedule. The app cannot create a schedule if the until date is before the booking date. It also cannot create a schedule with an interval of less than 1 week. It also cannot create a schedule that makes more than 52 bookings. The all-or-nothing check still runs at Save (see <a href="#repeat-a-booking">Repeating a booking</a>).</p>
     </section>
 
     <section>
@@ -481,17 +485,17 @@
       <ul>
         <li><strong>Start Time</strong> and <strong>End Time</strong></li>
         <li><strong>Assign Instruments</strong> and <strong>Assign Facility Staff</strong>, with their amounts and hours</li>
-        <li><strong>Group/Lab</strong> and <strong>Category</strong></li>
+        <li><strong>Group / Lab</strong> and <strong>Category</strong></li>
         <li>The discounts</li>
       </ul>
       <p>You can still change the title, the notes, the next steps, the tags, the date, the project, the grant and the attendees. The dialog shows this text: <q data-app-text>This booking is cancelled. Reinstate it to change its times, instruments, staff or billing.</q></p>
       <p>The app does not check a cancelled booking for conflicts. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
 
       <h3 id="edit-started-booking">A booking that has started</h3>
-      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. Two changes of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
+      <p>A started booking is a booking with a date and start time that are now or earlier. If a booking has no start time, the app counts from 00:00 on its date. If you cancel a started booking with Admin Mode off, its charge follows the <strong>Cancelling After Start Time</strong> rule in Settings. The default is that the app keeps the charge. With Admin Mode on, you choose to keep or waive a charge that is above 0 (see <a href="cancelling.html#waive-or-keep">Admin Mode's per-booking override</a>). Two edits of a started booking need <a href="settings-admin.html#admin-mode">Admin Mode</a>:</p>
       <ul>
-        <li>Move the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
-        <li>Change the booking so that its total goes down.</li>
+        <li>An edit that moves the booking to a date or start time that has not arrived yet. This rule applies to a cancelled booking too.</li>
+        <li>An edit that makes the total of the booking go down.</li>
       </ul>
       <p>Without Admin Mode, the dialog shows this text: <q data-app-text>This booking has started. Lowering its charge, or moving it to a time that has not started yet, needs Admin Mode.</q></p>
       <p>You do not need Admin Mode to move the booking to another time in the past or to raise its total. See <a href="cancelling.html#locked-for-money">Cancelling &amp; Billing Rules</a>.</p>
@@ -508,7 +512,7 @@
       <h2 id="check-yourself">Check yourself</h2>
       <details class="quiz-q" data-layer="explain"><summary>You open a new booking and the Assign People dropdown won't open. What's the fastest fix?</summary><p>Pick a Project (which auto-fills the Group/Lab from the project's PI) or pick a Group/Lab directly — the people picker unlocks as soon as a Group/Lab is set.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>In Timeline view, you click an empty slot at 14:00 on Thursday in the confocal microscope's row. What does the New Booking form come up with already filled in?</summary><p>Thursday's date, a 14:00 start time, and the confocal microscope already added to Assign Instruments — unless that instrument is retired, in which case only the date and time are pre-filled.</p></details>
-      <details class="quiz-q" data-layer="explain"><summary>Someone from a different lab needs to be added as an attendee, but the people picker only shows the booking's current lab. What do you do?</summary><p>Tick <strong>Show all labs</strong> next to Assign People — it lists everyone in the directory regardless of lab. The booking's Group/Lab field, and the discount tied to it, don't change just because you added them.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>Someone from a different lab needs to be added as an attendee, but the people picker only shows the booking's current lab. What do you do?</summary><p>Tick <strong>Show all labs</strong> below Assign People — it lists everyone in the directory regardless of lab. The booking's Group/Lab field, and the discount tied to it, don't change just because you added them.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>An instrument's Min Notice is set to 24 hours. A colleague tries to book it starting in 3 hours. What happens?</summary><p>The save is refused with a message naming the instrument and its 24-hour notice requirement — the same as any other conflict. It would have shown as a warning on the form as soon as the time was entered, too.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>You set a booking to repeat every week for 10 weeks, and week 6 already clashes with something else on the calendar. What gets saved?</summary><p>Nothing. Repeat is all-or-nothing — every date is checked before anything is written, so one clash anywhere in the schedule stops the whole save, not just that one week.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>You pick "training" as a booking's Category and try to save with no one in Assign Facility Staff. What happens?</summary><p>The save is refused — "training" requires a facility staff member by default, and a warning badge on the form would already have told you before you tried to save.</p></details>

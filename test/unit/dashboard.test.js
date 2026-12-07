@@ -136,3 +136,64 @@ describe("Dashboard: Today's Agenda card", () => {
     assert.ok(html.includes("Today's Agenda"), 'the dashboard must render a card titled Today\'s Agenda');
   });
 });
+
+/* 1.16.1: the Overdue Milestones tile showed `overdue.length`, the length of the list under it,
+ * which is cut to the 10 earliest — so 25 overdue milestones read "10". The tile now counts every
+ * overdue milestone of a project that is not archived (the list's own condition, no limit), and a
+ * list that was cut says so. */
+describe('Dashboard: the Overdue Milestones tile counts every overdue milestone, not the list', () => {
+  function tileNumber(html) {
+    const m = html.match(/<span class="n"[^>]*>(\d+)<\/span><span class="l">Overdue Milestones<\/span>/);
+    assert.ok(m, 'the Overdue Milestones tile must render');
+    return Number(m[1]);
+  }
+
+  test('25 overdue milestones read 25 on the tile; the list keeps the 10 earliest and says it was cut', async () => {
+    const { DB, UI, Views } = await freshApp();
+    const { liveProject, archivedProject } = seedFixture(DB);
+    for (let i = 0; i < 25; i++) {
+      DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, ?, ?, 'pending')",
+        [liveProject, 'Late #' + i, UI.todayPlusDays(-1 - i)]);
+    }
+    // Not counted: an archived project's, a done one, and one with no due date.
+    DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, 'Archived Late', ?, 'pending')", [archivedProject, UI.todayPlusDays(-2)]);
+    DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, 'Done Late', ?, 'done')", [liveProject, UI.todayPlusDays(-2)]);
+    DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, 'No Date', NULL, 'pending')", [liveProject]);
+
+    const html = Views.dashboard();
+    assert.equal(tileNumber(html), 25);
+    const overdueCard = html.split('Overdue Milestones</div>')[1].split("Today's Agenda")[0];
+    assert.equal(overdueCard.split('milestone-quick-row').length - 1, 10, 'the list still shows 10');
+    // Late #24 is the earliest due date, Late #15 the tenth earliest.
+    const listed = (n) => new RegExp('Late #' + n + '(?!\\d)').test(overdueCard);
+    assert.ok(listed(24) && listed(15) && !listed(14) && !listed(0), 'the list keeps the 10 earliest due dates');
+    assert.ok(overdueCard.includes('Showing the 10 earliest of 25.'));
+    assert.ok(!html.includes('Archived Late'));
+  });
+
+  test('3 overdue milestones: the tile reads 3 and no "Showing" line is drawn', async () => {
+    const { DB, UI, Views } = await freshApp();
+    const { liveProject } = seedFixture(DB);
+    for (let i = 0; i < 3; i++) {
+      DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, ?, ?, 'pending')",
+        [liveProject, 'Late #' + i, UI.todayPlusDays(-1 - i)]);
+    }
+    const html = Views.dashboard();
+    assert.equal(tileNumber(html), 3);
+    assert.ok(!html.includes('Showing the'));
+  });
+
+  test('the Upcoming Milestones list, cut to 10, says how many there are', async () => {
+    const { DB, UI, Views } = await freshApp();
+    const { liveProject } = seedFixture(DB);
+    for (let i = 0; i < 12; i++) {
+      DB.run("INSERT INTO milestones (project_id, name, due_date, status) VALUES (?, ?, ?, 'pending')",
+        [liveProject, 'Soon #' + i, UI.todayPlusDays(1 + i)]);
+    }
+    const html = Views.dashboard();
+    const upcomingCard = html.split('Upcoming Milestones (Next 30 Days)')[1].split('Overdue Milestones</div>')[0];
+    assert.equal(upcomingCard.split('milestone-quick-row').length - 1, 10);
+    assert.ok(upcomingCard.includes('Showing the 10 earliest of 12.'));
+    assert.equal(tileNumber(html), 0);
+  });
+});
