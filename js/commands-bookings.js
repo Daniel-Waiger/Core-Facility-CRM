@@ -89,6 +89,16 @@
 
   /* ---------------- Reading what is stored ---------------- */
 
+  // "9:00" and "09:00" are the same time. An older version could store a time without its leading zero; the time box cannot
+  // show one, and the schema only accepts the padded form, so the dialog sends "09:00" for a stored "9:00". A time the
+  // person did not change must stay exactly as stored, so a sent time that is the stored one apart from the padding is the
+  // stored text (sameStoredTime); one the person really changed is stored padded, as it arrives.
+  const padTime = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t)); return m ? (m[1].length === 1 ? '0' : '') + m[1] + ':' + m[2] : String(t == null ? '' : t); };
+  // The same, as SQL for a stored time column: "9:00" would sort after "10:00" as text.
+  const PADDED = (col) => `(CASE WHEN length(${col}) = 4 THEN '0' || ${col} ELSE ${col} END)`;
+  const sameTimeText =(a, b) => padTime(a) === padTime(b);
+  const sameStoredTime = (sent, stored) => !!sent && !!stored && sent !== stored && sameTimeText(sent, stored);
+
   // The booking as stored, plus its three lists, in the shape a caller sends.
   function loadCurrent(h, id) {
     const row = h.need('meetings', id, 'Booking');
@@ -125,8 +135,21 @@
         .map((st) => ({ id: st.id, start: st.start || '', end: st.end || '' })),
       groupDiscount: input.groupDiscount || '',
       // Whether the caller said anything about the lab (an edit that does not leaves the lab it holds alone).
-      labSent: has(input, 'groupOrg')
+      labSent: has(input, 'groupOrg'),
+      // The lab text exactly as it arrived, before the single-line box's trimming: an exact echo of the stored text is "no change",
+      // the same text without its stray spaces is a lab being chosen (checkLab).
+      labRaw: has(input, 'groupOrg') ? input.groupOrg : undefined
     };
+    if (s) {
+      // A time that is the stored one apart from its padding is the stored one (see padTime), for the booking and for each staff window.
+      if (sameStoredTime(v.start, s.start_time)) v.start = s.start_time;
+      if (sameStoredTime(v.end, s.end_time)) v.end = s.end_time;
+      v.staff = v.staff.map((st) => {
+        const was = cur.staff.find((x) => x.id === st.id);
+        if (!was) return st;
+        return { id: st.id, start: sameStoredTime(st.start, was.start) ? was.start : st.start, end: sameStoredTime(st.end, was.end) ? was.end : st.end };
+      });
+    }
     if (v.projectId == null) v.projectId = null;
     if (v.grantId == null) v.grantId = null;
     // B14: the note is HTML from the rich-text editor and is always sanitised before it is stored.
@@ -168,19 +191,24 @@
     ? `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}, or leave the lab out to keep the one this booking holds.`
     : `That lab does not match exactly one lab on the list. Send the exact name of one of: ${labs.join(', ')}.` } });
 
-  function checkLab(value, h, s, sent) {
+  function checkLab(value, h, s, sent, raw) {
     const stored = s && s.group_org ? s.group_org : null;
     const labs = h.labs();
     // A name that holds a hidden character is shown so that two look-alike names can be told apart.
     const shown = (l) => `"${l}"${Commands.hasHidden(l) ? ' (it holds a hidden character)' : ''}`;
     // Rule 0, which also covers a stored lab that is nothing but spaces and a blank value.
     if (stored !== null && asLine(stored) === value) {
-      // The Edit dialog sends every lab trimmed, so for a person at the app the trimmed spelling IS the lab the booking holds
-      // (that echo must not move it). An outside caller can leave the lab out to keep it: when it sends the trimmed spelling and a lab on
-      // the list has exactly that spelling, it is choosing between two labs that differ only by spaces, which a value without spaces
-      // around it cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
-      if (sent && h.ctx.actor === 'ai' && value && value !== stored && labs.includes(value)) {
-        return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs, true));
+      // The Edit dialog sends the lab as stored until the person picks another (an exact echo: `raw` is the stored text, so nothing
+      // moves). The same text without its stray spaces, when a lab on the list is spelled exactly so, is a lab being CHOSEN: a person
+      // at the app moves the booking to the listed lab and it is re-priced (it used to answer "done" and change nothing). An outside
+      // caller can leave the lab out to keep the one the booking holds: when it sends the trimmed spelling and a lab on the list has
+      // exactly that spelling, it is choosing between two labs that differ only by spaces, which a value without spaces around it
+      // cannot say, so the command does not pick one for it (it used to answer "done" and change nothing).
+      if (sent && value && value !== stored && labs.includes(value)) {
+        if (h.ctx.actor === 'ai') {
+          return h.fail('invalid-value', `"${value}" could be the lab this booking holds, ${shown(stored)} (it has spaces or a line break around it), or the lab on the list, ${shown(value)}. Every value is sent without spaces around it, so leave the lab out to keep the one the booking holds, or ask a person to change it in the app.`, 'groupOrg', LAB_NOTE(labs, true));
+        }
+        if (raw !== stored) return value;
       }
       return stored;
     }
@@ -243,7 +271,7 @@
     // list), or the one already stored. Compared with Commands.fold, so case, accents and stray
     // direction marks do not matter; what is stored is the stored value's own spelling (an edit
     // that re-sends the lab does not change it) or else the list's.
-    v.groupOrg = checkLab(v.groupOrg, h, s, v.labSent);
+    v.groupOrg = checkLab(v.groupOrg, h, s, v.labSent, v.labRaw);
     // B6 / BK-36 / FB-18: a term on the booking-category list, exact match, or the stored value.
     v.category = h.vocab('BOOKING_CATEGORY', v.category, { field: 'category', label: 'Category', current: s ? (s.category || '') : null });
     // FB-10: a picker can never hold the same record twice.
@@ -492,17 +520,33 @@
 
   /* ---------------- Scheduling ---------------- */
 
+  /* A booking that holds its slot may already overlap another one on an instrument or staff member (two old bookings saved
+     that way): Save does not look at the slot of an edit that has not moved it (bookings.update, slotMoved), and
+     bookings.conflicts answers the same, so the dialog never warns about what Save would allow. Whether such an overlap is
+     there is still worth a neutral note (`existingOverlap`), so this asks only that: the same overlap rule as findConflicts
+     (a cancelled booking and a booking with no times hold no slot), none of its limits. */
+  const EXISTING_OVERLAP_NOTE = 'This booking already overlaps another one. It was saved that way.';
+  function holdsOverlap({ date, start, end, excludeId, instrumentIds, staffIds }) {
+    const a = UI.timeToMinutes(start); const b = UI.timeToMinutes(end);
+    if (!date || a == null || b == null || b <= a) return false;
+    const overlap = 'm.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != \'\' AND m.end_time != \'\' AND NOT (' + PADDED('m.end_time') + ' <= ? OR ' + PADDED('m.start_time') + ' >= ?)';
+    const hit = (sql, ids) => ids && ids.length && DB.rows(sql, [...ids, date, excludeId || 0, start, end]).length > 0;
+    return !!(hit(`SELECT 1 FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id WHERE mi.instrument_id IN (${placeholders(instrumentIds || [])}) AND ${overlap}`, instrumentIds) ||
+      hit(`SELECT 1 FROM meeting_staff ms JOIN meetings m ON m.id = ms.meeting_id WHERE ms.person_id IN (${placeholders(staffIds || [])}) AND ${overlap}`, staffIds));
+  }
+
   /* moved from app.js findBookingConflicts — faithfully, rule for rule (BK-05…BK-12, FB-26…28).
      The only change: "now" for the advance-notice rule is the command's h.now() (G13), not the
      wall clock, so it is testable and the same instant the rest of the command sees. */
   function findConflicts({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }, now) {
     if (!start || !end) return [];
+    start = padTime(start); end = padTime(end); // times are compared as text: "9:00" sorts after "10:00", so a time stored or sent without its zero is padded first
     if (UI.timeToMinutes(end) != null && UI.timeToMinutes(start) != null &&
         UI.timeToMinutes(end) <= UI.timeToMinutes(start)) {
       return ['End time must be after the start time'];
     }
     // is_cancelled=0: a cancelled booking has given its slot back, so it never blocks a new one.
-    const overlapSql = 'm.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != \'\' AND m.end_time != \'\' AND NOT (m.end_time <= ? OR m.start_time >= ?)';
+    const overlapSql = 'm.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != \'\' AND m.end_time != \'\' AND NOT (' + PADDED('m.end_time') + ' <= ? OR ' + PADDED('m.start_time') + ' >= ?)';
     const conflicts = [];
     if (instrumentIds && instrumentIds.length) {
       DB.rows(`
@@ -921,9 +965,23 @@
         if (problem) repeatAdvisory = problem.message;
         else dates = plan.dates;
       }
-      const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
+      // The slot of an edit that has not moved is not checked by bookings.update, so it reports no clash here either (the same rule, the
+      // same comparison: date, times, instruments and staff against what is stored). If the booking already overlaps another one it says
+      // so in `existingOverlap`, which is a note and not a clash.
+      let clash;
+      let existingOverlap = '';
+      const slotKept = !!stored && dates.length === 1 && stored.date === date && sameTimeText(stored.start_time, start) && sameTimeText(stored.end_time, end) &&
+        sameIds(instrumentIds, DB.rows('SELECT instrument_id AS id FROM meeting_instruments WHERE meeting_id=?', [stored.id]).map((r) => r.id)) &&
+        sameIds(staffIds, DB.rows('SELECT person_id AS id FROM meeting_staff WHERE meeting_id=?', [stored.id]).map((r) => r.id));
+      if (slotKept) {
+        clash = { list: [], text: '', byDate: [] };
+        if (!stored.is_cancelled && holdsOverlap({ date, start: padTime(start), end: padTime(end), excludeId: input.excludeId, instrumentIds, staffIds })) existingOverlap = EXISTING_OVERLAP_NOTE;
+      } else {
+        clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
+      }
       const data = { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory };
       if (clash.byDate.length) data.byDate = clash.byDate;       // only a day that has a clash is listed
+      if (existingOverlap) data.existingOverlap = existingOverlap;
       return { message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'), data };
     }
   });

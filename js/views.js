@@ -82,7 +82,7 @@
     const agendaDate = global.UI.fmtLongDate(new Date());
 
     const bookingsToday = global.DB.rows(`
-      SELECT m.id, m.title, m.start_time, m.end_time, m.is_cancelled, m.project_id, p.title AS project_title,
+      SELECT m.id, m.title, m.start_time, m.end_time, m.is_cancelled, m.billing_retained, m.project_id, p.title AS project_title,
              (SELECT GROUP_CONCAT(i.name || CASE WHEN i.is_retired THEN ' (Retired)' ELSE '' END, ', ') FROM meeting_instruments mi JOIN instruments i ON i.id=mi.instrument_id WHERE mi.meeting_id=m.id) AS instruments,
              (SELECT GROUP_CONCAT(pe.name || CASE WHEN pe.is_retired THEN ' (Retired)' ELSE '' END, ', ') FROM meeting_staff ms JOIN people pe ON pe.id=ms.person_id WHERE ms.meeting_id=m.id) AS staff
       FROM meetings m LEFT JOIN projects p ON p.id=m.project_id
@@ -133,7 +133,7 @@
                     <div class="font-medium">${esc(m.title)}</div>
                     <div class="faint small">${m.project_title ? esc(m.project_title) : 'Facility-wide'}${m.instruments ? ' · ' + esc(m.instruments) : ''}${m.staff ? ' · ' + esc(m.staff) : ''}</div>
                   </div>
-                  ${m.is_cancelled ? '<span class="badge danger">Cancelled</span>' : ''}
+                  ${m.is_cancelled ? `<span class="badge danger" data-tooltip="${m.billing_retained ? 'Cancelled — the charge stands' : 'Cancelled — the charge is dropped'}">Cancelled${m.billing_retained ? ' · charged' : ''}</span>` : ''}
                 </div>`;
               }).join('') : emptyState('calendar', 'No bookings today', 'Bookings dated today will appear here.')}
             </div>

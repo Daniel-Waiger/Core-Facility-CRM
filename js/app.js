@@ -1838,6 +1838,20 @@
     if (stored === '') return keepBlank ? undefined : el.value;
     return isShowableDate(stored) ? el.value : undefined;
   }
+  /* Times work the way dates do. A time stored without its leading zero ("9:00", from an older version) is not one a time box can
+     show, and the command only accepts "09:00": the box shows the padded time, and the command knows "9:00" and "09:00" are the same
+     time, so an unrelated edit leaves the stored text and the price alone (a time the person really changes is stored padded).
+     A stored text that cannot be shown at all (not a time of day) leaves the box blank and is left unsent while it stays blank. */
+  function timeShown(t) {
+    const mm = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t));
+    return mm && Number(mm[1]) < 24 && Number(mm[2]) < 60 ? (mm[1].length === 1 ? '0' : '') + mm[1] + ':' + mm[2] : '';
+  }
+  function timeSent(el) {
+    if (!el) return undefined;
+    const stored = (el.dataset || {}).stored;
+    if (el.value !== '' || stored === undefined || stored === '') return el.value;
+    return timeShown(stored) ? el.value : undefined;
+  }
   // Sets input[key] only when the date input says it should be sent.
   function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
 
@@ -3591,13 +3605,15 @@
     const badge = (text) => `<span class="badge warning font-medium">${ic('alert')} ${esc(text)}</span>`;
     const repeatHtml = d.repeatAdvisory ? `<div class="action-items mt-8">${badge(d.repeatAdvisory)}</div>` : '';
     const advisoryHtml = repeatHtml + (d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '');
+    // A neutral note, not a clash: the booking already overlaps another one, and a save that does not move it is allowed.
+    const overlapHtml = d.existingOverlap ? `<div class="faint small mt-8" id="${ids.prefix}-existing-overlap">${esc(d.existingOverlap)}</div>` : '';
     const statusAdvisoryHtml = d.instrumentStatus.length
       ? `<div class="action-items mt-8">${d.instrumentStatus.map(badge).join(' ')}</div>`
       : '';
     // No times yet: nothing to clash with — an empty "no conflicts" line would just be noise.
     if (!d.timesGiven) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
     if (!d.conflicts.length) {
-      host.innerHTML = `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>` + advisoryHtml + statusAdvisoryHtml;
+      host.innerHTML = (d.existingOverlap ? overlapHtml : `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>`) + advisoryHtml + statusAdvisoryHtml;
       return;
     }
     // A series' answer already begins "Conflicts on N date(s) — …": it is shown as it stands, the
@@ -3680,7 +3696,7 @@
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
     m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
-    (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: row.start_time || '', end: row.end_time || '' }; });
+    (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: timeShown(row.start_time), end: timeShown(row.end_time) }; });
 
     const refreshBom = () => { renderBomRows(m, ids); recomputeBomTotals(m, ids); renderBookingConflicts(m, ids); };
 
@@ -3743,8 +3759,9 @@
     // A BLANK stored date that is still blank is sent as '' so the command asks for a date.
     putDate(input, 'date', el('date'));
     if (!m._bom.locked) {
-      input.start = val('start');
-      input.end = val('end');
+      const startSent = timeSent(el('start')); const endSent = timeSent(el('end'));
+      if (startSent !== undefined) input.start = startSent;
+      if (endSent !== undefined) input.end = endSent;
       input.groupOrg = val('group');
       input.category = val('category');
       input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
@@ -3794,7 +3811,7 @@
   }
 
   function newBooking(date, projectId = null, start = '', end = '', instrumentId = null) {
-    const allProjects = DB.rows('SELECT id, title FROM projects ORDER BY title');
+    const allProjects = DB.rows('SELECT id, title, is_archived FROM projects ORDER BY title');
     const pid = projectId != null ? Number(projectId) : null;
     // Clicking an empty slot in the resource timeline passes the lane's instrument through here
     // so the new booking starts pre-locked to it (mountBookingModal -> opts.insts -> _setSelected).
@@ -3825,7 +3842,7 @@
             <label>Project (optional)</label>
             <select class="input" id="bk-project">
               <option value="">-- Facility-wide / No Project --</option>
-              ${allProjects.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+              ${allProjects.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.title)}${p.is_archived ? ' (Archived)' : ''}</option>`).join('')}
             </select>
           </div>
           ${grantSelectField('bk-grant', null)}
@@ -3885,7 +3902,7 @@
   function editBooking(id) {
     const mt = DB.row('SELECT * FROM meetings WHERE id=?', [id]);
     if (!mt) return;
-    const allProjects = DB.rows('SELECT id, title FROM projects ORDER BY title');
+    const allProjects = DB.rows('SELECT id, title, is_archived FROM projects ORDER BY title');
     const currentOwners = DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=?', [id]).map((r) => r.person_id);
     const currentInstDetails = DB.rows('SELECT instrument_id, amount, line_cost FROM meeting_instruments WHERE meeting_id=?', [id]);
     const currentStaffDetails = DB.rows('SELECT person_id, start_time, end_time, line_cost FROM meeting_staff WHERE meeting_id=?', [id]);
@@ -3897,18 +3914,18 @@
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
         <div class="grid cols-3">
           <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
-          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
-          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(mt.end_time || '')}" /></div>
+          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(timeShown(mt.start_time))}"${dateStored(mt.start_time)} /></div>
+          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(timeShown(mt.end_time))}"${dateStored(mt.end_time)} /></div>
         </div>
         <div class="grid cols-4">
           <div class="field">
             <label>Project (optional)</label>
             <select class="input" id="bke-project">
               <option value="">-- Facility-wide / No Project --</option>
-              ${allProjects.map((p) => `<option value="${p.id}" ${mt.project_id === p.id ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+              ${allProjects.map((p) => `<option value="${p.id}" ${mt.project_id === p.id ? 'selected' : ''}>${esc(p.title)}${p.is_archived ? ' (Archived)' : ''}</option>`).join('')}
             </select>
           </div>
-          ${grantSelectField('bke-grant', mt.grant_id)}
+          ${grantSelectField('bke-grant', mt.grant_id, { keepMissing: true })}
           ${groupSelectField('bke-group', mt.group_org || '')}
           ${vocabField({ category: 'BOOKING_CATEGORY', id: 'bke-category', label: 'Category', selected: mt.category || '', placeholder: '-- Select Category --' })}
         </div>
@@ -5789,9 +5806,9 @@
             </div>
             <div class="card-body">
               ${mtgsToday.length ? mtgsToday.map((m) => `
-                <div class="meeting-box mb-8">
+                <div class="meeting-box mb-8 ${m.is_cancelled ? 'row-retired' : ''}">
                   <div class="row">
-                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${m.project_id}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}</span>
+                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${m.project_id}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}${m.is_cancelled ? ` <span class="badge neutral" data-tooltip="Kept on the record; its instrument and staff time is free again">Cancelled${m.billing_retained ? ' · charged' : ''}</span>` : ''}</span>
                     <button class="btn btn-ghost btn-sm" data-act="edit-booking" data-id="${m.id}">${ic('edit')}</button>
                   </div>
                   ${m.attendees ? `<div class="faint small mt-8"><strong>Attendees:</strong> ${esc(m.attendees)}</div>` : ''}

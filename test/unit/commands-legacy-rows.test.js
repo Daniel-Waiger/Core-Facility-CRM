@@ -197,12 +197,12 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
     assert.equal(row('meetings', id).title, 'Renamed');
   });
 
-  test('a person\'s Edit dialog, which sends the lab back as stored (and again trimmed)', () => {
-    for (const groupOrg of ['BioLab ', 'BioLab']) {
-      const res = ok('bookings.update', { id, title: 'Renamed ' + groupOrg.length, groupOrg }, { actor: 'ui', admin: false });
-      assert.equal(res.data.repriced, false);
-      assert.deepEqual(lab(), legacy);
-    }
+  // W-D D1: the Edit dialog sends the lab as stored until the person picks another, so only the EXACT echo keeps the stored lab; the
+  // same text without its stray space, when a lab on the list is spelled that way, is a lab being chosen (see the describe at the end).
+  test('a person\'s Edit dialog, which sends the lab back as stored', () => {
+    const res = ok('bookings.update', { id, title: 'Renamed', groupOrg: 'BioLab ' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.deepEqual(lab(), legacy);
   });
 
   test('the assistant\'s edit of the title alone keeps the lab and the price', async () => {
@@ -237,7 +237,7 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
   });
 
   test('bookings.price for the same edit still says the saved price is kept', () => {
-    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab' });
+    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab ' });
     assert.equal(q.data.frozen, true);
     assert.equal(q.data.saved.total, 380);
     assert.equal(q.data.groupPct, 5);
