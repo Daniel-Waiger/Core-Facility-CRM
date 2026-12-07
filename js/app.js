@@ -5062,6 +5062,7 @@
     // Trimmed like DB.renameOrganization trims it, so the dialog counts the name the rename acts on.
     const oldName = fromEl.value.trim();
     const newName = toEl.value.trim();
+    if (!oldName) { UI.toast('Choose the lab to rename', 'error'); return; }
     if (!newName) { UI.toast('Enter a new name', 'error'); return; }
     if (newName === oldName) { UI.toast('That’s already the current name', 'error'); return; }
 
