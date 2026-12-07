@@ -38,11 +38,21 @@ save. Google Drive treats ordinary (non-Docs) files the same way.
 
 - Change on the PC, open the tablet: the change is there within a few seconds. Yes.
 - Works offline; catches up when the network returns. Yes.
-- Never sign in again. **No.** A browser app with no server cannot hold a long-lived sign-in:
-  - Google: the access token is short-lived, there is no refresh token, and a new one must be asked
-    for from a tap. **[Docs]**
-  - Microsoft: the refresh token for a browser app lasts 24 hours, then a visit to the login page is
-    needed (usually instant if still signed in to Microsoft in that browser). **[Docs]**
+- Never type a password again: **mostly yes**, while the browser stays signed in to the provider.
+- Never renew the connection: **no.** A browser app with no server cannot hold a long-lived
+  permission, so it must renew it. Renewing is not a login (pages re-read 2026-12-07):
+  - Google: the access token is short-lived (a sample shows about one hour) and the browser gets no
+    refresh token. A new one is asked for "from a user-driven event such as a button press"; a person
+    who already agreed is "prompted only the first time". So: one click, a window may flash, no
+    password. A renewal with no click at all is not documented. **[Docs]**
+  - Microsoft: the refresh token for a browser app lasts 24 hours and renewing does not extend it.
+    Then the sign-in page must be visited once; "users don't have to enter their credentials and
+    usually don't even see any related user experience, just a reload of your application".
+    **[Docs]** So: about one page reload a day, which the app can do when it is opened.
+  - Apps that never ask usually have a server, or are installed programs; both get long-lived
+    permissions (Microsoft: 90 days). **[Docs]** for Microsoft, **[Inference]** as the general reason.
+  - An organization does not set these two limits. Its administrators can add stricter rules or
+    revoke access. **[Docs]** for revoking; other organization rules **[Unverified]**.
   - Dropbox: a browser app can get a refresh token with PKCE. **[Docs]** Whether its token endpoint
     accepts requests from a browser page is **[Unverified]**.
 
