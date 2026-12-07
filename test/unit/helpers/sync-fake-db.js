@@ -14,7 +14,11 @@
  *     its keys must start with "sync:" (code 'bad-key').
  *     IT WORKS IN TWO STEPS: the bytes, the counter and the `alsoSet` keys are stored together; only AFTER that are attachments
  *     removed (those not on `uploadNames` or in `addUploads`; none when `uploadNames` is left out) and written (`addUploads`).
- *     A tab can die between the two, and the second step can fail on its own.
+ *     A tab can die between the two: storage then holds the new data and state without the attachment changes.
+ *     If the second step FAILS, everything is put back as it was and the error is thrown. Memory is put back at once; storage
+ *     is put back by a save, which normally follows immediately but can itself be held up. Until that save lands,
+ *     syncStore.get still returns the state of the replace that failed, while localRev() and the live data are the old ones
+ *     and hasUnsavedChanges() is true.
  *   • A read-only tab refuses snapshot, replaceDatabase and every syncStore write with an error carrying dbReadOnly: true.
  *   • syncStore copies what it is given (as IndexedDB does), so an engine that changes an object after storing it is caught.
  *   • onPersisted listeners are told of every save that moved the counter, the engine's own replace included.
@@ -104,6 +108,8 @@ function createFakeDb(options = {}) {
     let mem = decode(stored.bytes);
     let dirty = false;          // a person's change is waiting to be saved
     let upgradeDirty = false;   // only the app's own upgrade writes are waiting
+    let putBack = null;         // a failed replace was put back in memory; storage still has to follow: { rev, sync }
+    let savesBlocked = false;   // storage refuses every save for now
     let ro = !!readOnly;
     const listeners = new Set();
     const faults = [];       // { op, error, left }
@@ -141,12 +147,20 @@ function createFakeDb(options = {}) {
     // A save. A person's change: the bytes and the counter go to storage together, the counter moves by one, and the listeners
     // are told. Only upgrade writes: the bytes are stored, the counter stays, nobody is told.
     function flush() {
-      if (!dirty && !upgradeDirty) return false;
+      if (!dirty && !upgradeDirty && !putBack) return false;
       if (ro) { fake.problems.push('a read-only tab tried to save'); return false; }
+      if (savesBlocked) return false;
       stored.bytes = encode(mem);
-      const moved = dirty;
+      const moved = dirty; const restored = !!putBack;
+      if (putBack) {
+        // The save that puts a failed replace back: the old data under its old counter, and the old sync keys, together.
+        stored.rev = putBack.rev;
+        for (const [key, was] of putBack.sync) { if (was.has) stored.sync.set(key, was.value); else stored.sync.delete(key); }
+        putBack = null;
+      }
       dirty = false; upgradeDirty = false;
-      if (moved) { stored.rev += 1; notify(stored.rev); }
+      if (moved) stored.rev += 1;
+      if (moved || restored) notify(stored.rev);
       return true;
     }
 
@@ -156,11 +170,12 @@ function createFakeDb(options = {}) {
 
     const session = {
       /* ------------------------------------------------ the port (plan section 14.3, plus what today's DB already has) */
-      localRev: () => stored.rev,
-      hasUnsavedChanges: () => dirty || upgradeDirty,
+      localRev: () => (putBack ? putBack.rev : stored.rev),
+      hasUnsavedChanges: () => dirty || upgradeDirty || !!putBack,
       snapshot: () => run('snapshot', () => {
         if (ro) throw readOnlyError();
         flush();
+        if (dirty || upgradeDirty || putBack) throw coded('save-failed', 'Could not save to this browser.');
         return { bytes: stored.bytes.slice(), rev: stored.rev, uploads: Array.from(stored.uploads.keys()) };
       }),
 
@@ -183,7 +198,9 @@ function createFakeDb(options = {}) {
         if (dead()) tick('db.replaceDatabase');
 
         // ---- step one: the data, the counter and the sync keys, in one synchronous step ----
-        if (conditional && stored.rev !== expectRev) throw coded('local-changed', 'The database changed since the copy was fetched.');
+        // "Only if the counter is this number and nothing is unsaved" (something can still be unsaved after the attempt
+        // above when storage is refusing saves).
+        if (conditional && (stored.rev !== expectRev || dirty || upgradeDirty || putBack)) throw coded('local-changed', 'The database changed since the copy was fetched.');
         const rev = stored.rev + 1;
         let extra = {};
         if (typeof alsoSet === 'function') extra = alsoSet(rev);
@@ -194,8 +211,10 @@ function createFakeDb(options = {}) {
         const extraCopy = cloneStored(extra);
         const record = {
           expectRev: conditional ? expectRev : null, discardedUnsaved: dirty, removed: [], kept: [], added: [], rewritten: [],
-          before: mem.records.slice(), after: content.records.slice(), attachmentsDone: false,
+          before: mem.records.slice(), after: content.records.slice(), attachmentsDone: false, putBack: false,
         };
+        // What a failure of the second step puts back.
+        const was = { mem, dirty, upgradeDirty, rev: stored.rev, sync: new Map(Object.keys(extraCopy).map((k) => [k, stored.sync.has(k) ? { has: true, value: stored.sync.get(k) } : { has: false }])) };
         if (fake.onReplace) fake.onReplace({ expectRev: record.expectRev, rev: stored.rev, state: cloneStored(stored.sync.get('sync:state')), before: record.before, after: record.after });
         stored.bytes = Uint8Array.from(bytes);
         stored.rev = rev;
@@ -207,8 +226,16 @@ function createFakeDb(options = {}) {
 
         // ---- step two, afterwards: the attachments. The tab can die here, and this step can fail by itself. ----
         tick('db.replaceDatabase:stored');
-        const f2 = takeFault('replaceDatabase.attachments');
-        if (f2) throw f2.error;
+        const stuck = takeFault('replaceDatabase.attachments+stuck');
+        const f2 = stuck || takeFault('replaceDatabase.attachments');
+        if (f2) {
+          // Memory is put back at once; storage by the save that follows (held up when "stuck").
+          mem = was.mem; dirty = was.dirty; upgradeDirty = was.upgradeDirty;
+          putBack = { rev: was.rev, sync: was.sync };
+          record.putBack = true;
+          if (!stuck) flush();
+          throw f2.error;
+        }
         if (uploadNames !== undefined) {
           const wanted = new Set(uploadNames.concat(Array.from(adds.keys())));
           for (const name of Array.from(stored.uploads.keys())) {
@@ -233,14 +260,17 @@ function createFakeDb(options = {}) {
 
       syncStore: {
         get: (key) => run('syncStore.get', () => { needSyncKey(key); return cloneStored(stored.sync.get(key)); }),
+        // A key written while a put-back is waiting is no longer put back (the newer write wins), as in the real one.
         set: (key, value) => run('syncStore.set', () => {
           needSyncKey(key);
           if (ro) throw readOnlyError();
+          if (putBack) putBack.sync.delete(key);
           stored.sync.set(key, cloneStored(value));
         }),
         del: (key) => run('syncStore.del', () => {
           needSyncKey(key);
           if (ro) throw readOnlyError();
+          if (putBack) putBack.sync.delete(key);
           stored.sync.delete(key);
         }),
       },
@@ -282,9 +312,12 @@ function createFakeDb(options = {}) {
       },
       files: () => mem.files.slice(),
       setReadOnly(v) { ro = !!v; },
+      // Storage refuses every save until this is switched off again (changes stay "unsaved").
+      blockSaves(v) { savesBlocked = !!v; },
       // The nth coming call of `op` throws `error`. op: snapshot, replaceDatabase (before anything is stored),
-      // replaceDatabase.attachments (after the data is stored), syncStore.get, syncStore.set, syncStore.del, inspectBytes,
-      // listUploadNames, getUpload, saveUpload, deleteUpload.
+      // replaceDatabase.attachments (the second step fails: everything is put back, storage included),
+      // replaceDatabase.attachments+stuck (the same, but the save that puts storage back has not happened yet),
+      // syncStore.get, syncStore.set, syncStore.del, inspectBytes, listUploadNames, getUpload, saveUpload, deleteUpload.
       fail(op, error, { nth = 1 } = {}) { faults.push({ op, error, left: nth }); },
       clearFaults() { faults.length = 0; },
     };

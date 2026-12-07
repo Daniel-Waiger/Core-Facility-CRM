@@ -26,7 +26,6 @@ loadApp(['consts', 'sync']);
 const Sync = globalThis.Sync;
 const N = Sync.names;
 
-const sorted = (list) => list.slice().sort();
 const SCAN = 'p1/1700000000-scan.png';
 const PNG = Uint8Array.from([137, 80, 78, 71, 1, 2, 3, 4, 5]);
 const isSnap = (name) => !!N.parseSnap(name);
@@ -358,6 +357,28 @@ describe('send and receive', () => {
     const s = await a.sync();
     assert.equal(s.state, 'synced'); assert.equal(s.error, null);
     assert.ok(w.problems().length === 0);
+  });
+
+  test('a change that storage cannot save right now: no receive over it, no question yet, no error; later it is a conflict', async () => {
+    const { a, b } = await pcAndTablet();
+    a.edit('a1'); await a.sync();
+    // The change arrives after the check has started (so the check could not save it first), and storage refuses saves.
+    let once = true;
+    b.adapter.onOp(({ phase, op }) => { if (once && phase === 'after' && op === 'get') { once = false; b.db.blockSaves(true); b.edit('b1', { save: false }); } });
+    let s = await b.sync();
+    assert.equal(s.state, 'synced', 'neither an error nor a question: the database is simply not ready');
+    assert.equal(s.error, null);
+    assert.deepEqual(b.records(), ['a0', 'b1']);
+    assert.equal(b.fake.replaces.length, 1, 'only the receive at joining');
+    // While storage refuses, a check does nothing at all (it will not read a state it cannot trust).
+    const lists = b.adapter.calls.list;
+    s = await b.sync();
+    assert.equal(b.adapter.calls.list, lists);
+    b.db.blockSaves(false);
+    s = await b.sync();
+    assert.equal(s.state, 'conflict');
+    assert.equal(s.conflict.reason, 'both-changed');
+    assert.deepEqual(b.records(), ['a0', 'b1']);
   });
 
   test('one check at a time: any number of requests during a check cause exactly one more', async () => {
@@ -1404,31 +1425,74 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.deepEqual(w.problems(), []);
   });
 
-  test('the attachment step fails by itself: the engine notices the data was replaced, tells the screen, and finishes the job', async () => {
+  test('the attachment step fails: the database puts everything back, nothing is applied, and the next check receives', async () => {
     const { w, a, b } = await pcAndTablet();
     a.db.addUpload(SCAN, PNG, 'image/png');
     a.edit('a1'); await a.sync();
-    const applied = b.applied.length;
+    const applied = b.applied.length; const base = b.stored().base;
     b.db.fail('replaceDatabase.attachments', new Error('The browser\'s storage hiccuped.'));
     const s = await b.sync();
-    assert.equal(s.state, 'synced');
-    assert.deepEqual(b.records(), ['a0', 'a1']);
-    assert.equal(b.applied.length, applied + 1, 'the screen is told to redraw: the database did change');
-    assert.deepEqual(b.fake.uploadNames(), [SCAN]);
+    assert.equal(s.state, 'error');
+    assert.deepEqual(b.records(), ['a0']);
+    assert.equal(b.applied.length, applied, 'the screen is not told of a receive that did not happen');
+    assert.equal(b.stored().base, base);
     assert.equal(b.stored().uploadsDue, null);
-    assert.ok(w.converged());
-    // The same, and finishing the job fails too: an error now, finished by the next check; never a send in between.
-    a.db.addUpload('p1/second.png', PNG, 'image/png');
-    await a.sync();
-    b.db.fail('replaceDatabase.attachments', new Error('The browser\'s storage hiccuped.'));
-    b.db.fail('saveUpload', new Error('The browser\'s storage hiccuped.'));
-    assert.equal((await b.sync()).state, 'error');
-    assert.equal(b.applied.length, applied + 2);
-    assert.deepEqual(b.stored().uploadsDue, { need: ['p1/second.png'], drop: [] });
+    assert.deepEqual(b.fake.uploadNames(), []);
     assert.equal((await b.sync()).state, 'synced');
-    assert.deepEqual(b.fake.uploadNames().sort(), ['p1/second.png', SCAN].sort());
+    assert.deepEqual(b.records(), ['a0', 'a1']);
+    assert.deepEqual(b.fake.uploadNames(), [SCAN]);
     assert.ok(w.converged());
     assert.deepEqual(w.problems(), []);
+  });
+
+  test('…and while the save that puts storage back is held up, the state still stored for the failed replace is never acted on', async () => {
+    // The trap: storage still says "this device's base is the PC's new copy" while the app is back on its OLD data. A check
+    // that believed storage would see the old data as changes made on top of that copy and send it: the PC's change would be
+    // undone on every device, and nobody would have been asked.
+    for (const personTypes of [false, true]) {
+      const { w, a, b, cloud } = await pcAndTablet();
+      a.db.addUpload(SCAN, PNG, 'image/png');
+      a.edit('a1'); await a.sync();
+      b.db.fail('replaceDatabase.attachments+stuck', new Error('The browser\'s storage hiccuped.'));
+      let s = await b.sync();
+      assert.equal(s.state, 'error');
+      assert.deepEqual(b.records(), ['a0'], 'the app is back on its own data');
+      assert.equal(b.stored().base, a.stored().base, 'storage still names the copy that was not kept');
+      assert.equal(b.db.hasUnsavedChanges(), true);
+      const uploads = cloud.uploads.length;
+      if (personTypes) b.edit('b1', { save: false });
+      s = await b.sync();
+      assert.equal(cloud.uploads.length, uploads, 'nothing was sent');
+      if (personTypes) {
+        assert.equal(s.state, 'conflict', 'both changed: asked');
+        assert.deepEqual(b.records(), ['a0', 'b1']);
+      } else {
+        assert.equal(s.state, 'synced', 'received properly this time');
+        assert.deepEqual(b.records(), ['a0', 'a1']);
+        assert.deepEqual(b.fake.uploadNames(), [SCAN]);
+      }
+      await a.sync();
+      assert.deepEqual(a.records(), ['a0', 'a1'], 'the PC\'s change stands');
+      assert.deepEqual(a.fake.uploadNames(), [SCAN]);
+      assert.deepEqual(w.problems(), []);
+    }
+  });
+
+  test('a save that cannot be made right now stops a check before it reads its state, and stops an action with "busy"', async () => {
+    const { a, b } = await pcAndTablet();
+    a.edit('a1'); await a.sync();
+    b.edit('b1', { save: false });
+    b.db.fail('snapshot', coded('save-timeout', 'slow'));
+    const lists = b.adapter.calls.list;
+    let s = await b.sync();
+    assert.equal(b.adapter.calls.list, lists, 'the cloud is not even asked');
+    assert.equal(s.state, 'synced'); assert.equal(s.error, null);
+    b.db.fail('snapshot', coded('busy', 'busy'));
+    const r = await b.engine.changePassphrase(PASS, 'new');
+    assert.equal(r.ok, false); assert.equal(r.code, 'busy');
+    s = await b.sync();
+    assert.equal(s.state, 'conflict');
+    assert.deepEqual(b.records(), ['a0', 'b1']);
   });
 
   test('joining again (after a reset elsewhere) keeps the note: the device does not send its data as if it were whole', async () => {
@@ -2042,6 +2106,21 @@ describe('what is stored on the device is checked before it is used', () => {
     assert.equal(a.conflictsSeen, 0);
     assert.equal(w.cloud.uploads.length, uploads);
     assert.equal(a.stored().base, N.parseSnap(w.tips()[0]).id);
+  });
+
+  test('a state that changed in storage after a check read it is read again before anything is uploaded', async () => {
+    const { w, a } = await pcAndTablet();
+    a.edit('a1');
+    // Between this check's reading of its state and its upload, the stored state changes under it (in the app: a save that
+    // puts a failed replace back; here, simply another writer). The check must not carry on from what it read earlier.
+    let once = true;
+    a.adapter.onOp(({ phase, op }) => {
+      if (once && phase === 'after' && op === 'list') { once = false; a.fake.stored.sync.set('sync:state', { ...a.fake.state(), deviceName: 'Renamed meanwhile' }); }
+    });
+    assert.equal((await a.sync()).state, 'synced');
+    assert.equal(a.stored().deviceName, 'Renamed meanwhile', 'the newer stored state was not written over with the older one');
+    assert.equal((await w.readCopy(w.tips()[0])).header.device.name, 'Renamed meanwhile');
+    assert.equal(w.snapNames().length, 2);
   });
 
   test('storage that cannot be read is an error state, and the next check tries again', async () => {

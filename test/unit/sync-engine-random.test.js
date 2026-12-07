@@ -51,7 +51,8 @@ async function simulate(seed, { steps = 45 } = {}) {
   const devices = [a, b, c];
   const everMade = new Set(['PC:0', 'Laptop:0']);
   const thrownAway = new Set();          // records some explicit answer discarded
-  const held = new Map(devices.map((d) => [d, new Set(d.fake.records())]));
+  // What a device holds is what its open tab holds (after a tab died: what the reopened tab read from storage).
+  const held = new Map(devices.map((d) => [d, new Set(d.db.records())]));
   const violations = [];
   let serial = 0;
 
@@ -75,7 +76,7 @@ async function simulate(seed, { steps = 45 } = {}) {
     const problems = w.problems();
     if (problems.length) fail(`${problems[0]} (${where})`);
     for (const d of devices) {
-      const now = new Set(d.fake.records());
+      const now = new Set(d.db.records());
       for (const tag of held.get(d)) {
         if (!now.has(tag) && !thrownAway.has(tag)) fail(`the record ${tag} disappeared from ${d.name} and no answer threw it away (${where})`);
       }
@@ -83,7 +84,7 @@ async function simulate(seed, { steps = 45 } = {}) {
       const st = d.fake.state();
       if (!(st && st.uploadsDue)) {
         const here = new Set(d.fake.uploadNames());
-        for (const f of d.fake.files()) if (!here.has(f)) fail(`${d.name} refers to the attachment ${f} but does not hold it, and nothing says it is still due (${where})`);
+        for (const f of d.db.files()) if (!here.has(f)) fail(`${d.name} refers to the attachment ${f} but does not hold it, and nothing says it is still due (${where})`);
       }
     }
   }
@@ -92,7 +93,7 @@ async function simulate(seed, { steps = 45 } = {}) {
 
   // What became of a tab that may have died during an operation.
   function afterOp(d, what) {
-    if (!d.tab.dead) { d.tab.dieAt = null; return false; }
+    if (!d.tab.dead) { d.tab.dieAt = null; d.tab.dieOn = null; return false; }
     const at = d.tab.trace[d.tab.trace.length - 1];
     const st = d.fake.state();
     if (st && st.pending && w.cloud.names().includes(st.pending.name)) MET.add('died:upload-arrived-unrecorded');
@@ -103,8 +104,15 @@ async function simulate(seed, { steps = 45 } = {}) {
     return true;
   }
 
+  // Arms the tab to die during the operation that follows: at a random step, or (one time in three) at the worst moment of
+  // a receive, when the data has been stored and its attachments have not.
+  function armDeath(d) {
+    if (chance(0.33)) d.tab.dieOn = 'db.replaceDatabase:stored';
+    else d.tab.dieAt = d.tab.n + 1 + Math.floor(pick() * 30);
+  }
+
   async function syncStep(d, { die = false } = {}) {
-    if (die) d.tab.dieAt = d.tab.n + 1 + Math.floor(pick() * 30);
+    if (die) armDeath(d);
     const s = await d.sync();
     if (afterOp(d, 'syncs')) return;
     MET.add('state:' + s.state);
@@ -116,25 +124,29 @@ async function simulate(seed, { steps = 45 } = {}) {
   async function resolveStep(d, wanted, { die = false } = {}) {
     const s = d.status();
     if (s.state !== 'conflict') return;
+    if (!s.conflict) fail(`${d.name} says there is a conflict but has no question to show`);
     const choice = wanted === 'theirs' && !s.conflict.canUseTheirs ? 'mine' : wanted;
     const base = d.stored().base;
-    const mine = d.fake.records();
+    const mine = d.db.records();
     const copies = [];
     for (const name of w.tips()) copies.push({ id: N.parseSnap(name).id, records: (await w.readCopy(name)).records });
     // "Theirs" is the newest copy that is not this device's own base, as the engine picks it.
     const foreign = copies.filter((x) => x.id !== base);
-    const kept = new Set(choice === 'mine' ? mine : foreign[foreign.length - 1].records);
+    // (If the folder has moved on since the question was built there may be no such copy any more: the engine then refuses
+    // the answer, and nothing is thrown away.)
+    const kept = new Set(choice === 'mine' || !foreign.length ? mine : foreign[foreign.length - 1].records);
     const lost = new Set();
     for (const tag of mine) if (!kept.has(tag)) lost.add(tag);
     for (const x of copies) for (const tag of x.records) if (!kept.has(tag)) lost.add(tag);
 
     const replacesBefore = d.fake.replaces.length;
     d.resolving = choice === 'theirs';
-    if (die) d.tab.dieAt = d.tab.n + 1 + Math.floor(pick() * 30);
+    if (die) armDeath(d);
     const r = await d.engine.resolveConflict(choice);
     d.resolving = false;
     // The answer counts from the moment it is on record: the database was replaced ("theirs"), or the note that a settling
-    // copy is owed was stored ("mine"). Before that, a failure or a dead tab means nothing was decided.
+    // copy is owed was stored ("mine"). Before that, a failure or a dead tab means nothing was decided. (A replace that the
+    // database then put back is counted too: if the tab dies before storage has followed, it stands.)
     const st = d.fake.state();
     const onRecord = choice === 'theirs' ? d.fake.replaces.length > replacesBefore : (r.ok === true || !!(st && st.owed));
     if (onRecord) { for (const tag of lost) thrownAway.add(tag); MET.add('answered:' + choice); }
@@ -144,7 +156,7 @@ async function simulate(seed, { steps = 45 } = {}) {
   function editStep(d) {
     serial += 1;
     const tag = `${d.name}:${serial}`;
-    if (chance(0.15)) {
+    if (chance(0.25)) {
       const name = `${d.name}/${serial}.bin`;
       d.db.addUpload(name, Uint8Array.from([serial % 256, 1, 2, 3]));
       say(`${d.name} attaches ${name}`);
@@ -181,6 +193,7 @@ async function simulate(seed, { steps = 45 } = {}) {
         ['snapshot', coded('busy', 'The database is busy.')],
         ['replaceDatabase', Object.assign(new Error('The save did not finish in time.'), { dbSaveTimedOut: true })],
         ['replaceDatabase.attachments', new Error('The storage failed while writing attachments.')],
+        ['replaceDatabase.attachments+stuck', new Error('The storage failed while writing attachments, and again while putting things back.')],
         ['syncStore.set', new Error('The storage failed.')],
         ['saveUpload', new Error('The storage failed.')],
       ]);
@@ -224,7 +237,7 @@ async function simulate(seed, { steps = 45 } = {}) {
   // answered (at random) until all hold the same newest copy.
   for (const d of devices) {
     if (d.tab.dead) d.reopen();
-    d.tab.dieAt = null;
+    d.tab.dieAt = null; d.tab.dieOn = null;
     d.adapter.clearFaults();
     d.db.clearFaults();
     d.gateOpen = true;
@@ -237,11 +250,13 @@ async function simulate(seed, { steps = 45 } = {}) {
   check('the end');
 
   if (w.tips().length !== 1) fail('more than one newest copy at the end');
-  const final = a.fake.records();
+  const final = a.db.records();
   for (const d of devices) {
     if (d.state() !== 'synced') fail(`${d.name} did not end in sync (${d.state()})`);
-    if (JSON.stringify(d.fake.records()) !== JSON.stringify(final)) fail(`${d.name} does not hold the same data as the PC at the end`);
-    if (JSON.stringify(d.fake.files()) !== JSON.stringify(a.fake.files())) fail(`${d.name} does not refer to the same attachments as the PC at the end`);
+    if (d.db.hasUnsavedChanges()) fail(`${d.name} still has something unsaved at the end`);
+    if (JSON.stringify(d.db.records()) !== JSON.stringify(final) || JSON.stringify(d.fake.records()) !== JSON.stringify(final)) fail(`${d.name} does not hold the same data as the PC at the end`);
+    if (JSON.stringify(d.db.files()) !== JSON.stringify(a.db.files())) fail(`${d.name} does not refer to the same attachments as the PC at the end`);
+    for (const f of d.db.files()) if (!d.fake.uploadNames().includes(f)) fail(`${d.name} refers to the attachment ${f} but does not hold it at the end`);
     if (JSON.stringify(d.fake.uploadNames().sort()) !== JSON.stringify(a.fake.uploadNames().sort())) fail(`${d.name} does not hold the same attachments as the PC at the end`);
     const st = d.fake.state();
     if (st.pending || st.owed || st.uploadsDue) fail(`${d.name} still has unfinished business written down at the end`);
@@ -253,18 +268,23 @@ async function simulate(seed, { steps = 45 } = {}) {
   return log.length;
 }
 
+// SYNC_SIM_SEEDS=5000 runs more seeds than the suite does (a soak, for after a change to the engine); SYNC_SIM_FROM=n starts
+// at seed n, which with SYNC_SIM_SEEDS=1 replays one seed.
+const SEEDS = Number(process.env.SYNC_SIM_SEEDS) || 150;
+const FROM = Number(process.env.SYNC_SIM_FROM) || 1;
+
 describe('three devices, random steps (seeded)', () => {
-  test('nothing is lost silently, nothing unsent is overwritten, and everyone ends on the same data: 150 seeds', async () => {
+  test(`nothing is lost silently, nothing unsent is overwritten, and everyone ends on the same data: ${SEEDS} seeds`, async () => {
     let steps = 0;
-    for (let seed = 1; seed <= 150; seed++) steps += await simulate(seed);
-    assert.ok(steps > 150 * 40, 'the simulation did run');
+    for (let seed = FROM; seed < FROM + SEEDS; seed++) steps += await simulate(seed);
+    assert.ok(steps > SEEDS * 40, 'the simulation did run');
   });
 
   test('longer runs, fewer seeds', async () => {
     for (let seed = 2001; seed <= 2012; seed++) await simulate(seed, { steps: 160 });
   });
 
-  test('the generated runs reach every situation the engine has a rule for', () => {
+  test('the generated runs reach every situation the engine has a rule for', { skip: SEEDS < 150 }, () => {
     const expected = [
       'state:synced', 'state:conflict', 'state:offline', 'state:needs-sign-in', 'state:error', 'state:update-ready',
       'conflict:unrelated', 'conflict:both-changed', 'conflict:fork',

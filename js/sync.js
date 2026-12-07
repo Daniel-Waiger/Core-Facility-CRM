@@ -844,6 +844,13 @@
     return out;
   }
 
+  // A stored state as one text, field by field in a fixed order, for "is this still the same?".
+  function stateText(s) {
+    return JSON.stringify([s.v, s.enabled, s.adapterId, s.vaultId, s.deviceId, s.deviceName, s.base, s.baseSeq, s.syncedRev,
+      s.pending ? [s.pending.id, s.pending.seq, s.pending.rev, s.pending.name] : null, s.lastSyncedAt, s.keyName, s.owed || null,
+      s.uploadsDue ? [s.uploadsDue.need, s.uploadsDue.drop] : null]);
+  }
+
   const sortedIds = (list) => list.slice().sort();
   const sameIds = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
 
@@ -1015,16 +1022,24 @@
       try { return gate ? gate() === true : true; } catch (_) { return false; }
     }
 
-    // Whether this device holds no data at all (only asked of a device that has never synced).
-    // "Cannot tell" is answered "it holds data": then the person is asked, and nothing is replaced.
+    // Whether this device holds no data at all (only asked of a device that has never synced:
+    // an empty one receives the cloud copy without being asked). It leans towards "not empty":
+    // the five counts the restore preview shows must all be zero, and so must grants, the one
+    // kind of record a person can add that those five do not count (asked only of a database
+    // that can be asked). "Cannot tell" is answered "it holds data": then the person is asked,
+    // and nothing is replaced.
     function localEmpty() {
       try {
-        if (typeof db.isEmpty === 'function') return db.isEmpty() === true;
         const s = db.liveSummary();
         const counts = s && s.counts;
         if (!isPlainObject(counts)) return false;
         const values = Object.values(counts);
-        return values.length > 0 && values.every((n) => n === 0);
+        if (!values.length || !values.every((n) => n === 0)) return false;
+        if (typeof db.row === 'function') {
+          const r = db.row('SELECT COUNT(*) AS c FROM grants');
+          if (!r || Number(r.c) !== 0) return false;
+        }
+        return true;
       } catch (_) { return false; }
     }
 
@@ -1121,6 +1136,26 @@
       }
     }
 
+    // Makes sure that what is stored is what the app holds in memory, before the stored state is
+    // read and trusted. Returns false when that cannot be had right now (the check then does
+    // nothing, and a later one tries again).
+    //
+    // Why: the engine's state is stored in the same step as the database it describes, and the
+    // database's save counter is read from memory. The two agree except while a save is waiting.
+    // The dangerous case is a replace that failed and was put back in memory, whose "put it back"
+    // save has not reached storage yet: storage then still names the copy that was NOT kept as
+    // this device's base. A check that believed it would see the old data as "changes made on top
+    // of that copy" and send them, undoing another device's work without anyone being asked.
+    // Saving first removes that case, and it also means a person's change that is still on its
+    // way to storage has moved the counter by the time anything is decided.
+    async function settleStore() {
+      let waiting;
+      try { waiting = db.hasUnsavedChanges() === true; } catch (_) { return false; }
+      if (!waiting || isReadOnly()) return true;
+      try { await db.snapshot(); return true; }
+      catch (e) { return isReadOnlyError(e); }
+    }
+
     const enabledNow = () => loaded && !broken && !!st && st.enabled && !!keys;
     const runnable = () => enabledNow() && !isReadOnly() && !memoryOnly();
 
@@ -1204,6 +1239,7 @@
     // One check: read what is stored, list the folder once, make sure the folder is still this
     // device's vault, then decide and act. It never throws; how it ended is in the state.
     async function cycleOnce() {
+      if (!(await settleStore())) { tell(); return; }
       try { await load(); } catch (e) { setPhase('error', errorOf(e)); tell(); return; }
       if (!runnable()) { tell(); return; }
       activity = 'checking';
@@ -1225,6 +1261,7 @@
     async function rounds(firstFolder, ctx) {
       let folder = firstFolder;
       for (let i = 0; i < MAX_ROUNDS; i++) {
+        if (!runnable()) return;
         const next = await decideAndAct(folder, ctx);
         if (!next) return;
         if (next === 'relist') {
@@ -1244,9 +1281,10 @@
       // cloud. The counter moves for a person's change and for nothing else. "Something is not
       // saved yet" is deliberately NOT taken as a change: the app's own upgrade writes also wait
       // to be saved for a moment, and treating those as a person's change would turn an ordinary
-      // receive into a question. A person's change that is still unsaved is caught twice over:
-      // the database saves it and refuses the replace (see apply), and a check that would
-      // otherwise rest saves it first (see decideAndAct).
+      // receive into a question. A person's change that is still unsaved is not missed for that:
+      // every check lets waiting saves through before it reads anything (settleStore), a check
+      // that would otherwise rest saves what arrived meanwhile (decideAndAct), and the database
+      // itself saves and then refuses a replace if the counter moved (apply).
       const changed = rev !== st.syncedRev;
       return { unsaved, rev, input: { base: st.base, baseSeq: st.baseSeq, changed, pending: st.pending ? st.pending.id : null, localEmpty: localEmpty() } };
     }
@@ -1334,6 +1372,14 @@
       const bytes = shot ? toBytes(shot.bytes) : null;
       if (!bytes || !isRev(shot.rev) || !Array.isArray(shot.uploads) || !shot.uploads.every((u) => typeof u === 'string' && u)) {
         throw syncError('bad-port', 'The database did not hand over a copy of itself.');
+      }
+      // Taking the copy may have saved something that was waiting. If that changed the stored
+      // state under this check (see settleStore), the decision was made from a state that no
+      // longer holds: read it again and decide again, before anything is uploaded.
+      const storedNow = readStored(await db.syncStore.get(STATE_KEY));
+      if (!storedNow || stateText(storedNow) !== stateText(st)) {
+        await load();
+        return 'again';
       }
       // Saving turned out to change nothing that counts (the counter is where it was when this
       // device last matched the cloud): there is nothing to send.
@@ -1487,7 +1533,7 @@
     // the decision is made again. (Writes of the app's own that do not move the counter do not
     // make it refuse.)
     // `here` is the set of attachment names stored on the device now.
-    async function apply(folder, got, here, expectRev, owed) {
+    async function apply(got, here, expectRev, owed) {
       const wanted = new Set(got.header.uploads);
       const addUploads = new Map();
       for (const [k, v] of got.addUploads) if (wanted.has(k) && !here.has(k)) addUploads.set(k, v);
@@ -1499,23 +1545,16 @@
       const opts = { uploadNames: got.header.uploads.slice(), addUploads, alsoSet: (rev) => { next = stateFor(rev); return { [STATE_KEY]: next }; } };
       if (expectRev !== null) opts.expectRev = expectRev;
       checkpoint();
-      let res = null; let failure = null;
+      // A replace that fails for any other reason has put everything back as it was (the database
+      // does that itself), so the error simply ends this check: `st` is not touched, and nothing
+      // more is written by this check. See settleStore for the one trace such a failure can leave.
+      let res;
       try { res = await db.replaceDatabase(got.bytes, opts); }
       catch (e) {
         if (e && e.code === 'local-changed') return false;
-        failure = e;
+        throw e;
       }
-      if (failure) {
-        // The replace failed, but perhaps only in its second step (the attachments), after the
-        // data and the state were stored. What is stored says which: if it names this copy as the
-        // base with the counter the database was about to give it, the data WAS replaced.
-        let stored = null;
-        if (next && isRev(next.syncedRev)) {
-          try { stored = readStored(await db.syncStore.get(STATE_KEY)); } catch (_) { stored = null; }
-        }
-        if (!stored || stored.base !== got.id || stored.syncedRev !== next.syncedRev) throw failure;
-        st = stored;
-      } else if (next && isRev(next.syncedRev)) st = next;
+      if (next && isRev(next.syncedRev)) st = next;
       else {
         // A database that did not ask for the state: store it now, from the counter it reports.
         if (!res || !isRev(res.rev)) throw syncError('bad-port', 'The database did not report its save counter.');
@@ -1529,14 +1568,11 @@
       for (const fn of Array.from(appliedListeners)) {
         try { fn({ ...told }); } catch (_) { /* a listener's own fault */ }
       }
-      // The attachments are in place (the replace came back), or must be put in place now.
+      // The replace came back, so the attachments are in place. Clearing the note is tidying up,
+      // not part of the receive: if it cannot be written now, the next check finds nothing left
+      // to do and clears it then.
       if (st.uploadsDue) {
-        if (failure) await finishAttachments(folder);
-        else {
-          // Clearing the note is tidying up, not part of the receive: if it cannot be written
-          // now, the next check finds nothing left to do and clears it then.
-          try { await saveState({ ...st, uploadsDue: null }); } catch (_) { /* cleared by the next check */ }
-        }
+        try { await saveState({ ...st, uploadsDue: null }); } catch (_) { /* cleared by the next check */ }
       }
       return true;
     }
@@ -1556,7 +1592,13 @@
       // The app says when replacing the database is safe (no dialog open, no command running).
       // Until then the copy waits, already downloaded, and the screen says an update is ready.
       if (!gateOpen()) { setPhase('update-ready'); return null; }
-      return (await apply(folder, got, here, rev, null)) ? null : 'again';
+      if (await apply(got, here, rev, null)) return null;
+      // The database refused. If the save counter moved, a person changed something: decide again
+      // (it is now a conflict). If it did not, the database refused because something is still
+      // unsaved that it could not save just now: asking again at once would only be refused
+      // again, so this check ends and a later one tries.
+      if (db.localRev() === rev) throw syncError('busy', 'The app is still saving.');
+      return 'again';
     }
 
     function setAppUpdate() {
@@ -1678,6 +1720,7 @@
     function action(fn) {
       return exclusive(async () => {
         try {
+          if (!(await settleStore())) return refuse('busy', 'The app is still saving. Try again in a moment.');
           await load();
           return await fn();
         } catch (e) {
@@ -1860,11 +1903,13 @@
           activity = 'receiving';
           tell();
           const here = await fetchAttachments(folder, got);
-          await apply(folder, got, here, null, d.tips.length > 1 ? tipIds : null);
+          await apply(got, here, null, d.tips.length > 1 ? tipIds : null);
         }
-        // From here the answer is on record. Whatever stops the upload now (offline, signed out)
-        // is an ordinary state, and the next check finishes the job.
+        // From here the answer is on record, and the question is no longer one. Whatever stops
+        // the upload now (offline, signed out, a save that is slow) is an ordinary state, and the
+        // next check finishes the job.
         question = null;
+        setPhase('synced');
         try { await rounds(folder, ctx); } catch (e) { fail(e); }
         return { ok: true, state: phase };
       });
@@ -2060,18 +2105,8 @@
       deleteUpload: (name) => D().deleteUpload(name),
       liveSummary: () => D().liveSummary(),
       isReadOnly: () => !!D().isReadOnly,
-      // "Empty" decides whether a device that joins receives without being asked, so it leans
-      // towards "not empty": the five counts the restore preview shows must all be zero, and so
-      // must grants, the one kind of record a person can add that those five do not count.
-      isEmpty: () => {
-        const values = Object.values(D().liveSummary().counts);
-        if (!values.length || !values.every((n) => n === 0)) return false;
-        if (typeof D().row === 'function') {
-          const r = D().row('SELECT COUNT(*) AS c FROM grants');
-          if (!r || Number(r.c) !== 0) return false;
-        }
-        return true;
-      },
+      // One read-only question the engine asks of a device that joins (see localEmpty).
+      row: (sql) => D().row(sql),
     };
   }
 
