@@ -320,3 +320,105 @@ database.
 
 These were read as search summaries, not page by page; treat each **[Docs]** label as "the provider's
 documentation says so according to a search this session", and re-read the page before relying on it.
+
+## 14. Build contract (the interfaces phases 1 to 4 share)
+
+Added 2026-12-07 when the build started. Where this section and sections 1 to 13 differ, this one
+wins. A phase may add to an interface; it may not change what is written here without saying so in
+its report.
+
+### 14.1 Names in the cloud folder
+
+- Snapshot: `snap-<seq>-<id>.p-<parents>.cft`. `<seq>` is 10 digits, zero-padded. `<id>` is 8
+  characters of `a-z0-9`. `<parents>` is one or more ids joined by `+`; a first copy has the single
+  parent `0`. Example: `snap-0000000007-k3f9x2ab.p-m1q8zz0c+a7d2k9pp.cft`.
+- Key file: `key-<n>-<id>.json`, `<n>` 4 digits. The highest `<n>` is the one in force (a tie: the
+  larger `<id>`). A passphrase change writes `<n>+1`, then removes the older ones.
+- Attachment: `file-<code>.cft`, `<code>` 32 lowercase hex characters.
+- Any other name in the folder is ignored, never deleted.
+
+### 14.2 Pure functions in `js/sync.js` (phase 1)
+
+`window.Sync` is an IIFE like every other `js/` file and must also load under Node through
+`test/unit/helpers/load-module.js` (`loadApp(['consts', 'sync'])`): no page access at load time.
+
+- `Sync.names.snap({ seq, id, parents })`, `Sync.names.parseSnap(name)` (null when not a snapshot
+  name), `Sync.names.key(n, id)`, `Sync.names.parseKey(name)`, `Sync.names.file(code)`,
+  `Sync.names.newId()`.
+- `Sync.decide(names, state)`, `state = { base, baseSeq, changed, pending, localEmpty }` (`base` and
+  `pending` are snapshot ids or null). It returns exactly one of:
+  - `{ action: 'idle' }`
+  - `{ action: 'push', parents: [ids], seq }`
+  - `{ action: 'pull', tip: name }`
+  - `{ action: 'adopt', tip: name }` — the only tip is this device's own interrupted upload
+    (`pending`); take it as `base` without downloading.
+  - `{ action: 'conflict', reason, tips: [names] }`, `reason` one of `both-changed` (one tip made
+    from `base`, and local changes), `fork` (two or more tips), `unrelated` (one tip not made from
+    `base` while `base` is still listed, or no `base` and local data), `rolled-back` (`base` is not
+    listed and the highest `<seq>` is below `baseSeq`, or the folder is empty while `base` is set).
+  - No `base`, one tip, `localEmpty` true: `pull`. No `base`, empty folder: `push` with parent `0`.
+- `Sync.mergeParents(names)` — the ids of every tip: the parents of the copy that settles a conflict.
+- `Sync.prunable(names, keep)` — snapshot names safe to delete: only when there is exactly one tip,
+  only its ancestors, only those more than `keep` (default 20) steps of `<seq>` behind it.
+- `Sync.crypto` (all async, Web Crypto only):
+  - `createVault(passphrase, { iterations })` → `{ keyFile, keys }`; `openVault(keyFile, passphrase)`
+    → `keys`, or throws an error with `code: 'wrong-passphrase'`;
+    `changePassphrase(keyFile, oldPassphrase, newPassphrase)` → a new `keyFile` (same `vaultId`, same
+    keys).
+  - `keyFile` is a plain object: `{ kind: 'core-facility-sync-key', format: 1, vaultId, kdf: { name:
+    'PBKDF2', hash: 'SHA-256', iterations, salt }, wrapped: { iv, data } }` (binary as base64).
+    Default 600,000 iterations; tests pass a small number.
+  - `keys = { vaultId, enc, mac }`: an AES-GCM key and an HMAC key, both non-extractable.
+  - `seal(keys, name, header, payload)` → `Uint8Array`: `CFT1` (4 bytes), a 12-byte random starting
+    value, then AES-256-GCM of (4-byte big-endian header length, header as UTF-8 JSON, payload). The
+    associated data is `<vaultId>/<name>`.
+  - `open(keys, name, bytes)` → `{ header, payload }`, or throws `code: 'bad-format'` /
+    `code: 'tampered'` (wrong key, altered bytes, or a different name).
+  - `fileCode(keys, storageKey)` → 32 hex characters (HMAC-SHA-256 of the storage key, first half).
+  - `compress(bytes)` / `decompress(bytes)` (gzip; `compress` returns null where the browser cannot).
+
+### 14.3 Additions to `DB` in `js/db.js` (phase 2)
+
+- `DB.localRev()` — the save counter of what is in IndexedDB now. Stored as `core.rev`, written in
+  the same IndexedDB transaction as `core.db` by every save. Not moved by a save that holds only
+  what `migrate()` wrote at boot or inside `replaceDatabase`. Read again wherever `core.db` is read
+  again (boot, a tab taking over from another, a tab discarding its changes).
+- `DB.hasUnsavedChanges()` — true while a change is in memory and not yet in IndexedDB.
+- `DB.snapshot()` (async) → `{ bytes, rev, uploads }`: saves anything pending, then returns the
+  database bytes, the counter those bytes belong to, and the names of the stored attachments.
+- `DB.replaceDatabase(bytes, { uploadNames, addUploads, alsoSet, expectRev })` (async) → `{ rev }`.
+  The shared body of `restoreBackup`. Checks the bytes as `inspectBackupCandidate` does before
+  touching anything. With `expectRev`, refuses (`code: 'local-changed'`, nothing touched) unless the
+  counter equals it and nothing is unsaved, checked in the same synchronous step as the swap.
+  `uploadNames` is the full list the new database needs: attachments not on it are deleted, those on
+  it and already stored are kept as they are, `addUploads` (a `Map` of name → `Blob`) are written.
+  `alsoSet` (an object whose keys all start with `sync:`) is written in the same IndexedDB
+  transaction as the database and the counter. Refuses in a read-only tab, as `restoreBackup` does.
+- `DB.onPersisted(fn)` → a function that removes the listener. `fn(rev)` is called after each save
+  that moved the counter.
+- `DB.syncStore.get(key)` / `.set(key, value)` / `.del(key)` (async) for keys starting with `sync:`.
+- `DB.inspectBytes(bytes)` (async) → the same counts `inspectBackupCandidate` returns, for the
+  conflict dialog.
+- `DB.isMemoryOnly()` — true in the in-memory fallback session (sync stays off there).
+
+### 14.4 The engine (phase 3) and what the screen calls (phase 4)
+
+- Adapter: section 8, with errors carrying `kind: 'auth' | 'offline' | 'other'`.
+  `Sync.registerAdapter(adapter)`; `Sync.adapters()`.
+- `Sync.createEngine({ db, adapter, appVersion, now, gate, random })` builds an engine over a
+  database port (the functions of 14.3) so tests run two engines against one in-memory adapter. The
+  app's own engine is built by `Sync.start()` over the real `DB`.
+- State under `sync:state`: `{ v: 1, enabled, adapterId, vaultId, deviceId, deviceName, base,
+  baseSeq, syncedRev, pending, lastSyncedAt }`; the unlocked keys under `sync:key`.
+- Snapshot header: `{ format: 1, app, device: { id, name }, at, gzip, uploads: [storage keys] }`.
+  Attachment header: `{ format: 1, key, type }`.
+- For the screen: `Sync.status()` → `{ available, enabled, state, account, deviceName, adapterId,
+  lastSyncedAt, error, conflict }` with `state` one of `off`, `synced`, `syncing`, `offline`,
+  `needs-sign-in`, `update-ready`, `conflict`, `needs-app-update`, `needs-rejoin`, `error`;
+  `Sync.onChange(fn)`; `Sync.checkAtBoot(ms)`; `Sync.connect(adapterId)` → `{ vaultExists }`;
+  `Sync.setUp({ passphrase, deviceName })`; `Sync.join({ passphrase, deviceName })`;
+  `Sync.syncNow()`; `Sync.reconnect()`; `Sync.turnOff()`; `Sync.resolveConflict('mine' | 'theirs')`;
+  `Sync.changePassphrase(old, new)`; `Sync.resetCloud()`; `Sync.setGate(fn)` (fn returns true when a
+  receive may replace the database now); `Sync.onApplied(fn)` (called after a receive replaced it).
+- `status().available` is false, and the Settings card and indicator are not drawn, when no adapter
+  is registered. No adapter ships before phase 5, so phases 1 to 4 change nothing a person sees.
