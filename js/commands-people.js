@@ -55,8 +55,8 @@
     // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
     // loses any line break a caller put in it (a box like that cannot hold one). The core's own
     // h.line does it, so what it removes can never join into a hidden character unnoticed.
-    const clean = (x) => h.line(x);
-    const name = clean(v.name);
+    const clean = (x, field) => h.line(x, field);
+    const name = clean(v.name, 'name');
     if (!name) h.fail('required', 'Name required', 'name');
     const rate = Number(v.rate) || 0;
     // Judged on what changed: an older record that already holds a negative rate stays editable.
@@ -67,7 +67,7 @@
     // One exception (owner's ruling D1): for an outside caller whose contact details are hidden, a value that is SENT is checked
     // whether or not it equals the stored one. "Only when it changes" would answer ok to a guess that matches a stored value of an
     // older, malformed shape and refuse a wrong guess of the same shape: a dry run, with no Allow, would confirm the guess.
-    let orcid = clean(v.orcid);
+    let orcid = clean(v.orcid, 'orcid');
     // (`patch` is what the caller sent: an edit that does not mention the ORCID iD leaves the stored one alone, as always.)
     const checkEverySent = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && !!patch && Object.prototype.hasOwnProperty.call(patch, 'orcid');
     if (orcid && (checkEverySent || !(current && orcidKey(orcid) === orcidKey(current.orcid)))) {
@@ -77,10 +77,10 @@
 
     const out = {
       name,
-      type: h.vocab('PERSON_TYPES', clean(v.type), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
-      organization: clean(v.organization), department: clean(v.department), email: clean(v.email),
-      mobile: clean(v.mobile), campus: clean(v.campus), note: clean(v.note),
-      workId: clean(v.workId), orcid, otherId: clean(v.otherId),
+      type: h.vocab('PERSON_TYPES', clean(v.type, 'type'), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
+      organization: clean(v.organization, 'organization'), department: clean(v.department, 'department'), email: clean(v.email, 'email'),
+      mobile: clean(v.mobile, 'mobile'), campus: clean(v.campus, 'campus'), note: clean(v.note, 'note'),
+      workId: clean(v.workId, 'workId'), orcid, otherId: clean(v.otherId, 'otherId'),
       isStaff: v.isStaff ? 1 : 0, rate
     };
     // A new person needs one identifier. An edit is refused only when it takes away the LAST one a

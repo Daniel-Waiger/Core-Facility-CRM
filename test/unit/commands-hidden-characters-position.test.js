@@ -40,9 +40,9 @@ function echoCommand() {
   });
 }
 // What the text becomes, and what was reported (null when nothing was flagged).
-function stored(text) {
+function stored(text, ctx) {
   echoCommand();
-  const r = Commands.run('test.echo', { text }, {});
+  const r = Commands.run('test.echo', { text }, ctx || {});
   assert.equal(r.ok, true, JSON.stringify(r));
   return [r.data.text, r.hiddenCharacters ? r.hiddenCharacters.count : null];
 }
@@ -162,14 +162,15 @@ describe('N1: a mark that may be kept can never carry a message', () => {
   });
 
   test('a direction mark is kept once, where the direction changes or beside a space, digit or edge; never two, never between letters of one direction', () => {
-    assert.deepEqual(stored('\u05D7\u05D3\u05E8 118\u200F (Leica SP8)\u200E'), ['\u05D7\u05D3\u05E8 118\u200F (Leica SP8)\u200E', null]);
-    assert.deepEqual(stored('\u200F\u05D3\u05E0\u05D4'), ['\u200F\u05D3\u05E0\u05D4', null], 'one at the start (pasted Hebrew has it)');
-    assert.deepEqual(stored('\u05E9\u05DC\u05D5\u05DD\u200F'), ['\u05E9\u05DC\u05D5\u05DD\u200F', null], 'one at the end');
-    assert.deepEqual(stored('\u05D0\u200Eb'), ['\u05D0\u200Eb', null], 'between Hebrew and a Latin letter, where the direction changes');
-    assert.deepEqual(stored('a \u200E\u200F b'), ['a _ b', 2], 'two in a row');
-    assert.deepEqual(stored('\u200E\u200F\u061C'), ['_', 3]);
-    assert.deepEqual(stored('\u05D0\u200F\u05D1'), ['\u05D0_\u05D1', 1], 'between two Hebrew letters it does nothing');
-    assert.deepEqual(stored('a\u200Eb'), ['a_b', 1], 'between two Latin letters it does nothing');
+    const strict = (text) => stored(text, { actor: 'ai' });     // the position rule is the assistant's (W-C); a person's marks: commands-hidden-characters-people.test.js
+    assert.deepEqual(strict('\u05D7\u05D3\u05E8 118\u200F (Leica SP8)\u200E'), ['\u05D7\u05D3\u05E8 118\u200F (Leica SP8)\u200E', null]);
+    assert.deepEqual(strict('\u200F\u05D3\u05E0\u05D4'), ['\u200F\u05D3\u05E0\u05D4', null], 'one at the start (pasted Hebrew has it)');
+    assert.deepEqual(strict('\u05E9\u05DC\u05D5\u05DD\u200F'), ['\u05E9\u05DC\u05D5\u05DD\u200F', null], 'one at the end');
+    assert.deepEqual(strict('\u05D0\u200Eb'), ['\u05D0\u200Eb', null], 'between Hebrew and a Latin letter, where the direction changes');
+    assert.deepEqual(strict('a \u200E\u200F b'), ['a _ b', 2], 'two in a row');
+    assert.deepEqual(strict('\u200E\u200F\u061C'), ['_', 3]);
+    assert.deepEqual(strict('\u05D0\u200F\u05D1'), ['\u05D0_\u05D1', 1], 'between two Hebrew letters it does nothing');
+    assert.deepEqual(strict('a\u200Eb'), ['a_b', 1], 'between two Latin letters it does nothing');
   });
 
   test('only the offending characters are replaced: the legitimate neighbours stay', () => {

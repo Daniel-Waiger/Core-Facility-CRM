@@ -170,13 +170,13 @@ describe('note sanitizer and link guard', { skip }, () => {
     assert.deepEqual(out.flags, [{ actor: 'ai', command: 'bookings.create', field: 'note', count: 5 }]);
   });
 
-  test('the letters of a tag or an entity do not count as text: a Hebrew note with <b> </b>, <span></span> or &nbsp; and marks around it keeps none (ruling H1, fourth review)', async () => {
+  test('the letters of a tag or an entity do not count as text: a Hebrew note with <b> </b>, <span></span> or &nbsp; and marks around it keeps none (ruling H1, fourth review; this is the strict rule for the assistant; a person keeps such marks, W-C)', async () => {
     await page.waitForFunction(() => { try { return !!(window.Commands && window.DB && DB.row('SELECT 1 AS x')); } catch (_) { return false; } }, null, { timeout: 30000 });
     const out = await page.evaluate(() => {
       const RLM = '\u200F'; const LRM = '\u200E';
       const marks = (s) => (s.match(/[\u200E\u200F\u061C]/g) || []).length;
       const save = (note, n) => {
-        const r = Commands.run('bookings.create', { title: 'Marks ' + n, date: '2027-06-' + String(n).padStart(2, '0'), note }, { actor: 'ui', admin: false });
+        const r = Commands.run('bookings.create', { title: 'Marks ' + n, date: '2027-06-' + String(n).padStart(2, '0'), note }, { actor: 'ai', admin: false });
         return { ok: r.ok, stored: r.ok ? DB.row('SELECT note FROM meetings WHERE id=?', [r.id]).note : '', hc: r.hiddenCharacters ? r.hiddenCharacters.count : 0 };
       };
       const he = (inner) => '<p>\u05D4\u05D5\u05D6\u05DE\u05DF' + RLM + inner + RLM + '\u05DE\u05D9\u05E7\u05E8\u05D5</p>';

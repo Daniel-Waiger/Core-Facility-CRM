@@ -126,7 +126,7 @@
   function normalizeFlags(list, h, currentFlags) {
     const chosen = [];
     list.forEach((f, i) => {
-      const t = h.line(f);
+      const t = h.line(f, `flags[${i}]`);
       if (!CONST.FLAGS.includes(t) && !currentFlags.includes(t)) {
         h.fail('invalid-value', `"${f}" is not on the Risk / Status Flags list. Choose one of: ${CONST.FLAGS.join(', ')}`, `flags[${i}]`);
       }
@@ -140,16 +140,16 @@
   // an edit (so a value that predates a list survives, and an unchanged id is not re-validated)
   // and null on create. `titleMsg` is the dialog's own wording, which differs between the two.
   function validateProject(v, h, cur, titleMsg, flagsSent) {
-    const title = h.line(v.title);
+    const title = h.line(v.title, 'title');
     if (!title) h.fail('required', titleMsg, 'title');
-    const status = h.vocab('STATUS', h.line(v.status), { field: 'status', label: 'Status', current: cur ? cur.status : null });
-    const priority = h.oneOf(h.line(v.priority), CONST.PRIORITY, {
+    const status = h.vocab('STATUS', h.line(v.status, 'status'), { field: 'status', label: 'Status', current: cur ? cur.status : null });
+    const priority = h.oneOf(h.line(v.priority, 'priority'), CONST.PRIORITY, {
       field: 'priority', label: 'Priority', current: cur ? cur.priority : null,
       allowBlank: !!cur && !cur.priority // the dialog's Priority list has no blank choice; only a stored blank survives
     });
-    const modality = h.vocab('MODALITY', h.line(v.modality), { field: 'modality', label: 'Modality / Technique', current: cur ? cur.modality : null });
-    const funding = h.vocab('FUNDING', h.line(v.funding), { field: 'funding', label: 'Funding Source', current: cur ? cur.funding : null });
-    const sample = h.vocab('SAMPLE', h.line(v.sample), { field: 'sample', label: 'Sample Type', current: cur ? cur.sample : null });
+    const modality = h.vocab('MODALITY', h.line(v.modality, 'modality'), { field: 'modality', label: 'Modality / Technique', current: cur ? cur.modality : null });
+    const funding = h.vocab('FUNDING', h.line(v.funding, 'funding'), { field: 'funding', label: 'Funding Source', current: cur ? cur.funding : null });
+    const sample = h.vocab('SAMPLE', h.line(v.sample, 'sample'), { field: 'sample', label: 'Sample Type', current: cur ? cur.sample : null });
     const flags = !cur || flagsSent ? normalizeFlags(v.flags || [], h, cur ? (cur.flags || '').split(',').filter(Boolean) : []) : (cur.flags || '');
 
     const grantId = v.grantId == null ? null : v.grantId;
@@ -159,13 +159,13 @@
       h.assignableOne('grants', grantId, { field: 'grantId', label: 'Grant', current: cur ? cur.grant_id : null });
     }
 
-    const startDate = h.line(v.startDate) || null;
-    const endDate = h.line(v.endDate) || null;
+    const startDate = h.line(v.startDate, 'startDate') || null;
+    const endDate = h.line(v.endDate, 'endDate') || null;
     const datesChanged = !cur || startDate !== (cur.start_date || null) || endDate !== (cur.end_date || null);
     if (datesChanged && startDate && endDate && endDate < startDate) {
       h.fail('end-before-start', 'End date cannot be before the start date', 'endDate');
     }
-    return { title, status, priority, modality, funding, sample, flags, grantId, startDate, endDate, tags: h.line(v.tags), notes: h.clean(v.notes) };
+    return { title, status, priority, modality, funding, sample, flags, grantId, startDate, endDate, tags: h.line(v.tags, 'tags'), notes: h.clean(v.notes, 'notes') };
   }
 
   /* ---------------- projects.create ---------------- */
@@ -188,7 +188,7 @@
       if (input.piId != null) {
         piId = h.assignableOne('people', input.piId, { field: 'piId', label: 'Person' }).id;
       } else if (input.newPi) {
-        newName = `${h.line(input.newPi.firstName)} ${h.line(input.newPi.lastName)}`.trim();
+        newName = `${h.line(input.newPi.firstName, 'newPi.firstName')} ${h.line(input.newPi.lastName, 'newPi.lastName')}`.trim();
         if (!newName) h.fail('required', 'Name required', 'newPi.firstName');
       }
 
@@ -204,10 +204,10 @@
       // question is put to a person, every refusal this command can make has already been made.
       let createdPerson = null;
       if (newName) {
-        const type = input.newPi.type === undefined ? 'PI' : h.line(input.newPi.type);
+        const type = input.newPi.type === undefined ? 'PI' : h.line(input.newPi.type, 'newPi.type');
         const np = input.newPi;
-        const out = h.call('people.create', { name: newName, type, organization: h.line(np.organization), email: h.line(np.email),
-          mobile: h.line(np.mobile), workId: h.line(np.workId), orcid: h.line(np.orcid), otherId: h.line(np.otherId) });
+        const out = h.call('people.create', { name: newName, type, organization: h.line(np.organization, 'newPi.organization'), email: h.line(np.email, 'newPi.email'),
+          mobile: h.line(np.mobile, 'newPi.mobile'), workId: h.line(np.workId, 'newPi.workId'), orcid: h.line(np.orcid, 'newPi.orcid'), otherId: h.line(np.otherId, 'newPi.otherId') });
         piId = out.id;
         const stored = DB.row('SELECT name, type FROM people WHERE id=?', [piId]);
         createdPerson = { id: piId, name: stored.name, type: stored.type };
@@ -259,7 +259,7 @@
       // moved from app.js epSave — a blank code is replaced by a fresh one.
       let code = before.code;
       if (sent(input, 'code')) {
-        code = h.line(input.code) || generateProjectCode(h);
+        code = h.line(input.code, 'code') || generateProjectCode(h);
         // Only a code that differs from the stored one is checked: two old projects that already
         // share a spelling must both stay editable when the dialog sends their code back.
         if (fold(code) !== fold(before.code)) checkCodeFree(code, h, input.id);
@@ -325,7 +325,7 @@
     },
     run(input, h) {
       const p = h.need('projects', input.id, 'Project');
-      const status = h.vocab('STATUS', h.line(input.status), { field: 'status', label: 'Status', current: p.status, allowBlank: false });
+      const status = h.vocab('STATUS', h.line(input.status, 'status'), { field: 'status', label: 'Status', current: p.status, allowBlank: false });
       DB.run("UPDATE projects SET status=?, updated_at=datetime('now') WHERE id=?", [status, input.id]);
       return { id: input.id, entity: 'projects', message: `Status updated to ${status}` };
     }
@@ -500,7 +500,7 @@
       // The dialog words a missing choice itself, so the schema does not require the field.
       if (!input.personId) h.fail('required', 'Please select a person', 'personId');
       const person = h.assignableOne('people', input.personId, { field: 'personId', label: 'Person' });
-      const role = h.vocab('ROLE', h.line(input.role), { field: 'role', label: 'Role on Project' });
+      const role = h.vocab('ROLE', h.line(input.role, 'role'), { field: 'role', label: 'Role on Project' });
       if (DB.row('SELECT 1 AS x FROM project_people WHERE project_id=? AND person_id=?', [input.projectId, input.personId])) {
         h.fail('already-member', `${person.name} is already on this project's team`, 'personId');
       }
@@ -623,16 +623,16 @@
     input: { type: 'object', properties: Object.assign({ projectId: ID('The id of the project the milestone belongs to.') }, MILESTONE_FIELDS), required: ['projectId'] },
     run(input, h) {
       h.need('projects', input.projectId, 'Project', 'projectId');
-      const name = h.line(input.name);
+      const name = h.line(input.name, 'name');
       if (!name) h.fail('required', 'Milestone title required', 'name');
-      const status = h.oneOf(h.line(input.status === undefined ? 'pending' : input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', allowBlank: false });
+      const status = h.oneOf(h.line(input.status === undefined ? 'pending' : input.status, 'status'), CONST.MS_STATUS, { field: 'status', label: 'Status', allowBlank: false });
       const owners = h.assignable('people', input.ownerIds || [], { field: 'ownerIds', label: 'Person' }).map((r) => r.id);
       const insts = h.assignable('instruments', input.instrumentIds || [], { field: 'instrumentIds', label: 'Instrument' }).map((r) => r.id);
       h.project(input.projectId, { field: 'projectId' });
 
       // moved from app.js msSave
       DB.run('INSERT INTO milestones (project_id, name, due_date, status, note) VALUES (?,?,?,?,?)',
-        [input.projectId, name, h.line(input.dueDate) || null, status, h.line(input.note)]);
+        [input.projectId, name, h.line(input.dueDate, 'dueDate') || null, status, h.line(input.note, 'note')]);
       const mid = h.lastId();
       writeMilestoneLinks(mid, owners, insts);
       return { id: mid, entity: 'milestones', message: 'Milestone added', data: { projectId: input.projectId } };
@@ -646,9 +646,9 @@
     input: { type: 'object', properties: Object.assign({ id: ID('The milestone\'s id.') }, MILESTONE_FIELDS), required: ['id'] },
     run(input, h) {
       const m = h.need('milestones', input.id, 'Milestone');
-      const name = h.line(sent(input, 'name') ? input.name : m.name);
+      const name = h.line(sent(input, 'name') ? input.name : m.name, 'name');
       if (!name) h.fail('required', 'Milestone title required', 'name');
-      const status = h.oneOf(h.line(sent(input, 'status') ? input.status : m.status), CONST.MS_STATUS, {
+      const status = h.oneOf(h.line(sent(input, 'status') ? input.status : m.status, 'status'), CONST.MS_STATUS, {
         field: 'status', label: 'Status', current: m.status, allowBlank: !m.status
       });
       let owners = null;
@@ -661,8 +661,8 @@
         const current = DB.rows('SELECT instrument_id FROM milestone_instruments WHERE milestone_id=?', [input.id]).map((r) => r.instrument_id);
         insts = h.assignable('instruments', input.instrumentIds, { field: 'instrumentIds', label: 'Instrument', current }).map((r) => r.id);
       }
-      const due = sent(input, 'dueDate') ? (h.line(input.dueDate) || null) : m.due_date;
-      const note = sent(input, 'note') ? h.line(input.note) : (m.note || '');
+      const due = sent(input, 'dueDate') ? (h.line(input.dueDate, 'dueDate') || null) : m.due_date;
+      const note = sent(input, 'note') ? h.line(input.note, 'note') : (m.note || '');
 
       // moved from app.js msEditSave. The milestone stays on its project, so an archived project
       // does not ask — this is not new work.
@@ -683,7 +683,7 @@
     },
     run(input, h) {
       const m = h.need('milestones', input.id, 'Milestone');
-      const status = h.oneOf(h.line(input.status), CONST.MS_STATUS, { field: 'status', label: 'Status', current: m.status, allowBlank: false });
+      const status = h.oneOf(h.line(input.status, 'status'), CONST.MS_STATUS, { field: 'status', label: 'Status', current: m.status, allowBlank: false });
       DB.run("UPDATE milestones SET status=?, updated_at=datetime('now') WHERE id=?", [status, input.id]);
       return { id: input.id, entity: 'milestones', message: `Milestone marked ${status}` };
     }

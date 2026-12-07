@@ -484,6 +484,32 @@
      direction marks, a Braille blank, spaces) is no query at all: it becomes "", which is what leaving
      it out is, for every lookup alike.
 
+     WHO SENDS THE TEXT (ruling H1, addendum W-C, DEFAULT: the owner may reverse it). Everything above is the
+     rule for the ASSISTANT (actor 'ai', every request through runExternal): the threat the strict rule
+     defends against is planted or covert text, and the assistant is the only one who sends any. A PERSON at
+     the app (actor 'ui') pastes ordinary text from Word, the web and chat apps, and the strict position rules
+     altered it and recorded a flag against them (a direction mark after a number or a bracket, a phone number
+     wrapped in isolate controls in the middle of a sentence). For a person:
+       C1  a direction mark (U+200E, U+200F, U+061C) is kept wherever it stands and is never flagged; a run of
+           several in a row collapses, silently, to the first. A value of ONLY invisible characters and spaces
+           is still replaced and flagged (a name must not look empty).
+       C2  a BALANCED pair of direction embedding or isolate controls (U+202A / U+202B ... U+202C;
+           U+2066 / U+2067 / U+2068 ... U+2069) round a run of at most 64 characters with no line break and no
+           other direction control inside is dropped, silently, anywhere in the text; the run stays. An
+           unbalanced one, a nested one, a longer run and every OVERRIDE (U+202D, U+202E) are replaced and
+           flagged as always. The "up to four at each edge" rule above holds for both.
+       C3  kept where it does its job, not flagged: an Arabic number sign (U+0600-0605, U+06DD, U+08E2) right
+           before a digit; a zero-width joiner or non-joiner right after a virama of Devanagari, Bengali,
+           Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam or Sinhala, and a joiner between two
+           letters of those scripts; a variation selector (U+FE00-FE0F, U+E0100-E01EF) right after a Han
+           ideograph or a kana; a Mongolian free variation selector (U+180B-180D, U+180F) right after a
+           Mongolian letter. Everything else is replaced and flagged for a person exactly as before.
+     What this lets a person store: a kept direction mark can carry a hidden bit wherever it stands. The
+     assistant cannot store one (its request is judged by the strict rule), and the approval dialog shows
+     every such character as a visible marker when the assistant's request holds one. Lookups, fold and
+     foldLoose are unchanged (fold drops every one of these characters, so a kept mark cannot make two names
+     differ).
+
      SIZE comes before all of it. An outside caller's text may be at most 20,000 characters and a list at
      most 500 entries, judged on what ARRIVED, before anything is scanned or cleaned: a run of 20,002
      direction overrides is one "_" once cleaned, and is refused all the same.
@@ -534,6 +560,17 @@
   const NONJOINER_SCRIPT = /^[\p{scx=Arabic}\p{scx=Syriac}\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}\p{scx=Khmer}\p{scx=Myanmar}]$/u;
   const RIGHT_TO_LEFT = /^[\p{scx=Hebrew}\p{scx=Arabic}\p{scx=Syriac}\p{scx=Thaana}\p{scx=Nko}\p{scx=Samaritan}\p{scx=Mandaic}\p{scx=Adlam}\p{scx=Hanifi_Rohingya}]$/u;
   const hasProp = (re, cp) => cp != null && re.test(String.fromCodePoint(cp));
+  // What a PERSON's text may carry where it does a job (C3, see "WHO SENDS THE TEXT").
+  const DIGIT = /^\p{Nd}$/u;
+  const INDIC_SCRIPT = /^[\p{scx=Devanagari}\p{scx=Bengali}\p{scx=Gurmukhi}\p{scx=Gujarati}\p{scx=Oriya}\p{scx=Tamil}\p{scx=Telugu}\p{scx=Kannada}\p{scx=Malayalam}\p{scx=Sinhala}]$/u;
+  const VIRAMAS = new Set([0x94D, 0x9CD, 0xA4D, 0xACD, 0xB4D, 0xBCD, 0xC4D, 0xCCD, 0xD4D, 0xDCA]);
+  const HAN_OR_KANA_LETTER = /^[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}]$/u;
+  const MONGOLIAN_LETTER = /^\p{scx=Mongolian}$/u;
+  const isIdeographicSelector = (cp) => (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF);
+  const isMongolianSelector = (cp) => (cp >= 0x180B && cp <= 0x180D) || cp === 0x180F;
+  const isNumberSign = (cp) => (cp >= 0x0600 && cp <= 0x0605) || cp === 0x06DD || cp === 0x08E2;
+  const WRAP_MAX = 64;             // C2: the longest run a balanced pair of direction controls may wrap
+  const DIRECTION_RUN = /([\u200E\u200F\u061C])[\u200E\u200F\u061C]+/g;
 
   const isLowSurrogate = (c) => c >= 0xDC00 && c <= 0xDFFF;
   const isHighSurrogate = (c) => c >= 0xD800 && c <= 0xDBFF;
@@ -666,6 +703,62 @@
 
   const CONTEXTUAL = new Set([VS15, VS16, ZWNJ, ZWJ, 0x200E, 0x200F, 0x061C]);
 
+  // C3: is the character at t[i..i+len) one a PERSON's text keeps because it does its job there? (Direction marks
+  // are not asked about: a person's are all kept.) Anything not named here falls through to keptHere.
+  function keptForPerson(t, i, len, cp) {
+    const prev = cpBefore(t, i);
+    const next = cpAt(t, i + len);
+    if (isNumberSign(cp)) return !!next && hasProp(DIGIT, next.cp);
+    if (cp === ZWJ || cp === ZWNJ) {
+      if (!prev) return false;
+      if (VIRAMAS.has(prev.cp)) return true;
+      return cp === ZWJ && !!next && hasProp(LETTER_OR_MARK, prev.cp) && hasProp(INDIC_SCRIPT, prev.cp)
+        && hasProp(LETTER, next.cp) && hasProp(INDIC_SCRIPT, next.cp);
+    }
+    if (isIdeographicSelector(cp)) {
+      return !!prev && hasProp(LETTER, prev.cp) && hasProp(HAN_OR_KANA_LETTER, prev.cp) && !(next && isIdeographicSelector(next.cp));
+    }
+    if (isMongolianSelector(cp)) {
+      return !!prev && hasProp(LETTER, prev.cp) && hasProp(MONGOLIAN_LETTER, prev.cp) && !(next && isMongolianSelector(next.cp));
+    }
+    return false;
+  }
+
+  /* C2: a BALANCED pair of direction embedding or isolate controls, round at most WRAP_MAX characters with no line
+     break and no other direction control inside, is dropped (what a chat app puts round a copied phone number or
+     address, and Word round a run of Hebrew in an English sentence). Each opener looks ahead at most WRAP_MAX
+     characters and stops at the first other direction control, so the whole pass is linear. A pair whose removal would
+     join two lone surrogate halves into one character is left for the scanner. */
+  const isLineBreakUnit = (c) => c === 0x0A || c === 0x0D || c === 0x0B || c === 0x0C || c === 0x85 || c === 0x2028 || c === 0x2029;
+  function dropPairs(t) {
+    if (!/[\u202A\u202B\u2066-\u2068]/.test(t)) return t;
+    const n = t.length;
+    const joins = (k) => isHighSurrogate(t.charCodeAt(k - 1)) && isLowSurrogate(t.charCodeAt(k + 1));
+    const parts = [];
+    let from = 0;
+    for (let i = 0; i < n; i++) {
+      const c = t.charCodeAt(i);
+      if (!(c === 0x202A || c === 0x202B || (c >= 0x2066 && c <= 0x2068))) continue;
+      const closer = c < 0x2066 ? 0x202C : 0x2069;
+      let found = -1;
+      let chars = 0;
+      for (let j = i + 1; j < n; j++) {
+        const d = t.charCodeAt(j);
+        if (d === closer) { found = j; break; }
+        if (isLineBreakUnit(d) || (d >= 0x202A && d <= 0x202E) || (d >= 0x2066 && d <= 0x2069)) break;
+        if (!isLowSurrogate(d) && ++chars > WRAP_MAX) break;
+      }
+      if (found < 0) continue;
+      if (joins(i) || joins(found) || (found === i + 1 && isHighSurrogate(t.charCodeAt(i - 1)) && isLowSurrogate(t.charCodeAt(found + 1)))) continue;
+      parts.push(t.slice(from, i), t.slice(i + 1, found));
+      from = found + 1;
+      i = found;
+    }
+    if (!parts.length) return t;
+    parts.push(t.slice(from));
+    return parts.join('');
+  }
+
   const isBlankChar = (c) => c === 0x20 || (c >= 0x09 && c <= 0x0D) || c === 0xA0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200A)
     || c === 0x2028 || c === 0x2029 || c === 0x202F || c === 0x205F || c === 0x3000 || c === 0xFEFF || c === 0x2800;
 
@@ -687,13 +780,19 @@
   // direction controls and the byte-order mark instead of replacing them (a read-only command).
   // `replaced`, when given, receives each character that was replaced (settle compares them).
   // `html`: the text is HTML (a booking's note), see directionMarksKept.
-  function cleanHidden(s, lookup, replaced, html) {
+  // `person`: the text was typed or pasted by a person at the app (actor 'ui'), not sent by the assistant: C1-C3 of
+  // "WHO SENDS THE TEXT". A lookup is never a person's: it is cleaned gently, as always.
+  function cleanHidden(s, lookup, replaced, html, person) {
+    person = !!person && !lookup;
     if (!ANY_HIDDEN.test(s)) return { text: s, count: 0 };
     if (INVISIBLE_ONLY.test(s)) return blankValue(s, lookup, replaced);
     let t = s.replace(SILENT_CHARS, '');
     // A Word list bullet at the start of a value or of a line is a paste leftover, not a character.
     if (/[\uF020-\uF0FF]/.test(t)) t = t.replace(WORD_BULLET, '$1$2');
+    // C2 before the edges, so that "<wrapper>a<end> and <wrapper>b<end>" loses both pairs and not just the outer two controls.
+    if (person) t = dropPairs(t);
     t = dropEdges(t);
+    if (person && t.search(DIRECTION_RUN) >= 0) t = t.replace(DIRECTION_RUN, '$1');      // C1: a run of marks is one
     // The same question again, on what would now be stored: a bullet or a wrapper dropped from in front of
     // a lone direction mark (or a Braille blank) leaves a value that looks empty, exactly as if the mark had
     // arrived alone. (Asked after every silent drop, not before them: "<bullet><RLM>" was kept as "<RLM>".)
@@ -710,6 +809,7 @@
       const len = m[0].length;
       if (m[1]) continue;                                     // a flag emoji, kept whole
       const cp = m[0].codePointAt(0);
+      if (person && (isDirectionMark(cp) || keptForPerson(t, at, len, cp))) continue;
       if (CONTEXTUAL.has(cp) && keptHere(t, at, len, cp, html)) continue;
       count++;
       if (replaced) replaced.push(m[0]);
@@ -771,7 +871,7 @@
      does not know. A field is named from the SCHEMA: a key the command does not have is reported
      as "(unknown field)", so a flag or a result never repeats text a caller made up. */
   function cleanDeep(v, path, shown, schema, st) {
-    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note');
+    if (typeof v === 'string') return cleanHidden(v, st.lookup, null, st.html && path === 'note', st.person);
     const apply = (container, key, at, name, sub) => {
       const r = cleanDeep(container[key], at, name, sub, st);
       if (r && r.text !== container[key]) {
@@ -859,7 +959,7 @@
   // Cleans `data` in place. Returns { tally } (empty when nothing was flagged); the tally is
   // summarised, with whatever a handler adds while it runs, by summarize().
   function cleanInput(def, data, ctx) {
-    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name) };
+    const st = { tally: new Map(), changed: new Map(), lookup: def.readOnly, html: HTML_NOTE_COMMANDS.test(def.name), person: !!ctx && ctx.actor === 'ui' };
     cleanDeep(data, '', '', def.input, st);
     if (st.changed.size && data && typeof data === 'object') {
       restoreEchoes(def, data, st, ctx);
@@ -2050,9 +2150,10 @@
   function settle(ctx, before, after, field) {
     if (!ctx.derived || !ANY_HIDDEN.test(after)) return after;
     const now = [];
-    const cleaned = cleanHidden(after, false, now);
+    const person = ctx.actor === 'ui';
+    const cleaned = cleanHidden(after, false, now, false, person);
     const was = [];
-    cleanHidden(String(before == null ? '' : before), false, was);
+    cleanHidden(String(before == null ? '' : before), false, was, false, person);
     const had = new Set(was);
     // More of them than there were, or one of a kind the value did not hold.
     const made = Math.max(cleaned.count - was.length, now.filter((c) => !had.has(c)).length);
@@ -2092,7 +2193,7 @@
       // turns "&#x202E;" into a real direction override): cleaned and counted exactly as the input
       // was, so the count, the result's `hiddenCharacters` and the flag include it.
       cleanText: (v, field, opts) => {
-        const r = cleanHidden(String(v == null ? '' : v), false, null, !!(opts && opts.html));
+        const r = cleanHidden(String(v == null ? '' : v), false, null, !!(opts && opts.html), ctx.actor === 'ui');
         if (r.count) tallyAdd(ctx.derived, field || DERIVED_FIELD, r.count);
         return r.text;
       },
