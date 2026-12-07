@@ -1857,7 +1857,16 @@
     if (!el) return undefined;
     const stored = (el.dataset || {}).stored;
     if (el.value !== '' || stored === undefined || stored === '') return el.value;
+    // A stored text that is not a time leaves the box blank. While the person has not touched the box it is left unsent (the stored text
+    // stays); once they have typed in it and cleared it again, the blank is what they asked for.
+    if (el.dataset.touched === '1') return el.value;
     return timeShown(stored) ? el.value : undefined;
+  }
+  // The line beside a time box that holds a stored text which is not a time ("9:7"): the box cannot show it, and it would otherwise look empty.
+  function storedTimeHint(stored, label) {
+    const t = stored == null ? '' : String(stored);
+    if (!t || timeShown(t)) return '';
+    return `<div class="faint small stored-time-hint">${label ? esc(label) + ' ' : ''}Stored: ${esc(t)} \u2014 not a time; type a time to replace it.</div>`;
   }
   // Sets input[key] only when the date input says it should be sent.
   function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
@@ -2784,13 +2793,41 @@
   function groupSelectField(id, selected) {
     const labs = Commands.knownLabs();
     if (selected && !labs.includes(selected)) labs.push(selected);
+    // The lab the booking holds is MARKED (`data-stored`) and selected by that mark: an HTML attribute cannot carry every text a lab
+    // may be stored as (the parser turns a carriage return into a line feed and a NUL into U+FFFD), so a box that is matched by text
+    // would find no option, leave nothing selected and send a blank lab. `labsFixed` gives every option its exact text once the dialog is open.
     return `<div class="field">
       <label>Group / Lab</label>
       <select class="input" id="${id}">
         <option value="">-- All Groups --</option>
-        ${labs.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${labs.map((o, i) => `<option value="${esc(o)}" data-i="${i}"${o === selected ? ' data-stored selected' : ''}>${esc(o)}</option>`).join('')}
       </select>
     </div>`;
+  }
+  /* Gives each option of a Group / Lab select the exact text of its lab (the HTML parser may have changed it: see groupSelectField), and
+     remembers the lab the booking holds: `selected` is what groupSelectField was given, and `m._bom.storedLab` is what readBookingForm
+     sends while the marked option is still the chosen one. */
+  function labsFixed(m, groupEl, selected) {
+    if (!groupEl) return;
+    const labs = Commands.knownLabs();
+    if (selected && !labs.includes(selected)) labs.push(selected);
+    groupEl.querySelectorAll('option[data-i]').forEach((o) => { const t = labs[Number(o.dataset.i)]; if (t !== undefined) o.value = t; });
+    m._bom.storedLab = selected || '';
+  }
+  // Chooses the lab `org` in a Group / Lab select: the marked (stored) option when `org` is the lab the booking holds, else the option of that exact text.
+  function selectLab(m, groupEl, org) {
+    if (!groupEl) return;
+    org = org || '';
+    const marked = groupEl.querySelector('option[data-stored]');
+    if (marked && org === m._bom.storedLab) { marked.selected = true; return; }
+    groupEl.value = org;
+  }
+  // What the box sends: the stored lab itself, verbatim, while the marked option is the chosen one; otherwise the chosen option's text.
+  function labSent(m, groupEl) {
+    if (!groupEl) return '';
+    const o = groupEl.selectedOptions && groupEl.selectedOptions[0];
+    if (o && o.hasAttribute('data-stored') && typeof m._bom.storedLab === 'string') return m._bom.storedLab;
+    return groupEl.value || '';
   }
 
   /* People / instrument options for the booking token-pickers.
@@ -3324,8 +3361,7 @@
   // lab brings (its standing one on a new booking or a changed lab, the saved one when an edit
   // goes back to the lab it was saved with) is bookings.price's decision, not this dialog's.
   function offerGroupDiscount(m, ids, org) {
-    const groupEl = m.querySelector('#' + ids.group);
-    if (groupEl && groupEl.value !== (org || '')) groupEl.value = org || '';
+    selectLab(m, m.querySelector('#' + ids.group), org);
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
     delete m._bom.groupDiscount;
@@ -3337,8 +3373,7 @@
   // re-offered — bookings.price, given the booking's id, keeps the discount it was saved with
   // (including one an admin revoked) until the lab or the discount itself is changed.
   function restoreGroupState(m, ids, org) {
-    const groupEl = m.querySelector('#' + ids.group);
-    if (groupEl) groupEl.value = org || '';
+    selectLab(m, m.querySelector('#' + ids.group), org);
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
     renderBomRows(m, ids);
@@ -3445,14 +3480,16 @@
     if (staffHost) {
       staffHost.innerHTML = !staffItems.length ? '<div class="faint small">No Facility Staff assigned yet.</div>' : staffItems.map((p) => {
         const win = m._bom.staffWindows[p.id] || {};
-        return `<div class="row mb-8" style="gap:8px;align-items:center">
+        // A stored window time the box cannot show says so, until the person types in that box.
+        const hint = (which) => (win[which + 'Touched'] ? '' : storedTimeHint(which === 'start' ? win.storedStart : win.storedEnd, which === 'start' ? 'Start time.' : 'End time.'));
+        return `<div class="mb-8"><div class="row" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
           <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
           <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}"${win.storedStart !== undefined ? dateStored(win.storedStart) : ''} placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
           <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}"${win.storedEnd !== undefined ? dateStored(win.storedEnd) : ''} placeholder="full booking" style="width:105px"${dis} />
           <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">—</span>
           <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
-        </div>`;
+        </div>${hint('start')}${hint('end')}</div>`;
       }).join('');
     }
   }
@@ -3661,6 +3698,12 @@
     // Amount/partial-time inputs live inside rows rebuilt by renderBomRows, so this listener is
     // delegated on the whole modal rather than bound per-row (it survives the row rebuilds).
     m.addEventListener('input', (e) => {
+      // A booking's own start or end box: typing in it (and clearing it again) is a decision about a stored text it could not show (timeSent).
+      if (e.target.id && (e.target.id === ids.start || e.target.id === ids.end)) {
+        e.target.dataset.touched = '1';
+        const hint = e.target.parentElement && e.target.parentElement.querySelector('.stored-time-hint');
+        if (hint) hint.hidden = e.target.value !== '';
+      }
       const amtEl = e.target.closest('.bom-amount');
       if (amtEl) { m._bom.instrAmounts[amtEl.dataset.id] = Number(amtEl.value) || 0; recalc(); return; }
       const stEl = e.target.closest('.bom-staff-start');
@@ -3702,6 +3745,7 @@
     const ids = opts.ids;
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
     m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
+    labsFixed(m, m.querySelector('#' + ids.group), opts.groupOrg);
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
     // A stored window time the box cannot show (it is not a time of day, "9:7") is kept beside the shown, blank one: while the person has not
     // touched that box it is left out of what is sent, so the command keeps what is stored, the same as the booking's own start and end (timeSent).
@@ -3776,7 +3820,7 @@
       const startSent = timeSent(el('start')); const endSent = timeSent(el('end'));
       if (startSent !== undefined) input.start = startSent;
       if (endSent !== undefined) input.end = endSent;
-      input.groupOrg = val('group');
+      input.groupOrg = labSent(m, el('group'));
       input.category = val('category');
       input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
       input.staff = readTokenIds(m, 'staff').map((id) => {
@@ -3784,8 +3828,16 @@
         const entry = { id };
         // A window time that was stored in a shape the box cannot show and is untouched is left out, so it stays as stored.
         const keep = (shown, stored, touched) => !touched && !shown && !!stored && !timeShown(stored);
-        if (!keep(w.start, w.storedStart, w.startTouched)) entry.start = w.start || '';
-        if (!keep(w.end, w.storedEnd, w.endTouched)) entry.end = w.end || '';
+        const keepStart = keep(w.start, w.storedStart, w.startTouched);
+        const keepEnd = keep(w.end, w.storedEnd, w.endTouched);
+        if (!keepStart) entry.start = w.start || '';
+        if (!keepEnd) entry.end = w.end || '';
+        // One end of the window cleared (the whole booking window) while the other is a stored text the box cannot show and has not been
+        // touched: that text is cleared with it, or the command would refuse a window with only one end and both boxes would look blank.
+        if (keepStart !== keepEnd) {
+          const cleared = keepStart ? (w.endTouched && !w.end) : (w.startTouched && !w.start);
+          if (cleared) { entry.start = ''; entry.end = ''; }
+        }
         return entry;
       });
       if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
@@ -3933,8 +3985,8 @@
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
         <div class="grid cols-3">
           <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
-          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(timeShown(mt.start_time))}"${dateStored(mt.start_time)} /></div>
-          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(timeShown(mt.end_time))}"${dateStored(mt.end_time)} /></div>
+          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(timeShown(mt.start_time))}"${dateStored(mt.start_time)} />${storedTimeHint(mt.start_time)}</div>
+          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(timeShown(mt.end_time))}"${dateStored(mt.end_time)} />${storedTimeHint(mt.end_time)}</div>
         </div>
         <div class="grid cols-4">
           <div class="field">
@@ -4071,8 +4123,11 @@
       'SELECT p.name, p.email FROM meeting_people mp JOIN people p ON p.id = mp.person_id WHERE mp.meeting_id=?',
       [id]
     );
-    const withEmail = people.filter((p) => p.email && p.email.trim());
-    const withoutEmail = people.filter((p) => !p.email || !p.email.trim());
+    // An address is handed to the mail program as it is, so hidden characters are taken out of it first (a record saved before
+    // 1.16.1 may hold a direction mark inside one); what is stored is not changed. One that is nothing but hidden characters is no address.
+    people.forEach((p) => { p.email = UI.withoutHidden(p.email); });
+    const withEmail = people.filter((p) => p.email);
+    const withoutEmail = people.filter((p) => !p.email);
 
     if (!withEmail.length) {
       UI.toast(people.length ? 'No attendee has an email address' : 'This booking has no attendees', 'error');
@@ -4091,7 +4146,7 @@
     if (noteText) bodyLines.push('', 'Notes:', noteText);
     if (mt.actions) bodyLines.push('', 'Next Steps / Action Items:', mt.actions);
 
-    const attendeesText = withEmail.map((p) => p.email.trim()).join(', ');
+    const attendeesText = withEmail.map((p) => p.email).join(', ');
     const subjectText = (mt.date ? '[' + UI.fmtDate(mt.date) + '] ' : '') + mt.title;
     const bodyText = bodyLines.join('\n');
 
@@ -5788,7 +5843,7 @@
       FROM meetings m
       LEFT JOIN projects p ON p.id = m.project_id
       WHERE m.date = ?
-      ORDER BY m.id ASC`, [todayStr]);
+      ORDER BY ${DB.timeOrder('m.start_time')}, m.id ASC`, [todayStr]);
 
     // Overdue milestones
     const msOverdue = DB.rows(`
@@ -5838,7 +5893,7 @@
               ${mtgsToday.length ? mtgsToday.map((m) => `
                 <div class="meeting-box mb-8 ${m.is_cancelled ? 'row-retired' : ''}">
                   <div class="row">
-                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${m.project_id}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}${m.is_cancelled ? ` <span class="badge neutral" data-tooltip="Kept on the record; its instrument and staff time is free again">Cancelled${m.billing_retained ? ' · charged' : ''}</span>` : ''}</span>
+                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${m.project_id}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}${m.is_cancelled ? ' ' + UI.cancelledBadge(m) : ''}</span>
                     <button class="btn btn-ghost btn-sm" data-act="edit-booking" data-id="${m.id}">${ic('edit')}</button>
                   </div>
                   ${m.attendees ? `<div class="faint small mt-8"><strong>Attendees:</strong> ${esc(m.attendees)}</div>` : ''}

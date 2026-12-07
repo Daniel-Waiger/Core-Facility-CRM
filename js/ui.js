@@ -643,6 +643,22 @@
       + '-' + String(dt.getDate()).padStart(2, '0');
   }
   function today() { return ymd(new Date()); }
+  /* The mark of a cancelled booking, the same everywhere a booking is listed (the Dashboard's agenda card, Today's Agenda, a project's
+     bookings, a person's and an instrument's activity): one label ("Cancelled", or "Cancelled \u00B7 charged" when its charge is kept), one
+     class and one tooltip. `booking` needs is_cancelled and billing_retained; a booking that is not cancelled has no mark. */
+  function cancelledBadge(booking) {
+    if (!booking || !booking.is_cancelled) return '';
+    const charged = !!booking.billing_retained;
+    const tip = charged
+      ? 'Cancelled \u2014 the charge stands and counts toward Project Costs. Its instrument and staff time is free again.'
+      : 'Cancelled \u2014 the charge is dropped and is not counted in Project Costs. Its instrument and staff time is free again.';
+    return `<span class="badge neutral cancelled-badge" data-tooltip="${esc(tip)}">Cancelled${charged ? ' \u00B7 charged' : ''}</span>`;
+  }
+  /* A value with its hidden characters taken out, for the places a value is HANDED to something else as it is: an address copied for a mail
+     program, a project code copied to the clipboard. A record saved before 1.16.1 may still hold a direction mark inside an email or a
+     code, and a mark inside "dana\u200F.levi@lab.org" makes it an address no mail program accepts. What is stored is never changed. */
+  const HIDDEN_FOR_HANDOFF = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/gu;
+  function withoutHidden(value) { return String(value == null ? '' : value).replace(HIDDEN_FOR_HANDOFF, '').trim(); }
   // Today shifted by a whole number of days, as a local 'YYYY-MM-DD' string.
   function todayPlusDays(n) {
     const d = new Date();
@@ -1100,6 +1116,8 @@
     bookingPricedInputsChanged,
     ymd,
     today,
+    cancelledBadge,
+    withoutHidden,
     todayPlusDays,
     utcTimestampToLocalDay,
     outputEffectiveDate,

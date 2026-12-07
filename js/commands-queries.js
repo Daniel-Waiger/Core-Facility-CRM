@@ -373,7 +373,7 @@
         from: 'FROM meetings m JOIN meeting_instruments mi ON mi.meeting_id = m.id',
         where: 'WHERE mi.instrument_id = ? AND m.is_cancelled = 0 AND m.date >= ? AND m.date <= ?',
         params: [inst.id, input.from, input.to],
-        order: 'm.date, m.start_time, m.id'
+        order: `m.date, ${DB.timeOrder('m.start_time')}, m.id`
       }, input, (m) => ({
         id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
         blocks: !!(m.start_time && m.end_time), projectId: m.project_id
@@ -548,7 +548,7 @@
       const countedRows = moneyRows.filter(counts);
       const summary = { countedTotal: UI.round2(countedRows.reduce((t, r) => t + (Number(r.total_cost) || 0), 0)), countedBookings: countedRows.length };
       if (!input.includeCancelled) where.push('m.is_cancelled = 0');
-      const q = { select: BOOKING_SELECT, from: BOOKING_FROM, where: 'WHERE ' + where.join(' AND '), params, order: 'm.date, m.start_time, m.id' };
+      const q = { select: BOOKING_SELECT, from: BOOKING_FROM, where: 'WHERE ' + where.join(' AND '), params, order: `m.date, ${DB.timeOrder('m.start_time')}, m.id` };
       const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
       const offset = off(input);
       const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ? OFFSET ?`, q.params.concat([lim(input), offset]));

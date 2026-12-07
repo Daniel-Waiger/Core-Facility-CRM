@@ -1605,7 +1605,7 @@
        WHERE (EXISTS (SELECT 1 FROM meeting_people mp WHERE mp.meeting_id = m.id AND mp.person_id = ?)
            OR EXISTS (SELECT 1 FROM meeting_staff ms WHERE ms.meeting_id = m.id AND ms.person_id = ?))
          AND (? = '' OR m.date >= ?) AND (? = '' OR m.date <= ?)
-       ORDER BY m.date, m.start_time`,
+       ORDER BY m.date, ${global.DB.timeOrder('m.start_time')}`,
       [p.id, p.id, fromVal, fromVal, toVal, toVal]
     );
     const bookingRows = [['Date', 'Start', 'End', 'Title', 'Project', 'Instruments', 'Category', 'Tags', 'Status']];

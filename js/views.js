@@ -87,7 +87,7 @@
              (SELECT GROUP_CONCAT(pe.name || CASE WHEN pe.is_retired THEN ' (Retired)' ELSE '' END, ', ') FROM meeting_staff ms JOIN people pe ON pe.id=ms.person_id WHERE ms.meeting_id=m.id) AS staff
       FROM meetings m LEFT JOIN projects p ON p.id=m.project_id
       WHERE m.date=? AND (m.project_id IS NULL OR p.is_archived=0)
-      ORDER BY m.start_time, m.id`, [now]);
+      ORDER BY ${global.DB.timeOrder('m.start_time')}, m.id`, [now]);
 
     const msToday = global.DB.rows(`
       SELECT m.id, m.name, m.due_date, m.status, p.id AS project_id, p.title AS project_title
@@ -133,7 +133,7 @@
                     <div class="font-medium">${esc(m.title)}</div>
                     <div class="faint small">${m.project_title ? esc(m.project_title) : 'Facility-wide'}${m.instruments ? ' · ' + esc(m.instruments) : ''}${m.staff ? ' · ' + esc(m.staff) : ''}</div>
                   </div>
-                  ${m.is_cancelled ? `<span class="badge danger" data-tooltip="${m.billing_retained ? 'Cancelled — the charge stands' : 'Cancelled — the charge is dropped'}">Cancelled${m.billing_retained ? ' · charged' : ''}</span>` : ''}
+                  ${global.UI.cancelledBadge(m)}
                 </div>`;
               }).join('') : emptyState('calendar', 'No bookings today', 'Bookings dated today will appear here.')}
             </div>
@@ -378,7 +378,7 @@
             <span class="badge ${p.priority === 'High' ? 'danger' : p.priority === 'Low' ? 'neutral' : 'warning'}">${esc(p.priority || 'Medium')} Priority</span>
           </div>
           <div class="faint small mt-8" style="display:flex;gap:16px;flex-wrap:wrap">
-            <span><strong>Code:</strong> <span class="mono">${esc(p.code)}</span> <button class="btn btn-ghost btn-xs" data-act="copy" data-copy="${esc(p.code)}" data-copy-label="Project code copied" title="Copy Project Code">${ic('copy')}</button></span>
+            <span><strong>Code:</strong> <span class="mono">${esc(p.code)}</span> <button class="btn btn-ghost btn-xs" data-act="copy" data-copy="${esc(global.UI.withoutHidden(p.code))}" data-copy-label="Project code copied" title="Copy Project Code">${ic('copy')}</button></span>
             <span><strong>PI:</strong> ${esc(p.pi_name || 'None')}</span>
             <span><strong>Created:</strong> ${fmt(p.created_at)}</span>
             <span><strong>Timeline:</strong> ${fmt(p.start_date)} → ${fmt(p.end_date)}</span>
@@ -584,7 +584,7 @@
                 const tierStr = global.DB.tierLabel(m.tier_id);
                 return `
                 <tr class="${m.is_cancelled ? 'row-retired' : ''}">
-                  <td class="font-medium small">${esc(m.title)}${m.is_cancelled ? ` <span class="badge neutral" data-tooltip="${waived ? 'Cancelled — charge dropped, not counted in Project Costs' : 'Cancelled — charge stands and counts toward Project Costs'}">Cancelled${waived ? '' : ' · charged'}</span>` : ''}${tagChips(m.tags)}</td>
+                  <td class="font-medium small">${esc(m.title)}${m.is_cancelled ? ' ' + global.UI.cancelledBadge(m) : ''}${tagChips(m.tags)}</td>
                   <td class="small">${bookingGrantStr ? esc(bookingGrantStr) : '<span class="faint">—</span>'}</td>
                   <td class="small">${tierStr === '—' ? '<span class="faint">—</span>' : esc(tierStr)}</td>
                   <td class="mono small faint">${fmt(m.date)}${m.start_time ? ' ' + esc(m.start_time) + (m.end_time ? '–' + esc(m.end_time) : '') : ''}</td>
@@ -666,7 +666,7 @@
           ${mtgs.length ? mtgs.map((m) => `
             <div class="meeting-box mb-8 ${m.is_cancelled ? 'row-retired' : ''}">
               <div class="row">
-                <span class="font-medium grow">${esc(m.title)}${m.category ? ` <span class="badge primary" style="font-size:10.5px">${esc(m.category)}</span>` : ''}${tagChips(m.tags)}${m.is_cancelled ? ` <span class="badge neutral" data-tooltip="Kept on the record; its instrument and staff time is free again">Cancelled${m.billing_retained ? ' · charged' : ''}</span>` : ''}</span>
+                <span class="font-medium grow">${esc(m.title)}${m.category ? ` <span class="badge primary" style="font-size:10.5px">${esc(m.category)}</span>` : ''}${tagChips(m.tags)}${m.is_cancelled ? ' ' + global.UI.cancelledBadge(m) : ''}</span>
                 <span class="faint mono small">${fmt(m.date)}</span>
                 <button class="btn btn-ghost btn-sm" data-act="email-attendees" data-id="${m.id}" title="Email Attendees">${ic('mail')}</button>
                 <button class="btn btn-ghost btn-sm" data-act="edit-booking" data-id="${m.id}" title="Edit Booking">${ic('edit')}</button>
@@ -849,7 +849,7 @@
       LEFT JOIN projects pr ON pr.id=m.project_id
       WHERE EXISTS (SELECT 1 FROM meeting_people mp WHERE mp.meeting_id=m.id AND mp.person_id=?)
          OR EXISTS (SELECT 1 FROM meeting_staff ms WHERE ms.meeting_id=m.id AND ms.person_id=?)
-      ORDER BY m.date DESC, m.start_time DESC, m.id DESC
+      ORDER BY m.date DESC, ${global.DB.timeOrder('m.start_time')} DESC, m.id DESC
       LIMIT 25`, [p.id, p.id]);
 
     const training = global.DB.listPersonTraining(p.id);
@@ -928,7 +928,7 @@
                   <td class="small font-medium">${esc(m.title)}</td>
                   <td class="small">${m.project_title ? esc(m.project_title) : 'Facility-wide'}</td>
                   <td class="faint small">${m.instruments ? esc(m.instruments) : '—'}</td>
-                  <td>${m.is_cancelled ? '<span class="badge danger">Cancelled</span>' : '—'}</td>
+                  <td>${m.is_cancelled ? global.UI.cancelledBadge(m) : '—'}</td>
                 </tr>`).join('')}
             </tbody>
           </table>
@@ -1174,14 +1174,14 @@
       FROM meetings m
       JOIN meeting_instruments mi ON mi.meeting_id=m.id
       WHERE mi.instrument_id=? AND m.is_cancelled=0 AND m.date>=? AND m.date<=?
-      ORDER BY m.date, m.start_time, m.id`, [i.id, today(), global.UI.todayPlusDays(14)]);
+      ORDER BY m.date, ${global.DB.timeOrder('m.start_time')}, m.id`, [i.id, today(), global.UI.todayPlusDays(14)]);
 
     const activity = global.DB.rows(`
-      SELECT m.id, m.title, m.date, m.start_time, m.end_time, m.note, m.is_cancelled, ${usersAssistedSql}
+      SELECT m.id, m.title, m.date, m.start_time, m.end_time, m.note, m.is_cancelled, m.billing_retained, ${usersAssistedSql}
       FROM meetings m
       JOIN meeting_instruments mi ON mi.meeting_id=m.id
       WHERE mi.instrument_id=? AND m.date<?
-      ORDER BY m.date DESC, m.start_time DESC, m.id DESC
+      ORDER BY m.date DESC, ${global.DB.timeOrder('m.start_time')} DESC, m.id DESC
       LIMIT 25`, [i.id, today()]);
 
     const training = global.DB.listInstrumentTraining(i.id);
@@ -1283,7 +1283,7 @@
                   <td class="mono small faint">${durationLabel(m.start_time, m.end_time)}</td>
                   <td class="faint small">${m.assisted ? esc(m.assisted) : '—'}</td>
                   <td class="faint small">${notePreview(m.note)}</td>
-                  <td>${m.is_cancelled ? '<span class="badge danger">Cancelled</span>' : '—'}</td>
+                  <td>${m.is_cancelled ? global.UI.cancelledBadge(m) : '—'}</td>
                 </tr>`).join('')}
             </tbody>
           </table>

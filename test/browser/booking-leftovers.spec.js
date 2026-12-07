@@ -5,6 +5,8 @@
  *  D2  the live clash line of an unmoved booking that already overlaps another one is a neutral note, not a conflict.
  *  D3  a stored time without its zero ("9:00") is shown as 09:00 and an unrelated edit leaves it, the price and the clash check alone.
  *  D4  Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking.
+ *  X1  a stored lab an HTML attribute cannot carry (CR, NUL, ...) survives four unrelated edits; X4 the agenda is in time order;
+ *  X5  a stored time that is not a time has a hint and can be cleared; X8 one badge for a cancelled booking.
  */
 'use strict';
 
@@ -198,5 +200,157 @@ describe('Booking leftovers: old stored shapes in the dialog and the agenda', { 
     const html = await page.evaluate(() => [...document.querySelectorAll('.modal[data-agenda="today"] .meeting-box')].find((b) => b.textContent.includes('Leftover Cancelled')).outerHTML);
     assert.match(html, /row-retired/);
     assert.match(html, /Cancelled · charged/);
+  });
+
+  /* ---- 1.16.1, third review (X2) ---- */
+  const snapshot = (id) => page.evaluate((i) => {
+    const m = DB.row('SELECT * FROM meetings WHERE id=?', [i]);
+    delete m.updated_at;
+    return JSON.stringify({ m, inst: DB.rows('SELECT * FROM meeting_instruments WHERE meeting_id=? ORDER BY instrument_id', [i]), staff: DB.rows('SELECT * FROM meeting_staff WHERE meeting_id=? ORDER BY person_id', [i]) });
+  }, id);
+  const KEEP = ['group_org', 'group_discount_pct', 'discount_pct', 'tier_id', 'tier_overhead_pct', 'category_staff_pct', 'subtotal', 'total_before_tax', 'total_cost'];
+  const priced = (snap) => { const o = JSON.parse(snap); return JSON.stringify({ k: KEEP.map((k) => o.m[k]), inst: o.inst, staff: o.staff }); };
+
+  // A lab text an HTML attribute cannot carry (CR, a NUL, a lone surrogate) or a select does not show whole.
+  const LABS = [
+    ['a carriage return', 'BioLab\r'], ['a line feed', 'BioLab\n'], ['CR LF', 'BioLab\r\n'], ['a NUL byte', 'BioLab\u0000'],
+    ['a leading space', ' BioLab'], ['a trailing tab', 'BioLab\t'], ['a no-break space', 'BioLab '],
+    ['a lone surrogate', 'Bio\uD800Lab'], ['a very long text', 'BioLab ' + 'x'.repeat(400)]
+  ];
+  LABS.forEach(([label, lab], idx) => {
+    test(`X1: a booking whose stored lab holds ${label} keeps its lab, discount and total on four unrelated edits through the dialog`, async () => {
+      const id = await make({ title: 'Lab Round Trip', date: await day(100 + idx), start: '10:00', end: '12:00', instruments: [{ id: F.scope }], staff: [{ id: F.sid, start: '10:00', end: '11:00' }], groupOrg: 'BioLab' });
+      await page.evaluate(([i, t]) => { DB.setGroupDiscount(t, 6); DB.run('UPDATE meetings SET group_org=?, group_discount_pct=6 WHERE id=?', [t, i]); }, [id, lab]);
+      const stored = (await meeting(id)).group_org;
+      const before = priced(await snapshot(id));
+      const edits = {
+        'untouched': async () => {},
+        'title only': async () => { await page.fill(`${T} #bke-title`, 'Lab Round Trip (renamed)'); },
+        'note only': async () => { await page.evaluate(() => { document.querySelector('#bke-note').innerHTML = '<p>a note</p>'; }); },
+        'attendees only': async () => { await page.evaluate((b) => { document.querySelector('.modal .token-picker[data-kind="owner"]')._setSelected([b]); }, F.bea); }
+      };
+      for (const [name, edit] of Object.entries(edits)) {
+        await openEdit(id);
+        assert.equal(await page.evaluate(() => document.querySelector('#bke-group').selectedIndex > 0), true, `${name}: the stored lab is the selected option`);
+        await edit();
+        await save();
+        assert.equal(await lastToast(), 'Booking updated', name);
+        assert.equal(priced(await snapshot(id)), before, `${name}: lab, percents, tier, line costs and total are as stored`);
+        assert.equal((await meeting(id)).group_org, stored, name);
+      }
+    });
+  });
+
+  test('X1: picking another lab and then the stored lab again sends the stored text (the stored option is chosen by its mark)', async () => {
+    const id = await make({ title: 'Lab Back', date: await day(91), start: '10:00', end: '12:00', instruments: [{ id: F.scope }], groupOrg: 'BioLab' });
+    await sql("UPDATE meetings SET group_org='BioLab\r', group_discount_pct=6 WHERE id=?", [id]);
+    await openEdit(id);
+    await page.selectOption(`${T} #bke-group`, { value: 'BioLab' });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.querySelector('#bke-group').selectedOptions[0].hasAttribute('data-stored')), false);
+    await page.evaluate(() => { const s = document.querySelector('#bke-group'); s.querySelector('option[data-stored]').selected = true; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await page.waitForTimeout(100);
+    assert.equal(await page.evaluate(() => document.querySelector('#bke-group').selectedOptions[0].hasAttribute('data-stored')), true);
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal((await meeting(id)).group_org, 'BioLab\r');
+  });
+
+  test('X1 audit: a text area holding carriage returns keeps what is stored on an unrelated edit (project notes)', async () => {
+    await sql("INSERT INTO projects (code, title, status, notes) VALUES ('X1-A', 'Audit Project', 'Active', 'line one\r\nline two\rthree')");
+    const pid = await page.evaluate(() => DB.row("SELECT id FROM projects WHERE code='X1-A'").id);
+    await page.evaluate((i) => { UI.closeAllModals(); document.body.insertAdjacentHTML('beforeend', `<button id="spec-open" data-act="edit-project" data-id="${i}"></button>`); document.getElementById('spec-open').click(); document.getElementById('spec-open').remove(); }, pid);
+    await page.waitForSelector(`${T} #ep-title`);
+    await page.fill(`${T} #ep-tags`, 'audit');
+    await page.click(`${T} [data-act="ep-save"]`);
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate((i) => DB.row('SELECT notes FROM projects WHERE id=?', [i]).notes, pid), 'line one\r\nline two\rthree');
+  });
+
+  test('X5: a booking start stored as "9:7" shows a hint beside the box, is left alone while untouched, and is cleared by typing in the box and clearing it', async () => {
+    const id = await make({ title: 'Not A Time', date: await day(92), start: '09:00', end: '10:00' });
+    await sql("UPDATE meetings SET start_time='9:7', end_time='' WHERE id=?", [id]);
+    await openEdit(id);
+    assert.equal(await page.inputValue(`${T} #bke-start`), '');
+    const hint = await page.evaluate(() => document.querySelector('#bke-start').parentElement.querySelector('.stored-time-hint').textContent);
+    assert.equal(hint, 'Stored: 9:7 — not a time; type a time to replace it.');
+    assert.equal(await page.evaluate(() => !!document.querySelector('#bke-end').parentElement.querySelector('.stored-time-hint')), false, 'a blank stored end has no hint');
+    await page.fill(`${T} #bke-title`, 'Not A Time (renamed)');
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal((await meeting(id)).start_time, '9:7', 'untouched: as stored');
+    // type a time, then clear the box: that is a decision to clear
+    await openEdit(id);
+    await page.fill(`${T} #bke-start`, '09:30');
+    assert.equal(await page.evaluate(() => document.querySelector('#bke-start').parentElement.querySelector('.stored-time-hint').hidden), true, 'the hint goes once there is a time');
+    await page.fill(`${T} #bke-start`, '');
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.equal((await meeting(id)).start_time, '');
+  });
+
+  test('X5: a staff window stored "9:7"-"11:00": clearing only the End box clears the whole window; the hint names the stored text', async () => {
+    const id = await make({ title: 'Window Clear', date: await day(93), start: '09:00', end: '12:00', instruments: [{ id: F.scope }], staff: [{ id: F.sid, start: '09:00', end: '11:00' }] });
+    await sql("UPDATE meeting_staff SET start_time='9:7', end_time='11:00' WHERE meeting_id=?", [id]);
+    await openEdit(id);
+    const hint = await text(`${T} #bke-bom-staff .stored-time-hint`);
+    assert.equal(hint, 'Start time. Stored: 9:7 — not a time; type a time to replace it.');
+    await page.fill(`${T} .bom-staff-end[data-id="${F.sid}"]`, '');
+    await page.waitForTimeout(100);
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.deepEqual(await page.evaluate((i) => { const r = DB.row('SELECT start_time, end_time FROM meeting_staff WHERE meeting_id=?', [i]); return [r.start_time, r.end_time]; }, id), ['', '']);
+  });
+
+  test('X5: the other way round (End stored "9:7", Start cleared) clears the window too', async () => {
+    const id = await make({ title: 'Window Clear 2', date: await day(94), start: '09:00', end: '12:00', instruments: [{ id: F.scope }], staff: [{ id: F.sid, start: '09:00', end: '11:00' }] });
+    await sql("UPDATE meeting_staff SET end_time='9:7' WHERE meeting_id=?", [id]);
+    await openEdit(id);
+    await page.fill(`${T} .bom-staff-start[data-id="${F.sid}"]`, '');
+    await page.waitForTimeout(100);
+    await save();
+    assert.equal(await lastToast(), 'Booking updated');
+    assert.deepEqual(await page.evaluate((i) => { const r = DB.row('SELECT start_time, end_time FROM meeting_staff WHERE meeting_id=?', [i]); return [r.start_time, r.end_time]; }, id), ['', '']);
+  });
+
+  test('X4: Today\'s Agenda lists "9:00", "10:00" and "23:30" in time order on the Dashboard card', async () => {
+    const d = await day(0);
+    const a = await make({ title: 'Agenda Late', date: d, start: '23:00', end: '23:30' });
+    const b = await make({ title: 'Agenda Nine', date: d, start: '09:00', end: '09:30' });
+    await make({ title: 'Agenda Ten', date: d, start: '10:00', end: '10:30' });
+    await sql("UPDATE meetings SET start_time='9:00' WHERE id=?", [b]);
+    await sql("UPDATE meetings SET start_time='23:30', end_time='23:45' WHERE id=?", [a]);
+    await page.evaluate(() => { App.route('dashboard'); });
+    await page.waitForTimeout(250);
+    const order = await page.evaluate(() => [...document.querySelectorAll('.milestone-quick-row')].map((r) => (r.querySelector('.font-medium') || {}).textContent).filter((t) => /^Agenda /.test(t)));
+    assert.deepEqual(order, ['Agenda Nine', 'Agenda Ten', 'Agenda Late']);
+  });
+
+  test('X8: a cancelled booking carries the same badge (label, class, tooltip) on the Dashboard card and in Today\'s Agenda, charged or not', async () => {
+    for (const retained of [1, 0]) {
+      const id = await make({ title: `Badge ${retained}`, date: await day(0), start: '07:00', end: '07:30', instruments: [{ id: F.scope }] });
+      await sql('UPDATE meetings SET is_cancelled=1, billing_retained=? WHERE id=?', [retained, id]);
+    }
+    await page.evaluate(() => { App.route('dashboard'); });
+    await page.waitForTimeout(250);
+    const badge = (rootSel, title) => page.evaluate(([root, t]) => {
+      const row = [...document.querySelectorAll(root)].find((r) => r.textContent.includes(t));
+      const b = row.querySelector('.badge');
+      return { label: b.textContent.trim(), cls: b.className, tip: b.getAttribute('data-tooltip'), dim: /row-retired/.test(row.className) };
+    }, [rootSel, title]);
+    const card = {}; const dialog = {};
+    for (const r of [1, 0]) card[r] = await badge('.milestone-quick-row', `Badge ${r}`);
+    await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<button id="spec-agenda" data-act="open-today-modal"></button>'); document.getElementById('spec-agenda').click(); document.getElementById('spec-agenda').remove(); });
+    await page.waitForSelector('.modal[data-agenda="today"]');
+    for (const r of [1, 0]) dialog[r] = await badge('.modal[data-agenda="today"] .meeting-box', `Badge ${r}`);
+    for (const r of [1, 0]) {
+      assert.equal(card[r].label, dialog[r].label);
+      assert.equal(card[r].cls, dialog[r].cls);
+      assert.equal(card[r].tip, dialog[r].tip);
+      assert.equal(card[r].dim, dialog[r].dim, 'both dim the row');
+    }
+    assert.equal(card[1].label, 'Cancelled · charged');
+    assert.equal(card[0].label, 'Cancelled');
+    assert.notEqual(card[1].tip, card[0].tip);
   });
 });
