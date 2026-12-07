@@ -48,7 +48,7 @@
         <li>The confocal costs <strong>100/hour</strong>.</li>
         <li>The rate of the staff member is <strong>95/hour</strong>.</li>
         <li>The lab of the researcher has a fixed <strong>5% discount</strong>.</li>
-        <li>The lab has no pricing tier. <strong>Internal overhead %</strong> is 10 and <strong>External overhead %</strong> is 5.</li>
+        <li>The lab has no pricing tier. The internal overhead is 10% and the external overhead is 5%, as in the demo sandbox.</li>
         <li>Tax is <strong>17%</strong>.</li>
       </ul>
       <p>At the end of this chapter, the total of this booking is <strong>383.47</strong>.</p>
@@ -142,10 +142,10 @@
       <p>The facility adds overhead to the figure after discount. One overhead percent applies to a booking. The lab of the booking decides the percent.</p>
       <ol class="steps">
         <li>If the lab has a <strong>pricing tier</strong>, use the single percent of that tier as the overhead percent. The app adds nothing to it.</li>
-        <li>If the lab has no tier, add <strong>Internal overhead %</strong> and <strong>External overhead %</strong> to get the overhead percent.<br><code>overhead percent = internal % + external %</code></li>
+        <li>If the lab has no tier, add the internal overhead and the external overhead to get the overhead percent.<br><code>overhead percent = internal % + external %</code></li>
         <li>Apply the overhead percent to the figure after discount. Do not apply it to the subtotal.</li>
       </ol>
-      <p>You cannot edit the two values of the second step in Settings. On a new installation both values are 0, so a lab with no tier has no overhead. The only way to give a lab an overhead percent is to assign a pricing tier to the lab.</p>
+      <p>You cannot edit the two values of the second step in Settings. The <strong>Billing Rates</strong> card shows their sum. On a new installation both values are 0, so a lab with no tier has no overhead. On a new installation, the only way to give a lab an overhead percent is to assign a pricing tier to the lab. The demo sandbox has the values 10 and 5.</p>
       <p>The lab in the example has no pricing tier. The overhead percent is 10% + 5% = 15%.</p>
       <div class="callout math"><p><strong>🧮 The math.</strong> <code>overhead = figure after discount × overhead percent = 285 × 15% = 42.75</code><br><code>figure before tax = 285 + 42.75 = 327.75</code><br>The same result in one step: <code>285 × 1.15 = 327.75</code></p></div>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Internal and external overhead rates exist because many facilities charge a different overhead depending on whether the booking's lab is part of the same institution or an outside customer. Pricing tiers do the same job with a named rate a facility can set up per lab instead of only that internal/external split — useful once a facility has more than two overhead rates in practice (a subsidized-partner rate, say). A facility that never sets up a tier for any lab never sees this choice: every booking simply uses the Internal+External fallback, exactly as before tiers existed. See <a href="settings-admin.html#billing-rates">Billing Rates</a> for where the fallback percentage is shown.</p></div>
@@ -199,7 +199,7 @@
         </table>
       </div>
       <div class="callout try" data-layer="explain">
-        <p><strong>🧪 Try it.</strong> Open the demo sandbox (Settings → Open Demo Sandbox). Open any existing booking on a project whose lab is <strong>Bio-Photonics Lab</strong> — it carries the demo's standing 5% discount. Note the instrument's hourly rate and the booking length, work out the instrument line and the 5% discount by hand, then open the booking's breakdown panel and check your numbers against it.</p>
+        <p><strong>🧪 Try it.</strong> Open the demo sandbox (Settings → Open Demo Sandbox). Open any existing booking whose Group / Lab is <strong>Bio-Photonics Lab</strong> — it carries the demo's standing 5% discount. Note the instrument's hourly rate and the booking length, work out the instrument line and the 5% discount by hand, then open the booking's breakdown panel and check your numbers against it.</p>
       </div>
     </section>
 

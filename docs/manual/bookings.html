@@ -50,7 +50,7 @@
         <li>In a day, the app sorts the events that have a time first, from earliest to latest. The events that have no time follow. A milestone has no time of its own, so it always follows.</li>
         <li><strong>Prev</strong> and <strong>Next</strong> move the view back or forward. They move one month in Month view and one week in Week or Timeline view. <strong>Today</strong> returns to the current month or week.</li>
         <li><strong>Agenda</strong> is a separate button next to <strong>Today</strong>. It opens the <strong>Today's Agenda</strong> dialog. The dialog lists only the bookings and milestones of today (see <a href="dashboard.html#todays-agenda">Dashboard &amp; Today's Agenda</a>).</li>
-        <li>Click an event to open it. A booking opens for editing (see <a href="#edit-a-booking">Editing an existing booking</a>). A milestone opens its own edit dialog. In this chapter, "empty space" means any place that is not an event.</li>
+        <li>Click an event to open it. A booking opens in the <strong>Edit Booking</strong> dialog (see <a href="#edit-a-booking">Editing an existing booking</a>). A milestone opens its own edit dialog. In this chapter, "empty space" means any place that is not an event.</li>
       </ul>
 
       <figure class="shot">
@@ -107,7 +107,7 @@
         <li>Select the view that you want (see <a href="#calendar-views">Month, Week, and Timeline</a>).</li>
         <li>Click the empty space for the date or hour that you want. The <strong>New Booking</strong> dialog opens with the values of your click.</li>
       </ol>
-      <p>Do not click a booking. A booking opens for editing (see <a href="#edit-a-booking">Editing an existing booking</a>).</p>
+      <p>Do not click a booking. A booking opens in the <strong>Edit Booking</strong> dialog (see <a href="#edit-a-booking">Editing an existing booking</a>).</p>
       <figure class="shot">
         <img src="../screenshots/50-calendar-date.png" alt="A calendar day chip on the exact day that was clicked to start the booking" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
@@ -131,7 +131,7 @@
             <tr><td><strong>Repeat</strong> (optional)</td><td>Leave the field blank to book one date. Fill it in to create bookings at equal intervals in one save (see <a href="#repeat-a-booking">Repeating a booking</a>).</td></tr>
             <tr><td><strong>Project</strong> (optional)</td><td>Select the project for the session. Leave the field blank for a facility-wide session with no project. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm. Click <strong>Add Anyway</strong> to book onto the project.</td></tr>
             <tr><td><strong>Grant</strong> (optional)</td><td>If your facility tracks research grants separately from projects, select a grant for billing reconciliation. Leave the field blank if no grant applies to the booking.</td></tr>
-            <tr><td><strong>Group / Lab</strong></td><td>Select the lab for the booking. The lab decides the standing discount of the booking. The lab also decides which people the <strong>Assign People</strong> list shows (see <a href="#group-lab-gate">The Group/Lab gate</a>).</td></tr>
+            <tr><td><strong>Group / Lab</strong></td><td>Select the lab for the booking. The lab decides the group discount of the booking. The lab also decides which people the <strong>Assign People</strong> list shows (see <a href="#group-lab-gate">The Group/Lab gate</a>).</td></tr>
             <tr><td><strong>Category</strong> (optional)</td><td>Select the kind of session, for example a sync, a consult, training, or an assisted session (see <a href="#booking-categories">Booking categories</a>).</td></tr>
             <tr><td><strong>Tags</strong> (optional)</td><td>Type or select tags for the specifics of the session (see <a href="#booking-categories">Booking categories</a>).</td></tr>
             <tr><td><strong>Assign People</strong>, <strong>Assign Instruments</strong> and <strong>Assign Facility Staff</strong></td><td>Add the attendees, the instruments and the facility staff (see <a href="#pickers">The three pickers and how badges work</a>).</td></tr>
@@ -203,10 +203,10 @@
       </div>
 
       <h3 id="lab-discount">The lab and its discount</h3>
-      <p>The <strong>Group / Lab</strong> field decides which standing discount of a lab applies to the cost of the booking (see <a href="settings-admin.html#group-discounts">Settings, Admin Mode &amp; Discounts</a>). The field offers the labs of the people in the directory and the labs on the list of labs. In an edit, it also offers the lab that the booking already has.</p>
+      <p>The <strong>Group / Lab</strong> field decides which group discount of a lab applies to the cost of the booking (see <a href="settings-admin.html#group-discounts">Settings, Admin Mode &amp; Discounts</a>). The field offers the labs of the people in the directory and the labs on the list of labs. In an edit, it also offers the lab that the booking already has.</p>
       <ul>
-        <li>A new booking gets the standing discount of its lab.</li>
-        <li>An edited booking keeps the discount that the app saved with it. If you change the lab, the booking gets the standing discount of the new lab.</li>
+        <li>A new booking gets the group discount of its lab.</li>
+        <li>An edited booking keeps the discount that the app saved with it. If you change the lab, the booking gets the group discount of the new lab.</li>
         <li>Without Admin Mode, you cannot set a manual discount. You also cannot revoke or re-apply the discount of a lab.</li>
       </ul>
 
@@ -286,7 +286,8 @@
         <li>Click <strong>Yes</strong> if the booking uses only that instrument. The <strong>Assign Instruments</strong> list locks, so you cannot add a second instrument. To unlock the list, remove the badge of the instrument.</li>
         <li>Click <strong>No</strong> if you want to add more instruments to the booking.</li>
       </ul>
-      <p>The dialog has a <strong>Don't ask me again</strong> check box. Select it before you answer. Then the app does not ask again for future bookings. Your answer still applies to this booking. If you click <strong>Yes</strong>, the list locks. If you click <strong>No</strong>, the list stays unlocked. Later bookings always have an unlocked list.</p>
+      <p>The dialog has a <strong>Don't ask me again</strong> check box. Select it before you answer. Then the app does not ask again for future bookings.</p>
+      <p>Your answer still applies to this booking. If you click <strong>Yes</strong>, the list locks. If you click <strong>No</strong>, the list stays unlocked. Later bookings always have an unlocked list.</p>
       <div class="callout tip">
         <p><strong>💡 Note.</strong> To turn the prompt on again, open <strong>Settings → Preferences</strong>. Turn on <strong>Ask about single-instrument bookings</strong>. See <a href="settings-admin.html#preferences">Settings, Admin Mode &amp; Discounts</a>.</p>
       </div>
