@@ -303,6 +303,15 @@ they have already worked — and the billing line behind it — completely intac
 
 ## AI Assistant Connection (MCP Server)
 
+**What it is called, and where to find it**
+
+| Part | Name | Where |
+|---|---|---|
+| The card in the app | **Assistant Connection** | **Settings** screen. Its switch is **Assistant Connection (this browser only)**. |
+| The extension for Claude Desktop | **Core Facility Tracker Connector** | The file [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Once installed, Claude Desktop lists it under **Settings → Desktop app → Extensions**. |
+
+Setup steps: the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html#set-up). To check it works, ask Claude Desktop: *"Is Core Facility Tracker connected?"*
+
 The app comes with an optional **MCP server**. MCP (Model Context Protocol) is the open standard AI
 assistant apps use to talk to other programs; an MCP server is the small program that gives an
 assistant a set of tools. This one gives an assistant the tracker's own actions, so you can ask
