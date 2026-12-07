@@ -3170,7 +3170,7 @@
     // milestones.id values are inserted explicitly below) unless the caller explicitly asks for a
     // reset. clearAllData() is safe to call here because IS_DEMO already guarantees this is the
     // demo database, never a real facility's.
-    if (!force && hasAnyDataLocal()) return true;
+    if (!force && hasAnyDataLocal()) { shiftDemoDates(); return true; }
 
     await clearAllData();
 
@@ -4053,8 +4053,73 @@
     newTrainingRows.forEach((r) => run('INSERT INTO person_instrument_training (person_id, instrument_id, level, trained_on, trainer_id, expires_on, note) VALUES (?,?,?,?,?,?,?)', r));
     // --- 1.13 end ---
 
+    // The day these dates were counted from, so a later visit can move them to that day (shiftDemoDates).
+    setConfig(DEMO_ANCHOR_KEY, global.UI.today());
     markDirty();
     return true;
+  }
+
+  /* The demo sandbox keeps its data between visits (a return visit keeps the practice work), so the dates the seed counted from
+     "today" grew old: a week later every upcoming booking was in the past and every milestone overdue. On each later open of the
+     demo tab, every date in the sandbox is moved forward by the number of days since it was last brought up to date, so each one
+     keeps its distance from today: a booking that was "tomorrow" is tomorrow again, a milestone 5 days overdue is still 5 days
+     overdue, and what a person added while practising moves with it. Demo only (the first statement refuses anything else), and it
+     is the app's own action on its own sandbox, as the seeding is.
+     Which values: every column whose NAME says it holds a day or a moment (`date`, `*_date`, `*_at`, `*_on`, `at`) in every table,
+     found from the database itself so a new table is covered; only a value that starts with a real calendar day (YYYY-MM-DD) is
+     changed, and only that part of it: a time after it ("2026-03-01 09:00:00", an ISO timestamp) stays as it is. A blank stays blank.
+     Project codes such as "PRJ-2026-001" are names and are not in any such column. */
+  const DEMO_ANCHOR_KEY = 'demo_anchor_day';
+  const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})/;
+  const DATE_COLUMN_RE = /^(date|at)$|_(date|at|on)$/;
+  // A calendar day as a local Date at midnight, or null when the text is not a real day.
+  function localDay(text) {
+    const m = DAY_RE.exec(String(text || ''));
+    if (!m) return null;
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return (d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3])) ? d : null;
+  }
+  // Days from one calendar day to another. Math.round absorbs the one-hour difference a daylight-saving change makes.
+  function daysBetween(from, to) { return Math.round((to.getTime() - from.getTime()) / 86400000); }
+  // The same text with its leading day moved by `days` calendar days (new Date(y, m, d + days) rolls months and years over).
+  function shiftDayText(text, days) {
+    const d = localDay(text);
+    if (!d) return text;
+    return global.UI.ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)) + String(text).slice(10);
+  }
+  // A sandbox seeded by a version that did not record its day: the seed backdates project 1 (code PRJ-2026-001) to 100 days before
+  // the seeding day, so that day can be read back. When the project is gone or was changed, the dates are left where they are.
+  function inferDemoAnchor() {
+    const p = row("SELECT created_at FROM projects WHERE id = 1 AND code = 'PRJ-2026-001'");
+    const d = p && localDay(p.created_at);
+    return d ? global.UI.ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 100)) : null;
+  }
+  function shiftDemoDates() {
+    if (!global.IS_DEMO) return 0;
+    // A second demo tab is read-only (the first one holds the database): it leaves the dates to the tab that can write.
+    if (multiTabGuard.isReadOnly()) return 0;
+    const today = global.UI.today();
+    const anchorText = getConfig(DEMO_ANCHOR_KEY, null) || inferDemoAnchor();
+    const anchor = localDay(anchorText);
+    const days = anchor ? daysBetween(anchor, localDay(today)) : 0;
+    if (days === 0) { if (anchorText !== today) setConfig(DEMO_ANCHOR_KEY, today); return 0; }
+    transaction(() => {
+      const tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((t) => t.name);
+      tables.forEach((table) => {
+        const q = '"' + table.replace(/"/g, '""') + '"';
+        rows(`SELECT name FROM pragma_table_info(${"'" + table.replace(/'/g, "''") + "'"})`).map((c) => c.name)
+          .filter((col) => DATE_COLUMN_RE.test(col))
+          .forEach((col) => {
+            const c = '"' + col.replace(/"/g, '""') + '"';
+            rows(`SELECT rowid AS rid, ${c} AS v FROM ${q} WHERE ${c} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'`).forEach((r) => {
+              const next = shiftDayText(r.v, days);
+              if (next !== r.v) run(`UPDATE ${q} SET ${c} = ? WHERE rowid = ?`, [next, r.rid]);
+            });
+          });
+      });
+      setConfig(DEMO_ANCHOR_KEY, today);
+    });
+    return days;
   }
 
   // Same emptiness check as js/app.js's hasAnyData(), duplicated locally rather than reaching
@@ -4173,6 +4238,7 @@
     renameBookingCategory,
     removeBookingCategory,
     seedSampleData,
+    shiftDemoDates,
     clearAllData
   };
 
