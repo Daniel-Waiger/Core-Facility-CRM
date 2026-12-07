@@ -2452,11 +2452,12 @@
      touched can be read as they WERE (they cannot be read before the command ran without reading everything, and not during the preview, where
      they are already changed). Same rules: read-only, the app's own function, the dry run of an outside caller only, a throw leaves the result as it
      was and drops the preview, and what it returns goes to the person's copy alone. Being synchronous it cannot be interleaved with anything else
-     that writes. */
+     that writes. "Read-only" is enforced, not asked for: `settle` runs inside its own `DB.preview`, so whatever it writes is rolled back with the rest (and a
+     DB.transaction() it opens is refused), whether it returns or throws. */
   function settleAfter(c, partial) {
     if (!c.settle || partial === undefined) return partial;
     try {
-      return c.settle(partial);
+      return global.DB.preview(() => c.settle(partial));
     } catch (_) {
       return undefined;
     }
