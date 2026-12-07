@@ -1,0 +1,297 @@
+/* sync-fake-db.js — an in-memory stand-in for the database port the device-sync engine talks to.
+ *
+ * docs/plans/device-sync-architecture.md, section 14.3, is the contract; js/db.js implements it for the real app (phase 2).
+ * This file implements the SAME contract over plain objects, so the engine can be run under Node, twice or three times over one
+ * pretend cloud, with no browser and no IndexedDB. It behaves as the real one was reported to behave, including the awkward
+ * parts:
+ *
+ *   • The save counter moves by one on every save of a person's change and never otherwise. A save that holds only the app's
+ *     own upgrade writes does not move it, although hasUnsavedChanges() is true while such a save is waiting.
+ *   • snapshot() saves anything pending and returns { bytes, rev, uploads }.
+ *   • replaceDatabase checks the bytes before touching anything (code 'bad-database'). With `expectRev` it first saves anything
+ *     pending and then refuses (code 'local-changed') unless the counter is that number. `alsoSet` may be an object or a
+ *     function of the counter the replace will store (the old counter plus one), called once, synchronously, before the swap;
+ *     its keys must start with "sync:" (code 'bad-key').
+ *     IT WORKS IN TWO STEPS: the bytes, the counter and the `alsoSet` keys are stored together; only AFTER that are attachments
+ *     removed (those not on `uploadNames` or in `addUploads`; none when `uploadNames` is left out) and written (`addUploads`).
+ *     A tab can die between the two, and the second step can fail on its own.
+ *   • A read-only tab refuses snapshot, replaceDatabase and every syncStore write with an error carrying dbReadOnly: true.
+ *   • syncStore copies what it is given (as IndexedDB does), so an engine that changes an object after storing it is caught.
+ *   • onPersisted listeners are told of every save that moved the counter, the engine's own replace included.
+ *
+ * What is stored outlives a tab: `fake.open()` gives one tab's view (the port itself, plus what only a test uses: edit, flush,
+ * addUpload …). Opening again after killing the first is "the tab died and the app was opened again": unsaved changes are gone,
+ * everything stored is as it was left.
+ *
+ * `fake.problems` collects things no engine may ever do (it must stay empty); `fake.replaces` records every replace.
+ */
+'use strict';
+
+const KIND = 'fake-core-db';
+
+function encode(content) {
+  return new TextEncoder().encode(JSON.stringify(content));
+}
+
+function coded(code, message) {
+  const e = new Error(message);
+  e.code = code;
+  return e;
+}
+
+function readOnlyError() {
+  const e = new Error('This tab is read-only: another tab is the one that saves.');
+  e.dbReadOnly = true;
+  return e;
+}
+
+// Reads database bytes; throws code 'bad-database' for anything that is not one.
+function decode(bytes) {
+  let content = null;
+  try { content = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)); } catch (_) { content = null; }
+  if (!content || content.kind !== KIND || !Array.isArray(content.records) || !Array.isArray(content.files)) {
+    throw coded('bad-database', 'Not a valid backup file — its database could not be opened.');
+  }
+  return content;
+}
+
+const isCryptoKey = (v) => Object.prototype.toString.call(v) === '[object CryptoKey]';
+const isPlain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+// What IndexedDB does to a value it stores: a deep copy. Key objects are kept (they can be stored, not read); a function cannot
+// be stored at all.
+function cloneStored(v) {
+  if (typeof v === 'function') throw new Error('DataCloneError: a function cannot be stored.');
+  if (v === null || typeof v !== 'object') return v;
+  if (isCryptoKey(v)) return v;
+  if (v instanceof Uint8Array) return v.slice();
+  if (Array.isArray(v)) return v.map(cloneStored);
+  const out = {};
+  for (const k of Object.keys(v)) out[k] = cloneStored(v[k]);
+  return out;
+}
+
+function summarize(content) {
+  return {
+    counts: { projects: content.records.length, people: 0, instruments: 0, meetings: 0, milestones: 0 },
+    newestBooking: content.newest || '',
+  };
+}
+
+function createFakeDb(options = {}) {
+  const stored = {
+    bytes: encode({ kind: KIND, schema: 1, records: (options.records || []).slice(), files: [], newest: options.newest || '' }),
+    rev: 0,
+    uploads: new Map(),     // storage key → Blob
+    sync: new Map(),        // 'sync:…' → value
+  };
+  const fake = {
+    stored,
+    problems: [],
+    replaces: [],           // one entry per replace whose first step (the data) went through
+    memoryOnly: !!options.memoryOnly,
+    // Called synchronously at the instant of every replace, before anything is swapped:
+    // { expectRev, rev, state, before, after } (the counter and the sync state as stored at that instant).
+    onReplace: null,
+    records: () => decode(stored.bytes).records.slice(),
+    files: () => decode(stored.bytes).files.slice(),
+    uploadNames: () => Array.from(stored.uploads.keys()),
+    state: () => cloneStored(stored.sync.get('sync:state')),
+    open,
+  };
+
+  function open({ tab = null, readOnly = false } = {}) {
+    let mem = decode(stored.bytes);
+    let dirty = false;          // a person's change is waiting to be saved
+    let upgradeDirty = false;   // only the app's own upgrade writes are waiting
+    let ro = !!readOnly;
+    const listeners = new Set();
+    const faults = [];       // { op, error, left }
+    const tick = (text) => { if (tab) tab.tick(text); };
+    const dead = () => !!(tab && tab.dead);
+
+    function takeFault(op) {
+      for (let i = 0; i < faults.length; i++) {
+        const f = faults[i];
+        if (f.op !== op) continue;
+        f.left -= 1;
+        if (f.left > 0) continue;
+        faults.splice(i, 1);
+        return f;
+      }
+      return null;
+    }
+
+    async function run(op, perform) {
+      tick('db.' + op + ':before');
+      const f = takeFault(op);
+      if (f) throw f.error;
+      await Promise.resolve();
+      if (dead()) tick('db.' + op);
+      const out = perform();
+      tick('db.' + op + ':after');
+      return out;
+    }
+
+    function notify(rev) {
+      if (dead()) return;
+      for (const fn of Array.from(listeners)) fn(rev);
+    }
+
+    // A save. A person's change: the bytes and the counter go to storage together, the counter moves by one, and the listeners
+    // are told. Only upgrade writes: the bytes are stored, the counter stays, nobody is told.
+    function flush() {
+      if (!dirty && !upgradeDirty) return false;
+      if (ro) { fake.problems.push('a read-only tab tried to save'); return false; }
+      stored.bytes = encode(mem);
+      const moved = dirty;
+      dirty = false; upgradeDirty = false;
+      if (moved) { stored.rev += 1; notify(stored.rev); }
+      return true;
+    }
+
+    function needSyncKey(key) {
+      if (typeof key !== 'string' || !key.startsWith('sync:')) throw coded('bad-key', 'syncStore keys start with "sync:".');
+    }
+
+    const session = {
+      /* ------------------------------------------------ the port (plan section 14.3, plus what today's DB already has) */
+      localRev: () => stored.rev,
+      hasUnsavedChanges: () => dirty || upgradeDirty,
+      snapshot: () => run('snapshot', () => {
+        if (ro) throw readOnlyError();
+        flush();
+        return { bytes: stored.bytes.slice(), rev: stored.rev, uploads: Array.from(stored.uploads.keys()) };
+      }),
+
+      async replaceDatabase(bytes, opts = {}) {
+        tick('db.replaceDatabase:before');
+        const f = takeFault('replaceDatabase');
+        if (f) throw f.error;
+        if (ro) throw readOnlyError();
+        // Everything is checked before anything is touched.
+        const content = decode(bytes);
+        const { uploadNames, addUploads, alsoSet, expectRev } = opts;
+        if (uploadNames !== undefined && (!Array.isArray(uploadNames) || !uploadNames.every((n) => typeof n === 'string' && n))) throw new Error('uploadNames must be a list of names.');
+        const adds = addUploads === undefined ? new Map() : addUploads;
+        if (!(adds instanceof Map)) throw new Error('addUploads must be a Map.');
+        for (const [name, blob] of adds) if (typeof name !== 'string' || !(blob instanceof Blob)) throw new Error('addUploads maps a name to a Blob.');
+        // With expectRev, anything pending is saved first; then the counter is compared.
+        const conditional = expectRev !== undefined && expectRev !== null;
+        if (conditional) flush();
+        await Promise.resolve();
+        if (dead()) tick('db.replaceDatabase');
+
+        // ---- step one: the data, the counter and the sync keys, in one synchronous step ----
+        if (conditional && stored.rev !== expectRev) throw coded('local-changed', 'The database changed since the copy was fetched.');
+        const rev = stored.rev + 1;
+        let extra = {};
+        if (typeof alsoSet === 'function') extra = alsoSet(rev);
+        else if (alsoSet !== undefined && alsoSet !== null) extra = alsoSet;
+        if (!isPlain(extra)) throw coded('bad-key', 'alsoSet must give an object.');
+        if (typeof extra.then === 'function') throw coded('bad-key', 'alsoSet must answer at once, not later.');
+        for (const k of Object.keys(extra)) needSyncKey(k);
+        const extraCopy = cloneStored(extra);
+        const record = {
+          expectRev: conditional ? expectRev : null, discardedUnsaved: dirty, removed: [], kept: [], added: [], rewritten: [],
+          before: mem.records.slice(), after: content.records.slice(), attachmentsDone: false,
+        };
+        if (fake.onReplace) fake.onReplace({ expectRev: record.expectRev, rev: stored.rev, state: cloneStored(stored.sync.get('sync:state')), before: record.before, after: record.after });
+        stored.bytes = Uint8Array.from(bytes);
+        stored.rev = rev;
+        for (const k of Object.keys(extraCopy)) stored.sync.set(k, extraCopy[k]);
+        mem = content;
+        dirty = false; upgradeDirty = false;
+        fake.replaces.push(record);
+        notify(rev);
+
+        // ---- step two, afterwards: the attachments. The tab can die here, and this step can fail by itself. ----
+        tick('db.replaceDatabase:stored');
+        const f2 = takeFault('replaceDatabase.attachments');
+        if (f2) throw f2.error;
+        if (uploadNames !== undefined) {
+          const wanted = new Set(uploadNames.concat(Array.from(adds.keys())));
+          for (const name of Array.from(stored.uploads.keys())) {
+            if (wanted.has(name)) record.kept.push(name);
+            else { stored.uploads.delete(name); record.removed.push(name); }
+          }
+        }
+        for (const [name, blob] of adds) {
+          if (stored.uploads.has(name)) record.rewritten.push(name);
+          stored.uploads.set(name, blob);
+          record.added.push(name);
+        }
+        if (record.rewritten.length) fake.problems.push('a replace rewrote attachments that were already stored: ' + record.rewritten.join(', '));
+        if (uploadNames === undefined) fake.problems.push('a replace did not say which attachments the new database needs');
+        else for (const name of uploadNames) if (!stored.uploads.has(name)) fake.problems.push('a replace left a listed attachment missing: ' + name);
+        record.attachmentsDone = true;
+        tick('db.replaceDatabase:after');
+        return { rev };
+      },
+
+      onPersisted(fn) { listeners.add(fn); return () => { listeners.delete(fn); }; },
+
+      syncStore: {
+        get: (key) => run('syncStore.get', () => { needSyncKey(key); return cloneStored(stored.sync.get(key)); }),
+        set: (key, value) => run('syncStore.set', () => {
+          needSyncKey(key);
+          if (ro) throw readOnlyError();
+          stored.sync.set(key, cloneStored(value));
+        }),
+        del: (key) => run('syncStore.del', () => {
+          needSyncKey(key);
+          if (ro) throw readOnlyError();
+          stored.sync.delete(key);
+        }),
+      },
+
+      inspectBytes: (bytes) => run('inspectBytes', () => summarize(decode(bytes))),
+      isMemoryOnly: () => fake.memoryOnly,
+      listUploadNames: () => run('listUploadNames', () => Array.from(stored.uploads.keys())),
+      getUpload: (name) => run('getUpload', () => stored.uploads.get(name)),
+      saveUpload: (name, blob) => run('saveUpload', () => {
+        if (typeof name !== 'string' || !(blob instanceof Blob)) throw new Error('saveUpload takes a name and a Blob.');
+        stored.uploads.set(name, blob);
+      }),
+      deleteUpload: (name) => run('deleteUpload', () => { stored.uploads.delete(name); }),
+      liveSummary: () => summarize(mem),
+      get isReadOnly() { return ro; },
+
+      /* ------------------------------------------------ what only a test uses */
+      tab,
+      // A person's change: one more record. Saved at once unless told otherwise (then it sits "unsaved" until flush()).
+      edit(tag, { save = true } = {}) { mem.records.push(tag); dirty = true; if (save) flush(); },
+      flush,
+      records: () => mem.records.slice(),
+      // The app's own upgrade writes, waiting to be saved: hasUnsavedChanges() is true, and saving them will not move the counter.
+      upgradeWrite() { mem.schema += 1; upgradeDirty = true; },
+      // The same, already saved.
+      migrate() { mem.schema += 1; stored.bytes = encode(mem); },
+      // An attachment: the stored file, and the record that refers to it.
+      addUpload(name, bytes, type = 'application/octet-stream') {
+        stored.uploads.set(name, new Blob([bytes], { type }));
+        mem.files.push(name);
+        dirty = true;
+        flush();
+      },
+      removeUpload(name) {
+        stored.uploads.delete(name);
+        mem.files = mem.files.filter((n) => n !== name);
+        dirty = true;
+        flush();
+      },
+      files: () => mem.files.slice(),
+      setReadOnly(v) { ro = !!v; },
+      // The nth coming call of `op` throws `error`. op: snapshot, replaceDatabase (before anything is stored),
+      // replaceDatabase.attachments (after the data is stored), syncStore.get, syncStore.set, syncStore.del, inspectBytes,
+      // listUploadNames, getUpload, saveUpload, deleteUpload.
+      fail(op, error, { nth = 1 } = {}) { faults.push({ op, error, left: nth }); },
+      clearFaults() { faults.length = 0; },
+    };
+    return session;
+  }
+
+  return fake;
+}
+
+module.exports = { createFakeDb, encode, decode, cloneStored, coded, KIND };
