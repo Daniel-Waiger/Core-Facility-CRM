@@ -111,6 +111,14 @@
   // fixed sentence for the code (see "what the assistant is told").
   const failNotes = new WeakMap();
   const note = (errors, err, message) => { failNotes.set(err, { message }); errors.push(err); };
+  // Wording for the assistant made of the code's own words and a list of stored texts, as pieces (see noteText): the words stay words and each
+  // stored text is looked at alone. `pieces('Choose one of: ', ['A', 'B'], '.')` reads "Choose one of: A, B." once the texts have been looked at.
+  const pieces = (before, stored, after) => {
+    const out = [before];
+    stored.forEach((t, i) => { if (i) out.push(', '); out.push({ stored: t }); });
+    out.push(after);
+    return out;
+  };
 
   /* ---------------- Input checking (a small JSON Schema subset) ----------------
      Supported: type (string | integer | number | boolean | array | object, or a list of those plus
@@ -253,6 +261,14 @@
       // `assistantOmit(data)`: the keys of the data that are left out of that answer, for the data it is given (a day-by-day
       // list replaces a sentence that holds the request's own dates, see bookings.conflicts).
       assistantOmit: typeof def.assistantOmit === 'function' ? def.assistantOmit : null,
+      // `assistantFixed`: { place: true | [words] } — text that the CODE wrote, not a record and not the caller (a kind, a fixed sentence, a weekday,
+      // the explanation of a list). A text at that place (a key, or a path of keys from the data, `^` in front for the whole path; a list is
+      // not a step) that is one of the words (or any text, with `true`) is given as it is: it holds nothing stored and nothing sent, so there
+      // is nothing in it to hide, and hiding by value what the assistant already knows to expect would only tell it a value (ruling D1).
+      // For a command whose answer is built (a change, a fromRequest lookup) anything else at the place is left out, as everywhere.
+      assistantFixed: def.assistantFixed && typeof def.assistantFixed === 'object'
+        ? Object.fromEntries(Object.keys(def.assistantFixed).map((k) => [k, def.assistantFixed[k] === true ? true : [].concat(def.assistantFixed[k]).filter((w) => typeof w === 'string')]))
+        : {},
       // Closed by default: a misspelled field must be refused, not silently ignored — an AI that
       // sends `attendees` where the command reads `attendeeIds` should hear about it.
       input: deepFreeze(closeSchema(JSON.parse(JSON.stringify(def.input)), def.name, 'input')),
@@ -1207,7 +1223,7 @@
 
   /* ---- the index of what is to be hidden ---- */
 
-  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), addresses: new Set(), empty: true }; }
+  function newIndex() { return { trie: new Map(), phones: new Set(), tails: new Set(), addresses: new Set(), maxLocal: 0, empty: true }; }
 
   /* The forms a number is compared in. A number without its leading zeros, and with up to three digits (a country code) taken
      off the front, each at least 8 digits long, and each again without ITS leading zero (the trunk "0" that stands after a
@@ -1280,7 +1296,7 @@
     if (at < 1) return;
     const plus = t.slice(0, at).indexOf('+');
     const base = plus > 0 ? t.slice(0, plus) + t.slice(at) : t;
-    if (base.length >= MIN_CONTACT_LENGTH) idx.addresses.add(base);
+    if (base.length >= MIN_CONTACT_LENGTH) { idx.addresses.add(base); idx.maxLocal = Math.max(idx.maxLocal, base.indexOf('@')); }
     if (base !== t) addKey(idx, base, 'id');
   }
 
@@ -1376,7 +1392,16 @@
   const JSON_KEY_VALUE = /("(?:email|mobile|phone|work_?id|orcid|other_?id)"\s*:\s*")((?:[^"\\]|\\.)*)/gi;
   const DIGIT_RUN = /\d+(?:[ \-().\/]{1,3}\d+)*/g;
   const ADDRESS_CHAR = /[A-Za-z0-9._%+\-@]/;
-  const PLUS_ADDRESS = /([a-z0-9._%\-'\u2018\u2019\u02bc]*[a-z0-9])\+([a-z0-9._%+\-]*)(@[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9])/g;
+  /* A mailbox written with a "+tag" (see addAddress), found without a pattern that can backtrack: from each "@" that has a domain after it,
+     walk LEFT over the tag characters to the "+" signs, and from each "+" walk left again over mailbox characters (a "+" ends them) to the
+     places the local part may begin: the start of that run of characters and the place after each apostrophe in it (an apostrophe in front is
+     a quotation mark as easily as part of the mailbox). A local part longer than any stored mailbox (and never longer than MAX_MAILBOX) is not
+     a mailbox, so its first character is not a start, but an apostrophe near enough to the "+" still is: ten thousand apostrophes in front
+     of the address do not hide it. Every character is walked by one "@" and one "+" at most, so the cost is linear in the text. */
+  const MAILBOX_CHAR = /[a-z0-9._%\-'\u2018\u2019\u02bc]/;
+  const TAG_CHAR = /[a-z0-9._%+\-]/;
+  const DOMAIN_AT = /[a-z0-9\-]+(?:\.[a-z0-9\-]+)*[a-z0-9]/y;
+  const MAX_MAILBOX = 256;
   const MAX_GLUED_GROUP = 512;      // a run of digits longer than this is not a few numbers written together
 
   // Latin letters and digits read as one script, any other letter as another: where the script changes ("בEMP-77123") a
@@ -1428,6 +1453,36 @@
     }
     if (open && V[sb] === ')') sb += 1;
     return [sa, sb];
+  }
+
+  // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org. Linear in the text (see PLUS_ADDRESS above).
+  function plusAddresses(V, idx, span) {
+    const maxLocal = Math.min(MAX_MAILBOX, Math.max(64, idx.maxLocal));
+    for (let at = V.indexOf('@'); at !== -1; at = V.indexOf('@', at + 1)) {
+      DOMAIN_AT.lastIndex = at + 1;
+      const dm = DOMAIN_AT.exec(V);
+      if (!dm) continue;
+      const end = at + 1 + dm[0].length;
+      const domain = V.slice(at, end);
+      let a = at;
+      while (a > 0 && TAG_CHAR.test(V[a - 1])) a -= 1;
+      for (let q = V.indexOf('+', a); q !== -1 && q < at; q = V.indexOf('+', q + 1)) {
+        if (q === 0 || !/[a-z0-9]/.test(V[q - 1])) continue;
+        const starts = [];
+        let s = q; let tooLong = false;
+        while (s > 0 && MAILBOX_CHAR.test(V[s - 1])) {
+          if (q - s >= maxLocal) { tooLong = true; break; }
+          s -= 1;
+          if (/['\u2018\u2019\u02bc]/.test(V[s])) starts.push(s + 1);
+        }
+        if (!tooLong) starts.push(s);
+        for (let i = starts.length - 1; i >= 0; i--) {
+          const k = starts[i];
+          if (k >= q) continue;
+          if (idx.addresses.has(V.slice(k, q).replace(APOSTROPHES, '\'') + domain)) { span(k, end); break; }
+        }
+      }
+    }
   }
 
   // The spans of `view` that hold a contact value, as spans of the original string.
@@ -1491,20 +1546,7 @@
         });
       }
     }
-    if (idx.addresses.size && V.includes('+') && V.includes('@')) {
-      // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org.
-      PLUS_ADDRESS.lastIndex = 0;
-      let m;
-      while ((m = PLUS_ADDRESS.exec(V))) {
-        // The local part may start after an apostrophe that is only a quotation mark ("'alice.levi+x@lab.org'"): each start is tried.
-        const local = m[1].replace(APOSTROPHES, '\'');
-        const starts = [0];
-        // (a few starts at most, and none in a run too long to be a mailbox, so a text full of apostrophes costs no more than any other)
-        for (let k = 0; k < local.length && local.length <= 256 && starts.length < 8; k++) if (local[k] === '\'') starts.push(k + 1);
-        const from = starts.find((k) => k < local.length && idx.addresses.has(local.slice(k) + m[3]));
-        if (from !== undefined) span(m.index + from, m.index + m[0].length);
-      }
-    }
+    if (idx.addresses.size && V.includes('+') && V.includes('@')) plusAddresses(V, idx, span);
     if (idx.phones.size && /\d/.test(V)) {
       DIGIT_RUN.lastIndex = 0;
       let run;
@@ -1778,20 +1820,36 @@
   const DROP = Symbol('dropped');
   const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+  // Is the text at this place one the code wrote (see `assistantFixed` in define)?
+  function fixedAt(def, path, v) {
+    const fixed = def && def.assistantFixed;
+    if (!fixed) return false;
+    for (const spec of Object.keys(fixed)) {
+      const whole = spec.charAt(0) === '^';
+      const at = whole ? spec.slice(1) : spec;
+      if (!(whole ? path === at : (path === at || path.endsWith('.' + at)))) continue;
+      const allowed = fixed[spec];
+      if (allowed === true || allowed.includes(v)) return true;
+    }
+    return false;
+  }
+  const stepOf = (path, k) => (path ? path + '.' + k : k);
+
   // The data of a change, or of a lookup that works its answer out from the request: only what cannot hold a caller's
   // text (see above). `keep` names the keys whose text comes from stored records alone.
-  function constructData(v, st, def, depth, key) {
+  function constructData(v, st, def, depth, key, path) {
     if (typeof v === 'number' || typeof v === 'boolean' || v === null) return v;
     if (typeof v === 'string') {
       if (key === 'field') { const f = safeField(v, def && def.input); return f || DROP; }
       if (hasOwn(FIXED_WORDS, key) && FIXED_WORDS[key].has(v)) return v;
+      if (fixedAt(def, path || '', v)) return v;
       if ((DATE_ONLY.test(v) && isCalendarDay(v)) || TIME_RE.test(v)) return v;
       if (def && def.assistantKeep.includes(key)) return scrubString(v, st.idx, st.cache);
       return DROP;
     }
     if (!v || typeof v !== 'object' || depth > 64) return DROP;
     if (Array.isArray(v)) {
-      const items = v.map((x) => constructData(x, st, def, depth + 1, key)).filter((x) => x !== DROP);
+      const items = v.map((x) => constructData(x, st, def, depth + 1, key, path)).filter((x) => x !== DROP);
       return v.length && !items.length ? DROP : items;
     }
     const out = {};
@@ -1802,18 +1860,30 @@
         else out[k] = x === undefined ? null : x;
         return;
       }
-      const x = constructData(v[k], st, def, depth + 1, k);
+      const x = constructData(v[k], st, def, depth + 1, k, stepOf(path || '', k));
       if (x !== DROP) out[k] = x;
     });
     return out;
   }
 
+  /* A name shown for a person or an instrument (a retired one reads "Name (Retired)"): the stored name is a text of its own and the suffix is
+     the code's, so the name alone is looked at. Scrubbed as one string, "Shalev (Retired)" would hide "ShalevRetired" and so tell the
+     assistant that a person's Other ID is exactly the name and the word (a word of the answer joined to stored text, the sixth review). */
+  const RETIRED_SUFFIX = ' (Retired)';
+  function scrubDisplay(v, st) {
+    if (v.length > RETIRED_SUFFIX.length && v.endsWith(RETIRED_SUFFIX)) return scrubString(v.slice(0, -RETIRED_SUFFIX.length), st.idx, st.cache) + RETIRED_SUFFIX;
+    return scrubString(v, st.idx, st.cache);
+  }
+
   // The data of a lookup: stored records, the five fields hidden by key and every contact value hidden by value.
-  function scrubTree(value, st, depth) {
-    if (typeof value === 'string') return scrubString(value, st.idx, st.cache);
+  function scrubTree(value, st, depth, def, path, key) {
+    if (typeof value === 'string') {
+      if (fixedAt(def, path || '', value)) return value;
+      return key === 'displayName' || key === 'piName' ? scrubDisplay(value, st) : scrubString(value, st.idx, st.cache);
+    }
     if (!value || typeof value !== 'object') return value;
     if (depth > 64) return HIDDEN_MARK;
-    if (Array.isArray(value)) return value.map((v) => scrubTree(v, st, depth + 1));
+    if (Array.isArray(value)) return value.map((v) => scrubTree(v, st, depth + 1, def, path, key));
     const out = {};
     Object.keys(value).forEach((k) => {
       const v = value[k];
@@ -1821,7 +1891,7 @@
         const empty = v === null || v === undefined || v === false || (typeof v === 'string' && v.trim() === '');
         out[k] = empty ? v : HIDDEN_MARK;
       } else {
-        out[k] = scrubTree(v, st, depth + 1);
+        out[k] = scrubTree(v, st, depth + 1, def, stepOf(path || '', k), k);
       }
     });
     return out;
@@ -1855,14 +1925,14 @@
         let source = full.data;
         const omit = def && def.assistantOmit && !lookup && source && typeof source === 'object' ? def.assistantOmit(source) : null;
         if (omit && omit.length) { source = Object.assign({}, source); omit.forEach((k) => { delete source[k]; }); }
-        const d = lookup ? scrubTree(source, st, 0) : constructData(source, st, def, 0, 'data');
+        const d = lookup ? scrubTree(source, st, 0, def, '', 'data') : constructData(source, st, def, 0, 'data', '');
         if (d !== DROP) out.data = d;
       }
       if (full.dryRun) out.dryRun = true;
     } else if (full.errors) {
       out.errors = full.errors.map((e) => {
         const note = failNotes.get(e);
-        const err = { code: safeCode(e.code), message: note ? scrubString(note.message, st.idx, st.cache) : (hasOwn(SAYS, e.code) ? SAYS[e.code] : SAYS_OTHER) };
+        const err = { code: safeCode(e.code), message: note ? noteText(note.message, st) : (hasOwn(SAYS, e.code) ? SAYS[e.code] : SAYS_OTHER) };
         const f = e.field ? safeField(e.field, def && def.input) : '';
         if (f) err.field = f;
         return err;
@@ -1886,9 +1956,18 @@
     return out;
   }
 
+  /* The wording a command gives for the assistant (`assistant: { message }`). A text is hidden by value as ONE string, so a sentence that joins the
+     code's own words to a stored text (a list of labs) would let a contact value across the joint hide the stored text and so tell the assistant what
+     it is. A command that puts stored text in its wording gives it in PIECES: an array whose strings are the code's own words (given as they are) and
+     whose `{ stored: text }` are stored texts, each hidden by value on its own (`pieces` below builds one). */
+  function noteText(message, st) {
+    if (!Array.isArray(message)) return scrubString(message, st.idx, st.cache);
+    return message.map((p) => (typeof p === 'string' ? p : scrubString(String(p && p.stored), st.idx, st.cache))).join('');
+  }
+
   function askedOf(q, note, st) {
     const code = safeCode(q.code);
-    const a = { code, title: q.title, message: note && note.message ? scrubString(note.message, st.idx, st.cache) : (hasOwn(ASKS, askKey(code)) ? ASKS[askKey(code)] : ASKS_OTHER), confirmText: q.confirmText };
+    const a = { code, title: q.title, message: note && note.message ? noteText(note.message, st) : (hasOwn(ASKS, askKey(code)) ? ASKS[askKey(code)] : ASKS_OTHER), confirmText: q.confirmText };
     if (q.cancelText) a.cancelText = q.cancelText;
     if (q.danger) a.danger = true;
     return a;
@@ -2209,7 +2288,7 @@
         if (o.current != null && (value === o.current || value === String(o.current).trim())) return o.current;
         if (allowed.includes(value)) return value;
         return stop('invalid-value', `"${value}" is not on the ${o.label || o.field} list. Choose one of: ${allowed.join(', ')}`, o.field,
-          { assistant: { message: `That value is not on the list for this field. Choose one of: ${allowed.join(', ')}.` } });
+          { assistant: { message: pieces('That value is not on the list for this field. Choose one of: ', allowed, '.') } });
       },
 
       /* "Selectable = not retired OR already selected here" (CLAUDE.md, "History is preserved").

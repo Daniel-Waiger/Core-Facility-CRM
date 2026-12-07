@@ -495,11 +495,16 @@
   /* moved from app.js findBookingConflicts — faithfully, rule for rule (BK-05…BK-12, FB-26…28).
      The only change: "now" for the advance-notice rule is the command's h.now() (G13), not the
      wall clock, so it is testable and the same instant the rest of the command sees. */
-  function findConflicts({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }, now) {
+  /* Each clash is { kind, text, ...the stored facts it is made of }. `text` is the sentence a person reads (the dialog's advisory, the refusal
+     create gives) and is exactly the words it always was. The rest is what the sentence was built from, kept apart: the stored names and
+     titles as texts of their own, the times, and the limits as NUMBERS. A caller that must not be told stored text and numbers inside ONE
+     string (the assistant while contact details are hidden, ruling D1) is given these pieces instead of the sentence, so a word of the
+     sentence joined to a stored name, or a stored limit, can never be hidden as part of a contact value. */
+  function findClashes({ date, start, end, excludeId, instrumentIds, staffIds, skipNotice }, now) {
     if (!start || !end) return [];
     if (UI.timeToMinutes(end) != null && UI.timeToMinutes(start) != null &&
         UI.timeToMinutes(end) <= UI.timeToMinutes(start)) {
-      return ['End time must be after the start time'];
+      return [{ kind: 'end-before-start', text: 'End time must be after the start time' }];
     }
     // is_cancelled=0: a cancelled booking has given its slot back, so it never blocks a new one.
     const overlapSql = 'm.date = ? AND m.id != ? AND m.is_cancelled = 0 AND m.start_time != \'\' AND m.end_time != \'\' AND NOT (m.end_time <= ? OR m.start_time >= ?)';
@@ -510,7 +515,7 @@
         FROM meeting_instruments mi JOIN meetings m ON m.id = mi.meeting_id JOIN instruments i ON i.id = mi.instrument_id
         WHERE mi.instrument_id IN (${placeholders(instrumentIds)}) AND ${overlapSql}`,
       [...instrumentIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
+      ).forEach((r) => conflicts.push({ kind: 'instrument-booked', text: `${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`, instrument: r.name, title: r.title, start: r.start_time, end: r.end_time }));
     }
     // BK-08: staff overlap is checked on the whole booking window, not the person's own window.
     if (staffIds && staffIds.length) {
@@ -519,7 +524,7 @@
         FROM meeting_staff ms JOIN meetings m ON m.id = ms.meeting_id JOIN people p ON p.id = ms.person_id
         WHERE ms.person_id IN (${placeholders(staffIds)}) AND ${overlapSql}`,
       [...staffIds, date, excludeId || 0, start, end]
-      ).forEach((r) => conflicts.push(`${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`));
+      ).forEach((r) => conflicts.push({ kind: 'staff-booked', text: `${r.name} is already booked ${r.start_time}–${r.end_time} on "${r.title}"`, staff: r.name, title: r.title, start: r.start_time, end: r.end_time }));
     }
     // Per-instrument constraints: minimum and maximum duration, minimum gap, minimum notice.
     if (instrumentIds && instrumentIds.length && date) {
@@ -529,10 +534,10 @@
         FROM instruments WHERE id IN (${placeholders(instrumentIds)})`, instrumentIds);
       rows.forEach((inst) => {
         if (inst.min_duration_mins > 0 && durationMins < inst.min_duration_mins) {
-          conflicts.push(`${inst.name} requires a minimum booking duration of ${inst.min_duration_mins} minutes`);
+          conflicts.push({ kind: 'min-duration', text: `${inst.name} requires a minimum booking duration of ${inst.min_duration_mins} minutes`, instrument: inst.name, minutes: inst.min_duration_mins });
         }
         if (inst.max_duration_mins > 0 && durationMins > inst.max_duration_mins) {
-          conflicts.push(`${inst.name} allows a maximum booking duration of ${inst.max_duration_mins} minutes`);
+          conflicts.push({ kind: 'max-duration', text: `${inst.name} allows a maximum booking duration of ${inst.max_duration_mins} minutes`, instrument: inst.name, minutes: inst.max_duration_mins });
         }
         if (inst.min_gap_mins > 0) {
           const neighbors = DB.rows(`
@@ -550,7 +555,7 @@
             if (nStart >= endMin && nStart - endMin < inst.min_gap_mins) return true;
             return false;
           });
-          if (gapViolation) conflicts.push(`${inst.name} requires at least ${inst.min_gap_mins} minutes between bookings`);
+          if (gapViolation) conflicts.push({ kind: 'min-gap', text: `${inst.name} requires at least ${inst.min_gap_mins} minutes between bookings`, instrument: inst.name, minutes: inst.min_gap_mins });
         }
         if (!skipNotice && inst.min_notice_hours > 0) {
           const t = /^\d{1,2}:\d{2}$/.test(start) ? start : '00:00';
@@ -559,7 +564,7 @@
           if (!isNaN(startDt.getTime())) {
             const noticeHours = (startDt.getTime() - now.getTime()) / 3600000;
             if (noticeHours < inst.min_notice_hours) {
-              conflicts.push(`${inst.name} requires at least ${inst.min_notice_hours} hours advance notice`);
+              conflicts.push({ kind: 'min-notice', text: `${inst.name} requires at least ${inst.min_notice_hours} hours advance notice`, instrument: inst.name, hours: inst.min_notice_hours });
             }
           }
         }
@@ -567,6 +572,26 @@
     }
     return conflicts;
   }
+  // The sentences only: what every caller but the assistant's constructed copy uses.
+  const findConflicts = (args, now) => findClashes(args, now).map((c) => c.text);
+
+  // What a clash is, in words that hold no stored text and no number: the `says` that goes with each `kind` in the assistant's copy.
+  const CLASH_SAYS = {
+    'end-before-start': 'The end time must be after the start time.',
+    'instrument-booked': 'The instrument is already booked in an overlapping slot that day.',
+    'staff-booked': 'The staff member is already booked in an overlapping slot that day.',
+    'min-duration': 'The booking is shorter than the instrument\'s minimum booking duration, given in minutes.',
+    'max-duration': 'The booking is longer than the instrument\'s maximum booking duration, given in minutes.',
+    'min-gap': 'The booking is closer to another booking on the instrument than its minimum gap, given in minutes.',
+    'min-notice': 'The booking starts sooner than the instrument\'s minimum advance notice, given in hours.'
+  };
+  // A clash as the assistant is told it while contact details are hidden: the kind, the fixed sentence for it, then the stored names and
+  // titles, the times and the limits, each a value of its own.
+  const clashPieces = (c) => {
+    const out = { kind: c.kind, says: CLASH_SAYS[c.kind] };
+    ['instrument', 'staff', 'title', 'start', 'end', 'minutes', 'hours'].forEach((k) => { if (c[k] !== undefined) out[k] = c[k]; });
+    return out;
+  };
 
   /* moved from app.js instrumentStatusAdvisory — plain text now (G11); whoever renders it escapes.
      B10 / BK-20 / CT-01: an instrument marked Maintenance or Down is bookable, but only after a
@@ -577,6 +602,15 @@
       `SELECT name, status FROM instruments WHERE id IN (${placeholders(instIds)}) AND status IN ('Maintenance','Down')`,
       instIds
     ).map((r) => `${r.name} is currently marked "${r.status}"`);
+  }
+
+  // The same instruments, as the assistant is told of them while contact details are hidden: each name and each status as a text of its own.
+  function instrumentStatusPieces(instIds) {
+    if (!instIds || !instIds.length) return [];
+    return DB.rows(
+      `SELECT name, status FROM instruments WHERE id IN (${placeholders(instIds)}) AND status IN ('Maintenance','Down')`,
+      instIds
+    ).map((r) => ({ instrument: r.name, status: r.status }));
   }
 
   // moved from app.js categoryStaffAdvisory.
@@ -650,15 +684,25 @@
      shows `list` (and the same `text` as its message), so the advisory a person reads before Save
      is the sentence Save then refuses with. A single date is worded exactly as it always was; a
      series is "Conflicts on N date(s) — <date>: <clash>; <clash> | <date>: …". Empty when free. */
-  function occurrenceConflicts(dates, check, now) {
+  function occurrenceConflicts(dates, check, now, pieces) {
+    // `pieces` (the assistant's copy while contact details are hidden) adds each clash as its pieces beside the sentence; nothing else changes.
     if (dates.length === 1) {
-      const conflicts = findConflicts(Object.assign({ date: dates[0] }, check), now);
-      return { list: conflicts, text: conflicts.join('; '), byDate: conflicts.length ? [{ date: dates[0], conflicts }] : [] };
+      const found = findClashes(Object.assign({ date: dates[0] }, check), now);
+      const conflicts = found.map((c) => c.text);
+      const day = { date: dates[0], conflicts };
+      if (pieces) day.clashes = found.map(clashPieces);
+      return { list: conflicts, text: conflicts.join('; '), byDate: conflicts.length ? [day] : [], clashes: pieces ? day.clashes : undefined };
     }
     const lines = []; const byDate = [];
     dates.forEach((d) => {
-      const c = findConflicts(Object.assign({ date: d }, check), now);
-      if (c.length) { lines.push(`${d}: ${c.join('; ')}`); byDate.push({ date: d, conflicts: c }); }
+      const found = findClashes(Object.assign({ date: d }, check), now);
+      if (found.length) {
+        const c = found.map((x) => x.text);
+        lines.push(`${d}: ${c.join('; ')}`);
+        const day = { date: d, conflicts: c };
+        if (pieces) day.clashes = found.map(clashPieces);
+        byDate.push(day);
+      }
     });
     const text = lines.length ? `Conflicts on ${lines.length} date(s) — ${lines.join(' | ')}` : '';
     return { list: text ? [text] : [], text, byDate };
@@ -866,13 +910,19 @@
     name: 'bookings.conflicts',
     title: 'Check Booking Conflicts',
     fromRequest: true,
-    // Built from stored bookings, instruments and people; the staff and repeat advisories repeat the category and the repeat
-    // settings and are not given to an assistant whose contacts are hidden.
-    assistantKeep: ['conflicts', 'instrumentStatus'],
-    // A series' sentence ("Conflicts on N date(s) — <date>: …") holds the dates the caller sent, and a date can spell the tail of a stored number,
-    // so it never sits inside text that is hidden by value: the assistant gets `byDate` instead, each date (as sent, in a field of its own) with
-    // the clashes of that day, which are worded from stored records only.
-    assistantOmit: (data) => (data && data.occurrences > 1 ? ['conflicts'] : []),
+    // While contact details are hidden NO sentence of this answer reaches the assistant: a sentence joins its fixed words to stored text
+    // ("on" + the title "1220 review") and to stored numbers (a limit of 1440 minutes), and scrubbed as one string either can be hidden as a
+    // contact value, so what the assistant reads from it would depend on a value it can only guess (ruling D1, sixth review). The clashes come
+    // as `clashes` (and `byDate[].clashes`), each a kind, a fixed sentence for the kind and its pieces: a stored instrument, staff, title and
+    // time as a text of its own (hidden by value on its own, which is what `assistantKeep` names) and the limits as numbers. The instruments
+    // marked Maintenance or Down come as `unavailable`, each a name and a status. The staff and repeat advisories repeat the request and are
+    // not given.
+    assistantKeep: ['instrument', 'staff', 'title', 'start', 'end', 'status'],
+    assistantFixed: {
+      kind: Object.keys(CLASH_SAYS),
+      says: Object.values(CLASH_SAYS)
+    },
+    assistantOmit: () => ['conflicts', 'instrumentStatus'],
     description: 'Check whether a time slot is free, without saving anything. Lists every clash: an instrument or facility staff member already booked in an overlapping slot that day (cancelled bookings never block), and each instrument\'s own limits (minimum and maximum booking length, minimum gap between bookings, minimum advance notice). Also warns about instruments marked Maintenance or Down and about a category that needs a facility staff member. A booking without a start and end time never holds a slot, and a cancelled booking holds none, so neither ever clashes with anything. Pass `excludeId` when checking an existing booking\'s new times so it does not clash with itself. With no start or end yet, only the warnings are returned. To check a repeating booking, give `repeatUntil` (and `repeatWeeks`) as you would when creating it: every date in the series is checked, and the clashes come back worded exactly as creating the series would refuse them, with each date named. A repeat that could not be created (an end date before the start, or more than the limit of bookings) is not an error here: the reason comes back in `repeatAdvisory` and only the first date is checked. `byDate` (present only when there is a clash) lists each day that has one, with that day\'s clashes. While the person has not allowed the assistant to see contact details, the answer is terse: the staff and repeat warnings are not returned, and the clashes of a repeating booking come back day by day in `byDate` only, not as one sentence.',
     readOnly: true,
     input: {
@@ -921,8 +971,12 @@
         if (problem) repeatAdvisory = problem.message;
         else dates = plan.dates;
       }
-      const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now());
+      // Only the assistant whose contact details are hidden is also given the pieces (see assistantKeep above); everyone else reads what they always read.
+      const pieces = h.ctx.contactsHidden === true;
+      const clash = occurrenceConflicts(dates, { start, end, excludeId: input.excludeId, instrumentIds, staffIds, skipNotice }, h.now(), pieces);
       const data = { timesGiven: !!(start && end), occurrences: dates.length, conflicts: clash.list, instrumentStatus, staffAdvisory, repeatAdvisory };
+      // (A series has no flat list: its clashes are in byDate, day by day.)
+      if (pieces) { if (clash.clashes) data.clashes = clash.clashes; data.unavailable = instrumentStatusPieces(instrumentIds); }
       if (clash.byDate.length) data.byDate = clash.byDate;       // only a day that has a clash is listed
       return { message: !start || !end ? '' : (clash.text || 'No conflicts with existing bookings.'), data };
     }

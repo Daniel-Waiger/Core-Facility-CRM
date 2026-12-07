@@ -95,9 +95,13 @@
     return { items: items.map(map), total: list.length, truncated: offset + items.length < list.length, offset };
   }
   // A capped section of a detail view.
-  function section(q, map) {
+  function section(q, map, h, sortBy) {
     const total = DB.row(`SELECT COUNT(*) AS c ${q.from} ${q.where}`, q.params).c;
-    const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ${SECTION_CAP}`, q.params);
+    // Sorted by a name: while contacts are hidden the whole set is read and sorted by what is shown BEFORE the cap, because the cap would
+    // otherwise keep the rows whose stored names rank first (see byShown).
+    const hide = !!(h && sortBy && h.ctx.contactsHidden);
+    let found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order}${hide ? '' : ` LIMIT ${SECTION_CAP}`}`, q.params);
+    if (hide) found = byShown(h, found, sortBy.key, sortBy.id).slice(0, SECTION_CAP);
     return { items: found.map(map), total, truncated: total > found.length };
   }
   // Does this text appear in any of these values? Compared folded on both sides.
@@ -116,29 +120,51 @@
   // The same for a comparison of a stored text with a text asked for: the stored text as it reads to the assistant.
   const same = (a, b, h) => fold(h.shown(a)) === fold(b);
 
+  /* The order of a list that is sorted by a NAME or a CODE. The database sorts by the stored text, and while the assistant's contacts are hidden
+     that text can hold a contact value that reads "[hidden]" to it: two records whose names differ only inside such a value would come back in
+     the order of the value, which tells the assistant how a hidden value ranks. So, for an assistant whose contacts are hidden (and only then:
+     for everyone else the database's own order stands, untouched), a list is sorted by the text the assistant is SHOWN, ties by id, so the
+     order depends on nothing it cannot read. `key(row)` is the text(s) the row is sorted by, `id(row)` its id. */
+  const asciiLower = (t) => String(t == null ? '' : t).replace(/[A-Z]/g, (c) => c.toLowerCase());
+  function byShown(h, rows, key, id) {
+    if (!h.ctx.contactsHidden) return rows;
+    const keyed = rows.map((r, i) => ({ r, i, k: [].concat(key(r)).map((t) => asciiLower(h.shown(t))), id: id ? id(r) : 0 }));
+    keyed.sort((a, b) => {
+      for (let j = 0; j < a.k.length; j++) { if (a.k[j] < b.k[j]) return -1; if (a.k[j] > b.k[j]) return 1; }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : a.i - b.i;
+    });
+    return keyed.map((x) => x.r);
+  }
+  // A record id given as a filter must exist: asking for the bookings of a person that is not there is a mistake to be told of, not an empty
+  // answer (the same for every lookup, and for an assistant whose contacts are hidden: an id is not a contact value, so the answer says nothing a
+  // caller could not learn from the id's own lookup).
+  function needIds(h, checks) {
+    checks.forEach(([table, id, label, field]) => { if (id != null) h.need(table, id, label, field); });
+  }
+
   /* Joined name lists for a set of bookings, from the join tables. LEFT JOINs: a line whose
      person or instrument no longer exists is reported as missing, not dropped. */
-  function bookingPeople(ids) {
+  function bookingPeople(ids, h) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT mp.meeting_id, mp.person_id, p.name, p.is_retired FROM meeting_people mp LEFT JOIN people p ON p.id = mp.person_id
-             WHERE mp.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, mp.person_id`, ids)
+    byShown(h, DB.rows(`SELECT mp.meeting_id, mp.person_id, p.name, p.is_retired FROM meeting_people mp LEFT JOIN people p ON p.id = mp.person_id
+             WHERE mp.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, mp.person_id`, ids), (r) => r.name, (r) => r.person_id)
       .forEach((r) => out.get(r.meeting_id).push(link(r.person_id, r.name, r.is_retired)));
     return out;
   }
-  function bookingInstruments(ids) {
+  function bookingInstruments(ids, h) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT mi.meeting_id, mi.instrument_id, mi.amount, mi.line_cost, i.name, i.is_retired, i.cost_unit FROM meeting_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
-             WHERE mi.meeting_id IN (${inList(ids)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, ids)
+    byShown(h, DB.rows(`SELECT mi.meeting_id, mi.instrument_id, mi.amount, mi.line_cost, i.name, i.is_retired, i.cost_unit FROM meeting_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
+             WHERE mi.meeting_id IN (${inList(ids)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, ids), (r) => r.name, (r) => r.instrument_id)
       .forEach((r) => out.get(r.meeting_id).push(Object.assign(link(r.instrument_id, r.name, r.is_retired), { costUnit: r.cost_unit || '', amount: Number(r.amount) || 0, lineCost: Number(r.line_cost) || 0 })));
     return out;
   }
-  function bookingStaff(ids) {
+  function bookingStaff(ids, h) {
     const out = new Map(ids.map((id) => [id, []]));
     if (!ids.length) return out;
-    DB.rows(`SELECT ms.meeting_id, ms.person_id, ms.start_time, ms.end_time, ms.line_cost, p.name, p.is_retired FROM meeting_staff ms LEFT JOIN people p ON p.id = ms.person_id
-             WHERE ms.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, ms.person_id`, ids)
+    byShown(h, DB.rows(`SELECT ms.meeting_id, ms.person_id, ms.start_time, ms.end_time, ms.line_cost, p.name, p.is_retired FROM meeting_staff ms LEFT JOIN people p ON p.id = ms.person_id
+             WHERE ms.meeting_id IN (${inList(ids)}) ORDER BY p.name COLLATE NOCASE, ms.person_id`, ids), (r) => r.name, (r) => r.person_id)
       .forEach((r) => {
         // A blank start means the staff member is billed for the whole booking window — not zero.
         const whole = !r.start_time;
@@ -210,7 +236,7 @@
       // The same ORCID search the People screen has: any part of the 16 characters, with or without dashes.
       const queryOrcidPart = String(input.query || '').trim().toLowerCase().replace(/-/g, '');
       const queryDigits = /[a-z@]/i.test(String(input.query || '')) ? '' : String(input.query || '').replace(/\D+/g, '');
-      const list = DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`)
+      const list = byShown(h, DB.rows(`SELECT p.* FROM people p WHERE ${where.join(' AND ')} ORDER BY p.name COLLATE NOCASE, p.id`), (p) => p.name, (p) => p.id)
         // A mobile number is matched on its digits alone, so "050-123 4567" finds "0501234567".
         .filter((p) => has(p.name, p.organization) || (contacts && (has(p.email, p.work_id, p.other_id) || (p.orcid && ((queryOrcid && p.orcid === queryOrcid) || (queryOrcidPart && p.orcid.replace(/-/g, '').toLowerCase().includes(queryOrcidPart)))) || (queryDigits.length >= 4 && String(p.mobile || '').replace(/\D+/g, '').includes(queryDigits)))))
         .filter((p) => input.organization == null || !fold(input.organization) || same(p.organization, input.organization, h));
@@ -225,19 +251,21 @@
   Commands.define({
     name: 'people.get',
     title: 'Get Person',
+    // The status of a training record is a word the code works out (valid, expired, pending), never a stored text: it is not hidden by value.
+    assistantFixed: { 'training.status': true },
     description: 'Everything about one person, by the id from people.find: their details (email, mobile, workId, orcid and otherId read "[hidden]" when the person has one, unless the person has allowed the assistant to see contact details in the app\'s Settings), the projects they are on (and whether they are the PI), which instruments they are trained on and whether each training is valid today, and how many bookings they attended or staffed. Use it to check a person is trained on an instrument before booking it for them. Works for retired people too, flagged as retired.',
     readOnly: true,
     input: { type: 'object', properties: { id: { type: 'integer', description: 'The person\'s id, from people.find.' } }, required: ['id'] },
     run(input, h) {
       const p = h.need('people', input.id, 'Person');
       const today = h.today();
-      const projects = DB.rows(
+      const projects = byShown(h, DB.rows(
         `SELECT pr.id, pr.code, pr.title, pr.status, pr.is_archived, pr.pi_id, pp.role
          FROM project_people pp JOIN projects pr ON pr.id = pp.project_id WHERE pp.person_id = ?
          UNION
          SELECT pr.id, pr.code, pr.title, pr.status, pr.is_archived, pr.pi_id, '' AS role FROM projects pr
          WHERE pr.pi_id = ? AND pr.id NOT IN (SELECT project_id FROM project_people WHERE person_id = ?)
-         ORDER BY 2`, [p.id, p.id, p.id])
+         ORDER BY 2`, [p.id, p.id, p.id]), (r) => r.code, (r) => r.id)
         .map((r) => ({ id: r.id, code: r.code, title: r.title, status: r.status, isArchived: bool(r.is_archived), role: r.role || '', isPi: r.pi_id === p.id }));
       const training = DB.listPersonTraining(p.id).map((t) => ({
         id: t.id, instrument: link(t.instrument_id, t.instrument_name, t.instrument_retired), level: t.level || '',
@@ -292,7 +320,7 @@
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(i.is_retired,0) = 0');
       const has = matcher(input.query, h);
-      const list = DB.rows(`SELECT i.* FROM instruments i WHERE ${where.join(' AND ')} ORDER BY i.name COLLATE NOCASE, i.id`)
+      const list = byShown(h, DB.rows(`SELECT i.* FROM instruments i WHERE ${where.join(' AND ')} ORDER BY i.name COLLATE NOCASE, i.id`), (i) => i.name, (i) => i.id)
         .filter((i) => has(i.name, i.kind, i.location))
         .filter((i) => input.status == null || !fold(input.status) || same(i.status, input.status, h));
       return listResult(pageJs(list, input, instrumentRow), 'instrument');
@@ -308,13 +336,13 @@
     run(input, h) {
       const inst = h.need('instruments', input.id, 'Instrument');
       const today = h.today();
-      const supervisors = DB.rows(`SELECT s.person_id, p.name, p.is_retired, p.is_staff FROM instrument_staff s LEFT JOIN people p ON p.id = s.person_id
-                                   WHERE s.instrument_id = ? ORDER BY p.name COLLATE NOCASE, s.person_id`, [inst.id])
+      const supervisors = byShown(h, DB.rows(`SELECT s.person_id, p.name, p.is_retired, p.is_staff FROM instrument_staff s LEFT JOIN people p ON p.id = s.person_id
+                                   WHERE s.instrument_id = ? ORDER BY p.name COLLATE NOCASE, s.person_id`, [inst.id]), (r) => r.name, (r) => r.person_id)
         .map((r) => (r.name == null ? { id: r.person_id, missing: true } : Object.assign(ref(r.person_id, r.name, r.is_retired), { isStaff: bool(r.is_staff) })));
-      const tierRates = DB.rows(`SELECT r.tier_id, r.cost, t.name, t.is_retired FROM instrument_tier_rates r LEFT JOIN pricing_tiers t ON t.id = r.tier_id
-                                 WHERE r.instrument_id = ? ORDER BY t.name COLLATE NOCASE, r.tier_id`, [inst.id])
+      const tierRates = byShown(h, DB.rows(`SELECT r.tier_id, r.cost, t.name, t.is_retired FROM instrument_tier_rates r LEFT JOIN pricing_tiers t ON t.id = r.tier_id
+                                 WHERE r.instrument_id = ? ORDER BY t.name COLLATE NOCASE, r.tier_id`, [inst.id]), (r) => r.name, (r) => r.tier_id)
         .map((r) => ({ tierId: r.tier_id, tierName: r.name == null ? null : r.name, rate: Number(r.cost) || 0, tierIsRetired: bool(r.is_retired), missing: r.name == null }));
-      const records = DB.listInstrumentTraining(inst.id);
+      const records = byShown(h, DB.listInstrumentTraining(inst.id), (t) => t.person_name, (t) => t.id);
       const validNow = records.filter((t) => DB.trainingActiveOn(t, today)).map((t) => Object.assign(link(t.person_id, t.person_name, t.person_retired) || { id: t.person_id, missing: true }, { level: t.level || '', expiresOn: t.expires_on || '' }));
       const n = (cancelled) => DB.row('SELECT COUNT(*) AS c FROM meetings m JOIN meeting_instruments mi ON mi.meeting_id = m.id WHERE mi.instrument_id = ? AND m.is_cancelled = ?', [inst.id, cancelled]).c;
       return {
@@ -385,8 +413,8 @@
       const where = ['1=1'];
       if (!input.includeArchived) where.push('COALESCE(p.is_archived,0) = 0');
       const has = matcher(input.query, h);
-      const list = DB.rows(`SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired
-                            FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id WHERE ${where.join(' AND ')} ORDER BY p.code COLLATE NOCASE, p.id`)
+      const list = byShown(h, DB.rows(`SELECT p.id, p.code, p.title, p.status, p.is_archived, p.pi_id, pi.name AS pi_name, pi.is_retired AS pi_retired
+                            FROM projects p LEFT JOIN people pi ON pi.id = p.pi_id WHERE ${where.join(' AND ')} ORDER BY p.code COLLATE NOCASE, p.id`), (p) => p.code, (p) => p.id)
         .filter((p) => has(p.code, p.title, p.pi_name))
         .filter((p) => input.status == null || !fold(input.status) || same(p.status, input.status, h));
       return listResult(pageJs(list, input, (p) => ({
@@ -418,22 +446,22 @@
       const team = section({
         select: 'SELECT pp.person_id, pe.name, pe.is_retired, pp.role', from: 'FROM project_people pp LEFT JOIN people pe ON pe.id = pp.person_id',
         where: 'WHERE pp.project_id=?', params: [p.id], order: 'pe.name COLLATE NOCASE, pp.person_id'
-      }, (r) => Object.assign(link(r.person_id, r.name, r.is_retired), { role: r.role || '', isPi: r.person_id === p.pi_id }));
+      }, (r) => Object.assign(link(r.person_id, r.name, r.is_retired), { role: r.role || '', isPi: r.person_id === p.pi_id }), h, { key: (r) => r.name, id: (r) => r.person_id });
       const instruments = section({
         select: 'SELECT pi.instrument_id, i.name, i.is_retired, i.kind, i.status', from: 'FROM project_instruments pi LEFT JOIN instruments i ON i.id = pi.instrument_id',
         where: 'WHERE pi.project_id=?', params: [p.id], order: 'i.name COLLATE NOCASE, pi.instrument_id'
-      }, (r) => Object.assign(link(r.instrument_id, r.name, r.is_retired), r.name == null ? {} : { modality: r.kind || '', status: r.status || '' }));
+      }, (r) => Object.assign(link(r.instrument_id, r.name, r.is_retired), r.name == null ? {} : { modality: r.kind || '', status: r.status || '' }), h, { key: (r) => r.name, id: (r) => r.instrument_id });
 
       const msRows = DB.rows(`SELECT * FROM milestones WHERE project_id=? ORDER BY due_date IS NULL, due_date, id LIMIT ${SECTION_CAP}`, [p.id]);
       const msTotal = DB.row('SELECT COUNT(*) AS c FROM milestones WHERE project_id=?', [p.id]).c;
       const msIds = msRows.map((m) => m.id);
       const owners = new Map(); const msInst = new Map();
       if (msIds.length) {
-        DB.rows(`SELECT mo.milestone_id, mo.person_id, pe.name, pe.is_retired FROM milestone_owners mo LEFT JOIN people pe ON pe.id = mo.person_id
-                 WHERE mo.milestone_id IN (${inList(msIds)}) ORDER BY pe.name COLLATE NOCASE, mo.person_id`, msIds)
+        byShown(h, DB.rows(`SELECT mo.milestone_id, mo.person_id, pe.name, pe.is_retired FROM milestone_owners mo LEFT JOIN people pe ON pe.id = mo.person_id
+                 WHERE mo.milestone_id IN (${inList(msIds)}) ORDER BY pe.name COLLATE NOCASE, mo.person_id`, msIds), (r) => r.name, (r) => r.person_id)
           .forEach((r) => { if (!owners.has(r.milestone_id)) owners.set(r.milestone_id, []); owners.get(r.milestone_id).push(link(r.person_id, r.name, r.is_retired)); });
-        DB.rows(`SELECT mi.milestone_id, mi.instrument_id, i.name, i.is_retired FROM milestone_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
-                 WHERE mi.milestone_id IN (${inList(msIds)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, msIds)
+        byShown(h, DB.rows(`SELECT mi.milestone_id, mi.instrument_id, i.name, i.is_retired FROM milestone_instruments mi LEFT JOIN instruments i ON i.id = mi.instrument_id
+                 WHERE mi.milestone_id IN (${inList(msIds)}) ORDER BY i.name COLLATE NOCASE, mi.instrument_id`, msIds), (r) => r.name, (r) => r.instrument_id)
           .forEach((r) => { if (!msInst.has(r.milestone_id)) msInst.set(r.milestone_id, []); msInst.get(r.milestone_id).push(link(r.instrument_id, r.name, r.is_retired)); });
       }
       const milestones = {
@@ -515,6 +543,7 @@
     },
     run(input, h) {
       checkRange(h, input.from, input.to, MAX_BOOKING_LIST_DAYS);
+      needIds(h, [['projects', input.projectId, 'Project', 'projectId'], ['instruments', input.instrumentId, 'Instrument', 'instrumentId'], ['people', input.personId, 'Person', 'personId']]);
       const where = ['m.date >= ?', 'm.date <= ?']; const params = [input.from, input.to];
       if (input.projectId != null) { where.push('m.project_id = ?'); params.push(input.projectId); }
       if (input.instrumentId != null) { where.push('EXISTS (SELECT 1 FROM meeting_instruments x WHERE x.meeting_id = m.id AND x.instrument_id = ?)'); params.push(input.instrumentId); }
@@ -532,7 +561,7 @@
       const offset = off(input);
       const found = DB.rows(`${q.select} ${q.from} ${q.where} ORDER BY ${q.order} LIMIT ? OFFSET ?`, q.params.concat([lim(input), offset]));
       const ids = found.map((r) => r.id);
-      const ppl = bookingPeople(ids); const ins = bookingInstruments(ids); const stf = bookingStaff(ids);
+      const ppl = bookingPeople(ids, h); const ins = bookingInstruments(ids, h); const stf = bookingStaff(ids, h);
       const res = { items: found.map((r) => bookingSummary(r, ppl, ins, stf)), total, truncated: offset + found.length < total, offset, summary };
       return listResult(res, 'booking');
     }
@@ -548,7 +577,7 @@
       const m = DB.row(`${BOOKING_SELECT}, g.name AS grant_name, g.is_retired AS grant_retired, t.name AS tier_name ${BOOKING_FROM}
                         LEFT JOIN grants g ON g.id = m.grant_id LEFT JOIN pricing_tiers t ON t.id = m.tier_id WHERE m.id = ?`, [input.id]);
       if (!m) h.fail('not-found', `Booking ${input.id} was not found`, 'id');
-      const ppl = bookingPeople([m.id]); const ins = bookingInstruments([m.id]); const stf = bookingStaff([m.id]);
+      const ppl = bookingPeople([m.id], h); const ins = bookingInstruments([m.id], h); const stf = bookingStaff([m.id], h);
       const booking = {
         id: m.id, title: m.title, date: m.date || '', start: m.start_time || '', end: m.end_time || '',
         project: projectRef(m), category: m.category || '', tags: m.tags || '', note: m.note || '', actions: m.actions || '', link: m.link || '',
@@ -584,7 +613,7 @@
       const where = ['1=1'];
       if (!input.includeRetired) where.push('COALESCE(g.is_retired,0) = 0');
       const has = matcher(input.query, h);
-      const list = DB.rows(`SELECT g.* FROM grants g WHERE ${where.join(' AND ')} ORDER BY g.name COLLATE NOCASE, g.id`).filter((g) => has(g.name, g.number));
+      const list = byShown(h, DB.rows(`SELECT g.* FROM grants g WHERE ${where.join(' AND ')} ORDER BY g.name COLLATE NOCASE, g.id`), (g) => g.name, (g) => g.id).filter((g) => has(g.name, g.number));
       return listResult(pageJs(list, input, (g) => Object.assign(ref(g.id, g.name, g.is_retired), { number: g.number || '', note: g.note || '' })), 'grant');
     }
   });
@@ -606,6 +635,7 @@
     },
     run(input, h) {
       checkRange(h, input.from, input.to, 0);
+      needIds(h, [['projects', input.projectId, 'Project', 'projectId']]);
       const where = ['1=1']; const params = [];
       if (input.from) { where.push('se.date >= ?'); params.push(input.from); }
       if (input.to) { where.push('se.date <= ?'); params.push(input.to); }
@@ -638,6 +668,8 @@
   Commands.define({
     name: 'facility.now',
     title: 'Today\'s Date and Time',
+    // The weekdays are the code's own words and the time zone is the machine's: nothing stored, nothing sent.
+    assistantFixed: { weekday: true, timeZone: true },
     description: 'Today\'s date, the weekday, the current local time and time zone, and the dates and weekdays of the next 7 days. Call it before using any relative date ("today", "tomorrow", "Thursday", "next week"), so the date you send is a real calendar day and not a guess.',
     readOnly: true,
     input: { type: 'object', properties: {} },
@@ -696,20 +728,29 @@
   Commands.define({
     name: 'lists.get',
     title: 'Get Allowed Values',
+    // What a list is called and what it says about itself are the code's own words (the values and the details are the facility's).
+    assistantFixed: { about: true, '^name': true, 'lists.name': true },
     description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its "about" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).',
     readOnly: true,
     input: {
       type: 'object',
       properties: { name: { type: 'string', enum: LIST_NAMES, description: 'Which list. Leave out to see every list name.' } }
     },
-    run(input) {
+    run(input, h) {
       if (input.name == null) {
         const lists = LIST_NAMES.map((n) => ({ name: n, about: LISTS[n].about }));
         return { message: `${lists.length} lists`, data: { lists } };
       }
-      const values = LISTS[input.name].get();
+      let values = LISTS[input.name].get();
+      let details = LISTS[input.name].details ? LISTS[input.name].details() : null;
+      // The lists that are kept in order of NAME are put in order of what is shown while contacts are hidden (see byShown); the others
+      // (the built-in lists, in the order they were written; the tags, most used first) do not rank by a name.
+      if (['pricing-tiers', 'labs', 'departments'].includes(input.name)) {
+        values = byShown(h, values, (v) => v, (v) => 0);
+        if (details) details = byShown(h, details, (d) => d.name, (d) => d.id || 0);
+      }
       const data = { name: input.name, about: LISTS[input.name].about, values };
-      if (LISTS[input.name].details) data.details = LISTS[input.name].details();
+      if (details) data.details = details;
       return { message: `${values.length} value${values.length === 1 ? '' : 's'} in ${input.name}`, data };
     }
   });
@@ -727,6 +768,8 @@
   Commands.define({
     name: 'changes.list',
     title: 'Recent Changes',
+    // Who made a change, by which command, to which kind of record: words the code writes (the change history holds them, but they are not a record's text).
+    assistantFixed: { actor: true, command: true, entity: true },
     description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
     readOnly: true,
     input: {
