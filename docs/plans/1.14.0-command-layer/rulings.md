@@ -845,9 +845,10 @@ H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). Th
           DOI and web address). A kept mark inside an identifier changes what
           it reads as and what is done with it: Email Attendees copied the mark into the address, "054 123<RLM> 4567 89" displayed "054 12389 4567",
           "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand; the
-          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. For both, an embedding, override or
-          isolate control INSIDE the value is replaced and flagged, while up to four at either END of the value (the wrapper a copied value comes in)
-          are removed without a flag (RLO + "1234" + PDF stores "1234"). A stored identifier that holds
+          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. For both, an override INSIDE the value is
+          replaced and flagged ("12" + RLO + "34" stores "12_34"). An embedding or isolate control inside the value is replaced and flagged for the
+          assistant and dropped silently for a person ("12" + LRI + "34" + PDI + "56" stores "123456"). For both, up to four direction controls at
+          either END of the value (the wrapper a copied value comes in) are removed without a flag (RLO + "1234" + PDF stores "1234"). A stored identifier that holds
           one is left alone until it is changed. The places that hand an identifier on strip hidden characters first (`UI.withoutHidden`): Email Attendees, the project code copy button and, from
           round 3, every export (the People sheet, the Activity Certificate, a project report's PI and team email, project codes, grant numbers, DOIs and
           web addresses; `idv` in js/exports.js). The stored value is never changed.
@@ -917,8 +918,9 @@ B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agre
          for the booking's own start and end and for each staff window. It can be cleared: typing in the booking's own box and clearing it sends
          the blank. THE BOTH-BLANK RULE (round 3): a booking needs both times or neither, and two blank boxes do not show that one holds a stored
          text. For the booking's own times, when one end is such a kept text and the OTHER end is cleared, both are sent blank. For a staff window,
-         when the window holds such a text and EITHER end is cleared, both are sent blank (the whole booking window), the cleared box being the one
-         that holds the text or the other. A booking with instruments or staff must have times: the dialog says so under the total before Save
+         when the window holds such a text, EITHER end is cleared and BOTH boxes are blank, both are sent blank (the whole booking window), the
+         cleared box being the one that holds the text or the other. A box that holds a time is always sent as it reads: a typed time is
+         never thrown away, and a window left with one end is refused by the command, which the dialog lists under the total before Save. A booking with instruments or staff must have times: the dialog says so under the total before Save
          (`bookings.price`'s `problems`) and marks both boxes, and Save refuses with the command's own answer; the manual says "type a time". A kept
          text beside a typed time is sent as it stands and the command decides. The hint shows the stored text as `UI.visibleText` does (hidden
          characters as markers, `[RLO]`) inside <bdi>, so a stored override cannot reverse its own words. The live clash line and the live price are

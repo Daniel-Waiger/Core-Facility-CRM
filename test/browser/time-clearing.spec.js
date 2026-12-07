@@ -4,8 +4,9 @@
  * beside it says what is stored. The rule these tests pin down, for the booking's own start and end and for a staff member's window:
  *   - untouched, the stored text stays (nothing stored is lost without touching its box);
  *   - the BOTH-BLANK rule: a booking needs both times or neither, so when one end is such a text and the person clears the OTHER end, both
- *     are sent blank. For a staff window it applies when EITHER end is cleared and the window holds such a text: blank in both means the
- *     whole booking;
+ *     are sent blank. For a staff window it applies when the window holds such a text, EITHER end was cleared and BOTH boxes are blank:
+ *     blank in both means the whole booking. A box that holds a time is always sent as it reads, so a typed time is never thrown away
+ *     (a window left with one end is refused by the command, and nothing stored changes);
  *   - a booking with instruments or staff needs times: the dialog says so under the total before Save and marks both boxes, and Save refuses.
  * The expectations below are written out from that rule; they are not read back from the app. The few combinations that depend on how the
  * command treats a stored text beside a typed time (it may keep or refuse) assert only that nothing stored was lost.
@@ -185,9 +186,11 @@ describe('Clearing a stored time that is not a time', { skip }, () => {
         await act(`${T} .bom-staff-end[data-id="${F.staff}"]`, WS.end[ek], ea, WT.end);
         await save();
         const s = wside('start', sk, sa); const e = wside('end', ek, ea);
-        // Either end cleared while the window holds a stored text the boxes cannot show: the whole booking window, both blank.
+        // Both boxes blank, either end cleared, and the window holds a stored text the boxes cannot show: the whole booking window, both blank.
+        // A box that holds a time (shown or typed) is sent as it reads.
         const odd = sk === 'odd' || ek === 'odd';
-        const both = odd && (s.cleared || e.cleared);
+        const blank = (side) => side.kept || side.cleared;
+        const both = odd && (s.cleared || e.cleared) && blank(s) && blank(e);
         const want = both ? ['', ''] : [s.val, e.val];
         const before = [WS.start[sk], WS.end[ek]];
         const after = await window(id);
@@ -260,6 +263,19 @@ describe('Clearing a stored time that is not a time', { skip }, () => {
       assert.equal(await page.evaluate(() => document.querySelector('#bke-bom-staff .stored-time-hint').hidden), false);
       await save();
       assert.deepEqual(await window(id), ['', '']);
+    });
+    test('a staff window: a typed start beside a cleared end is never thrown away: the dialog says the window needs both, and Save refuses', async () => {
+      const id = await make({ start: '09:00', end: '17:00', inst: true, staff: true });
+      await sql("UPDATE meeting_staff SET start_time='9:7', end_time='11:00' WHERE meeting_id=?", [id]);
+      await openEdit(id);
+      await page.fill(`${T} .bom-staff-start[data-id="${F.staff}"]`, '10:30');
+      await page.fill(`${T} .bom-staff-end[data-id="${F.staff}"]`, '');
+      await page.waitForTimeout(150);
+      assert.equal(await page.inputValue(`${T} .bom-staff-start[data-id="${F.staff}"]`), '10:30');
+      assert.match(await text(`${T} #bke-bom-problems`), /billing window needs both a start and an end time, or neither to bill the whole booking/);
+      await save();
+      assert.ok(await page.$(`${T} #bke-title`), 'the refused save leaves the dialog open');
+      assert.deepEqual(await window(id), ['9:7', '11:00']);
     });
     test('a staff window left alone: the hint says kept, and the text stays', async () => {
       const id = await make({ start: '09:00', end: '17:00', inst: true, staff: true });

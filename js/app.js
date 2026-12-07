@@ -1881,15 +1881,17 @@
   }
   /* A staff member's billing window, as a save sends it, from the dialog's stash (`m._bom.staffWindows[id]`: what the boxes show, what is
      stored, and which box the person has typed in). A box that could not show its stored text and is untouched is left out. Blank in both
-     boxes means the whole booking, so when the window holds a stored text the boxes cannot show and the person clears EITHER box, both are
-     sent blank: otherwise the window would have one end and the command would refuse it, with both boxes (or one) looking blank. */
+     boxes means the whole booking, so when BOTH boxes are blank, the window holds a stored text the boxes cannot show and the person cleared
+     either box, both are sent blank: otherwise the window would have one end and the command would refuse it, with both boxes looking
+     blank. A box that holds a time is always sent as it reads: a typed time is never thrown away (a window with one end is then the
+     command's to refuse, and bookings.price lists it under the total before Save). */
   function windowSent(w) {
     const odd = (stored) => !!stored && !timeShown(stored);
     const keepStart = !w.startTouched && !w.start && odd(w.storedStart);
     const keepEnd = !w.endTouched && !w.end && odd(w.storedEnd);
     const clearedStart = !!w.startTouched && !w.start;
     const clearedEnd = !!w.endTouched && !w.end;
-    if ((odd(w.storedStart) || odd(w.storedEnd)) && (clearedStart || clearedEnd)) return { start: '', end: '' };
+    if (!w.start && !w.end && (odd(w.storedStart) || odd(w.storedEnd)) && (clearedStart || clearedEnd)) return { start: '', end: '' };
     const out = {};
     if (!keepStart) out.start = w.start || '';
     if (!keepEnd) out.end = w.end || '';
