@@ -5021,13 +5021,17 @@
       const parts = [];
       parts.push(`<strong>${refs.peopleCount}</strong> ${refs.peopleCount === 1 ? 'person' : 'people'}`);
       parts.push(`<strong>${refs.bookingsCount}</strong> booking${refs.bookingsCount === 1 ? '' : 's'}' saved group label`);
+      // Each decided on its own, by whether the TARGET lab already has its own discount / tier
+      // (refs.targetHasDiscount / targetHasTier, read by DB.countOrgRefs exactly as
+      // DB.renameOrganization reads them): the old lab's one moves unless the target has its own.
+      // A lab can exist (people, bookings) with neither, and then a merge moves both.
       if (refs.hasDiscount) {
-        parts.push(targetExists
+        parts.push(refs.targetHasDiscount
           ? `its discount row will be dropped — <strong>${esc(newName)}</strong> already has its own standing discount, which is kept`
           : `its standing discount row moves to <strong>${esc(newName)}</strong>`);
       }
       if (refs.hasTier) {
-        parts.push(targetExists
+        parts.push(refs.targetHasTier
           ? `its pricing tier assignment will be dropped — <strong>${esc(newName)}</strong> already has its own tier, which is kept`
           : `its pricing tier assignment moves to <strong>${esc(newName)}</strong>`);
       }
@@ -5060,7 +5064,7 @@
     if (!newName) { UI.toast('Enter a new name', 'error'); return; }
     if (newName === oldName) { UI.toast('That’s already the current name', 'error'); return; }
 
-    const refs = DB.countOrgRefs(oldName);
+    const refs = DB.countOrgRefs(oldName, newName);
     const targetExists = DB.listAllOrgNames().some((o) => o === newName);
     const ok = await confirmRenameOrg(oldName, newName, refs, targetExists);
     if (!ok) return;
@@ -5725,6 +5729,9 @@
      agenda's body in place instead of leaving the old statuses and titles on screen. */
   function todayAgendaStack() {
     const todayStr = UI.today();
+    // Scoped exactly as the Dashboard's Today's Agenda card and its Overdue Milestones tile
+    // (views.js): a milestone or project of an archived project is left out; a booking is left out
+    // only when its project is archived, so a facility-wide booking (no project) stays.
 
     // Milestones due today
     const msToday = DB.rows(`
@@ -5732,7 +5739,7 @@
              (SELECT GROUP_CONCAT(pe.name, ', ') FROM milestone_owners mo JOIN people pe ON pe.id = mo.person_id WHERE mo.milestone_id = m.id) as owners
       FROM milestones m
       JOIN projects p ON p.id = m.project_id
-      WHERE m.due_date = ?
+      WHERE p.is_archived = 0 AND m.due_date = ?
       ORDER BY m.status = 'done', m.id ASC`, [todayStr]);
 
     // Meetings scheduled today
@@ -5740,24 +5747,29 @@
       SELECT m.*, p.title as project_title, p.id as project_id
       FROM meetings m
       LEFT JOIN projects p ON p.id = m.project_id
-      WHERE m.date = ?
+      WHERE m.date = ? AND (m.project_id IS NULL OR p.is_archived = 0)
       ORDER BY m.id ASC`, [todayStr]);
 
-    // Overdue milestones
+    // Overdue milestones: the earliest few, and the count of all of them (the same condition)
+    const overdueWhere = `p.is_archived = 0 AND m.due_date IS NOT NULL AND m.due_date < ? AND m.status != 'done'`;
     const msOverdue = DB.rows(`
       SELECT m.*, p.title as project_title, p.id as project_id
       FROM milestones m
       JOIN projects p ON p.id = m.project_id
-      WHERE m.due_date < ? AND m.status != 'done'
-      ORDER BY m.due_date ASC LIMIT 10`, [todayStr]);
+      WHERE ${overdueWhere}
+      ORDER BY m.due_date ASC LIMIT ${Views.MS_LIST_LIMIT}`, [todayStr]);
+    const overdueTotal = Views.countRows(`FROM milestones m JOIN projects p ON p.id = m.project_id WHERE ${overdueWhere}`, [todayStr]);
 
-    // Active projects snapshot
+    // Active projects snapshot: the most recently updated few, and the count of all of them
+    const ACTIVE_LIMIT = 6;
+    const activeWhere = `p.is_archived = 0 AND p.status = 'Active'`;
     const activeProjects = DB.rows(`
       SELECT p.*, pe.name as pi_name
       FROM projects p
       LEFT JOIN people pe ON pe.id = p.pi_id
-      WHERE p.status = 'Active'
-      ORDER BY p.updated_at DESC LIMIT 6`);
+      WHERE ${activeWhere}
+      ORDER BY p.updated_at DESC LIMIT ${ACTIVE_LIMIT}`);
+    const activeTotal = Views.countRows(`FROM projects p WHERE ${activeWhere}`, []);
 
     return `
         <div class="stack">
@@ -5804,7 +5816,7 @@
           <!-- Overdue Section -->
           ${msOverdue.length ? `
           <div class="card" style="border-left: 4px solid var(--danger)">
-            <div class="card-title mb-8" style="color:var(--danger)">${ic('alert')} Overdue Action Items (${msOverdue.length})</div>
+            <div class="card-title mb-8" style="color:var(--danger)">${ic('alert')} Overdue Action Items (${overdueTotal})</div>
             <div class="card-body">
               ${msOverdue.map((m) => `
                 <div class="row milestone-quick-row">
@@ -5815,12 +5827,13 @@
                   </div>
                   <button class="btn btn-ghost btn-sm" data-act="edit-milestone" data-id="${m.id}">${ic('edit')}</button>
                 </div>`).join('')}
+              ${Views.listCutNote(msOverdue.length, overdueTotal)}
             </div>
           </div>` : ''}
 
           <!-- Active Projects Snapshot -->
           <div class="card">
-            <div class="card-title mb-8">${ic('folder')} Active Projects (${activeProjects.length})</div>
+            <div class="card-title mb-8">${ic('folder')} Active Projects (${activeTotal})</div>
             <div class="card-body">
               <div class="grid cols-2">
                 ${activeProjects.map((p) => `
@@ -5829,6 +5842,7 @@
                     <div class="faint small">PI: ${esc(p.pi_name || '—')} · ${esc(p.modality || 'Facility')}</div>
                   </div>`).join('')}
               </div>
+              ${Views.listCutNote(activeProjects.length, activeTotal, 'most recently updated')}
             </div>
           </div>
         </div>`;

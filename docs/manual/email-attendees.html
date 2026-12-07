@@ -54,13 +54,13 @@
       <table>
         <thead><tr><th>Field</th><th>What the app puts in it</th></tr></thead>
         <tbody>
-          <tr><td><strong>Attendees</strong></td><td>The email address of each attendee on the booking who has one. A comma separates the addresses.</td></tr>
+          <tr><td><strong>Attendees</strong></td><td>The email address of each attendee on the booking who has one. A comma separates the addresses. The list does not include the Facility Staff of the booking, unless they are also attendees.</td></tr>
           <tr><td><strong>Subject</strong></td><td>The date and the title of the booking, for example <code>[3/14/2026] Confocal Training Session</code>. If the booking has no date, the subject is the title only.</td></tr>
           <tr><td><strong>Body</strong></td><td>The date of the booking, the note of the booking as plain text, and the <strong>Next Steps / Action Items</strong> of the booking. The app leaves out a part that the booking does not have.</td></tr>
         </tbody>
       </table>
       </div>
-      <p>If an attendee has no email address, the app skips this attendee. The app shows the number of skipped attendees in a message, for example <q data-app-text>2 attendee(s) skipped — no email on file.</q> Reach each skipped attendee in another way.</p>
+      <p>When the dialog opens, the app shows the message <q data-app-text>Copy each field below, then paste it into the blank email that opens.</q> If an attendee has no email address, the app skips this attendee. The message then starts with the number of skipped attendees, for example <q data-app-text>2 attendee(s) skipped — no email on file.</q> Reach each skipped attendee in another way.</p>
       <figure class="shot">
         <img src="../screenshots/10-meetings.png" alt="A meeting/booking card with an Email Attendees action" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">

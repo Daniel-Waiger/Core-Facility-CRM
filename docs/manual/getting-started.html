@@ -55,7 +55,7 @@
 
     <section>
       <h2 id="welcome-screen">The welcome screen</h2>
-      <p>The first time that you open the app, the <strong>Welcome to Core Facility Tracker</strong> dialog opens on top of the screen.</p>
+      <p>When you open the app, the <strong>Welcome to Core Facility Tracker</strong> dialog opens on top of the screen. It opens at each start until you hide it (see below). It does not open in the demo sandbox.</p>
       <p>The dialog has two choices.</p>
       <ul>
         <li><strong>Demo Sandbox &amp; Walkthrough</strong>: Choose this if you use the app for the first time. It opens a separate practice copy of the app in a new browser tab. The practice copy has realistic example projects, people, and bookings, and a tour of the screens. Nothing that you do in that tab changes this tab.</li>
@@ -63,15 +63,15 @@
       </ul>
       <p>To start with the demo sandbox, click <strong>Open Demo Sandbox</strong> on the first card. For more information, see <a href="#sample-data">The demo sandbox</a>.</p>
       <p>To start with an empty app, use the steps below.</p>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If this browser holds records, export a backup before you click <strong>Start with Clean Database</strong>. The app deletes all projects, people, instruments, milestones, and bookings in this browser, and you cannot undo this.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> If this browser holds records, export a backup before you click <strong>Start with Clean Database</strong>. The app deletes all projects, people, instruments, milestones, bookings, grants, service entries, training records, files and change history in this browser, and you cannot undo this.</p></div>
       <ol class="steps">
         <li>If this browser holds records, turn on Admin Mode (see <a href="settings-admin.html#admin-mode">Admin Mode</a>). Without Admin Mode, the app disables the button.</li>
         <li>Click <strong>Start with Clean Database</strong> on the second card.</li>
         <li>If this browser holds records, click <strong>Delete Everything</strong> in the <strong>Start Fresh?</strong> dialog.</li>
       </ol>
       <p>The app clears the data and opens the Dashboard. It shows the message <q data-app-text>All facility data cleared.</q></p>
-      <p>Admin Mode is off when the app starts. To add your first people and instruments, turn on Admin Mode with the <strong>Admin Mode</strong> switch in the top bar.</p>
-      <p>To hide the welcome dialog at the next start, select <strong>Never show this welcome screen again on startup</strong> before you choose. To show the dialog again, click <strong>Open Welcome Screen</strong> on the <strong>Settings</strong> screen.</p>
+      <p>Admin Mode is off at the first start. The app keeps the position of the switch in this browser for the next start. To add your first people and instruments, turn on Admin Mode with the <strong>Admin Mode</strong> switch in the top bar.</p>
+      <p>To hide the welcome dialog at the next start, select <strong>Never show this welcome screen again on startup</strong> before you click one of the two buttons. If you close the dialog with a click outside it, the app does not keep the check box. To show the dialog at each start again, clear <strong>Don't show on startup</strong> on the <strong>Settings</strong> screen. To open the dialog one time, click <strong>Open Welcome Screen</strong> on the <strong>Settings</strong> screen.</p>
 
       <figure class="shot">
         <img src="../screenshots/01-onboarding.png" alt="Startup welcome window showing the Demo Sandbox and Start Fresh choices" loading="lazy"
@@ -80,7 +80,7 @@
         <figcaption>The welcome dialog. The left card opens the demo sandbox in a new tab and starts a tour there. The right card begins work here with an empty app.</figcaption>
       </figure>
 
-      <div class="callout tip"><p><strong>💡 Note.</strong> When the app starts, the <strong>Before You Start</strong> dialog tells you where your data lives. It opens after you close the welcome dialog. It opens at each start until you select its check box and click <strong>Got it</strong>. If your browser can save backups to a folder, the dialog also opens until you click <strong>Choose Backup Folder</strong> or <strong>Don't Ask Again</strong>. For the full explanation, see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> When the app starts, the <strong>Before You Start</strong> dialog tells you where your data lives. It opens after you close the welcome dialog. It opens at each start until you select <strong>Don't show this again</strong> and click <strong>Got it</strong>. If your browser can save backups to a folder, the dialog also has the button <strong>Choose Backup Folder</strong>. The app asks about the folder at each start until you choose a folder or click <strong>Don't Ask Again</strong>. When only the folder question remains, the title of the dialog is <strong>Set up automatic backups?</strong>. For the full explanation, see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>.</p></div>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A brand-new tracker with zero projects and zero people is a confusing thing to explore. The demo sandbox hands you a fully-used tracker to click around in and make "mistakes" in — one that's kept completely separate from wherever your own real facility's information ends up.</p></div>
     </section>
@@ -89,11 +89,11 @@
       <h2 id="sample-data">The demo sandbox</h2>
       <p>The sample data is a small, realistic example of a real facility. It has these records:</p>
       <ul>
-        <li>A few people. Some of them have the <strong>Facility Staff</strong> check box and an hourly rate.</li>
-        <li>A few instruments.</li>
-        <li>A few projects.</li>
-        <li>Some milestones.</li>
-        <li>About ten bookings, with charges that the app already calculated.</li>
+        <li>17 people in four labs. Three of them have the <strong>Facility Staff</strong> check box and an hourly rate.</li>
+        <li>5 instruments.</li>
+        <li>3 projects and 9 milestones.</li>
+        <li>31 bookings, with charges that the app already calculated.</li>
+        <li>3 grants, 2 service entries and some training records.</li>
       </ul>
       <p>The app sets the dates of the sample records relative to today. For this reason, screens such as Reports always show recent records.</p>
       <p>The sample data is in a separate practice copy of the app. The practice copy opens in its own browser tab and uses its own storage in your browser. Nothing that you do there reaches your real records. The practice copy never reads or changes your real records.</p>
@@ -144,7 +144,7 @@
         <li>Click the appearance button in the footer of the sidebar. The app switches between the light theme and the dark theme. The app keeps your choice for the next time that you open the app.</li>
         <li>Press <kbd>/</kbd> when the cursor is not in a text box. The cursor moves to the search box of the screen. The Projects, People &amp; Labs, and Instruments screens have a search box.</li>
         <li>Press <kbd>Esc</kbd> to close the top dialog. You do not need to find a <strong>Cancel</strong> button.</li>
-        <li>Click the <strong>Back</strong> and <strong>Forward</strong> buttons of your browser to move between the screens that you opened. Each of these screens has its own address: Dashboard, Projects, a project, People &amp; Labs, Instruments, Calendar, Reports, and Settings. <strong>Back</strong> takes you to the previous screen and does not leave the app.</li>
+        <li>Click the <strong>Back</strong> and <strong>Forward</strong> buttons of your browser to move between the screens that you opened. Each of these screens has its own address: Dashboard, Projects, a project, People &amp; Labs, a person, Instruments, an instrument, Calendar, Reports, and Settings. <strong>Back</strong> takes you to the previous screen and does not leave the app.</li>
         <li>Bookmark a screen, or reload it. The address of the screen opens the same screen again. The app does not start at the Dashboard.</li>
       </ul>
 
@@ -170,7 +170,7 @@
       <h2 id="start-fresh">Starting fresh</h2>
       <p>After you practice in the demo sandbox, come back to this tab for your real facility.</p>
       <p>If this tab has real records and you want to delete them and begin again, use the steps below.</p>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Export a backup before you click <strong>Clear All Data</strong> (see <a href="backups-exports.html#json-backup">Backups, Restore &amp; Exports</a>). The app deletes all projects, people, instruments, milestones, and bookings, and you cannot undo this.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Export a backup before you click <strong>Clear All Data</strong> (see <a href="backups-exports.html#json-backup">Backups, Restore &amp; Exports</a>). The app deletes all projects, people, instruments, milestones, bookings, grants, service entries, training records, files and change history, and you cannot undo this.</p></div>
       <ol class="steps">
         <li>If Admin Mode is off, turn it on (see <a href="settings-admin.html#admin-mode">Admin Mode</a>). <strong>Clear All Data</strong> needs Admin Mode.</li>
         <li>Click <strong>Settings</strong> in the sidebar.</li>
@@ -182,15 +182,15 @@
 
     <section>
       <h2 id="tablets">Running on tablets</h2>
-      <p>The app works on tablets. Some tablet browsers limit how web pages store data. If the browser limits the storage, the app cannot keep your entries.</p>
+      <p>The app works on tablets. Some tablet browsers limit how web pages store data. If the browser limits the storage, the app opens the <strong>Storage unavailable</strong> screen. If you click <strong>Continue Anyway (Temporary Session)</strong>, the app opens, but it cannot keep your entries.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> If the temporary session banner shows, export a backup before you close the tab. The app does not keep your entries after you close the tab.</p></div>
       <ol class="steps">
         <li>Open the app from a real web address. A small local server or the web host of your facility can provide the address. Do not open the file directly on the tablet.</li>
-        <li>Look for a warning banner at the top of the screen. The banner says <q data-app-text>Temporary session — changes here won't be saved on this device. Export a backup before closing this tab.</q></li>
+        <li>If the <strong>Storage unavailable</strong> screen opens, click <strong>Continue Anyway (Temporary Session)</strong>. The app opens with a warning banner at the top of the screen. The banner says <q data-app-text>Temporary session — changes here won't be saved on this device. Export a backup before closing this tab.</q></li>
         <li>If the banner shows, click <strong>Settings</strong> in the sidebar before you close the tab.</li>
         <li>Click <strong>Export Backup (.json)</strong>. Your browser downloads the backup file.</li>
       </ol>
-      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Some browsers — especially in private/incognito modes, or certain tablet apps — block the storage the tracker normally uses to remember your data between visits. Rather than fail silently, the app falls back to a temporary, memory-only session and tells you so, so you're never surprised by data that quietly vanished.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Some browsers — especially in private/incognito modes, or certain tablet apps — block the storage the tracker normally uses to remember your data between visits. Rather than fail silently, the app tells you so and offers a temporary, memory-only session, so you're never surprised by data that quietly vanished.</p></div>
     </section>
 
     <section class="quiz" data-layer="explain">

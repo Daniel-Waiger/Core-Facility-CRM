@@ -2816,13 +2816,22 @@
 
   // How much of the app a lab name touches, for the rename/merge confirm dialog: people rows
   // that would be relabeled, bookings whose saved group snapshot would be relabeled, and whether
-  // it carries a standing discount row or a pricing tier assignment.
-  function countOrgRefs(org) {
+  // it carries a standing discount row or a pricing tier assignment. Given the name it would be
+  // renamed to (`target`), also whether THAT lab already has its own discount and its own tier:
+  // renameOrganization below reads these same flags to decide, for each one independently, whether
+  // the old lab's row moves to the target (it has none) or is dropped (it has its own, which wins),
+  // so the dialog and the rename cannot disagree.
+  function countOrgRefs(org, target) {
     const peopleCount = (row('SELECT COUNT(*) as c FROM people WHERE organization=?', [org]) || {}).c || 0;
     const bookingsCount = (row('SELECT COUNT(*) as c FROM meetings WHERE group_org=?', [org]) || {}).c || 0;
     const hasDiscount = !!row('SELECT 1 as x FROM group_discounts WHERE org=?', [org]);
     const hasTier = !!row('SELECT 1 as x FROM group_tiers WHERE org=?', [org]);
-    return { peopleCount, bookingsCount, hasDiscount, hasTier };
+    const refs = { peopleCount, bookingsCount, hasDiscount, hasTier };
+    if (target !== undefined) {
+      refs.targetHasDiscount = !!row('SELECT 1 as x FROM group_discounts WHERE org=?', [target]);
+      refs.targetHasTier = !!row('SELECT 1 as x FROM group_tiers WHERE org=?', [target]);
+    }
+    return refs;
   }
 
   // Renames (or merges) a lab/organization name across the app. `people.organization` and every
@@ -2839,14 +2848,15 @@
     newName = String(newName || '').trim();
     if (!oldName || !newName || oldName === newName) return null;
 
-    const peopleCount = (row('SELECT COUNT(*) as c FROM people WHERE organization=?', [oldName]) || {}).c || 0;
-    const bookingsCount = (row('SELECT COUNT(*) as c FROM meetings WHERE group_org=?', [oldName]) || {}).c || 0;
-    const oldDiscount = row('SELECT percent FROM group_discounts WHERE org=?', [oldName]);
-    const targetHadDiscount = !!row('SELECT 1 as x FROM group_discounts WHERE org=?', [newName]);
+    // The same reading the rename/merge dialog shows (countOrgRefs), so what it says is what happens.
+    const refs = countOrgRefs(oldName, newName);
+    const { peopleCount, bookingsCount } = refs;
+    const oldDiscount = refs.hasDiscount;
+    const targetHadDiscount = refs.targetHasDiscount;
     const merged = !!(oldDiscount && targetHadDiscount);
     // Same PK-collision-as-merge reasoning as group_discounts just below, applied to group_tiers.
-    const oldTier = row('SELECT tier_id FROM group_tiers WHERE org=?', [oldName]);
-    const targetHadTier = !!row('SELECT 1 as x FROM group_tiers WHERE org=?', [newName]);
+    const oldTier = refs.hasTier;
+    const targetHadTier = refs.targetHasTier;
     const tierMerged = !!(oldTier && targetHadTier);
     // The ORG vocab table (facility-registered "+ Add New" lab names, listed by orgNames()) is
     // ANOTHER place this name lives, independent of people/discounts/tiers — a lab entered via

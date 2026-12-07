@@ -48,8 +48,8 @@
         <li>Click <strong>Add Person</strong>. The <strong>Register Researcher / Staff</strong> dialog opens.</li>
         <li>Type the name of the person in the <strong>Full Name</strong> field.</li>
         <li>Select a role in the <strong>Position / Role</strong> list.</li>
-        <li>If the role is not in the list, click <strong>Add New</strong>. A small dialog opens.</li>
-        <li>Type the role in the small dialog.</li>
+        <li>If the role is not in the list, click <strong>Add New</strong>. The <strong>Add New Position / Role</strong> dialog opens.</li>
+        <li>Type the role in the <strong>Position / Role</strong> field of this dialog.</li>
         <li>Click <strong>Add</strong>. The app adds the role to the list and selects it.</li>
         <li>Select a lab in the <strong>Lab / Group / Company</strong> list. For a new lab, see <a href="#labs-departments">Labs &amp; departments</a>.</li>
         <li>Select a department in the <strong>Department</strong> list. For a new department, see <a href="#labs-departments">Labs &amp; departments</a>.</li>
@@ -129,11 +129,11 @@
       <h3 id="where-identifiers-appear">Where the identifiers appear</h3>
       <ul>
         <li>The search box of the People screen finds a person by any of the five identifiers (see <a href="#filters">Filters</a>).</li>
-        <li>The profile of the person shows the Work ID, the ORCID iD and the Other ID.</li>
+        <li>The profile of the person shows all five identifiers.</li>
         <li>The People sheet and the Activity Certificate of a spreadsheet export include the Work ID, the ORCID iD and the Other ID.</li>
       </ul>
-      <p>The five identifiers are private in one more place. An <a href="ai-assistant.html#what-it-sees">AI assistant</a> that you connect through Claude Desktop does not see them unless you allow it in Settings. Instead, the assistant sees <code>[hidden]</code> where an identifier is. This is true also where a note or a title quotes an identifier. The assistant cannot search by an identifier.</p>
-      <div class="callout tip"><p><strong>💡 Note.</strong> Do not use an ordinary word as a Work ID or an Other ID. The app hides that word everywhere in what the assistant reads.</p></div>
+      <p>The five identifiers are private in one more place. An <a href="ai-assistant.html#what-it-sees">AI assistant</a> that you connect through Claude Desktop does not see them unless you allow it in Settings. Instead, the assistant sees <code>[hidden]</code> where an identifier is. This is true also where a note or a title quotes an identifier. While the identifiers are hidden, the assistant cannot search by an identifier.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Do not use an ordinary word as a Work ID or an Other ID. While the identifiers are hidden, the app hides that word everywhere in what the assistant reads.</p></div>
     </section>
 
     <section>
@@ -150,7 +150,7 @@
         <li>For a new person, click <strong>Add Person</strong>. For a person on record, click the edit icon button in the row of the person.</li>
         <li>Select the <strong>Facility Staff</strong> check box.</li>
         <li>Type the hourly rate in the <strong>Rate ($ per hour, Facility Staff only)</strong> field. The app bills this rate when you assign the person as facility staff on a booking.</li>
-        <li>Click <strong>Save Person</strong> (new person) or <strong>Save Changes</strong> (person on record).</li>
+        <li>Click the save button. For a new person, the button is <strong>Save Person</strong>. For a person on record, the button is <strong>Save Changes</strong>.</li>
       </ol>
       <figure class="shot">
         <img src="../screenshots/25-person-core-staff-fields.png" alt="A person's edit form with the Facility Staff checkbox ticked and a Rate per hour field visible" loading="lazy"
@@ -174,7 +174,7 @@
 
     <section>
       <h2 id="labs-departments">Labs &amp; departments and the "+ Add New" pattern</h2>
-      <p>The lists <strong>Lab / Group / Company</strong> and <strong>Department</strong> are not fixed lists. The app builds each list from the values that the people in your directory already use. For a new person, you select a value from the list or you create a new value with <strong>Add New</strong>.</p>
+      <p>The lists <strong>Lab / Group / Company</strong> and <strong>Department</strong> are not fixed lists. The app builds each list from the values that the people in your directory already use, and from the values that you added with <strong>Add New</strong>. For a new person, you select a value from the list or you create a new value with <strong>Add New</strong>.</p>
       <p>You need Admin Mode to click <strong>Add New</strong>.</p>
       <figure class="shot">
         <img src="../screenshots/17-people-department.png" alt="The People directory's Department column showing free-text lab and department values" loading="lazy"
@@ -189,7 +189,7 @@
         <figcaption>When you click <strong>Add New</strong>, a dialog opens. Type the new lab, department or role in the dialog.</figcaption>
       </figure>
       <div class="callout tip">
-        <p><strong>💡 Note.</strong> The app saves a new lab or department to the shared list when you type it with <strong>Add New</strong>. The app saves it also if you close the dialog of the person without a save. Other people can use the new name at once.</p>
+        <p><strong>💡 Note.</strong> The app saves a new lab or department to the shared list when you click <strong>Add</strong> in the <strong>Add New</strong> dialog. The app keeps it also if you close the dialog of the person without a save. You can select the new name for other people at once.</p>
       </div>
       <div class="callout why" data-layer="explain">
         <p><strong>🔍 Why it works this way.</strong> There's no separate screen for "manage labs" — new values from + Add New are saved immediately precisely so a lab or department name doesn't quietly depend on whether you happened to finish an unrelated form.</p>
@@ -197,7 +197,7 @@
       <p>A lab name is free text. If you type a name with a typo (for example "Bio-Photonics" and "BioPhotonics Lab"), the app has two labs. Each lab has its own row in <a href="settings-admin.html#group-discounts">Group Discounts</a> and its own line in Reports.</p>
       <p>Select a lab from the list when the lab exists. If a duplicate lab exists, you do not have to fix each person.</p>
       <div class="callout tip">
-        <p><strong>💡 Note.</strong> The <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool in Settings fixes a typo or merges two labs that are the same lab. It changes every person, the discount row of the lab and the past bookings in one step. It needs Admin Mode.</p>
+        <p><strong>💡 Note.</strong> The <a href="settings-admin.html#rename-lab">Rename / Merge Lab</a> tool in Settings fixes a typo or merges two labs that are the same lab. In one step, it changes the lab of every person and of every past booking. The group discount and the pricing tier of the old lab move to the new name. If the target lab has its own discount or tier, the app keeps it and deletes the one of the old lab. The tool does not change the charge of a past booking. It needs Admin Mode.</p>
       </div>
 
       <h3 id="lab-name-match">How the app finds a lab by name</h3>
@@ -206,6 +206,8 @@
         <li>The app looks for the exact name.</li>
         <li>If the name is not exact, the app ignores capital letters and invisible characters. The app does not ignore accents. If the name then fits one lab, that lab is the lab.</li>
         <li>If the name then fits more than one lab, the app does not guess, because the lab decides the discount. The app refuses and lists the labs that fit the name. Then you send the exact name.</li>
+        <li>If no lab fits, the app also ignores the underscore that it stored in place of a hidden character. If the name then fits one lab, that lab is the lab.</li>
+        <li>If no lab fits, the app refuses the name and lists the labs.</li>
       </ol>
       <p>Two labs can differ only in capital letters (for example <em>BioLab</em> and <em>biolab</em>). The app chooses between them only if both labs have the same group discount and the same pricing tier. Otherwise the app refuses the name <em>BIOLAB</em>.</p>
       <p>When you change something other than the lab of a booking, the booking keeps the lab as the app saved it.</p>
@@ -230,8 +232,8 @@
         <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
         <li>Click <strong>People &amp; Labs</strong> in the sidebar.</li>
         <li>Find the person in the list.</li>
-        <li>Click the <strong>Retire</strong> icon button in the row of the person. The button has an archive icon.</li>
-        <li>Read the dialog. If the person appears in history, the <strong>Retire Person</strong> dialog opens and lists the records. If the person appears nowhere, the <strong>Delete Person</strong> dialog opens.</li>
+        <li>Click the <strong>Retire</strong> icon button in the row of the person. The button has an archive icon. The <strong>Retire Person</strong> dialog or the <strong>Delete Person</strong> dialog opens.</li>
+        <li>Read the dialog. If the person appears in history, the app shows the <strong>Retire Person</strong> dialog, which lists the records. If the person appears nowhere, the app shows the <strong>Delete Person</strong> dialog.</li>
         <li>Click <strong>Retire</strong> (or <strong>Delete</strong>).</li>
       </ol>
       <div class="callout why" data-layer="explain">
@@ -251,7 +253,7 @@
       </figure>
       <p>After you retire a person, this is true for the person:</p>
       <ul>
-        <li>The app shows "(Retired)" next to the name of the person everywhere. This is only a label. The historical record does not change.</li>
+        <li>The app shows "(Retired)" or a <strong>Retired</strong> badge next to the name of the person. This is only a label. The historical record does not change.</li>
         <li>The app does not offer the person in the lists for new work. You cannot assign a retired person to a new booking or milestone.</li>
         <li>The person stays on all the records that the person is already on. These records include milestones (owner), projects (PI), and past bookings (attendee or staff).</li>
         <li>The People list hides the person. To show retired people, select <strong>Show retired (n)</strong>. This check box appears only if at least one person is retired.</li>
@@ -269,7 +271,7 @@
         <li>Click the <strong>Restore</strong> icon button in the row of the person.</li>
       </ol>
       <div class="callout try" data-layer="explain">
-        <p><strong>🧪 Try it.</strong> Open the demo sandbox, retire one of the demo researchers who has bookings, then open one of their old bookings — notice their name still shows there, now labelled "(Retired)." Then open the "Assign People" picker on a new booking and confirm they no longer appear as a choice.</p>
+        <p><strong>🧪 Try it.</strong> Open the demo sandbox, turn on Admin Mode, retire one of the demo researchers who has bookings, then open one of their old bookings — notice their name still shows there, now labelled "(Retired)." Then open the "Assign People" picker on a new booking and confirm they no longer appear as a choice.</p>
       </div>
     </section>
 
@@ -283,7 +285,7 @@
       <p>The People screen has these controls to narrow a long list:</p>
       <ul>
         <li><strong>Search</strong> finds text in the name, the role, the lab, the department, the notes and the five identifiers. An ORCID iD is found by any part of its 16 characters, with or without dashes.</li>
-        <li><strong>All Roles</strong> is a list. Select a role to show only people with that Position / Role.</li>
+        <li><strong>All Roles</strong> is a list. Select a role to show only people with that Position / Role. The list has only the roles that the app supplies. A role that you added with <strong>Add New</strong> is not in this list. To find people with that role, type the role in <strong>Search</strong>.</li>
         <li><strong>Show retired (n)</strong> shows the people who left. The list hides these people by default.</li>
         <li><strong>Facility staff only (n)</strong> shows only the people who are flagged as billable staff. Use it to check rates.</li>
       </ul>
@@ -337,9 +339,9 @@
     <section class="quiz" data-layer="explain">
       <h2 id="check-yourself">Check yourself</h2>
       <details class="quiz-q" data-layer="explain"><summary>A researcher attends a booking but never operates the microscope. Should you tick Facility Staff for them?</summary><p>No. Facility Staff is only for people who operate equipment and get billed hourly for it. A researcher who is simply present is an attendee — they're never billed regardless of this flag.</p></details>
-      <details class="quiz-q" data-layer="explain"><summary>You type a brand-new lab name into "+ Add New" while adding a person, then close the form without saving. Does the new lab exist now?</summary><p>Yes — a new lab or department name is saved to the shared list as soon as you type it with + Add New, even if you go on to cancel or close the person's form without saving them.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You type a brand-new lab name into "+ Add New" while adding a person, then close the form without saving. Does the new lab exist now?</summary><p>Yes — a new lab or department name is saved to the shared list as soon as you click Add in the + Add New dialog, even if you go on to cancel or close the person's form without saving them.</p></details>
       <details class="quiz-q" data-layer="explain"><summary>A visiting researcher has no email address on file and no mobile number. Can you register them?</summary><p>Yes, if you have any one of the other identifiers — a Work ID, an ORCID iD or an Other ID such as a visitor badge number. A person needs at least one of the five.</p></details>
-      <details class="quiz-q" data-layer="explain"><summary>You try to retire a person and the app offers to delete them instead. Why?</summary><p>Because that person has zero history — no projects, teams, milestones, or bookings reference them. With nothing to protect, the app treats it as a likely typo or duplicate and offers a true delete instead of a retire.</p></details>
+      <details class="quiz-q" data-layer="explain"><summary>You try to retire a person and the app offers to delete them instead. Why?</summary><p>Because that person has zero history — no projects, teams, milestones, bookings, service entries or training records (as the trainee) reference them. With nothing to protect, the app treats it as a likely typo or duplicate and offers a true delete instead of a retire.</p></details>
     </section>
 
     <nav class="pager" id="pager"></nav>
