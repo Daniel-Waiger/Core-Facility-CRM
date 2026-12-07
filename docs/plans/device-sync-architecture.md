@@ -400,6 +400,9 @@ its report.
 - `DB.inspectBytes(bytes)` (async) → the same counts `inspectBackupCandidate` returns, for the
   conflict dialog.
 - `DB.isMemoryOnly()` — true in the in-memory fallback session (sync stays off there).
+- Added while building: `alsoSet` may also be a function `(rev) => object`, called with the counter
+  the replace will store, so the engine records that number in the same transaction as the new
+  database; and `DB.listUploadNames()` (async) lists the stored attachments without loading them.
 
 ### 14.4 The engine (phase 3) and what the screen calls (phase 4)
 
@@ -418,7 +421,8 @@ its report.
   `Sync.onChange(fn)`; `Sync.checkAtBoot(ms)`; `Sync.connect(adapterId)` → `{ vaultExists }`;
   `Sync.setUp({ passphrase, deviceName })`; `Sync.join({ passphrase, deviceName })`;
   `Sync.syncNow()`; `Sync.reconnect()`; `Sync.turnOff()`; `Sync.resolveConflict('mine' | 'theirs')`;
-  `Sync.changePassphrase(old, new)`; `Sync.resetCloud()`; `Sync.setGate(fn)` (fn returns true when a
+  `Sync.changePassphrase(old, new)`; `Sync.resetCloud({ passphrase })`; `Sync.poke()` (the screen
+  says a waiting receive may be possible now); `Sync.setGate(fn)` (fn returns true when a
   receive may replace the database now); `Sync.onApplied(fn)` (called after a receive replaced it).
 - `status().available` is false, and the Settings card and indicator are not drawn, when no adapter
   is registered. No adapter ships before phase 5, so phases 1 to 4 change nothing a person sees.
