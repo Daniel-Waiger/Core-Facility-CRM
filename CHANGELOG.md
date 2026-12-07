@@ -6,7 +6,7 @@ This project uses [Semantic Versioning](https://semver.org/).
 ## [1.16.2] — 2026-12-07
 
 ### Changed
-- **The demo sandbox keeps up with today.** The sample dates were set from the day the sandbox was first opened, so on a later visit the upcoming bookings were in the past and every milestone was overdue. Now, each time the sandbox opens on a later day, every date in it moves forward by the days that passed, so each date keeps its distance from today: a booking that was tomorrow is tomorrow again, and a milestone that was 5 days late is still 5 days late. Practice changes move with the sample data. A sandbox made by an older version is brought up to date too. Real records are never moved.
+- **The demo sandbox keeps up with today.** The sample dates were set from the day the sandbox was first opened, so on a later visit the upcoming bookings were in the past and every milestone was overdue. Now, each time the sandbox opens on a later day, every date in it moves forward by the days that passed, so each date keeps its distance from today: a booking that was tomorrow is tomorrow again, and a milestone that was 5 days late is still 5 days late. Practice changes move with the sample data. A sandbox made by an older version is brought up to date too, and so is a sandbox tab left open past midnight (when you look at it again, or within a minute, and never while a dialog is open). Real records are never moved.
 
 ## [1.16.1] — 2026-12-07
 

@@ -117,6 +117,36 @@ describe('the demo sandbox moves its dates to today', () => {
     assert.equal(DB.getConfig('demo_anchor_day'), UI.today());
   });
 
+  test('a day that would leave the four-digit years is left as it is (review of 1.16.2)', async () => {
+    const { DB, UI } = await freshDb({ search: '?demo=1' });
+    await DB.seedSampleData();
+    DB.run("UPDATE milestones SET due_date = '9999-12-31' WHERE id = 1");
+    DB.run("UPDATE milestones SET due_date = '1000-01-01' WHERE id = 2");
+    DB.setConfig('demo_anchor_day', UI.todayPlusDays(-1));
+    assert.equal(DB.shiftDemoDates(), 1);
+    assert.equal(DB.row('SELECT due_date FROM milestones WHERE id = 1').due_date, '9999-12-31');
+    assert.equal(DB.row('SELECT due_date FROM milestones WHERE id = 2').due_date, '1000-01-02');
+    DB.setConfig('demo_anchor_day', UI.todayPlusDays(5));
+    DB.shiftDemoDates();
+    assert.equal(DB.row('SELECT due_date FROM milestones WHERE id = 2').due_date, '1000-01-02', 'moving back below year 1000 is refused too');
+  });
+
+  test('a move that fails leaves every date and the day as they were, and the sandbox still opens (review of 1.16.2)', async () => {
+    const { DB, UI } = await freshDb({ search: '?demo=1' });
+    await DB.seedSampleData();
+    // A table whose date column refuses any change makes the move fail part-way.
+    DB.run("CREATE TABLE demo_trap (id INTEGER PRIMARY KEY, start_date TEXT CHECK (start_date = '2026-01-01'))");
+    DB.run("INSERT INTO demo_trap (start_date) VALUES ('2026-01-01')");
+    const old = UI.todayPlusDays(-3);
+    DB.setConfig('demo_anchor_day', old);
+    const before = snapshot(DB);
+    assert.throws(() => DB.shiftDemoDates());
+    assert.deepEqual(snapshot(DB), before, 'all or nothing');
+    const quiet = console.error; console.error = () => {};
+    try { assert.equal(await DB.seedSampleData(), true, 'the sandbox opens anyway'); } finally { console.error = quiet; }
+    assert.equal(DB.getConfig('demo_anchor_day'), old);
+  });
+
   test('a real facility\'s database is never moved', async () => {
     const { DB, UI } = await freshDb();
     DB.run("INSERT INTO projects (title, code, status, start_date) VALUES ('Real', 'R-1', 'Active', '2020-01-01')");

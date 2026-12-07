@@ -3170,7 +3170,12 @@
     // milestones.id values are inserted explicitly below) unless the caller explicitly asks for a
     // reset. clearAllData() is safe to call here because IS_DEMO already guarantees this is the
     // demo database, never a real facility's.
-    if (!force && hasAnyDataLocal()) { shiftDemoDates(); return true; }
+    if (!force && hasAnyDataLocal()) {
+      // Bringing the dates up to date must never stop the sandbox from opening: the move is all-or-nothing, so on a failure the dates
+      // simply stay where they were.
+      try { shiftDemoDates(); } catch (e) { console.error('Could not bring the demo dates up to date', e); }
+      return true;
+    }
 
     await clearAllData();
 
@@ -4085,7 +4090,10 @@
   function shiftDayText(text, days) {
     const d = localDay(text);
     if (!d) return text;
-    return global.UI.ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days)) + String(text).slice(10);
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + days);
+    // A day is four digits of year; one that would fall outside 1000-9999 cannot be written back in that form and is left as it is.
+    if (next.getFullYear() < 1000 || next.getFullYear() > 9999) return text;
+    return global.UI.ymd(next) + String(text).slice(10);
   }
   // A sandbox seeded by a version that did not record its day: the seed backdates project 1 (code PRJ-2026-001) to 100 days before
   // the seeding day, so that day can be read back. When the project is gone or was changed, the dates are left where they are.
