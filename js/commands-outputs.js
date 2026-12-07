@@ -36,7 +36,7 @@
     },
     run(input, h) {
       h.need('projects', input.projectId, 'Project', 'projectId');
-      const key = h.line(input.key); const value = h.line(input.value);
+      const key = h.line(input.key, 'key'); const value = h.line(input.value, 'value');
       checkKeyValue(key, value, h);
       h.project(input.projectId, { field: 'projectId' });
       h.distinctName('kv', 'key', key, { label: 'custom field', where: 'project_id=?', params: [input.projectId] });
@@ -60,8 +60,8 @@
     },
     run(input, h) {
       const before = h.need('kv', input.id, 'Custom field');
-      const key = has(input, 'key') ? h.line(input.key) : h.line(before.key);
-      const value = has(input, 'value') ? h.line(input.value) : h.line(before.value);
+      const key = has(input, 'key') ? h.line(input.key, 'key') : h.line(before.key, 'key');
+      const value = has(input, 'value') ? h.line(input.value, 'value') : h.line(before.value, 'value');
       checkKeyValue(key, value, h);
       // Only a rename can create a second field with the same name.
       if (Commands.fold(key) !== Commands.fold(before.key)) {
@@ -126,13 +126,13 @@
   // The checks create and update both make, in the dialog's order. Returns the values ready to
   // store. A field the chosen type does not use is stored blank and is NOT validated (ruling O1).
   function validate(v, h, current, edit) {
-    const type = h.line(v.type); const title = h.line(v.title);
+    const type = h.line(v.type, 'type'); const title = h.line(v.title, 'title');
     // Judged on what CHANGED (the Edit dialog sends every field every time): an older output that
     // has no type, no title, a DOI that is not in the 10.xxxx/yyyy form or a web address that does
     // not start with http stays editable until that value is changed. Changing it TO blank, or
     // adding an output with one, is refused as before.
-    const typeMissing = !type && !(current && !h.line(current.type));
-    const titleMissing = !title && !(current && !h.line(current.title));
+    const typeMissing = !type && !(current && !h.line(current.type, 'type'));
+    const titleMissing = !title && !(current && !h.line(current.title, 'title'));
     if (typeMissing || titleMissing) h.fail('required', 'Type and title are required', typeMissing ? 'type' : 'title');
     h.vocab('OUTPUT_TYPE', type, { field: 'type', label: 'Type', current: current ? current.type : null });
     const uses = usedFields(type);
@@ -149,17 +149,17 @@
     const ku = uses.includes('url') ? null : keep('url', 'url', 'url');
     const ka = uses.includes('authors') ? null : keep('authors', 'authors', 'authors');
     const kk = uses.includes('acknowledges_facility') ? null : keep('ack', 'acknowledges_facility', 'acknowledgesFacility');
-    const reference = uses.includes('reference') ? h.line(v.reference) : (kr ? kr.value : '');
-    const doiRaw = uses.includes('doi') ? h.line(v.doi) : '';
-    const doiKept = !!(current && doiRaw && doiRaw === h.line(current.doi));
+    const reference = uses.includes('reference') ? h.line(v.reference, 'reference') : (kr ? kr.value : '');
+    const doiRaw = uses.includes('doi') ? h.line(v.doi, 'doi') : '';
+    const doiKept = !!(current && doiRaw && doiRaw === h.line(current.doi, 'doi'));
     const doi = uses.includes('doi') ? (doiRaw ? (doiKept ? current.doi : UI.normalizeDoi(doiRaw)) : '') : (kd ? kd.value : '');
     if (doiRaw && !doi) h.fail('invalid-doi', 'Enter a valid DOI, e.g. 10.1000/xyz123', 'doi');
-    const url = uses.includes('url') ? h.line(v.url) : (ku ? ku.value : '');
-    const urlKept = !!(current && url && url === h.line(current.url));
+    const url = uses.includes('url') ? h.line(v.url, 'url') : (ku ? ku.value : '');
+    const urlKept = !!(current && url && url === h.line(current.url, 'url'));
     if (uses.includes('url') && url && !urlKept && !UI.isSafeUrl(url)) h.fail('invalid-url', 'Enter a full web address starting with http:// or https://', 'url');
-    const authors = uses.includes('authors') ? h.clean(v.authors) : (ka ? ka.value : '');
+    const authors = uses.includes('authors') ? h.clean(v.authors, 'authors') : (ka ? ka.value : '');
     const ack = uses.includes('acknowledges_facility') ? (v.acknowledgesFacility ? 1 : 0) : (kk ? kk.value : 0);
-    return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: h.clean(v.note) };
+    return { type, title, reference, doi, url, authors, ack, date: v.date == null ? '' : String(v.date), note: h.clean(v.note, 'note') };
   }
 
   // A linked file must be a file of the same project (ruling O1).

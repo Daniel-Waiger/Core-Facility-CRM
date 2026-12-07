@@ -132,7 +132,7 @@
       </div>
       <select class="input vocab-select" id="${id}" data-cat="${category}" data-label="${esc(label)}" data-prev="${esc(selected)}">
         <option value="">${placeholder}</option>
-        ${opts.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${opts.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(UI.visibleText(o))}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -156,7 +156,7 @@
       </div>
       <select class="input" id="${id}">
         <option value="">— None —</option>
-        ${opts.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${opts.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(UI.visibleText(o, { edges: true }))}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -1310,7 +1310,8 @@
     // Clears the "this field is the one the toast meant" marker as soon as the visitor starts
     // fixing it, rather than leaving a red border on a field they've already corrected.
     document.addEventListener('input', (e) => {
-      if (e.target.classList && e.target.classList.contains('is-invalid')) e.target.classList.remove('is-invalid');
+      // (A time box the live breakdown marks, `data-live-mark`, is marked and unmarked by that breakdown after every change, not here.)
+      if (e.target.classList && e.target.classList.contains('is-invalid') && !(e.target.dataset && e.target.dataset.liveMark)) e.target.classList.remove('is-invalid');
       // "Max below min" marks only Max Duration, but fixing it by changing Min is just as good: editing
       // either of the pair clears both markers.
       const pair = /^(ie?)-(min|max)-duration$/.exec(e.target.id || '');
@@ -1423,7 +1424,13 @@
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
     'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
-    // Turning the switch OFF (assistant-contacts-off) is open to everyone; only turning it on is gated.
+    // Turning a switch OFF (assistant-off, assistant-contacts-off, assistant-admin-off) is open to everyone; only turning it on is gated.
+    // The connection card is a Settings card like the others (ruling A1): turning the connection on, saving its port and code, and making or
+    // copying the code need Admin Mode. Showing the code is checked in its own handler (hiding it again is never refused).
+    'assistant-on': 'turn on the assistant connection',
+    'assistant-save': 'change the assistant connection settings',
+    'assistant-code-generate': 'make a new pairing code',
+    'assistant-code-copy': 'copy the pairing code',
     'assistant-contacts-on': 'let the assistant see contact details',
     'assistant-admin-on': 'let the assistant request admin changes'
   };
@@ -1563,7 +1570,8 @@
       case 'toggle-admin-mode': return toggleAdminMode();
       case 'save-billing-rates': return saveBillingRates();
       case 'save-cancellation-rules': return saveCancellationRules();
-      case 'assistant-toggle': return toggleAssistant(el);
+      case 'assistant-on': return turnOnAssistant(el);
+      case 'assistant-off': return turnOffAssistant(el);
       case 'clear-security-flags': return clearSecurityFlags();
       case 'keep-tag': return keepOneOffTag(el.dataset.tag);
       case 'assistant-save': return saveAssistantSettings();
@@ -1838,6 +1846,89 @@
     if (stored === '') return keepBlank ? undefined : el.value;
     return isShowableDate(stored) ? el.value : undefined;
   }
+  /* Times work the way dates do. A time stored without its leading zero ("9:00", from an older version) is not one a time box can
+     show, and the command only accepts "09:00": the box shows the padded time, and the command knows "9:00" and "09:00" are the same
+     time, so an unrelated edit leaves the stored text and the price alone (a time the person really changes is stored padded).
+     A stored text that cannot be shown at all (not a time of day) leaves the box blank and is left unsent while it stays blank. */
+  const timeShown = (t) => UI.timeShown(t);
+  function timeSent(el) {
+    if (!el) return undefined;
+    const stored = (el.dataset || {}).stored;
+    if (el.value !== '' || stored === undefined || stored === '') return el.value;
+    // A stored text that is not a time leaves the box blank. While the person has not touched the box it is left unsent (the stored text
+    // stays); once they have typed in it and cleared it again, the blank is what they asked for.
+    if (el.dataset.touched === '1') return el.value;
+    return timeShown(stored) ? el.value : undefined;
+  }
+  /* The booking's own start and end, as a save sends them. A box that could not show its stored text and has not been touched is left out
+     (`undefined`), so the stored text stays. One more rule, the BOTH-BLANK rule: a booking needs both times or neither, and a person looking
+     at two blank boxes cannot see that one of them holds a stored text. So when one end is such a kept text and the other end was cleared by
+     the person, "clear one" means "clear both", and both are sent blank. A booking with instruments or staff then gets the command's own
+     answer ("needs a start and an end time"), which the dialog already shows under the total (bookings.price's `problems`) before Save. */
+  function timesSent(startEl, endEl) {
+    let start = timeSent(startEl); let end = timeSent(endEl);
+    if ((start === undefined) !== (end === undefined)) {
+      const other = start === undefined ? endEl : startEl;
+      if (timeCleared(other)) { start = ''; end = ''; }
+    }
+    return { start, end };
+  }
+  // A time box the person emptied: it is blank, something was stored (a time they cleared, or a text they typed over and cleared again).
+  function timeCleared(el) {
+    if (!el || el.value !== '') return false;
+    const stored = (el.dataset || {}).stored;
+    return !!stored && (el.dataset.touched === '1' || !!timeShown(stored));
+  }
+  /* A staff member's billing window, as a save sends it, from the dialog's stash (`m._bom.staffWindows[id]`: what the boxes show, what is
+     stored, and which box the person has typed in). A box that could not show its stored text and is untouched is left out. Blank in both
+     boxes means the whole booking, so when BOTH boxes are blank, the window holds a stored text the boxes cannot show and the person cleared
+     either box, both are sent blank: otherwise the window would have one end and the command would refuse it, with both boxes looking
+     blank. A box that holds a time is always sent as it reads: a typed time is never thrown away (a window with one end is then the
+     command's to refuse, and bookings.price lists it under the total before Save). */
+  function windowSent(w) {
+    const odd = (stored) => !!stored && !timeShown(stored);
+    const keepStart = !w.startTouched && !w.start && odd(w.storedStart);
+    const keepEnd = !w.endTouched && !w.end && odd(w.storedEnd);
+    const clearedStart = !!w.startTouched && !w.start;
+    const clearedEnd = !!w.endTouched && !w.end;
+    if (!w.start && !w.end && (odd(w.storedStart) || odd(w.storedEnd)) && (clearedStart || clearedEnd)) return { start: '', end: '' };
+    const out = {};
+    if (!keepStart) out.start = w.start || '';
+    if (!keepEnd) out.end = w.end || '';
+    return out;
+  }
+  /* The line beside a time box that holds a stored text which is not a time ("9:7"): the box cannot show it, and it would otherwise look empty.
+     `clears` is true when Save will send that end blank (so the text is cleared): the wording then says so. It is worked out by
+     `repaintTimeHints` from `timesSent` / `windowSent`, the very functions Save uses, never from a second copy of their rule. */
+  function storedTimeHintText(t, label, clears) {
+    return `${label ? esc(label) + ' ' : ''}Stored: <bdi class="stored-time-text">${esc(UI.visibleText(t))}</bdi> \u2014 not a time; ${clears ? 'saving will clear it.' : 'type a time to replace it.'}`;
+  }
+  function storedTimeHint(stored, label, attrs) {
+    const t = stored == null ? '' : String(stored);
+    if (!t || timeShown(t)) return '';
+    return `<div class="faint small stored-time-hint"${attrs || ''}>${storedTimeHintText(t, label, false)}</div>`;
+  }
+  // Repaints every stored-text hint of the open booking dialog (the booking's own boxes and each staff window) from what Save would send.
+  function repaintTimeHints(m, ids) {
+    const startEl = ids.start && m.querySelector('#' + ids.start);
+    const endEl = ids.end && m.querySelector('#' + ids.end);
+    if (startEl && endEl) {
+      const sent = timesSent(startEl, endEl);
+      [[startEl, sent.start], [endEl, sent.end]].forEach(([el, v]) => {
+        const hint = el.parentElement && el.parentElement.querySelector('.stored-time-hint');
+        if (!hint) return;
+        hint.hidden = el.value !== '';
+        hint.innerHTML = storedTimeHintText(String(el.dataset.stored || ''), '', v === '');
+      });
+    }
+    m.querySelectorAll('.stored-time-hint[data-staff-id]').forEach((hint) => {
+      const w = (m._bom && m._bom.staffWindows[hint.dataset.staffId]) || {};
+      const which = hint.dataset.which;
+      const sent = windowSent(w);
+      hint.hidden = !!w[which];
+      hint.innerHTML = storedTimeHintText(String(which === 'start' ? w.storedStart : w.storedEnd), which === 'start' ? 'Start time.' : 'End time.', sent[which] === '');
+    });
+  }
   // Sets input[key] only when the date input says it should be sent.
   function putDate(input, key, el, keepBlank) { const v = dateSent(el, keepBlank); if (v !== undefined) input[key] = v; return input; }
 
@@ -1903,7 +1994,7 @@
   function priorityOptions(current) {
     const list = C.PRIORITY.slice();
     const stored = current == null ? '' : String(current);
-    const extra = stored && !list.includes(stored) ? `<option value="${esc(stored)}" selected>${esc(stored)}</option>` : '';
+    const extra = stored && !list.includes(stored) ? `<option value="${esc(stored)}" selected>${esc(UI.visibleText(stored))}</option>` : '';
     const blank = stored === '' ? '<option value="" selected>-- Not Set --</option>' : '';
     return blank + extra + list.map((pr) => `<option value="${pr}" ${pr === stored ? 'selected' : ''}>${pr}</option>`).join('');
   }
@@ -1961,8 +2052,8 @@
           </div>
         </div>
         <div class="grid cols-2">
-          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${p.start_date || ''}"${dateStored(p.start_date)} /></div>
-          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${p.end_date || ''}"${dateStored(p.end_date)} /></div>
+          <div class="field"><label>Start Date</label><input type="date" class="input" id="ep-start" value="${esc(p.start_date || '')}"${dateStored(p.start_date)} /></div>
+          <div class="field"><label>Target End Date</label><input type="date" class="input" id="ep-end" value="${esc(p.end_date || '')}"${dateStored(p.end_date)} /></div>
         </div>
         <div class="field"><label>Tags (comma-separated)</label><input class="input" id="ep-tags" value="${esc(p.tags || '')}" /></div>
         <div class="field"><label>Project Notes &amp; Scope</label><textarea class="input" id="ep-notes">${esc(p.notes || '')}</textarea></div>
@@ -2151,7 +2242,7 @@
       <div class="body"><div class="stack">
         <div class="field"><label>Milestone Title *</label><input class="input" id="mse-name" value="${esc(m.name)}" /></div>
         <div class="grid cols-2">
-          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${m.due_date || ''}"${dateStored(m.due_date)} /></div>
+          <div class="field"><label>Due Date</label><input type="date" class="input" id="mse-due" value="${esc(m.due_date || '')}"${dateStored(m.due_date)} /></div>
           <div class="field"><label>Status</label><select class="input" id="mse-status">${msStatusOptions(m.status)}</select></div>
         </div>
         <div class="field"><label>Notes / Deliverables</label><input class="input" id="mse-note" value="${esc(m.note || '')}" /></div>
@@ -2331,7 +2422,7 @@
           <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="pe-is-staff" ${p.is_staff ? 'checked' : ''} /> Facility Staff (billable by the hour on bookings)</label>
           <div class="faint small mt-8">Ticking this puts them in the "Assign Facility Staff" picker on every booking and bills their hourly rate. Leave researchers and lab members unticked — they go in "Assign People" instead.</div>
         </div>
-        <div class="field"><label>Rate ($ per hour, Facility Staff only)</label><input type="number" min="0" step="any" class="input" id="pe-rate" value="${p.rate || 0}" /></div>
+        <div class="field"><label>Rate ($ per hour, Facility Staff only)</label><input type="number" min="0" step="any" class="input" id="pe-rate" value="${esc(p.rate || 0)}" /></div>
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
@@ -2415,7 +2506,7 @@
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
-        <button class="btn btn-primary" data-act="training-save" data-id="${cur ? cur.id : ''}" data-person-id="${pid}">Save Training</button>
+        <button class="btn btn-primary" data-act="training-save" data-id="${cur ? cur.id : ''}" data-person-id="${esc(pid)}">Save Training</button>
       </div>`);
   }
 
@@ -2537,7 +2628,7 @@
         <div class="row mb-8" style="gap:8px;align-items:center">
           <span class="grow small">${esc(UI.retiredName(t.name, t.is_retired))}</span>
           <input type="number" min="0" step="any" class="input tier-rate-input" data-tier-id="${t.id}"
-            value="${overrideMap[t.id] != null ? overrideMap[t.id] : ''}" placeholder="Default: ${inst.cost || 0}" style="width:130px" />
+            value="${esc(overrideMap[t.id] != null ? overrideMap[t.id] : '')}" placeholder="Default: ${esc(inst.cost || 0)}" style="width:130px" />
         </div>`).join('')}
     </div>`;
   }
@@ -2549,7 +2640,7 @@
   function instrumentStatusOptions(current) {
     const list = C.INSTRUMENT_STATUS.slice();
     if (current && !list.includes(current)) list.push(current);
-    return list.map((s) => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(s)}</option>`).join('');
+    return list.map((s) => `<option value="${esc(s)}" ${s === current ? 'selected' : ''}>${esc(UI.visibleText(s))}</option>`).join('');
   }
 
   function editInstrument(id) {
@@ -2568,15 +2659,15 @@
           <div class="field"><label>Configuration Notes</label><input class="input" id="ie-note" value="${esc(inst.note || '')}" /></div>
         </div>
         <div class="grid cols-2">
-          <div class="field"><label>Cost</label><input type="number" min="0" step="any" class="input" id="ie-cost" value="${inst.cost || 0}" /></div>
+          <div class="field"><label>Cost</label><input type="number" min="0" step="any" class="input" id="ie-cost" value="${esc(inst.cost || 0)}" /></div>
           ${vocabField({ category: 'UNIT', id: 'ie-cost-unit', label: 'Billed per', selected: inst.cost_unit || 'time', placeholder: '-- Select Unit --' })}
         </div>
         <div class="field"><label>Booking Constraints</label>
           <div class="grid cols-4">
-            <div class="field"><label class="small">Min Duration (mins)</label><input type="number" min="0" step="1" class="input" id="ie-min-duration" value="${inst.min_duration_mins || 0}" data-tooltip="0 = no minimum" /></div>
-            <div class="field"><label class="small">Max Duration (mins)</label><input type="number" min="0" step="1" class="input" id="ie-max-duration" value="${inst.max_duration_mins || 0}" data-tooltip="0 = no maximum" /></div>
-            <div class="field"><label class="small">Min Gap (mins)</label><input type="number" min="0" step="1" class="input" id="ie-min-gap" value="${inst.min_gap_mins || 0}" data-tooltip="Minimum gap required before/after another booking on this instrument. 0 = no minimum" /></div>
-            <div class="field"><label class="small">Min Notice (hours)</label><input type="number" min="0" step="any" class="input" id="ie-min-notice" value="${inst.min_notice_hours || 0}" data-tooltip="Minimum advance notice required before a booking's start time. 0 = no minimum" /></div>
+            <div class="field"><label class="small">Min Duration (mins)</label><input type="number" min="0" step="1" class="input" id="ie-min-duration" value="${esc(inst.min_duration_mins || 0)}" data-tooltip="0 = no minimum" /></div>
+            <div class="field"><label class="small">Max Duration (mins)</label><input type="number" min="0" step="1" class="input" id="ie-max-duration" value="${esc(inst.max_duration_mins || 0)}" data-tooltip="0 = no maximum" /></div>
+            <div class="field"><label class="small">Min Gap (mins)</label><input type="number" min="0" step="1" class="input" id="ie-min-gap" value="${esc(inst.min_gap_mins || 0)}" data-tooltip="Minimum gap required before/after another booking on this instrument. 0 = no minimum" /></div>
+            <div class="field"><label class="small">Min Notice (hours)</label><input type="number" min="0" step="any" class="input" id="ie-min-notice" value="${esc(inst.min_notice_hours || 0)}" data-tooltip="Minimum advance notice required before a booking's start time. 0 = no minimum" /></div>
           </div>
         </div>
         ${tokenPickerField('supervisor', 'Supervising Staff', '+ Add staff…')}
@@ -2763,13 +2854,41 @@
   function groupSelectField(id, selected) {
     const labs = Commands.knownLabs();
     if (selected && !labs.includes(selected)) labs.push(selected);
+    // The lab the booking holds is MARKED (`data-stored`) and selected by that mark: an HTML attribute cannot carry every text a lab
+    // may be stored as (the parser turns a carriage return into a line feed and a NUL into U+FFFD), so a box that is matched by text
+    // would find no option, leave nothing selected and send a blank lab. `labsFixed` gives every option its exact text once the dialog is open.
     return `<div class="field">
       <label>Group / Lab</label>
       <select class="input" id="${id}">
         <option value="">-- All Groups --</option>
-        ${labs.map((o) => `<option value="${esc(o)}" ${o === selected ? 'selected' : ''}>${esc(o)}</option>`).join('')}
+        ${labs.map((o, i) => `<option value="${esc(o)}" data-i="${i}"${o === selected ? ' data-stored selected' : ''}>${esc(UI.visibleText(o, { edges: true }))}</option>`).join('')}
       </select>
     </div>`;
+  }
+  /* Gives each option of a Group / Lab select the exact text of its lab (the HTML parser may have changed it: see groupSelectField), and
+     remembers the lab the booking holds: `selected` is what groupSelectField was given, and `m._bom.storedLab` is what readBookingForm
+     sends while the marked option is still the chosen one. */
+  function labsFixed(m, groupEl, selected) {
+    if (!groupEl) return;
+    const labs = Commands.knownLabs();
+    if (selected && !labs.includes(selected)) labs.push(selected);
+    groupEl.querySelectorAll('option[data-i]').forEach((o) => { const t = labs[Number(o.dataset.i)]; if (t !== undefined) o.value = t; });
+    m._bom.storedLab = selected || '';
+  }
+  // Chooses the lab `org` in a Group / Lab select: the marked (stored) option when `org` is the lab the booking holds, else the option of that exact text.
+  function selectLab(m, groupEl, org) {
+    if (!groupEl) return;
+    org = org || '';
+    const marked = groupEl.querySelector('option[data-stored]');
+    if (marked && org === m._bom.storedLab) { marked.selected = true; return; }
+    groupEl.value = org;
+  }
+  // What the box sends: the stored lab itself, verbatim, while the marked option is the chosen one; otherwise the chosen option's text.
+  function labSent(m, groupEl) {
+    if (!groupEl) return '';
+    const o = groupEl.selectedOptions && groupEl.selectedOptions[0];
+    if (o && o.hasAttribute('data-stored') && typeof m._bom.storedLab === 'string') return m._bom.storedLab;
+    return groupEl.value || '';
   }
 
   /* People / instrument options for the booking token-pickers.
@@ -3303,8 +3422,7 @@
   // lab brings (its standing one on a new booking or a changed lab, the saved one when an edit
   // goes back to the lab it was saved with) is bookings.price's decision, not this dialog's.
   function offerGroupDiscount(m, ids, org) {
-    const groupEl = m.querySelector('#' + ids.group);
-    if (groupEl && groupEl.value !== (org || '')) groupEl.value = org || '';
+    selectLab(m, m.querySelector('#' + ids.group), org);
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
     delete m._bom.groupDiscount;
@@ -3316,8 +3434,7 @@
   // re-offered — bookings.price, given the booking's id, keeps the discount it was saved with
   // (including one an admin revoked) until the lab or the discount itself is changed.
   function restoreGroupState(m, ids, org) {
-    const groupEl = m.querySelector('#' + ids.group);
-    if (groupEl) groupEl.value = org || '';
+    selectLab(m, m.querySelector('#' + ids.group), org);
     filterOwnerPickerByGroup(m, org, ids);
     m._bom.groupOrg = org || '';
     renderBomRows(m, ids);
@@ -3424,15 +3541,18 @@
     if (staffHost) {
       staffHost.innerHTML = !staffItems.length ? '<div class="faint small">No Facility Staff assigned yet.</div>' : staffItems.map((p) => {
         const win = m._bom.staffWindows[p.id] || {};
-        return `<div class="row mb-8" style="gap:8px;align-items:center">
+        // A stored window time the box cannot show says so, until the person types in that box.
+        const hint = (which) => storedTimeHint(which === 'start' ? win.storedStart : win.storedEnd, which === 'start' ? 'Start time.' : 'End time.', ` data-staff-id="${esc(String(p.id))}" data-which="${which}"`);
+        return `<div class="mb-8"><div class="row" style="gap:8px;align-items:center">
           <span class="grow small">${esc(p.name)}</span>
           <span class="mono small faint bom-rate" data-id="${p.id}" style="width:70px">—</span>
-          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}" placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
-          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}" placeholder="full booking" style="width:105px"${dis} />
+          <input type="time" class="input bom-staff-start" data-id="${p.id}" value="${esc(win.start || '')}"${win.storedStart !== undefined ? dateStored(win.storedStart) : ''} placeholder="full booking" style="width:105px" data-tooltip="Leave blank to bill this person for the entire booking window"${dis} />
+          <input type="time" class="input bom-staff-end" data-id="${p.id}" value="${esc(win.end || '')}"${win.storedEnd !== undefined ? dateStored(win.storedEnd) : ''} placeholder="full booking" style="width:105px"${dis} />
           <span class="mono small faint bom-billhours" data-id="${p.id}" style="width:150px">—</span>
           <span class="mono font-medium bom-line" data-id="${p.id}" style="width:90px;text-align:right">—</span>
-        </div>`;
+        </div>${hint('start')}${hint('end')}</div>`;
       }).join('');
+      repaintTimeHints(m, ids);
     }
   }
 
@@ -3468,6 +3588,17 @@
       problemsEl.innerHTML = list.length
         ? `<div class="action-items mt-8">${list.map((pr) => `<div class="mb-8"><span class="badge warning font-medium">${ic('alert')} ${esc(pr.message)}</span></div>`).join('')}</div>`
         : '';
+      // The boxes the problems are about are marked, as a refused save marks them. A booking with instruments or staff and no times is
+      // about both boxes, so both are marked.
+      const named = new Set(list.map((pr) => pr.field));
+      const box = (which) => m.querySelector('#' + (ids[which] || p + '-' + which));
+      const noTimes = named.has('start') && !!box('start') && box('start').value === '' && !!box('end') && box('end').value === '';
+      ['start', 'end'].forEach((which) => {
+        const b = box(which); if (!b) return;
+        const on = named.has(which) || noTimes;
+        b.classList.toggle('is-invalid', on);
+        if (on) b.dataset.liveMark = '1'; else delete b.dataset.liveMark;
+      });
     }
     if (!res.ok) {
       const why = res.errors && res.errors[0] ? res.errors[0].message : '';
@@ -3524,7 +3655,7 @@
         ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
         : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
     }
-    const groupLabel = 'Group discount' + (d.groupOrg ? ` (${esc(d.groupOrg)}, ${d.groupPct}%)` : ` (${d.groupPct}%)`);
+    const groupLabel = 'Group discount' + (d.groupOrg ? ` (${esc(UI.visibleText(d.groupOrg, { edges: true }))}, ${d.groupPct}%)` : ` (${d.groupPct}%)`);
     const groupRow = (amount) => `<div class="row" style="justify-content:space-between;gap:8px">
         <span class="faint small">${groupLabel}</span>
         <span class="row" style="gap:8px;align-items:center">${groupControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
@@ -3566,24 +3697,27 @@
   function renderBookingConflicts(m, ids) {
     const host = m.querySelector('#' + ids.prefix + '-conflicts');
     if (!host) return;
-    let date = ids.date ? (m.querySelector('#' + ids.date) || {}).value || '' : '';
-    if (!date && ids.dateDefault === 'today') date = UI.today();
+    // The question is asked the way Save will see the booking: the date and the times are what readBookingForm sends, so a field the
+    // dialog cannot show (a stored date "2026/06/10", a stored time "9:7") is LEFT OUT, and the command takes the stored value for it, and a
+    // box the person cleared next to such a text is sent blank, as Save sends it. Sending the box's own blank would ask about no date or no
+    // time, and the line would say "No conflicts" for a booking that Save refuses.
+    const form = readBookingForm(m, ids.prefix);
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
     const input = {
-      date,
-      start: (m.querySelector('#' + ids.start) || {}).value || '',
-      end: (m.querySelector('#' + ids.end) || {}).value || '',
       instrumentIds: readTokenIds(m, 'inst'),
       staffIds: readTokenIds(m, 'staff'),
       category: categoryEl ? categoryEl.value || '' : ''
     };
+    if (form.date !== undefined) input.date = form.date;
+    if (!input.date && ids.dateDefault === 'today') input.date = UI.today(); // a blank date on a NEW booking is checked as today
+    if (form.start !== undefined) input.start = form.start;
+    if (form.end !== undefined) input.end = form.end;
     if (ids.excludeId) input.excludeId = Number(ids.excludeId);
     // A repeat (New Booking only) is checked on every date, as the save does: the same fields the
     // save sends. A weeks value that is not a whole number is left out rather than refused here.
-    const repeat = readBookingForm(m, ids.prefix);
-    if (repeat.repeatUntil) {
-      input.repeatUntil = repeat.repeatUntil;
-      if (Number.isInteger(repeat.repeatWeeks)) input.repeatWeeks = repeat.repeatWeeks;
+    if (form.repeatUntil) {
+      input.repeatUntil = form.repeatUntil;
+      if (Number.isInteger(form.repeatWeeks)) input.repeatWeeks = form.repeatWeeks;
     }
     const res = Commands.run('bookings.conflicts', input, { actor: 'ui' });
     if (!res.ok) { host.innerHTML = ''; return; }
@@ -3591,13 +3725,15 @@
     const badge = (text) => `<span class="badge warning font-medium">${ic('alert')} ${esc(text)}</span>`;
     const repeatHtml = d.repeatAdvisory ? `<div class="action-items mt-8">${badge(d.repeatAdvisory)}</div>` : '';
     const advisoryHtml = repeatHtml + (d.staffAdvisory ? `<div class="action-items mt-8">${badge(d.staffAdvisory)}</div>` : '');
+    // A neutral note, not a clash: the booking already overlaps another one, and a save that does not move it is allowed.
+    const overlapHtml = d.existingOverlap ? `<div class="faint small mt-8" id="${ids.prefix}-existing-overlap">${esc(d.existingOverlap)}</div>` : '';
     const statusAdvisoryHtml = d.instrumentStatus.length
       ? `<div class="action-items mt-8">${d.instrumentStatus.map(badge).join(' ')}</div>`
       : '';
     // No times yet: nothing to clash with — an empty "no conflicts" line would just be noise.
     if (!d.timesGiven) { host.innerHTML = advisoryHtml + statusAdvisoryHtml; return; }
     if (!d.conflicts.length) {
-      host.innerHTML = `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>` + advisoryHtml + statusAdvisoryHtml;
+      host.innerHTML = (d.existingOverlap ? overlapHtml : `<div class="faint small mt-8">${ic('check')} No conflicts with existing bookings.</div>`) + advisoryHtml + statusAdvisoryHtml;
       return;
     }
     // A series' answer already begins "Conflicts on N date(s) — …": it is shown as it stands, the
@@ -3638,12 +3774,17 @@
     // Amount/partial-time inputs live inside rows rebuilt by renderBomRows, so this listener is
     // delegated on the whole modal rather than bound per-row (it survives the row rebuilds).
     m.addEventListener('input', (e) => {
+      // A booking's own start or end box: typing in it (and clearing it again) is a decision about a stored text it could not show (timeSent).
+      if (e.target.id && (e.target.id === ids.start || e.target.id === ids.end)) {
+        e.target.dataset.touched = '1';
+        repaintTimeHints(m, ids);
+      }
       const amtEl = e.target.closest('.bom-amount');
       if (amtEl) { m._bom.instrAmounts[amtEl.dataset.id] = Number(amtEl.value) || 0; recalc(); return; }
       const stEl = e.target.closest('.bom-staff-start');
-      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; recalc(); return; }
+      if (stEl) { (m._bom.staffWindows[stEl.dataset.id] = m._bom.staffWindows[stEl.dataset.id] || {}).start = stEl.value; m._bom.staffWindows[stEl.dataset.id].startTouched = true; repaintTimeHints(m, ids); recalc(); return; }
       const etEl = e.target.closest('.bom-staff-end');
-      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; recalc(); return; }
+      if (etEl) { (m._bom.staffWindows[etEl.dataset.id] = m._bom.staffWindows[etEl.dataset.id] || {}).end = etEl.value; m._bom.staffWindows[etEl.dataset.id].endTouched = true; repaintTimeHints(m, ids); recalc(); return; }
     });
   }
 
@@ -3679,8 +3820,16 @@
     const ids = opts.ids;
     m._bomIds = ids; // read back by the bom-group-revoke/apply dispatcher cases
     m._bom = { instrAmounts: {}, staffWindows: {}, groupOrg: '', locked: !!opts.locked, mounting: true };
+    labsFixed(m, m.querySelector('#' + ids.group), opts.groupOrg);
     (opts.instrumentDetails || []).forEach((row) => { m._bom.instrAmounts[row.instrument_id] = row.amount || 0; });
-    (opts.staffDetails || []).forEach((row) => { m._bom.staffWindows[row.person_id] = { start: row.start_time || '', end: row.end_time || '' }; });
+    // A stored window time the box cannot show (it is not a time of day, "9:7") is kept beside the shown, blank one: while the person has not
+    // touched that box it is left out of what is sent, so the command keeps what is stored, the same as the booking's own start and end (timeSent).
+    (opts.staffDetails || []).forEach((row) => {
+      m._bom.staffWindows[row.person_id] = {
+        start: timeShown(row.start_time), end: timeShown(row.end_time),
+        storedStart: row.start_time == null ? '' : String(row.start_time), storedEnd: row.end_time == null ? '' : String(row.end_time)
+      };
+    });
 
     const refreshBom = () => { renderBomRows(m, ids); recomputeBomTotals(m, ids); renderBookingConflicts(m, ids); };
 
@@ -3743,14 +3892,19 @@
     // A BLANK stored date that is still blank is sent as '' so the command asks for a date.
     putDate(input, 'date', el('date'));
     if (!m._bom.locked) {
-      input.start = val('start');
-      input.end = val('end');
-      input.groupOrg = val('group');
+      const times = timesSent(el('start'), el('end'));
+      if (times.start !== undefined) input.start = times.start;
+      if (times.end !== undefined) input.end = times.end;
+      input.groupOrg = labSent(m, el('group'));
       input.category = val('category');
       input.instruments = readTokenIds(m, 'inst').map((id) => ({ id, amount: Number(m._bom.instrAmounts[id]) || 0 }));
       input.staff = readTokenIds(m, 'staff').map((id) => {
         const w = m._bom.staffWindows[id] || {};
-        return { id, start: w.start || '', end: w.end || '' };
+        const entry = { id };
+        const win = windowSent(w);
+        if (win.start !== undefined) entry.start = win.start;
+        if (win.end !== undefined) entry.end = win.end;
+        return entry;
       });
       if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
       const disc = el('discount');
@@ -3794,7 +3948,7 @@
   }
 
   function newBooking(date, projectId = null, start = '', end = '', instrumentId = null) {
-    const allProjects = DB.rows('SELECT id, title FROM projects ORDER BY title');
+    const allProjects = DB.rows('SELECT id, title, is_archived FROM projects ORDER BY title');
     const pid = projectId != null ? Number(projectId) : null;
     // Clicking an empty slot in the resource timeline passes the lane's instrument through here
     // so the new booking starts pre-locked to it (mountBookingModal -> opts.insts -> _setSelected).
@@ -3825,7 +3979,7 @@
             <label>Project (optional)</label>
             <select class="input" id="bk-project">
               <option value="">-- Facility-wide / No Project --</option>
-              ${allProjects.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+              ${allProjects.map((p) => `<option value="${p.id}" ${pid === p.id ? 'selected' : ''}>${esc(p.title)}${p.is_archived ? ' (Archived)' : ''}</option>`).join('')}
             </select>
           </div>
           ${grantSelectField('bk-grant', null)}
@@ -3885,7 +4039,7 @@
   function editBooking(id) {
     const mt = DB.row('SELECT * FROM meetings WHERE id=?', [id]);
     if (!mt) return;
-    const allProjects = DB.rows('SELECT id, title FROM projects ORDER BY title');
+    const allProjects = DB.rows('SELECT id, title, is_archived FROM projects ORDER BY title');
     const currentOwners = DB.rows('SELECT person_id FROM meeting_people WHERE meeting_id=?', [id]).map((r) => r.person_id);
     const currentInstDetails = DB.rows('SELECT instrument_id, amount, line_cost FROM meeting_instruments WHERE meeting_id=?', [id]);
     const currentStaffDetails = DB.rows('SELECT person_id, start_time, end_time, line_cost FROM meeting_staff WHERE meeting_id=?', [id]);
@@ -3897,18 +4051,18 @@
         <div class="field"><label>Title *</label><input class="input" id="bke-title" value="${esc(mt.title)}" /></div>
         <div class="grid cols-3">
           <div class="field"><label>Date</label><input type="date" class="input" id="bke-date" value="${esc(mt.date || '')}"${dateStored(mt.date)} /></div>
-          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(mt.start_time || '')}" /></div>
-          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(mt.end_time || '')}" /></div>
+          <div class="field"><label>Start Time</label><input type="time" class="input" id="bke-start" value="${esc(timeShown(mt.start_time))}"${dateStored(mt.start_time)} />${storedTimeHint(mt.start_time)}</div>
+          <div class="field"><label>End Time</label><input type="time" class="input" id="bke-end" value="${esc(timeShown(mt.end_time))}"${dateStored(mt.end_time)} />${storedTimeHint(mt.end_time)}</div>
         </div>
         <div class="grid cols-4">
           <div class="field">
             <label>Project (optional)</label>
             <select class="input" id="bke-project">
               <option value="">-- Facility-wide / No Project --</option>
-              ${allProjects.map((p) => `<option value="${p.id}" ${mt.project_id === p.id ? 'selected' : ''}>${esc(p.title)}</option>`).join('')}
+              ${allProjects.map((p) => `<option value="${p.id}" ${mt.project_id === p.id ? 'selected' : ''}>${esc(p.title)}${p.is_archived ? ' (Archived)' : ''}</option>`).join('')}
             </select>
           </div>
-          ${grantSelectField('bke-grant', mt.grant_id)}
+          ${grantSelectField('bke-grant', mt.grant_id, { keepMissing: true })}
           ${groupSelectField('bke-group', mt.group_org || '')}
           ${vocabField({ category: 'BOOKING_CATEGORY', id: 'bke-category', label: 'Category', selected: mt.category || '', placeholder: '-- Select Category --' })}
         </div>
@@ -4035,8 +4189,11 @@
       'SELECT p.name, p.email FROM meeting_people mp JOIN people p ON p.id = mp.person_id WHERE mp.meeting_id=?',
       [id]
     );
-    const withEmail = people.filter((p) => p.email && p.email.trim());
-    const withoutEmail = people.filter((p) => !p.email || !p.email.trim());
+    // An address is handed to the mail program as it is, so hidden characters are taken out of it first (a record saved before
+    // 1.16.1 may hold a direction mark inside one); what is stored is not changed. One that is nothing but hidden characters is no address.
+    people.forEach((p) => { p.email = UI.withoutHidden(p.email); });
+    const withEmail = people.filter((p) => p.email);
+    const withoutEmail = people.filter((p) => !p.email);
 
     if (!withEmail.length) {
       UI.toast(people.length ? 'No attendee has an email address' : 'This booking has no attendees', 'error');
@@ -4044,10 +4201,10 @@
     }
 
     // Notes are a rich-text HTML subset — flatten to plain text for the email body.
+    // (Parsed in an inert document: assigning the stored note to a live element's innerHTML would load an <img> in it and run its onerror.)
     const noteText = mt.note ? (function (html) {
-      const tmp = document.createElement('div');
-      tmp.innerHTML = html;
-      return (tmp.textContent || '').trim();
+      const doc = new DOMParser().parseFromString(String(html), 'text/html');
+      return ((doc.body && doc.body.textContent) || '').trim();
     })(mt.note) : '';
 
     const bodyLines = [];
@@ -4055,7 +4212,7 @@
     if (noteText) bodyLines.push('', 'Notes:', noteText);
     if (mt.actions) bodyLines.push('', 'Next Steps / Action Items:', mt.actions);
 
-    const attendeesText = withEmail.map((p) => p.email.trim()).join(', ');
+    const attendeesText = withEmail.map((p) => p.email).join(', ');
     const subjectText = (mt.date ? '[' + UI.fmtDate(mt.date) + '] ' : '') + mt.title;
     const bodyText = bodyLines.join('\n');
 
@@ -4189,7 +4346,7 @@
           <label>Attachment</label>
           <div class="row" style="gap:8px;align-items:center">
             <span class="small faint">Attached File: ${esc(fileName)}</span>
-            ${fileKind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${item.file_id}" data-name="${esc(fileName)}">Download</button>` : ''}
+            ${fileKind === 'upload' ? `<button type="button" class="btn btn-secondary btn-sm" data-act="download-file" data-id="${esc(item.file_id)}" data-name="${esc(fileName)}">Download</button>` : ''}
           </div>
         </div>` : '';
     // A new output starts on 'publication'. An existing one shows what it holds — including a
@@ -4211,7 +4368,7 @@
         </div>
         <div class="field"><label>Date</label><input type="date" class="input" id="${prefix}-date" value="${esc(item.date || '')}"${dateStored(item.date)} /></div>
         <div class="field"><label>Note</label><textarea class="input" id="${prefix}-note" rows="2">${esc(item.note || '')}</textarea></div>
-        <input type="hidden" id="${prefix}-file-id" value="${item.file_id || ''}" />
+        <input type="hidden" id="${prefix}-file-id" value="${esc(item.file_id || '')}" />
         ${fileLine}`;
   }
 
@@ -4674,7 +4831,8 @@
     // What the person had typed and not saved is theirs; a value that was just saved elsewhere is shown only if they had not touched the box.
     if (port2 && typing.port !== null && port && port.defaultValue !== undefined && typing.port !== String(port.defaultValue)) port2.value = typing.port;
     if (code2 && typing.code !== null && code && typing.code !== String(code.defaultValue)) code2.value = typing.code;
-    if (code2 && typing.type === 'text') toggleAssistantCodeVisible(document.getElementById('assistant-code-toggle'));
+    // A code that was being shown stays shown after the card is drawn again (restoring it is no new request to see it) only while Admin Mode is on.
+    if (code2 && typing.type === 'text' && isAdminMode()) toggleAssistantCodeVisible(document.getElementById('assistant-code-toggle'), true);
     if (typing.focus) { const f = document.getElementById(typing.focus); if (f && f.focus) f.focus(); }
   }
 
@@ -4719,6 +4877,7 @@
 
   function saveAssistantSettings() {
     if (assistantReadOnly(null)) return;
+    if (!requireAdmin('change the assistant connection settings')) return;
     const fields = readAssistantFields();
     if (!fields) return;
     Bridge.saveSettings(fields);
@@ -4726,22 +4885,27 @@
     refresh();
   }
 
-  function toggleAssistant(el) {
+  // Turning the connection ON needs Admin Mode (owner's ruling A1: every Settings change does), here as well as in the dispatcher, because a
+  // control switched back on from the page must do nothing. A connection that is already on keeps working when Admin Mode is turned off.
+  function turnOnAssistant(el) {
     if (assistantReadOnly(el, Bridge.enabled())) return;
-    if (el.checked) {
-      // A connection turned off for sending hidden characters (three times) comes back only through
-      // a person with Admin Mode, and only then are the mark and the count cleared.
-      if (Bridge.suspended() && !requireAdmin('turn the assistant connection back on')) { el.checked = false; return; }
-      const fields = readAssistantFields();
-      if (!fields) { el.checked = false; return; }
-      if (Bridge.suspended()) Bridge.clearSuspension();
-      Bridge.saveSettings(fields);
-      Bridge.setEnabled(true);
-      UI.toast('Assistant connection turned on');
-    } else {
-      Bridge.setEnabled(false);
-      UI.toast('Assistant connection turned off');
-    }
+    if (!requireAdmin('turn on the assistant connection')) { if (el) el.checked = false; return; }
+    const fields = readAssistantFields();
+    if (!fields) { if (el) el.checked = false; return; }
+    // A connection turned off for sending hidden characters (three times) comes back only through a person with Admin Mode (checked above),
+    // and only then are the mark and the count cleared.
+    if (Bridge.suspended()) Bridge.clearSuspension();
+    Bridge.saveSettings(fields);
+    Bridge.setEnabled(true);
+    UI.toast('Assistant connection turned on');
+    refresh();
+  }
+
+  // Turning it OFF is the safe action and is open to everyone.
+  function turnOffAssistant(el) {
+    if (assistantReadOnly(el, Bridge.enabled())) return;
+    Bridge.setEnabled(false);
+    UI.toast('Assistant connection turned off');
     refresh();
   }
 
@@ -4840,6 +5004,7 @@
   }
 
   function generateAssistantCode() {
+    if (!requireAdmin('make a new pairing code')) return;
     const input = document.getElementById('assistant-code');
     if (!input) return;
     if (!(global.crypto && global.crypto.getRandomValues)) {
@@ -4858,16 +5023,19 @@
   }
 
   function copyAssistantCode() {
+    if (!requireAdmin('copy the pairing code')) return;
     const input = document.getElementById('assistant-code');
     if (!input) return;
     if (!input.value.trim()) { UI.toast('There is no code to copy yet. Generate one first.', 'error'); return; }
     return UI.copyToClipboard(input.value.trim(), 'Pairing code copied');
   }
 
-  function toggleAssistantCodeVisible(el) {
+  // The code is a secret: showing it needs Admin Mode (the same words as the control's hint); hiding it again never does.
+  function toggleAssistantCodeVisible(el, force) {
     const input = document.getElementById('assistant-code');
     if (!input) return;
     const show = input.type === 'password';
+    if (show && force !== true && !requireAdmin('show the pairing code')) return;
     input.type = show ? 'text' : 'password';
     el.setAttribute('aria-pressed', show ? 'true' : 'false');
     el.innerHTML = `${ic(show ? 'x' : 'eye')} ${show ? 'Hide' : 'Show'}`;
@@ -5237,7 +5405,7 @@
       <label>Performing Staff</label>
       <select class="input" id="${id}">
         <option value="">-- None --</option>
-        ${opts.map((p) => `<option value="${p.id}" data-rate="${p.rate || 0}" ${p.id === selected ? 'selected' : ''}>${esc(UI.retiredName(p.name, p.is_retired))}${!p.is_staff && !p.is_retired ? ' (no longer Facility Staff)' : ''}</option>`).join('')}
+        ${opts.map((p) => `<option value="${p.id}" data-rate="${esc(p.rate || 0)}" ${p.id === selected ? 'selected' : ''}>${esc(UI.retiredName(p.name, p.is_retired))}${!p.is_staff && !p.is_retired ? ' (no longer Facility Staff)' : ''}</option>`).join('')}
       </select>
     </div>`;
   }
@@ -5383,9 +5551,9 @@
           ${serviceInstrumentSelectField('see-inst', e.instrument_id)}
         </div>
         <div class="grid cols-3">
-          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${e.qty || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
+          <div class="field"><label>Quantity</label><input type="number" min="0" step="any" class="input" id="see-qty" value="${esc(e.qty || 0)}" ${e.is_cancelled ? 'disabled' : ''} /></div>
           ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || '', placeholder: '-- Select Unit --' })}
-          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${e.rate || 0}" ${e.is_cancelled ? 'disabled' : ''} /></div>
+          <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${esc(e.rate || 0)}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
         ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
@@ -5643,7 +5811,7 @@
       <div class="head"><span class="modal-title">${ic('edit')} Edit Pricing Tier</span></div>
       <div class="body"><div class="stack">
         <div class="field"><label>Tier Name *</label><input class="input" id="pte-name" value="${esc(t.name)}" /></div>
-        <div class="field"><label>Overhead %</label><input type="number" min="0" step="any" class="input" id="pte-pct" value="${t.overhead_pct || 0}" /></div>
+        <div class="field"><label>Overhead %</label><input type="number" min="0" step="any" class="input" id="pte-pct" value="${esc(t.overhead_pct || 0)}" /></div>
         <div class="faint small">Renaming or re-percenting a tier does not touch bookings already billed under it — those keep the overhead percent snapshotted at save time (see a booking's Cost &amp; Time Breakdown).</div>
       </div></div>
       <div class="foot">
@@ -5741,7 +5909,7 @@
       FROM meetings m
       LEFT JOIN projects p ON p.id = m.project_id
       WHERE m.date = ?
-      ORDER BY m.id ASC`, [todayStr]);
+      ORDER BY ${DB.timeOrder('m.start_time')}, m.id ASC`, [todayStr]);
 
     // Overdue milestones
     const msOverdue = DB.rows(`
@@ -5772,7 +5940,7 @@
                 <div class="row milestone-quick-row">
                   <span class="badge ${m.status === 'done' ? 'success' : m.status === 'in-progress' ? 'primary' : 'neutral'} clickable"
                         data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${esc(UI.msStatusLabel(m.status))}</span>
-                  <div class="grow" style="cursor:pointer" data-goto="project" data-id="${m.project_id}">
+                  <div class="grow" style="cursor:pointer" data-goto="project" data-id="${esc(m.project_id)}">
                     <div style="font-weight:600">${esc(m.name)}</div>
                     <div class="faint small">${esc(m.project_title)}${m.owners ? ' · ' + esc(m.owners) : ''}</div>
                   </div>
@@ -5789,9 +5957,9 @@
             </div>
             <div class="card-body">
               ${mtgsToday.length ? mtgsToday.map((m) => `
-                <div class="meeting-box mb-8">
+                <div class="meeting-box mb-8 ${m.is_cancelled ? 'row-retired' : ''}">
                   <div class="row">
-                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${m.project_id}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}</span>
+                    <span class="font-medium grow" ${m.project_id ? `style="cursor:pointer" data-goto="project" data-id="${esc(m.project_id)}"` : ''}>${esc(m.title)}${m.project_title ? ' (' + esc(m.project_title) + ')' : ''}${m.is_cancelled ? ' ' + UI.cancelledBadge(m) : ''}</span>
                     <button class="btn btn-ghost btn-sm" data-act="edit-booking" data-id="${m.id}">${ic('edit')}</button>
                   </div>
                   ${m.attendees ? `<div class="faint small mt-8"><strong>Attendees:</strong> ${esc(m.attendees)}</div>` : ''}
@@ -5809,7 +5977,7 @@
               ${msOverdue.map((m) => `
                 <div class="row milestone-quick-row">
                   <span class="badge danger clickable" data-act="toggle-ms-status" data-id="${m.id}" data-tooltip="Click to set status">${UI.msStatusLabel('overdue')}</span>
-                  <div class="grow" style="cursor:pointer" data-goto="project" data-id="${m.project_id}">
+                  <div class="grow" style="cursor:pointer" data-goto="project" data-id="${esc(m.project_id)}">
                     <div style="font-weight:600">${esc(m.name)}</div>
                     <div class="faint small">${esc(m.project_title)} · Due: <span style="color:var(--danger)">${UI.fmtDate(m.due_date)}</span></div>
                   </div>

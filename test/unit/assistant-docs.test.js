@@ -165,6 +165,62 @@ describe('the chapter quotes the app', () => {
   });
 });
 
+describe('1.16.1: the gated card, the person\'s gentler rule and the booking leftovers are told as the app words them', () => {
+  const app = read('js/app.js');
+  const settings = read('docs/manual/settings-admin.html');
+  const settingsText = decode(settings.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const bookingsText = decode(read('docs/manual/bookings.html').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
+  const card = views.slice(views.indexOf('function assistantCard'), views.indexOf('function settings()'));
+
+  test('the Assistant Connection card needs Admin Mode for exactly the acts the manual lists, and not for turning off', () => {
+    const acts = app.slice(app.indexOf('const ADMIN_ACTS'), app.indexOf('};', app.indexOf('const ADMIN_ACTS')));
+    for (const act of ['assistant-on', 'assistant-save', 'assistant-code-generate', 'assistant-code-copy', 'assistant-contacts-on', 'assistant-admin-on']) assert.ok(acts.includes("'" + act + "'"), act + ' is gated');
+    for (const act of ['assistant-off', 'assistant-contacts-off', 'assistant-admin-off']) assert.ok(!acts.includes("'" + act + "'"), act + ' stays open');
+    const note = 'Turning the connection on, saving its settings and making, showing or copying the pairing code need Admin Mode. Turning the connection off never does.';
+    assert.ok(card.includes(note), 'the card says it');
+    assert.ok(settingsText.includes(note), 'the Settings chapter quotes it');
+    for (const text of [chapterText, settingsText]) {
+      assert.match(text, /keeps working when you turn off Admin Mode/);
+      assert.match(text, /turn off the connection|Turning off the connection|turn the connection off/i);
+    }
+    assert.match(chapterText, /Turn on .{0,40}Admin Mode.{0,200}switch in the top bar\. Without Admin Mode, these controls/);
+    assert.match(read('README.md'), /Assistant Connection card needs Admin Mode/);
+    assert.match(read('connector/README.md'), /turn on Admin Mode first/);
+    assert.match(read('connector/bundle-readme.md'), /turn on Admin Mode/);
+  });
+
+  test('the dialog lines the chapter quotes are the dialog\'s', () => {
+    assert.ok(bridge.includes('The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.'));
+    assert.ok(chapterText.includes('The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.'));
+    assert.match(chapterText, /Also Changes/);
+    assert.match(chapterText, /First Data in Seed Live \(P-1\)/);
+    assert.match(chapterText, /Removed/);
+  });
+
+  test('what a person at the app keeps, and what is still replaced, is in the Settings chapter', () => {
+    assert.ok(settings.includes('id="flags-person"'));
+    for (const phrase of ['Arabic number sign', 'Malayalam', 'Sinhala', 'variant selector', '64 characters or fewer', 'the direction overrides', 'hidden tag characters', 'hidden bits']) assert.ok(settingsText.includes(phrase), phrase);
+  });
+
+  test('the bookings chapter quotes the app\'s own new lines', () => {
+    assert.ok(app.includes('This booking already overlaps another one.') || read('js/commands-bookings.js').includes('This booking already overlaps another one. It was saved that way.'));
+    assert.ok(bookingsText.includes('This booking already overlaps another one. It was saved that way.'));
+    assert.ok(bookingsText.includes('Grant no longer on record') && read('js/app.js').includes('Grant no longer on record'));
+    assert.ok(bookingsText.includes('(Archived)') && app.includes("' (Archived)'"));
+    assert.match(bookingsText, /stray space/);
+    assert.ok(read('docs/manual/dashboard.html').includes('Cancelled · charged'));
+  });
+
+  test('the changelog and the manual use no developer words in the two newest releases', () => {
+    const log = read('CHANGELOG.md');
+    const sections = log.slice(log.indexOf('## [1.16.1]'), log.indexOf('## [1.14.0]'));
+    assert.match(sections, /^## \[1\.16\.1\] — 2026-12-07/m);
+    for (const word of ['SQLite', 'trusted.inspect', 'dry run', 'command layer', 'schema', 'regex', 'hook']) assert.ok(!sections.includes(word), 'changelog word: ' + word);
+    assert.match(sections, /usually adds 6–35 ms.{0,60}and about 0\.1–0\.2 s for a rename that touches 1,000 bookings/);
+    assert.ok(!/about 10 ms/.test(sections), 'the 1.16.0 timing claim is corrected');
+  });
+});
+
 describe('the chapter reads as prose for facility managers', () => {
   test('none of the words CLAUDE.md bans from prose appears', () => {
     for (const word of ['CRUD', 'schema', 'join table', 'denormalized', 'boolean', 'modal', 'foreign key']) {

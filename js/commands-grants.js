@@ -51,11 +51,11 @@
     input: { type: 'object', properties: GRANT_FIELDS, required: ['name'] },
     run(input, h) {
       h.admin('Only Admin Mode can add a grant');
-      const name = h.line(input.name);
+      const name = h.line(input.name, 'name');
       if (!name) h.fail('required', 'Grant name required', 'name');
       const users = allowedUsers(input.userIds, h, []);
       h.distinctName('grants', 'name', name, { label: 'grant' });
-      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, h.line(input.number), h.line(input.note)]);
+      DB.run('INSERT INTO grants (name, number, note) VALUES (?,?,?)', [name, h.line(input.number, 'number'), h.line(input.note, 'note')]);
       const id = h.lastId();
       users.forEach((u) => DB.run('INSERT OR IGNORE INTO grant_users (grant_id, person_id) VALUES (?,?)', [id, u.id]));
       return { id, entity: 'grants', message: 'Grant added' };
@@ -70,7 +70,7 @@
     run(input, h) {
       h.admin('Only Admin Mode can edit a grant');
       const before = h.need('grants', input.id, 'Grant');
-      const name = input.name !== undefined ? h.line(input.name) : h.clean(before.name);
+      const name = input.name !== undefined ? h.line(input.name, 'name') : h.clean(before.name, 'name');
       if (!name) h.fail('required', 'Grant name required', 'name');
       let users = null;
       if (input.userIds !== undefined) {
@@ -79,8 +79,8 @@
       }
       // Only a rename can create a namesake; an edit of anything else must not start asking.
       if (Commands.fold(name) !== Commands.fold(before.name)) h.distinctName('grants', 'name', name, { label: 'grant', exceptId: input.id });
-      const number = input.number !== undefined ? h.line(input.number) : (before.number || '');
-      const note = input.note !== undefined ? h.line(input.note) : (before.note || '');
+      const number = input.number !== undefined ? h.line(input.number, 'number') : (before.number || '');
+      const note = input.note !== undefined ? h.line(input.note, 'note') : (before.note || '');
       DB.run('UPDATE grants SET name=?, number=?, note=? WHERE id=?', [name, number, note, input.id]);
       if (users) writeAllowedUsers(input.id, users.map((u) => u.id));
       return { id: input.id, entity: 'grants', message: 'Grant updated' };
@@ -190,7 +190,7 @@
   // The Unit select is built from DB.vocabList('SERVICE_UNIT') plus the entry's own current value.
   // moved from app.js newServiceEntry / editServiceEntry (vocabField)
   function entryUnit(value, h, current) {
-    return h.vocab('SERVICE_UNIT', h.clean(value), { field: 'unit', label: 'Unit', current }) || 'hour';
+    return h.vocab('SERVICE_UNIT', h.clean(value, 'unit'), { field: 'unit', label: 'Unit', current }) || 'hour';
   }
 
   Commands.define({
@@ -200,7 +200,7 @@
     input: { type: 'object', properties: ENTRY_FIELDS, required: ['description'] },
     run(input, h) {
       h.admin('Only Admin Mode can add a service entry');
-      const description = h.line(input.description);
+      const description = h.line(input.description, 'description');
       if (!description) h.fail('required', 'Description required', 'description');
       const qty = input.qty !== undefined ? input.qty : 1;
       const staff = entryStaff(input.staffId, h, null);
@@ -244,8 +244,8 @@
       // Judged on what changed throughout this handler (the Edit dialog sends every field every
       // time): an older entry with no description, a negative stored figure, a blank unit, no date,
       // or a staff member / instrument / grant that has since been deleted stays editable.
-      const description = has('description') ? h.line(input.description) : h.clean(before.description);
-      if (!description && description !== h.clean(before.description)) h.fail('required', 'Description required', 'description');
+      const description = has('description') ? h.line(input.description, 'description') : h.clean(before.description, 'description');
+      if (!description && description !== h.clean(before.description, 'description')) h.fail('required', 'Description required', 'description');
       const qty = has('qty') ? input.qty : storedQty;
       const rate = has('rate') ? input.rate : storedRate;
       // Recomputed only when a figure was sent. The stored total is a snapshot; a legacy row whose
@@ -269,7 +269,7 @@
       // turn a stored blank into 'hour'. Staff, instrument and grant carry no link in the database,
       // so a stored id whose record has since been deleted is left alone — only a change is looked up.
       let unit = before.unit;
-      if (has('unit') && !(h.clean(input.unit) === '' && h.clean(before.unit) === '')) unit = entryUnit(input.unit, h, before.unit);
+      if (has('unit') && !(h.clean(input.unit, 'unit') === '' && h.clean(before.unit, 'unit') === '')) unit = entryUnit(input.unit, h, before.unit);
       let personId = before.person_id; let instrumentId = before.instrument_id; let grantId = before.grant_id;
       if (has('staffId') && input.staffId !== before.person_id) { const r = entryStaff(input.staffId, h, before.person_id); personId = r ? r.id : null; }
       if (has('instrumentId') && input.instrumentId !== before.instrument_id) { const r = entryInstrument(input.instrumentId, h, before.instrument_id); instrumentId = r ? r.id : null; }

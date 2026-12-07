@@ -688,6 +688,18 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         assert.deepEqual(made, { group_org: 'Other Lab', group_discount_pct: 25 });
       });
 
+      test('a lab typed with a no-break space at its end is shown with an edge marker, and its length', async () => {
+        const f = await setup();
+        const id = send(f, 'bookings.create', { title: 'Edge Run', date: DAY, groupOrg: 'Other Lab\u00A0', groupDiscount: 'apply' });
+        await dialog();
+        const d = await view();
+        const typed = box(d, 'groupOrg', 'Typed');
+        assert.ok(typed && typed.includes('Other Lab[U+00A0]'), `the typed lab reads ${JSON.stringify(typed)}`);
+        assert.notEqual(box(d, 'groupOrg', 'Will Be'), typed, 'the lab without the character is not shown alike');
+        await no();
+        await answer(f, id);
+      });
+
       test('revoke names the resolved lab and stores 0; a lab with no discount says 0 percent and stores 0', async () => {
         const f = await setup();
         await seedMore2('UPDATE meetings SET group_discount_pct=10 WHERE id=1');
@@ -1099,7 +1111,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
           const id = send(f, 'projects.update', { id: 1, code: '', title: 'Seed Live Edited' });
           await dialog();
           const d = await shown();
-          assert.equal(d.fallback, 'The stored result could not be previewed; the values below are as typed.', how);
+          assert.equal(d.fallback, 'The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.', how);
           assert.equal(d.asked.find((r) => r.key === 'code').will, '(blank)', 'what was typed, said to be');
           assert.equal(d.asked.find((r) => r.key === 'title').will, 'Seed Live Edited');
           assert.equal(d.asked.find((r) => r.key === 'title').now, 'Seed Live', 'with what is stored now beside it');
@@ -1368,7 +1380,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
           const id = send(f, 'projects.update', { id: 1, title: 'Seed Live Edited' });
           await dialog();
           const a = await alsoOf();
-          assert.equal(a.fallback, 'The stored result could not be previewed; the values below are as typed.', how);
+          assert.equal(a.fallback, 'The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.', how);
           assert.equal(a.nothing, null, 'no claim about what changes');
           assert.equal(a.present, false);
           await yes();
@@ -1914,6 +1926,144 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.equal(await dump(), before);
       await no();
       assert.equal((await answer(f, id)).errors[0].code, 'declined');
+    });
+  });
+
+  /* ---------------------------------------------------------------- release 1.16.1: the approval dialog and its accounting */
+
+  describe('release 1.16.1: what the dialog says about prices, removals and what could not be checked', () => {
+    const plus = (sql) => page.evaluate((x) => x.split(';').map((q) => q.trim()).filter(Boolean).forEach((q) => DB.run(q)), sql);
+    const seeded = async (more) => { const f = await make({}); await connect(f); await grant(); await reseed(); await plus(EXTRAS + '; ' + SIDE_SETUP + (more ? '; ' + more : '')); return f; };
+    const classes = () => page.evaluate(() => { const el = document.querySelector('.modal-dim:last-of-type .modal'); return { deny: el.querySelector('[data-act="no"]').className, allow: el.querySelector('[data-act="yes"]').className, removed: [...el.querySelectorAll('.ar-tag.removed')].map((t) => t.parentElement.querySelector('.ar-val').textContent) }; });
+    const alsoLines = () => page.evaluate(() => [...document.querySelectorAll('.modal-dim:last-of-type .modal [data-ar="also"] .ar-row')].map((r) => ({ table: r.getAttribute('data-ar-table'), lines: r.querySelector('.ar-val').textContent.split('\n') })));
+
+    // A2: the pricing tier and the percents a booking is saved with move with its lab, and the dialog says so.
+    test('a booking moved to another lab: the dialog names the new pricing tier and group discount beside the old, and they are what is stored', async () => {
+      const f = await seeded("UPDATE meetings SET group_org='Seed Lab', group_discount_pct=10 WHERE id=1; INSERT INTO group_tiers (org, tier_id) VALUES ('Other Lab', 2); UPDATE pricing_tiers SET overhead_pct=15 WHERE id=2");
+      const id = send(f, 'bookings.update', { id: 1, groupOrg: 'Other Lab' });
+      await dialog();
+      const also = (await alsoLines()).find((r) => r.table === 'meetings');
+      assert.ok(also, 'a line under Also Changes for the booking');
+      const tier = also.lines.find((l) => /Pricing Tier/.test(l));
+      const disc = also.lines.find((l) => /Group Discount/.test(l));
+      assert.match(tier, /^Future Run, 2027-06-10: Pricing Tier changes from \(none\) to Industry$/);
+      assert.match(disc, /^Future Run, 2027-06-10: Group Discount changes from 10 percent to 25 percent$/);
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      const stored = await rowOf('SELECT m.group_discount_pct AS pct, t.name AS tier FROM meetings m LEFT JOIN pricing_tiers t ON t.id = m.tier_id WHERE m.id=1');
+      assert.equal(`Pricing Tier changes from (none) to ${stored.tier}`, tier.replace(/^.*?: /, ''), 'the line is the stored tier');
+      assert.equal(`Group Discount changes from 10 percent to ${stored.pct} percent`, disc.replace(/^.*?: /, ''), 'and the stored percent');
+    });
+
+    // A3: a list the request names that loses someone is a removal: the red button is Deny.
+    describe('a list that loses someone makes it a danger dialog', () => {
+      const MORE = "INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time) VALUES (1, 2, '', ''); INSERT INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (1, 3, 0, 0); INSERT INTO milestone_owners (milestone_id, person_id) VALUES (1, 1), (1, 2); UPDATE meetings SET tags='alpha,beta' WHERE id=1";
+      const KINDS = [
+        ['an attendee', 'bookings.update', { id: 1, attendeeIds: [] }, /Ada Adept/],
+        ['a booking\u2019s instrument', 'bookings.update', { id: 1, instruments: [{ id: 1 }] }, /Spare Scope/],
+        ['a booking\u2019s staff member', 'bookings.update', { id: 1, staff: [] }, /Stan Staff/],
+        ['a milestone\u2019s owner', 'milestones.update', { id: 1, ownerIds: [2] }, /Ada Adept/],
+        ['a grant\u2019s user', 'grants.update', { id: 3, userIds: [1] }, /Pat Plain/],
+        ['an instrument\u2019s supervisor', 'instruments.update', { id: 3, supervisorIds: [2] }, /Pat Plain/]
+      ];
+      for (const [what, name, input, who] of KINDS) {
+        test(`${what} taken out of the list: the dialog shows it under Removed and Deny is the red button`, async () => {
+          const f = await seeded(MORE);
+          const id = send(f, name, input);
+          await dialog();
+          const c = await classes();
+          assert.ok(c.removed.length >= 1 && who.test(c.removed.join(' ')), 'Removed names them: ' + JSON.stringify(c.removed));
+          assert.match(c.deny, /btn-danger/, 'Deny is red');
+          assert.doesNotMatch(c.allow, /btn-danger|btn-primary/);
+          await no();
+          assert.equal((await answer(f, id)).errors[0].code, 'declined');
+        });
+      }
+      test('tags taken off a booking, and a person added to a list, are no danger', async () => {
+        const f = await seeded(MORE);
+        let id = send(f, 'bookings.update', { id: 1, tags: [] });
+        await dialog();
+        assert.doesNotMatch((await classes()).deny, /btn-danger/, 'tags');
+        await no();
+        await answer(f, id);
+        id = send(f, 'bookings.update', { id: 1, attendeeIds: [1, 4] });
+        await dialog();
+        const c = await classes();
+        assert.doesNotMatch(c.deny, /btn-danger/, 'an added attendee');
+        assert.deepEqual(c.removed, []);
+        await no();
+        await answer(f, id);
+      });
+    });
+
+    // A4: when the stored result could not be previewed, the one line also says the other records could not be checked.
+    test('when the preview failed, one plain line says both that the values are as typed and that the other records could not be checked', async () => {
+      const f = await seeded();
+      await page.evaluate(() => {
+        const real = Commands.runExternal.bind(Commands);
+        window.__restoreRun = () => { Commands.runExternal = real; };
+        Commands.runExternal = (n, i, r, t) => real(n, i, r, Object.assign({}, t, { inspect: () => { throw new Error('no preview'); } }));
+      });
+      try {
+        const id = send(f, 'projects.update', { id: 1, title: 'Seed Live Edited' });
+        await dialog();
+        const lines = await page.evaluate(() => [...document.querySelectorAll('.modal-dim:last-of-type .modal [role="status"].ar-fallback')].map((e) => e.textContent));
+        assert.deepEqual(lines, ['The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.']);
+        assert.equal(await page.evaluate(() => document.querySelectorAll('.modal-dim:last-of-type .modal [data-ar="nothing"]').length), 0, 'and no claim that nothing changes');
+        await yes();
+        assert.equal((await answer(f, id)).ok, true);
+      } finally {
+        await page.evaluate(() => window.__restoreRun && window.__restoreRun());
+      }
+    });
+
+    // A6: a line about a milestone or a custom field says which project it is in.
+    test('a copy of a project and a deleted milestone: every milestone line names its project', async () => {
+      const f = await seeded('INSERT INTO milestone_owners (milestone_id, person_id) VALUES (1, 1)');
+      let id = send(f, 'projects.duplicate', { id: 1 });
+      await dialog();
+      let also = await alsoLines();
+      const owner = also.find((r) => r.table === 'milestone_owners').lines[0];
+      assert.match(owner, /^Ada Adept added as an owner of First Data in Seed Live \(Copy\) \(PRJ-[\d-]+\)$/, owner);
+      assert.match(also.find((r) => r.table === 'kv').lines[0], /^Grid in Seed Live \(Copy\) \(PRJ-[\d-]+\) added$/);
+      await no();
+      await answer(f, id);
+      id = send(f, 'milestones.delete', { id: 1 });
+      await dialog();
+      also = await alsoLines();
+      const gone = also.find((r) => r.table === 'milestone_owners').lines[0];
+      assert.equal(gone, 'Ada Adept removed as an owner of First Data in Seed Live (P-1)');
+      await no();
+      await answer(f, id);
+    });
+
+    // A8: the accounting of a rename that touches a thousand of 5,000 bookings, measured in the page.
+    test('a rename that touches 1,000 of 5,000 bookings is accounted for in well under a second', async () => {
+      await reseed();
+      await plus(EXTRAS + '; ' + SIDE_SETUP);
+      await page.evaluate(() => DB.transaction(() => {
+        for (let i = 0; i < 5000; i++) {
+          DB.run('INSERT INTO meetings (title,date,start_time,end_time,attendees,total_cost) VALUES (?,?,?,?,?,0)', ['B' + i, '2027-01-01', '09:00', '10:00', i % 5 === 0 ? 'Ada Adept' : '']);
+          if (i % 5 === 0) DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (last_insert_rowid(), 1)');
+        }
+      }));
+      const r = await page.evaluate(async () => {
+        const def = Commands.list().find((c) => c.name === 'people.update');
+        const input = { id: 1, name: 'Ada Adept-Smith' };
+        const times = [];
+        let changes = null;
+        for (let i = 0; i < 3; i++) {
+          const res = await Commands.runExternal('people.update', input, { dryRun: true }, Object.assign({ admin: true, contacts: true }, Bridge.hooksFor(def, input)));
+          changes = Commands.forPerson(res).after.changes;
+          times.push(changes.ms);
+        }
+        return { times, lines: changes.groups.flatMap((g) => g.lines), everything: changes.everything };
+      });
+      if (process.env.CFT_TEST_TIMINGS) console.log('accounting of a rename of 1,003 of 5,003 bookings, ms per run:', r.times.join(', '));
+      assert.deepEqual(r.lines, ['Attendee names on 1003 bookings follow the new name']);
+      assert.equal(r.everything, false);
+      assert.ok(Math.min(...r.times) < 1000, 'measured ' + r.times.join(', ') + ' ms');
+      await reseed();
     });
   });
 });

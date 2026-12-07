@@ -135,7 +135,7 @@ describe('Instrument Profile', () => {
 
     const html = Views.instrumentDetail(scopeA);
     const row = cardRows(html, 'Recent Activity Card')[0];
-    assert.ok(row.includes('badge danger">Cancelled'), 'a cancelled booking must show the Cancelled badge in its Status column');
+    assert.ok(/class="badge neutral cancelled-badge"[^>]*>Cancelled/.test(row), 'a cancelled booking must show the Cancelled badge in its Status column (the one badge every booking list uses, UI.cancelledBadge)');
     assert.ok(row.includes('row-retired'), 'a cancelled booking\'s row must carry the row-retired styling class');
   });
 

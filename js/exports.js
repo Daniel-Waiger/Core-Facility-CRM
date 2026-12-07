@@ -3,6 +3,10 @@
   'use strict';
   const DB = global.DB;
   const UI = global.UI;
+  // An identifier written to a file (an email, a mobile number, a Work ID, an ORCID iD, an Other ID, a project code, a grant number, a DOI, a web address) goes
+  // without the hidden characters an older record may still hold (a direction mark inside an address makes it one no mail program accepts, and a
+  // number read in another order). The stored value is never changed.
+  const idv = (v) => UI.withoutHidden(v);
 
   // The one place every export path resolves a grant row to display text — wraps DB.grantLabel
   // (the shared name/number-toggle logic app.js and views.js also read) with the "(Retired)"
@@ -14,7 +18,7 @@
     if (!row || !row.grant_id) return '—';
     // grant_id is a soft link (no FK), so a joined row can come back empty; an orphaned id must
     // still render the fallback rather than a blank cell.
-    const label = DB.grantLabel({ name: row.grant_name, number: row.grant_number });
+    const label = DB.grantLabel({ name: row.grant_name, number: idv(row.grant_number) });
     return label ? UI.retiredName(label, row.grant_is_retired) : '—';
   }
 
@@ -354,9 +358,66 @@
   // already restores that run's reading order on its own once it sees RTL characters in the string,
   // so doing it here too un-reverses it a second time and the run is drawn backwards on the page.
   function pdfBidiReverse(s) {
-    if (!PDF_RTL_RE.test(s)) return s;
-    if (!pdfBaseIsRtl(s)) return s;
-    return s.split('').reverse().map((c) => PDF_BIDI_MIRROR_MAP[c] || c).join('');
+    return pdfBidiPlan(s).pieces.map((p) => p.text).join('');
+  }
+  const pdfReverseLogical = (t) => t.split('').reverse().map((c) => PDF_BIDI_MIRROR_MAP[c] || c).join('');
+
+  /* Direction controls inside a line (1.16.1, third review). A kept pair of them wraps a phone number, a time range or "C++" so that it reads
+     left to right inside right-to-left text: LRI/LRE ... PDI/PDF, and RLI/RLE inside left-to-right text. The jsPDF engine knows nothing of them, and
+     the plain whole-string reversal above turns the wrapped text into "4567 123 54 972+", "12:00 - 10:00" and "++C". So the line is split first:
+       - the controls themselves are never drawn (they have no glyph, and an unbalanced one is simply removed);
+       - the content of a PAIR is one unit of its own direction. In a base-RTL line a left-to-right unit is drawn on its own, in reading order
+         (so jsPDF has nothing of it to reorder), and the units and the text between them change places as whole pieces, the way a real bidi
+         renderer places an isolate; the text between them takes the plain reversal above, as before;
+       - a base-LTR line needs no reordering of its own (jsPDF reorders a mixed line), so its controls are just removed.
+     `pdfBidiPlan` returns the pieces in VISUAL order, left to right, each with the text to hand to jsPDF; a line with nothing to split is ONE piece,
+     exactly what pdfBidiReverse always returned. As with the rest of this section, the order is to be checked on glyph positions in a real PDF. */
+  const PDF_OPEN = { '\u2066': 'ltr', '\u202A': 'ltr', '\u202D': 'ltr', '\u2067': 'rtl', '\u202B': 'rtl', '\u202E': 'rtl', '\u2068': 'auto' };
+  const PDF_CLOSE_ISOLATE = '\u2069'; const PDF_CLOSE_EMBED = '\u202C';
+  const PDF_ALL_CONTROLS = /[\u202A-\u202E\u2066-\u2069]/g;
+  const PDF_ISOLATES = /[\u2066-\u2068]/;
+  function pdfSplitUnits(s) {
+    const tokens = []; let text = ''; const stack = []; let start = -1;
+    const flush = () => { if (text) tokens.push({ kind: 'text', text }); text = ''; };
+    for (let i = 0; i < s.length; i++) {
+      const c = s[i];
+      if (PDF_OPEN[c]) {
+        if (!stack.length) { start = i; flush(); }
+        stack.push(c);
+      } else if (c === PDF_CLOSE_ISOLATE || c === PDF_CLOSE_EMBED) {
+        const top = stack[stack.length - 1];
+        const matches = top && (c === PDF_CLOSE_ISOLATE ? PDF_ISOLATES.test(top) : !PDF_ISOLATES.test(top));
+        if (!matches) continue; // an unbalanced or mismatched closer is removed
+        stack.pop();
+        if (!stack.length) {
+          const opener = s[start];
+          const content = s.slice(start + 1, i).replace(PDF_ALL_CONTROLS, '');
+          if (content) tokens.push({ kind: 'unit', dir: PDF_OPEN[opener], text: content });
+        }
+      } else if (!stack.length) text += c;
+    }
+    // An opener that never closed wraps nothing: it is removed and what follows it is plain text.
+    if (stack.length) text += s.slice(start + 1).replace(PDF_ALL_CONTROLS, '');
+    flush();
+    return tokens;
+  }
+  function pdfBidiPlan(s) {
+    s = String(s == null ? '' : s);
+    const tokens = pdfSplitUnits(s);
+    const plain = tokens.map((t) => t.text).join('');
+    const single = (t) => ({ pieces: [{ text: t }] });
+    if (!PDF_RTL_RE.test(plain)) return single(plain);
+    const topText = tokens.filter((t) => t.kind === 'text').map((t) => t.text).join('');
+    if (!pdfBaseIsRtl(topText)) return single(plain);
+    const hasUnits = tokens.some((t) => t.kind === 'unit');
+    if (!hasUnits) return single(pdfReverseLogical(plain));
+    const strongIsLtr = (t) => { for (const c of t) { if (PDF_STRONG_LTR_RE.test(c)) return true; if (PDF_RTL_RE.test(c)) return false; } return true; };
+    const pieces = tokens.map((t) => {
+      const ltr = t.kind === 'unit' && (t.dir === 'ltr' || (t.dir === 'auto' && strongIsLtr(t.text)));
+      if (ltr) return { text: t.text, unit: true };
+      return { text: PDF_RTL_RE.test(t.text) ? pdfReverseLogical(t.text) : t.text };
+    });
+    return { pieces: pieces.reverse() };
   }
 
   // Runs fn() with the doc's font temporarily switched to the multi-script font when `text` needs
@@ -377,8 +438,20 @@
   // visual order, and switches to the multi-script font for the call when the text needs it.
   function pdfText(pdf, text, x, y, opts) {
     const str = String(text == null ? '' : text);
-    const display = pdfBidiReverse(str);
-    return withPdfFont(pdf, str, () => pdf.text(display, x, y, opts));
+    const plan = pdfBidiPlan(str);
+    if (plan.pieces.length === 1) {
+      const display = plan.pieces[0].text;
+      return withPdfFont(pdf, str, () => pdf.text(display, x, y, opts));
+    }
+    // A base-RTL line with units of its own direction: each piece is drawn where it belongs, left to right, from the line's own width.
+    return withPdfFont(pdf, str, () => {
+      const widths = plan.pieces.map((p) => pdf.getTextWidth(p.text));
+      const total = widths.reduce((a, b) => a + b, 0);
+      const align = opts && opts.align;
+      let at = align === 'center' ? x - total / 2 : align === 'right' ? x - total : x;
+      const rest = Object.assign({}, opts); delete rest.align;
+      plan.pieces.forEach((p, i) => { if (p.text) pdf.text(p.text, at, y, rest); at += widths[i]; });
+    });
   }
 
   // Same idea for splitTextToSize, which measures wrap width with whatever font is currently set —
@@ -465,11 +538,11 @@
       ['CORE FACILITY PROJECT REPORT', ''],
       ['', ''],
       ['Project Title', d.p.title],
-      ['Project Code', d.p.code],
+      ['Project Code', idv(d.p.code)],
       ['Status', d.p.status],
       ['Priority', d.p.priority || 'Medium'],
       ['Principal Investigator', d.p.pi_name || '—'],
-      ['PI Email', d.p.pi_email || '—'],
+      ['PI Email', idv(d.p.pi_email) || '—'],
       ['Funding Source', d.p.funding || '—'],
       ['Grant', grantLabelFor(d.p)],
       ['Modality / Technique', d.p.modality || '—'],
@@ -516,7 +589,7 @@
     // Sheet 3: Team
     const teamRows = [['Member Name', 'Role in Project', 'Position / Type', 'Lab / Group / Company', 'Department', 'Email', 'Facility Staff', `Rate/hr (${DB.getConfig('currency', '$')})`]];
     d.ppl.forEach((pe) => {
-      teamRows.push([pe.name, pe.role || '—', pe.type || '—', pe.organization || '—', pe.department || '—', pe.email || '—', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
+      teamRows.push([pe.name, pe.role || '—', pe.type || '—', pe.organization || '—', pe.department || '—', idv(pe.email) || '—', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
     });
     const ws3 = XLSX.utils.aoa_to_sheet(teamRows);
     ws3['!cols'] = [{ wch: 25 }, { wch: 25 }, { wch: 20 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 10 }, { wch: 10 }];
@@ -581,14 +654,14 @@
     // uses — with a * marking the fallback so a backfilled row is distinguishable.
     const outRows = [['Type', 'Title', 'Authors', 'Reference', 'DOI', 'URL', 'Acknowledges Facility', 'Attached File', 'Date (* = logged date, none set)', 'Note']];
     d.outputs.forEach((o) => {
-      outRows.push([o.type, o.title, o.authors || '—', o.reference || '—', o.doi || '—', o.url || '—', o.acknowledges_facility ? 'Yes' : 'No', o.file_name || '—', o.date ? o.date : (o.eff_date + ' *'), o.note || '']);
+      outRows.push([o.type, o.title, o.authors || '—', o.reference || '—', idv(o.doi) || '—', idv(o.url) || '—', o.acknowledges_facility ? 'Yes' : 'No', o.file_name || '—', o.date ? o.date : (o.eff_date + ' *'), o.note || '']);
     });
     const ws7 = XLSX.utils.aoa_to_sheet(outRows);
     ws7['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 24 }, { wch: 40 }, { wch: 20 }, { wch: 30 }, { wch: 18 }, { wch: 24 }, { wch: 30 }, { wch: 40 }];
     XLSX.utils.book_append_sheet(wb, ws7, 'Research Outputs');
 
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-    blobDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${d.p.code}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.xlsx`);
+    blobDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${idv(d.p.code)}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.xlsx`);
     UI.toast('Exported XLSX report');
   }
 
@@ -604,7 +677,7 @@
 
     const children = [
       new Paragraph({ text: d.p.title, heading: HeadingLevel.TITLE }),
-      new Paragraph({ text: `Project Code: ${d.p.code}  •  Core Facility Report`, heading: HeadingLevel.SUBTITLE }),
+      new Paragraph({ text: `Project Code: ${idv(d.p.code)}  •  Core Facility Report`, heading: HeadingLevel.SUBTITLE }),
       new Paragraph({ text: `Status: ${d.p.status}   |   Priority: ${d.p.priority || 'Medium'}   |   Progress: ${d.prog.pct}% (${d.prog.done}/${d.prog.total} milestones)` }),
       new Paragraph({ text: `Principal Investigator: ${d.p.pi_name || '—'}   |   Funding: ${d.p.funding || '—'}   |   Modality: ${d.p.modality || '—'}` }),
       new Paragraph({ text: `Sample: ${d.p.sample || '—'}   |   Timeline: ${UI.fmtDate(d.p.start_date)} → ${UI.fmtDate(d.p.end_date)}` }),
@@ -647,7 +720,7 @@
     if (d.ppl.length) {
       d.ppl.forEach((pe) => {
         const orgStr = [pe.organization, pe.department].filter(Boolean).join(' • ');
-        children.push(new Paragraph({ text: `• ${pe.name} (${pe.type}${orgStr ? ' • ' + orgStr : ''}) ${pe.role ? '— Role: ' + pe.role : ''} ${pe.email ? '<' + pe.email + '>' : ''}${pe.is_staff ? ' — Facility Staff, ' + (pe.rate || 0) + '/hr' : ''}` }));
+        children.push(new Paragraph({ text: `• ${pe.name} (${pe.type}${orgStr ? ' • ' + orgStr : ''}) ${pe.role ? '— Role: ' + pe.role : ''} ${idv(pe.email) ? '<' + idv(pe.email) + '>' : ''}${pe.is_staff ? ' — Facility Staff, ' + (pe.rate || 0) + '/hr' : ''}` }));
       });
     } else {
       children.push(new Paragraph({ text: 'No team members assigned.' }));
@@ -711,8 +784,8 @@
             new TextRun({ text: o.reference ? `${o.reference} ` : '', italics: true }),
             new TextRun({ text: o.note ? `— ${o.note}` : '' }),
             new TextRun({ text: o.authors ? `  Authors: ${o.authors}` : '', italics: true, break: 1 }),
-            new TextRun({ text: o.doi ? `  DOI: ${o.doi}` : '', italics: true }),
-            new TextRun({ text: o.url ? `  URL: ${o.url}` : '', italics: true }),
+            new TextRun({ text: idv(o.doi) ? `  DOI: ${idv(o.doi)}` : '', italics: true }),
+            new TextRun({ text: idv(o.url) ? `  URL: ${idv(o.url)}` : '', italics: true }),
             new TextRun({ text: `  Acknowledges facility: ${o.acknowledges_facility ? 'Yes' : 'No'}`, italics: true }),
             new TextRun({ text: o.file_name ? `  File: ${o.file_name}` : '', italics: true }),
           ]
@@ -730,7 +803,7 @@
     });
 
     Packer.toBlob(doc).then((blob) => {
-      blobDownload(blob, `${d.p.code}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.docx`);
+      blobDownload(blob, `${idv(d.p.code)}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.docx`);
       UI.toast('Exported DOCX report');
     });
   }
@@ -762,7 +835,7 @@
         // Header on extra pages
         pdf.setFontSize(8);
         pdf.setTextColor(140, 150, 165);
-        pdfText(pdf, `Core Facility Tracker • ${d.p.code} • ${d.p.title}`, margin, 10);
+        pdfText(pdf, `Core Facility Tracker • ${idv(d.p.code)} • ${d.p.title}`, margin, 10);
         pdf.line(margin, 12, 210 - margin, 12);
         pdf.setTextColor(20, 20, 20);
       }
@@ -792,7 +865,7 @@
     pdf.setFontSize(10);
     pdf.setFont('helvetica', 'normal');
     pdf.setTextColor(100, 116, 139);
-    pdfText(pdf, `Core Facility Project Report • Code: ${d.p.code} • Created: ${UI.fmtDate(d.p.created_at)}`, margin, y);
+    pdfText(pdf, `Core Facility Project Report • Code: ${idv(d.p.code)} • Created: ${UI.fmtDate(d.p.created_at)}`, margin, y);
     y += 8;
 
     // Summary Box
@@ -869,7 +942,7 @@
       d.ppl.forEach((pe) => {
         checkPage(6);
         const orgStr = [pe.organization, pe.department].filter(Boolean).join(' • ');
-        pdfText(pdf, `• ${pe.name} (${pe.type}${orgStr ? ' • ' + orgStr : ''}) ${pe.role ? '— Role: ' + pe.role : ''} ${pe.email ? '<' + pe.email + '>' : ''}${pe.is_staff ? ' — Facility Staff, ' + (pe.rate || 0) + '/hr' : ''}`, margin, y);
+        pdfText(pdf, `• ${pe.name} (${pe.type}${orgStr ? ' • ' + orgStr : ''}) ${pe.role ? '— Role: ' + pe.role : ''} ${idv(pe.email) ? '<' + idv(pe.email) + '>' : ''}${pe.is_staff ? ' — Facility Staff, ' + (pe.rate || 0) + '/hr' : ''}`, margin, y);
         y += 5;
       });
     } else {
@@ -1018,8 +1091,8 @@
         }
         const obits = [];
         if (o.authors) obits.push(`Authors: ${o.authors}`);
-        if (o.doi) obits.push(`DOI: ${o.doi}`);
-        if (o.url) obits.push(`URL: ${o.url}`);
+        if (idv(o.doi)) obits.push(`DOI: ${idv(o.doi)}`);
+        if (idv(o.url)) obits.push(`URL: ${idv(o.url)}`);
         obits.push(`Acknowledges facility: ${o.acknowledges_facility ? 'Yes' : 'No'}`);
         if (o.file_name) obits.push(`File: ${o.file_name}`);
         // A long author list, DOI/URL or filename must wrap inside the A4 text width (the same
@@ -1057,7 +1130,7 @@
       pdfText(pdf, `Page ${i} of ${totalPages}`, 210 / 2, 290, { align: 'center' });
     }
 
-    pdf.save(`${d.p.code}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.pdf`);
+    pdf.save(`${idv(d.p.code)}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.pdf`);
     UI.toast('Exported formatted PDF report');
   }
 
@@ -1090,7 +1163,7 @@
     projects.forEach((p) => {
       const prog = DB.projectProgress(p.id);
       projRows.push([
-        p.code, p.title, p.status, p.priority || 'Medium', p.pi_name || '—', p.pi_email || '—',
+        idv(p.code), p.title, p.status, p.priority || 'Medium', p.pi_name || '—', idv(p.pi_email) || '—',
         p.funding || '—', grantLabelFor(p), p.modality || '—', p.sample || '—', p.flags || '—', p.tags || '—',
         p.start_date || '—', p.end_date || '—', prog.pct + '%', `${prog.done} of ${prog.total}`,
         p.created_at, p.updated_at
@@ -1108,7 +1181,7 @@
              (SELECT GROUP_CONCAT(i.name || CASE WHEN i.is_retired THEN ' (Retired)' ELSE '' END, ', ') FROM milestone_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.milestone_id = m.id) as instruments
       FROM milestones m JOIN projects p ON p.id = m.project_id
       ORDER BY p.code ASC, m.due_date IS NULL, m.due_date ASC, m.id ASC`).forEach((m) => {
-      msRows.push([m.project_code, m.project_title, m.name, m.status, m.due_date || '—', m.owners || '—', m.instruments || '—', m.note || '']);
+      msRows.push([idv(m.project_code), m.project_title, m.name, m.status, m.due_date || '—', m.owners || '—', m.instruments || '—', m.note || '']);
     });
     const wsM = XLSX.utils.aoa_to_sheet(msRows);
     wsM['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 30 }, { wch: 14 }, { wch: 14 }, { wch: 24 }, { wch: 24 }, { wch: 40 }];
@@ -1120,7 +1193,7 @@
     // keeps its one contact column, the email: it is made to be shared, and a work ID is internal.)
     const peopleRows = [['Name', 'Status', 'Type', 'Lab / Group / Company', 'Department', 'Email', 'Mobile', 'Work ID', 'ORCID iD', 'Other ID', 'Notes', 'Facility Staff', `Rate/hr (${DB.getConfig('currency', '$')})`]];
     DB.rows('SELECT name, type, organization, department, email, mobile, work_id, orcid, other_id, note, is_staff, rate, is_retired FROM people ORDER BY is_retired, name').forEach((pe) => {
-      peopleRows.push([pe.name, pe.is_retired ? 'Retired' : 'Active', pe.type || '—', pe.organization || '—', pe.department || '—', pe.email || '—', pe.mobile || '—', pe.work_id || '—', pe.orcid || '—', pe.other_id || '—', pe.note || '', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
+      peopleRows.push([pe.name, pe.is_retired ? 'Retired' : 'Active', pe.type || '—', pe.organization || '—', pe.department || '—', idv(pe.email) || '—', idv(pe.mobile) || '—', idv(pe.work_id) || '—', idv(pe.orcid) || '—', idv(pe.other_id) || '—', pe.note || '', pe.is_staff ? 'Yes' : 'No', pe.is_staff ? (pe.rate || 0) : '—']);
     });
     const wsPe = XLSX.utils.aoa_to_sheet(peopleRows);
     wsPe['!cols'] = [{ wch: 25 }, { wch: 10 }, { wch: 14 }, { wch: 30 }, { wch: 22 }, { wch: 30 }, { wch: 16 }, { wch: 16 }, { wch: 22 }, { wch: 16 }, { wch: 40 }, { wch: 10 }, { wch: 10 }];
@@ -1151,7 +1224,7 @@
       LEFT JOIN projects p ON p.id = mt.project_id
       LEFT JOIN grants g ON g.id = mt.grant_id
       ORDER BY mt.date DESC, mt.id DESC`).forEach((m) => {
-      mtRows.push([m.project_code || '—', m.project_title || 'Facility-wide', m.title, grantLabelFor(m), m.category || '—', m.tags || '—',
+      mtRows.push([idv(m.project_code) || '—', m.project_title || 'Facility-wide', m.title, grantLabelFor(m), m.category || '—', m.tags || '—',
         m.is_cancelled ? (m.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Booked',
         m.date || '—', m.start_time || '—', m.end_time || '—', m.attendees || '—', m.link || '—', htmlToPlainText(m.note), m.actions || '']);
     });
@@ -1206,7 +1279,7 @@
       const overheadPct = m.tier_overhead_pct == null ? '' : round2(m.tier_overhead_pct);
       const effectiveTaxPct = (counts && beforeTax > 0) ? round2((((m.total_cost || 0) / beforeTax) - 1) * 100) : '';
       bcRows.push([
-        m.project_code || '—', m.project_title || 'Facility-wide', m.title, m.tags || '—', grantLabelFor(m), DB.tierLabel(m.tier_id, bcTierMap),
+        idv(m.project_code) || '—', m.project_title || 'Facility-wide', m.title, m.tags || '—', grantLabelFor(m), DB.tierLabel(m.tier_id, bcTierMap),
         m.is_cancelled ? (m.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Booked',
         m.date || '—', m.start_time || '—', m.end_time || '—',
         m.instruments || '—', m.staff || '—', m.subtotal || 0, m.group_discount_pct || 0, m.discount_pct || 0,
@@ -1234,7 +1307,7 @@
       ORDER BY se.date DESC, se.id DESC`).forEach((e) => {
       const counts = !(e.is_cancelled && !e.billing_retained);
       seRows.push([
-        e.project_code || '—', e.project_title || 'Facility-wide', e.description,
+        idv(e.project_code) || '—', e.project_title || 'Facility-wide', e.description,
         e.person_name ? UI.retiredName(e.person_name, e.person_retired) : '—',
         e.instrument_name ? UI.retiredName(e.instrument_name, e.instrument_retired) : '—',
         grantLabelFor(e),
@@ -1261,7 +1334,7 @@
       .map((o) => Object.assign(o, { eff_date: DB.outputEffectiveDate(o) }))
       .sort((a, b) => (a.eff_date !== b.eff_date ? (a.eff_date < b.eff_date ? 1 : -1) : b.id - a.id))
       .forEach((o) => {
-        outRows.push([o.project_code || '—', o.project_title || '—', o.type, o.title, o.authors || '—', o.reference || '—', o.doi || '—', o.url || '—', o.acknowledges_facility ? 'Yes' : 'No', o.file_name || '—', o.date ? o.date : (o.eff_date + ' *'), o.note || '']);
+        outRows.push([idv(o.project_code) || '—', o.project_title || '—', o.type, o.title, o.authors || '—', o.reference || '—', idv(o.doi) || '—', idv(o.url) || '—', o.acknowledges_facility ? 'Yes' : 'No', o.file_name || '—', o.date ? o.date : (o.eff_date + ' *'), o.note || '']);
       });
     const wsOut = XLSX.utils.aoa_to_sheet(outRows);
     wsOut['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 16 }, { wch: 40 }, { wch: 24 }, { wch: 30 }, { wch: 20 }, { wch: 30 }, { wch: 18 }, { wch: 24 }, { wch: 30 }, { wch: 40 }];
@@ -1461,7 +1534,7 @@
     svc.rows.forEach((r) => {
       const status = r.is_cancelled ? (r.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Active';
       svcRows.push([
-        r.description, r.project_id == null ? 'Facility-wide' : (r.project_code ? r.project_code + ' — ' + r.project_title : r.project_title),
+        r.description, r.project_id == null ? 'Facility-wide' : (idv(r.project_code) ? idv(r.project_code) + ' — ' + r.project_title : r.project_title),
         r.person_name ? UI.retiredName(r.person_name, r.person_retired) : '—',
         r.instrument_name ? UI.retiredName(r.instrument_name, r.instrument_retired) : '—',
         grantLabelFor(r), status, r.date || '—', r.qty || 0, r.unit || '—', r.rate || 0, round2(r.countedCost)
@@ -1553,11 +1626,11 @@
       ['Lab / Group / Company', p.organization || '—'],
       ['Department', p.department || '—'],
       ['Campus', p.campus || '—'],
-      ['Email', p.email || '—'],
-      ['Mobile', p.mobile || '—'],
-      ['Work ID', p.work_id || '—'],
-      ['ORCID iD', p.orcid || '—'],
-      ['Other ID', p.other_id || '—'],
+      ['Email', idv(p.email) || '—'],
+      ['Mobile', idv(p.mobile) || '—'],
+      ['Work ID', idv(p.work_id) || '—'],
+      ['ORCID iD', idv(p.orcid) || '—'],
+      ['Other ID', idv(p.other_id) || '—'],
       ['Facility Staff', p.is_staff ? 'Yes' : 'No'],
       ['Record Status', p.is_retired ? 'Retired' : 'Active'],
       ['Range From', from || 'Earliest'],
@@ -1605,7 +1678,7 @@
        WHERE (EXISTS (SELECT 1 FROM meeting_people mp WHERE mp.meeting_id = m.id AND mp.person_id = ?)
            OR EXISTS (SELECT 1 FROM meeting_staff ms WHERE ms.meeting_id = m.id AND ms.person_id = ?))
          AND (? = '' OR m.date >= ?) AND (? = '' OR m.date <= ?)
-       ORDER BY m.date, m.start_time`,
+       ORDER BY m.date, ${global.DB.timeOrder('m.start_time')}`,
       [p.id, p.id, fromVal, fromVal, toVal, toVal]
     );
     const bookingRows = [['Date', 'Start', 'End', 'Title', 'Project', 'Instruments', 'Category', 'Tags', 'Status']];
@@ -1636,7 +1709,7 @@
     );
     const projectRows = [['Code', 'Title', 'Role', 'Status', 'Archived']];
     projects.forEach((r) => {
-      projectRows.push([r.code, r.title, r.role || '—', r.status, r.is_archived ? 'Yes' : 'No']);
+      projectRows.push([idv(r.code), r.title, r.role || '—', r.status, r.is_archived ? 'Yes' : 'No']);
     });
     const wsProjects = XLSX.utils.aoa_to_sheet(projectRows);
     wsProjects['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 14 }, { wch: 10 }];
@@ -1720,7 +1793,7 @@
     exportActivityCertificate,
     // Exposed for test/unit/exports.test.js only (the RTL bidi helper and the lazy font loader) —
     // no other file in the app reads these directly.
-    _pdfBidiReverse: pdfBidiReverse, _preparePdfFont: preparePdfFont,
+    _pdfBidiReverse: pdfBidiReverse, _pdfBidiPlan: pdfBidiPlan, _pdfText: pdfText, _preparePdfFont: preparePdfFont,
   };
 
 })(window);

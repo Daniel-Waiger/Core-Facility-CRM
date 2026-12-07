@@ -407,6 +407,26 @@ const STEERED_REQUESTS = [
   ['facility.now', {}]
 ];
 
+/* Instrument limits of four digits or more, and the bookings that trip them (on top of plantSteered): a stored limit that equals a contact value must not
+   read differently inside a clash than it does as a number elsewhere (owner's ruling D1, sixth review). */
+function plantLimits(DB) {
+  DB.run("UPDATE instruments SET min_duration_mins=1440, status='Down' WHERE id=2");
+  DB.run('UPDATE instruments SET max_duration_mins=1220, min_gap_mins=1234, min_notice_hours=12345 WHERE id=3');
+  DB.run("INSERT INTO meetings (project_id,title,date,start_time,end_time,total_cost,category) VALUES (1,'Early','2027-03-01','00:00','00:30',0,'consult')");
+  const id = DB.row('SELECT last_insert_rowid() AS id').id;
+  DB.run('INSERT INTO meeting_instruments (meeting_id,instrument_id,amount,line_cost) VALUES (?,3,0,0)', [id]);
+}
+
+// The requests that reach every kind of clash with limits of four digits, a clash with a stored booking, a series and a status warning.
+const CLASH_REQUESTS = [
+  ['bookings.conflicts', { date: '2027-03-01', start: '08:00', end: '09:00', instrumentIds: [2] }],
+  ['bookings.conflicts', { date: '2027-03-01', start: '08:00', end: '23:00', instrumentIds: [3] }],
+  ['bookings.conflicts', { date: '2027-03-01', start: '08:00', end: '09:00', instrumentIds: [3] }],
+  ['bookings.conflicts', { date: '2026-02-03', start: '09:00', end: '09:30', instrumentIds: [1, 2], staffIds: [2] }],
+  ['bookings.conflicts', { date: '2027-03-01', start: '08:00', end: '09:00', instrumentIds: [2, 3], repeatUntil: '2027-03-15' }],
+  ['bookings.conflicts', { date: '2027-03-01', start: '08:00', end: '09:00', instrumentIds: [3], excludeId: 1 }]
+];
+
 // Every number a result holds, as the texts a stored value could be written as: the number, the number without its sign or its point, the
 // way an amount is written to the cent, with a separator for thousands, and the digits of any number inside a text. Ids are left out (a key
 // named id, or ending in Id or Ids): a row's own id is not a count, a total or an amount the request steers.
@@ -454,4 +474,4 @@ async function steeredWalk({ Commands, DB, requests, limit, admin }) {
   return { problems, sent, compared };
 }
 
-module.exports = { withNamesake, ADMIN_TRUST, plantSteered, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };
+module.exports = { withNamesake, ADMIN_TRUST, plantSteered, plantLimits, CLASH_REQUESTS, steeredWalk, numbersIn, STEERED_REQUESTS, NEUTRAL, setSteered, GUESSES, FORMS, SHAPES, DATED, DATE_SHAPES, adjust, sample, places, put, where, leaks, clone, candidates, variant, squash, ownWords, requestTokens, writtenBack, send, modesFor, walk, walkNames };

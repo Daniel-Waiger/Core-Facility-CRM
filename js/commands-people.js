@@ -18,11 +18,11 @@
     type: { type: 'string', description: 'Position / Role — a term from the facility\'s Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank.' },
     organization: { type: 'string', description: 'Lab / Group / Company. Free text; a new name creates a new lab.' },
     department: { type: 'string', description: 'Department. Free text.' },
-    email: { type: 'string', description: 'Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one.' },
-    mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
-    workId: { type: 'string', description: 'Work ID: the person\'s employee, student or staff number at their institution. One of the five identifiers.' },
+    email: { type: 'string', description: 'Email address, at most 254 characters. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one.' },
+    mobile: { type: 'string', description: 'Mobile phone number, at most 100 characters. One of the five identifiers.' },
+    workId: { type: 'string', description: 'Work ID: the person\'s employee, student or staff number at their institution, at most 100 characters. One of the five identifiers.' },
     orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers.' },
-    otherId: { type: 'string', description: 'Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers.' },
+    otherId: { type: 'string', description: 'Any other identifier (for example a national ID number or a visitor badge), at most 100 characters. One of the five identifiers.' },
     campus: { type: 'string', description: 'Campus.' },
     note: { type: 'string', description: 'Research focus notes.' },
     isStaff: { type: 'boolean', description: 'True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members.' },
@@ -50,13 +50,24 @@
   // be, unless it came from outside) is compared as the text it is.
   const orcidKey = (v) => Commands.normalizeOrcid(v) || Commands.fold(v);
 
+  /* The Lab / Group of a person. Like every box it is a single line, trimmed; but two labs on record may differ only by spaces at an edge ("BioLab" and
+     "BioLab" + a no-break space: a different lab, another discount, ruling B19), and trimming would turn the one into the other. For a person at the app,
+     text that arrives EXACTLY as a lab the facility already has is that lab, picked again, and is kept as it is (third review of 1.16.1); that also keeps a
+     stored lab whose text has an edge space exactly as it is when an Edit dialog sends it back. The assistant sends values without spaces around them,
+     so for it the value is trimmed as ever. */
+  function labText(raw, h) {
+    const text = h.line(raw, 'organization');
+    if (h.ctx.actor !== 'ai' && typeof raw === 'string' && raw !== text && Commands.knownLabs().includes(raw)) return raw;
+    return text;
+  }
+
   // The checks both add and edit make. Returns the values ready to store.
   function validate(v, h, current, patch) {
     // Every field of the Add / Edit Person dialogs is a single-line box, so a value is trimmed and
     // loses any line break a caller put in it (a box like that cannot hold one). The core's own
     // h.line does it, so what it removes can never join into a hidden character unnoticed.
-    const clean = (x) => h.line(x);
-    const name = clean(v.name);
+    const clean = (x, field) => h.line(x, field);
+    const name = clean(v.name, 'name');
     if (!name) h.fail('required', 'Name required', 'name');
     const rate = Number(v.rate) || 0;
     // Judged on what changed: an older record that already holds a negative rate stays editable.
@@ -67,7 +78,7 @@
     // One exception (owner's ruling D1): for an outside caller whose contact details are hidden, a value that is SENT is checked
     // whether or not it equals the stored one. "Only when it changes" would answer ok to a guess that matches a stored value of an
     // older, malformed shape and refuse a wrong guess of the same shape: a dry run, with no Allow, would confirm the guess.
-    let orcid = clean(v.orcid);
+    let orcid = clean(v.orcid, 'orcid');
     // (`patch` is what the caller sent: an edit that does not mention the ORCID iD leaves the stored one alone, as always.)
     const checkEverySent = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && !!patch && Object.prototype.hasOwnProperty.call(patch, 'orcid');
     if (orcid && (checkEverySent || !(current && orcidKey(orcid) === orcidKey(current.orcid)))) {
@@ -77,12 +88,27 @@
 
     const out = {
       name,
-      type: h.vocab('PERSON_TYPES', clean(v.type), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
-      organization: clean(v.organization), department: clean(v.department), email: clean(v.email),
-      mobile: clean(v.mobile), campus: clean(v.campus), note: clean(v.note),
-      workId: clean(v.workId), orcid, otherId: clean(v.otherId),
+      type: h.vocab('PERSON_TYPES', clean(v.type, 'type'), { field: 'type', label: 'Position / Role', current: current ? current.type : null }),
+      organization: labText(v.organization, h), department: clean(v.department, 'department'), email: clean(v.email, 'email'),
+      mobile: clean(v.mobile, 'mobile'), campus: clean(v.campus, 'campus'), note: clean(v.note, 'note'),
+      workId: clean(v.workId, 'workId'), orcid, otherId: clean(v.otherId, 'otherId'),
       isStaff: v.isStaff ? 1 : 0, rate
     };
+    // How long an identifier may be (third review of 1.16.1): the longest an email address can be, and a generous length for a number or an ID.
+    // The scrubber that hides contact details looks for every stored value in every text it returns, so the length of a stored value is a
+    // cost; a value this long is not a real one. Judged on what CHANGED, like every rule on an edit: a longer value an older version stored
+    // stays as it is, stays editable in every other field, and is still hidden (the scrubber handles it in linear time). For the assistant while contact
+    // details are hidden the limit applies whenever the request SENDS the field (see below).
+    [['email', 254, 'Email address'], ['mobile', 100, 'Mobile number'], ['workId', 100, 'Work ID'], ['otherId', 100, 'Other ID']].forEach(([field, max, label]) => {
+      if (out[field].length <= max) return;
+      const was = current ? fromRow(current)[field] : null;
+      // Owner's ruling D1, as for the ORCID iD above: for an outside caller whose contact details are hidden a value that is SENT is
+      // checked even when it equals the stored one, or a dry run (no Allow) would answer ok to the right guess and too-long to a wrong
+      // one of the same length. A person at the app keeps the exemption.
+      const sentByHiddenCaller = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && !!patch && Object.prototype.hasOwnProperty.call(patch, field);
+      if (!sentByHiddenCaller && was !== null && (out[field] === was || out[field] === String(was).trim())) return;
+      h.fail('too-long', `${label} can be at most ${max} characters`, field);
+    });
     // A new person needs one identifier. An edit is refused only when it takes away the LAST one a
     // person had: someone saved before this rule (with none) stays editable in every other field.
     const nowHas = hasIdentifier({ email: out.email, mobile: out.mobile, work_id: out.workId, orcid: out.orcid, other_id: out.otherId });

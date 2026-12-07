@@ -40,7 +40,8 @@
         <li>Rename or merge a lab/group everywhere it appears, in one step</li>
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
         <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
-        <li>Find the Assistant Connection card, and decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
+        <li>Find the Assistant Connection card, and know that you need Admin Mode to turn the connection on and to change its settings</li>
+        <li>Decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
         <li>Find the card that shows your version number</li>
       </ul>
     </section>
@@ -150,7 +151,7 @@
         <li>To give <strong>training</strong> its own percent, clear <strong>Same as assisted session</strong>. Then type the percent in <strong>Staff %</strong>.</li>
         <li>Click <strong>Save Category Billing</strong>.</li>
       </ol>
-      <p>The <strong>training</strong> row has the check box <strong>Same as assisted session</strong>. A new database has this box selected. The <strong>Staff %</strong> field of <strong>training</strong> is then grey. While the box is selected, the app bills training at the percent that <strong>assisted session</strong> has now. It does not keep a separate number for training.</p>
+      <p>The <strong>training</strong> row has the check box <strong>Same as assisted session</strong>. A new database has this box selected. The <strong>Staff %</strong> field of <strong>training</strong> is then gray. While the box is selected, the app bills training at the percent that <strong>assisted session</strong> has now. It does not keep a separate number for training.</p>
 
       <figure class="shot">
         <img src="../screenshots/63-category-billing.png" alt="Settings Category Billing rows, one per booking category, each with a staff percent field and a requires-staff checkbox" loading="lazy"
@@ -210,7 +211,7 @@
       <p>By default, a cancellation before the start time drops the charge. By default, a cancellation after the start time keeps the charge.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you change these rules, check <strong>Cancelling After Start Time</strong>. If you set it to <strong>Charge Dropped</strong>, the app drops the charge of every booking that you cancel after its start time.</p></div>
       <ol class="steps">
-        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the two lists and the save button are grey. The card then shows <q data-app-text>Turn on Admin Mode to change these rules.</q></li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the two lists and the save button are gray. The card then shows <q data-app-text>Turn on Admin Mode to change these rules.</q></li>
         <li>Click <strong>Settings</strong> in the sidebar.</li>
         <li>Find the <strong>Cancellation Billing Rules</strong> card.</li>
         <li>Select <strong>Charge Dropped</strong> or <strong>Charge Kept</strong> in the <strong>Cancelling Before Start Time</strong> list.</li>
@@ -267,6 +268,7 @@
                 <li>Add a new term to a list.</li>
                 <li>Rename or merge a lab.</li>
                 <li>Restore a backup, clear all data and reset the demo sandbox.</li>
+                <li>Turn on the assistant connection, save its port and code, and make, show or copy its pairing code (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant see contact details (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant ask for changes that need Admin Mode (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Make the billing decisions inside a booking:
@@ -288,8 +290,8 @@
         <li>Do the facility work. For example, add the first instruments and people or change a rate.</li>
         <li>Click the <strong>Admin Mode</strong> switch again to turn it off. The app keeps everything that you set.</li>
       </ol>
-      <p>If Admin Mode is off, the app greys out each button that it refuses. The tooltip of a grey button says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to …</q> If a click reaches the app anyway, the app refuses and gives the same message.</p>
-      <p>The group discounts and the <strong>Rename / Merge Lab</strong> tool stay visible on this page, so you can see what exists. They are grey until you turn on Admin Mode.</p>
+      <p>If Admin Mode is off, the app grays out each button that it refuses. The tooltip of a gray button says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to …</q> If a click reaches the app anyway, the app refuses and gives the same message.</p>
+      <p>The group discounts and the <strong>Rename / Merge Lab</strong> tool stay visible on this page, so you can see what exists. They are gray until you turn on Admin Mode.</p>
       <p>Admin Mode starts off. So a new empty workspace tells you to turn it on. The message is on the People, Instruments and Projects screens and on the welcome screen. Turn it on before you add your first people and instruments.</p>
       <p>An <a href="ai-assistant.html">AI assistant connected through Claude Desktop</a> works like a person without Admin Mode, even when Admin Mode is on here. The assistant cannot use Admin Mode unless you let it ask. To let it ask, turn on <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#assistant-connection">Assistant Connection</a>).</p>
       <p>The assistant then only asks. While Admin Mode is on, it can ask for the actions in the Admin Mode on column. Each change happens only after you click <strong>Allow</strong> in a dialog. <strong>Settings</strong>, <strong>Restore Backup</strong> and <strong>Clear All Data</strong> stay closed to the assistant.</p>
@@ -392,7 +394,8 @@
     <section>
       <h2 id="security-flags">Security Flags</h2>
       <p>Some characters are in the text, but the screen does not draw them. A hidden character can hide a message in a name that looks ordinary. A hidden character can also make text read in a different order from the way the app stores it. The app does not store these characters, with the exceptions in this section.</p>
-      <p>The app checks the text that you type into a dialog. The app also checks the text that an <a href="ai-assistant.html#hidden-characters">AI assistant</a> sends. The app stores each run of hidden characters as one underscore (<code>_</code>). The underscore shows you that something was there.</p>
+      <p>The app checks the text that you type or paste into a dialog. The app also checks the text that an <a href="ai-assistant.html#hidden-characters">AI assistant</a> sends. The two senders have two rules. A person at the app is judged by a gentler rule. The assistant is judged by the strict rule. This section gives the strict rule first. The section <a href="#flags-person">What a person at the app keeps</a> gives the difference.</p>
+      <p>The app stores each run of hidden characters as one underscore (<code>_</code>). The underscore shows you that something was there.</p>
       <p>The save continues. The message of the save adds a sentence such as <q data-app-text>2 hidden characters were stored as _.</q></p>
 
       <h3 id="flags-card">The Security Flags card</h3>
@@ -402,7 +405,7 @@
         <li><strong>Who</strong>: <em>Person at This Computer</em> or <em>Assistant</em>.</li>
         <li><strong>What</strong>: the action that the app did.</li>
         <li><strong>Record</strong>: the record that the action changed.</li>
-        <li><strong>Field</strong>: each field that held hidden characters. One line covers the whole save.</li>
+        <li><strong>Field</strong>: each field that held hidden characters. One line covers the whole save. The line names the field in every dialog.</li>
         <li><strong>Hidden Characters</strong>: the number of hidden characters.</li>
       </ul>
       <p>These rules apply to the flags:</p>
@@ -470,6 +473,27 @@
       </ul>
       <p>The kept marks can still carry a small amount of hidden data. Text that changes direction at nearly every letter carries the most. It carries about two bits for each change, which is roughly 300 bytes in 2,000 characters. Such text reads as gibberish. Each kept non-joiner and each kept emoji joiner or selector can carry one bit.</p>
 
+      <h3 id="flags-person">What a person at the app keeps</h3>
+      <p>A person pastes ordinary text from Word, a web page or a chat app. The strict rule changed some of that text and recorded a flag against the person. So the app uses a gentler rule for text that a person types or pastes in a dialog. The app keeps these characters, and it never flags them:</p>
+      <ul>
+        <li>A direction mark, wherever it stands. Several copies of the same mark in a row become one mark. Marks of different kinds in a row stay, up to four.</li>
+        <li>The Arabic number sign right before a digit.</li>
+        <li>The joiner and the non-joiner that the half-letters of Hindi, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam and Sinhala need.</li>
+        <li>The variant selector that follows a Chinese character or a Japanese character in a name. The app also keeps the variant selector that follows a Mongolian letter.</li>
+      </ul>
+      <p>A matched pair of direction controls can stand round a short piece of text, for example a phone number that a chat app wrapped. The piece has 64 characters or fewer and no line break. The app keeps the pair and the text, and does not flag it. The app draws text from left to right. The pair makes a phone number or a time range read the way it did where you copied it, even in the middle of Hebrew. A second pair can stand inside the first pair.</p>
+      <p>A pair that wraps the whole value does nothing, so the app removes it. The app also removes a pair that wraps nothing or only spaces. In a booking note, a pair is kept only when it stands inside one line of one paragraph. A line break or a new paragraph in the middle of a pair makes it a wrapper that the app replaces and flags.</p>
+      <p>An email address, a mobile number, a Work ID, an ORCID iD, an Other ID, a project code, a grant number, the DOI of a research output and its web address never keep a direction mark or a direction control. The app removes the marks from these fields wherever they stand, and it does not flag them. One thing is different: a direction override in the middle of a value is replaced and flagged, in these fields too. Up to four direction controls at the very start or the very end of a value, the kind that comes along when you copy a value from another program, are simply removed, with no flag, whoever typed the value. A mark inside an address makes the address wrong for a mail program, and a mark inside a number changes the order of its digits. A record that you saved before this rule keeps the mark until you change that field. The files that you export, and the address that you copy, show these fields without the marks. The stored value does not change.</p>
+      <p>The app still replaces and flags these characters for a person:</p>
+      <ul>
+        <li>The characters that reorder text (the direction overrides).</li>
+        <li>A wrapper that has no match, a wrapper that is more than two levels deep, a wrapper that has a direction override or a line break inside it, and a wrapper round a long piece of text. The app replaces and flags all the controls of such a wrapper together.</li>
+        <li>The hidden tag characters.</li>
+        <li>A value that holds only invisible characters and spaces. A name then cannot look empty.</li>
+      </ul>
+      <p>The app judges the text of the assistant by the strict rule, as before. The assistant cannot store a direction mark that the strict rule does not keep.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The gentler rule has a cost. A person at the app can now store direction marks and pairs of direction controls that carry hidden bits wherever they stand, except in the fields that identify a person or a project. The assistant cannot. The approval dialog shows every such character in the request of the assistant as a visible marker.</p></div>
+
       <h3 id="flags-removed">Characters that the app removes with no flag</h3>
       <p>These characters arrive with text that you paste from Word, PowerPoint, a PDF, a web page or a chat app. The app removes or changes them with no flag:</p>
       <ul>
@@ -496,7 +520,23 @@
     <section>
       <h2 id="assistant-connection">Assistant Connection</h2>
       <p>The <strong>Assistant Connection</strong> card connects the app to an <a href="ai-assistant.html">AI assistant in Claude Desktop</a>. The card has the switch, the helper port, the pairing code, the status line and the list of changes that the assistant made. The chapter <a href="ai-assistant.html">Using an AI Assistant</a> covers all of that.</p>
-      <p>Two controls on the card belong in this chapter. Each control needs Admin Mode to turn it on.</p>
+      <p>The card is a Settings card like the others. It needs Admin Mode for these actions:</p>
+      <ul>
+        <li>Turn on the connection.</li>
+        <li>Save the helper port or the pairing code (<strong>Save Connection Settings</strong>).</li>
+        <li>Make a new pairing code (<strong>Generate Code</strong>).</li>
+        <li>Show the pairing code (<strong>Show</strong>).</li>
+        <li>Copy the pairing code (<strong>Copy</strong>).</li>
+      </ul>
+      <p>These actions never need Admin Mode:</p>
+      <ul>
+        <li>Turn off the connection.</li>
+        <li>Hide the pairing code again (<strong>Hide</strong>).</li>
+        <li>Click <strong>Deny and Turn Off</strong> in a request dialog.</li>
+      </ul>
+      <p>Without Admin Mode, the controls that need it are gray. The card says: <q data-app-text>Turning the connection on, saving its settings and making, showing or copying the pairing code need Admin Mode. Turning the connection off never does.</q></p>
+      <p>A connection that is on keeps working when you turn off Admin Mode. Only a new request to turn it on needs Admin Mode.</p>
+      <p>Two more controls on the card belong in this chapter. Each control needs Admin Mode to turn it on.</p>
 
       <h3 id="assistant-contacts">Let the Assistant See Contact Details</h3>
       <p>The control <strong>Let the Assistant See Contact Details</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant sees <code>[hidden]</code> instead of these items for every person:</p>
@@ -510,7 +550,7 @@
       <p>The assistant cannot search by these items. The reason is that whatever the assistant reads goes to the company that runs it. A Work ID or an Other ID can be an ordinary word or number. The app hides that word wherever it appears. So do not use an ordinary word as an ID.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Turn on <strong>Let the Assistant See Contact Details</strong> only if you accept that the company that runs the assistant receives what the assistant reads. The app cannot take it back.</p></div>
       <ol class="steps">
-        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is grey. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant see contact details.</q></li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is gray. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant see contact details.</q></li>
         <li>Select the check box of <strong>Let the Assistant See Contact Details</strong>. A dialog asks <q data-app-text>Show Contact Details to the Assistant?</q></li>
         <li>Read the dialog. The red button is <strong>Cancel</strong>.</li>
         <li>Click <strong>Show Contact Details</strong>.</li>
@@ -520,7 +560,7 @@
       <h3 id="assistant-admin-requests">Let the Assistant Request Admin Changes</h3>
       <p>The control <strong>Let the Assistant Request Admin Changes</strong> is <strong>off</strong> in a new workspace. While it is off, the assistant works like a person without Admin Mode, whatever Admin Mode is set to. The assistant cannot use Admin Mode unless you let it ask.</p>
       <ol class="steps">
-        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is grey. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant request admin changes.</q></li>
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). While Admin Mode is off, the control is gray. Its tooltip says <q data-app-text>Turn on Admin Mode (the switch in the top bar) to let the assistant request admin changes.</q></li>
         <li>Select the check box of <strong>Let the Assistant Request Admin Changes</strong>. A dialog asks <q data-app-text>Let the Assistant Request Admin Changes?</q></li>
         <li>Read the dialog. The red button is <strong>Cancel</strong>.</li>
         <li>Click <strong>Allow Admin Requests</strong>.</li>

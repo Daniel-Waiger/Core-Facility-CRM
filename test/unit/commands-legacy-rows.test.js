@@ -197,12 +197,12 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
     assert.equal(row('meetings', id).title, 'Renamed');
   });
 
-  test('a person\'s Edit dialog, which sends the lab back as stored (and again trimmed)', () => {
-    for (const groupOrg of ['BioLab ', 'BioLab']) {
-      const res = ok('bookings.update', { id, title: 'Renamed ' + groupOrg.length, groupOrg }, { actor: 'ui', admin: false });
-      assert.equal(res.data.repriced, false);
-      assert.deepEqual(lab(), legacy);
-    }
+  // W-D D1: the Edit dialog sends the lab as stored until the person picks another, so only the EXACT echo keeps the stored lab; the
+  // same text without its stray space, when a lab on the list is spelled that way, is a lab being chosen (see the describe at the end).
+  test('a person\'s Edit dialog, which sends the lab back as stored', () => {
+    const res = ok('bookings.update', { id, title: 'Renamed', groupOrg: 'BioLab ' }, { actor: 'ui', admin: false });
+    assert.equal(res.data.repriced, false);
+    assert.deepEqual(lab(), legacy);
   });
 
   test('the assistant\'s edit of the title alone keeps the lab and the price', async () => {
@@ -237,7 +237,7 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
   });
 
   test('bookings.price for the same edit still says the saved price is kept', () => {
-    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab' });
+    const q = ok('bookings.price', { id, title: 'Renamed', groupOrg: 'BioLab ' });
     assert.equal(q.data.frozen, true);
     assert.equal(q.data.saved.total, 380);
     assert.equal(q.data.groupPct, 5);
@@ -451,5 +451,71 @@ describe('every refusal comes before any question', () => {
   });
   test('instruments: see commands-instruments.test.js (the supervisors are checked before the namesake)', () => {
     refusedFirst('instruments.update', { id: 1, name: 'prep b', supervisorIds: [ids.alice] }, 'not-staff');
+  });
+});
+
+describe('bookings.update: a lab stored with a carriage return or a NUL byte keeps its spelling, its discount and its total (1.16.1, third review)', () => {
+  // The HTML parser turns a carriage return in an <option> value into a line feed and a NUL into U+FFFD, so the Edit dialog used to find no
+  // option for the stored lab and send "" (the app now selects the stored option by a mark and sends the stored text verbatim; see
+  // test/browser/booking-leftovers.spec.js). The command's half: the exact echo of the stored text is no change.
+  for (const text of ['BioLab\r', 'BioLab\r\n', 'BioLab\n', 'BioLab\0', '\tBioLab', 'BioLab ']) {
+    test(`${JSON.stringify(text)}: an untouched save, a title edit, a note edit and an attendees edit change neither the lab, the percent nor the total`, () => {
+      insert("INSERT INTO people (name, organization, type) VALUES ('Bio One', 'BioLab', 'Internal')");
+      DB.setGroupDiscount(text, 6);
+      const id = ok('bookings.create', { title: 'Old', date: '2027-03-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }], groupOrg: 'BioLab' }).id;
+      DB.run('UPDATE meetings SET group_org=?, group_discount_pct=6, total_cost=111.15 WHERE id=?', [text, id]);
+      const before = row('meetings', id);
+      const kept = () => { const m = row('meetings', id); return [m.group_org, m.group_discount_pct, m.total_cost, m.tier_id, m.tier_overhead_pct, m.category_staff_pct, m.subtotal]; };
+      const base = [before.group_org, 6, 111.15, before.tier_id, before.tier_overhead_pct, before.category_staff_pct, before.subtotal];
+      for (const edit of [{}, { title: 'Renamed' }, { note: 'a note' }, { attendeeIds: [ids.alice] }]) {
+        ok('bookings.update', Object.assign({ id, groupOrg: before.group_org }, edit), { actor: 'ui', admin: false });
+        assert.deepEqual(kept(), base, JSON.stringify(edit));
+      }
+      // the same edits with the lab left out, as the assistant sends them
+      ok('bookings.update', { id, title: 'Again' }, { actor: 'ui', admin: false });
+      assert.deepEqual(kept(), base);
+    });
+  }
+});
+
+describe('a stored text a dialog cannot hold comes back as stored (1.16.1, third review): the form echo', () => {
+  // A carriage return becomes a line feed, a NUL becomes U+FFFD, in the control an Edit dialog shows it in; the untouched control sends that.
+  test('a person\'s edit of the tags: the notes, with CR LF and a lone CR, are sent back as the text area holds them (line feeds) and are kept as stored', () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-1', 'Form Echo', 'Active', ?)", ['one\r\ntwo\rthree']);
+    ok('projects.update', { id, notes: 'one\ntwo\nthree', tags: 'edited' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'one\r\ntwo\rthree');
+    assert.equal(row('projects', id).tags, 'edited');
+  });
+  test('an edit that really changes the text is an edit, and the assistant never gets the allowance', async () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-2', 'Form Echo', 'Active', ?)", ['one\r\ntwo']);
+    ok('projects.update', { id, notes: 'one\ntwo and more' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'one\ntwo and more');
+    const other = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-3', 'Form Echo 3', 'Active', ?)", ['one\r\ntwo']);
+    const a = await Commands.runExternal('projects.update', { id: other, notes: 'one\ntwo' }, {}, { admin: false });
+    assert.equal(a.ok, true, JSON.stringify(a));
+    assert.equal(row('projects', other).notes, 'one\ntwo', 'the assistant sends what it changes: the text it sent is stored');
+  });
+  test('a text area where a person deletes a line break is an edit (a one-line box and a text area drop line breaks on their own, so those are not echoes)', () => {
+    const id = insert("INSERT INTO projects (code, title, status, notes) VALUES ('FE-4', 'Form Echo 4', 'Active', ?)", ['a\nb']);
+    ok('projects.update', { id, notes: 'ab' }, { actor: 'ui' });
+    assert.equal(row('projects', id).notes, 'ab');
+  });
+});
+
+/* Third review of 1.16.1, finding 10: restoreFormEchoes compares a field with its OWN column of the record, never with another. The
+   mutation "compare with any column" passed every test. Here the Authors column holds a line break the control would change (CR LF) and a
+   character the cleaner replaces; the Note field arrives as the text the Authors control would send. It is another field, so it is NEW TEXT:
+   cleaned and flagged, and it keeps the line feed it arrived with (the stored Authors text, restored into it, would bring the CR back). */
+describe('a form echo is the field\'s OWN column and no other (1.16.1, third review)', () => {
+  test('a field that arrives as the form text of a DIFFERENT column of the same record is not restored: it is cleaned and flagged as new text', () => {
+    const authors = 'A. Cohen\u202E\r\nB. Levi';
+    const id = insert("INSERT INTO project_outputs (project_id, type, title, authors, note) VALUES (1, 'publication', 'Form Echo Output', ?, '')", [authors]);
+    const r = ok('outputs.update', { id, note: 'A. Cohen\u202E\nB. Levi' }, { actor: 'ui' });
+    assert.equal(row('project_outputs', id).note, 'A. Cohen_\nB. Levi', 'cleaned, and with the line feed it arrived with');
+    assert.deepEqual(r.hiddenCharacters, { count: 1, fields: ['note'] });
+    // and the same text in the field it BELONGS to is the echo of the stored text: restored, not cleaned, not flagged
+    const own = ok('outputs.update', { id, authors: 'A. Cohen\u202E\nB. Levi' }, { actor: 'ui' });
+    assert.equal(row('project_outputs', id).authors, authors);
+    assert.equal(own.hiddenCharacters, undefined);
   });
 });

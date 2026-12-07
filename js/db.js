@@ -2132,7 +2132,8 @@
          when their number is the number of changes the statement counted (nothing else, no foreign-key action, changed with it); when the count is
          higher, the rest were made by a foreign-key action and the reader follows those.
        - a plain INSERT or INSERT OR IGNORE of one row (no ON CONFLICT, no SELECT): the rowid it was given; of no row: none.
-       - anything else (no WHERE, an upsert, a REPLACE, a statement this cannot read) is null. */
+       - anything else (no WHERE, an upsert, a REPLACE, a text of several statements, a statement this cannot read) is null: the reader then takes
+         every table the text names (and, if it names none that exist, every table). */
   let writeLog = null;
   const isReadSql = (sql) => /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*select\b/i.test(String(sql));
   function totalChanges(stmt) {
@@ -2143,9 +2144,29 @@
   }
   // `UPDATE t SET ... WHERE w` and `DELETE FROM t WHERE w` -> { table, select: 'SELECT rowid FROM "t" WHERE w', skip: number of ? before the WHERE }. Quotes and
   // parentheses are followed, so a WHERE inside a sub-select or a string is not the statement's. null for anything it cannot read for certain.
+  // True when something follows the FIRST statement of `sql` (`UPDATE a ...; UPDATE b ...`). Only the first statement of such a text is compiled when
+  // it is prepared, so a read of its WHERE (or its INSERT target) says nothing certain about the rest: db.exec runs every statement of it. Quotes,
+  // bracketed names and comments are followed, so a `;` inside one is not a statement's end. Anything unclear counts as a tail.
+  function hasTail(sql) {
+    const text = String(sql);
+    let quote = null;
+    let ended = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (quote) { if (ch === quote) { if (quote !== ']' && text[i + 1] === quote) i += 1; else quote = null; } continue; }
+      if (ch === "'" || ch === '"' || ch === '`') { quote = ch; continue; }
+      if (ch === '[') { quote = ']'; continue; }
+      if (ch === '-' && text[i + 1] === '-') { const e = text.indexOf('\n', i); if (e < 0) return false; i = e; continue; }
+      if (ch === '/' && text[i + 1] === '*') { const e = text.indexOf('*/', i + 2); if (e < 0) return false; i = e + 1; continue; }
+      if (ch === ';') { ended = true; continue; }
+      if (ended && !/\s/.test(ch)) return true;
+    }
+    return false;
+  }
   function readWhere(sql) {
     const text = String(sql);
-    const head = /^\s*(UPDATE|DELETE\s+FROM)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s/i.exec(text);
+    if (hasTail(text)) return null;
+    const head = /^\s*(UPDATE(?:\s+OR\s+(?:ROLLBACK|ABORT|REPLACE|FAIL|IGNORE))?|DELETE\s+FROM)\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))\s/i.exec(text);
     if (!head || /\breplace\b/i.test(text)) return null;
     let depth = 0; let quote = null; let skip = 0;
     for (let i = head[0].length; i < text.length; i++) {
@@ -2164,6 +2185,7 @@
   }
   const readInsert = (sql) => {
     const text = String(sql);
+    if (hasTail(text)) return null;
     const m = /^\s*INSERT\s+(?:OR\s+(?:IGNORE|ABORT|FAIL|ROLLBACK)\s+)?INTO\s+(?:"([^"]+)"|([A-Za-z_][A-Za-z0-9_]*))/i.exec(text);
     return m && !/\bon\s+conflict\b|\breplace\b|\bselect\b/i.test(text) ? m[1] || m[2] : null;
   };
@@ -2282,7 +2304,7 @@
   // Merge is case-insensitive with the first spelling encountered winning, same rule as
   // app.js's unionNames: meetings in id order first (so an earlier booking's casing wins over a
   // later one's), then any BOOKING_TAG vocab terms not yet seen (added at count 0).
-  function bookingTagCounts() {
+  function bookingTagCounts(rank) {
     const counts = new Map(); // lowercased tag -> { tag, count }
     const oneOff = new Set(oneOffRows().map((r) => foldTag(r.value)));
     const meetingRows = rows("SELECT tags FROM meetings WHERE TRIM(COALESCE(tags,''))!='' ORDER BY id");
@@ -2300,7 +2322,10 @@
       const key = t.toLowerCase();
       if (!counts.has(key)) counts.set(key, { tag: t, count: 0 });
     }
-    return Array.from(counts.values()).sort((a, b) => (b.count - a.count) || a.tag.localeCompare(b.tag));
+    // `rank(tag)` (optional) is the text a tie is broken by: the assistant, whose contacts are hidden, is given the tags in the order of what it
+    // is SHOWN (a tag can hold a contact value that reads "[hidden]"), never of the stored text. Without it: the stored text, as ever.
+    const tie = rank ? (a, b) => (rank(a.tag) < rank(b.tag) ? -1 : rank(a.tag) > rank(b.tag) ? 1 : 0) : (a, b) => a.tag.localeCompare(b.tag);
+    return Array.from(counts.values()).sort((a, b) => (b.count - a.count) || tie(a, b));
   }
 
   /* ---------------- One-off booking tags (owner's ruling B18) ----------------
@@ -4056,8 +4081,17 @@
     return global.UI.outputEffectiveDate(row);
   }
 
+  /* The SQL to ORDER BY (or compare) a booking's or a staff window's start or end time column. A time is stored as text, and an older
+     version could store one without its leading zero ("9:00"), which sorts after "10:00" and "23:30". The text of four characters
+     is padded, so every ORDER BY on such a column goes through this one expression (a unit test scans js/ for one that does not).
+     A text that is not a time at all ("9:7") still sorts as text, after the real times: it has no place in the day. */
+  function timeOrder(col) {
+    return `(CASE WHEN length(${col}) = 4 THEN '0' || ${col} ELSE ${col} END)`;
+  }
+
   global.DB = {
     boot,
+    timeOrder,
     get memoryMode() { return memoryMode; },
     get isDemo() { return !!global.IS_DEMO; },
     currentBytes,

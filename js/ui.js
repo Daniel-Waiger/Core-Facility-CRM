@@ -643,6 +643,55 @@
       + '-' + String(dt.getDate()).padStart(2, '0');
   }
   function today() { return ymd(new Date()); }
+  /* The mark of a cancelled booking, the same everywhere a booking is listed (the Dashboard's agenda card, Today's Agenda, a project's
+     bookings, a person's and an instrument's activity): one label ("Cancelled", or "Cancelled \u00B7 charged" when its charge is kept), one
+     class and one tooltip. `booking` needs is_cancelled and billing_retained; a booking that is not cancelled has no mark. */
+  function cancelledBadge(booking) {
+    if (!booking || !booking.is_cancelled) return '';
+    return cancelledMark(!!booking.billing_retained,
+      'Its instrument and staff time is free again.');
+  }
+  /* The same mark for a service entry (the project's Service Entries card and the Reports screen), so the manual's one sentence about the
+     badge is true in both: the label, the class and the tooltip are the booking's, worded for an entry (it holds no instrument or staff time). */
+  function cancelledEntryBadge(entry) {
+    if (!entry || !entry.is_cancelled) return '';
+    return cancelledMark(!!entry.billing_retained, '');
+  }
+  function cancelledMark(charged, tail) {
+    const tip = (charged
+      ? 'Cancelled \u2014 the charge stands and counts toward Project Costs.'
+      : 'Cancelled \u2014 the charge is dropped and is not counted in Project Costs.') + (tail ? ' ' + tail : '');
+    return `<span class="badge neutral cancelled-badge" data-tooltip="${esc(tip)}">Cancelled${charged ? ' \u00B7 charged' : ''}</span>`;
+  }
+  /* A value with its hidden characters taken out, for the places a value is HANDED to something else as it is: an address copied for a mail
+     program, a project code copied to the clipboard. A record saved before 1.16.1 may still hold a direction mark inside an email or a
+     code, and a mark inside "dana\u200F.levi@lab.org" makes it an address no mail program accepts. What is stored is never changed. */
+  const HIDDEN_FOR_HANDOFF = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\u2800]/gu;
+  function withoutHidden(value) { return String(value == null ? '' : value).replace(HIDDEN_FOR_HANDOFF, '').trim(); }
+  /* A stored text SHOWN to a person beside a control, with every character that is there but not drawn made visible (the approval dialog
+     shows a value the same way): a direction control or a format character becomes [LRO], [U+200B] and so on, a long run of blank space or
+     of line breaks becomes a marker that says how long it was. Without it a stored text holding a direction override would reverse the
+     words around it on screen. `edges` also marks blank space at either end of the text ([space], [U+00A0], [CR], [LF], [tab]): two labs
+     that differ only by a space at the edge look identical in a list. A text that holds none of these is returned as it is. The result is
+     plain text: escape it, and put it in <bdi> where it sits in a sentence. */
+  const BIDI_SHORT = {
+    '\u202A': 'LRE', '\u202B': 'RLE', '\u202C': 'PDF', '\u202D': 'LRO', '\u202E': 'RLO',
+    '\u2066': 'LRI', '\u2067': 'RLI', '\u2068': 'FSI', '\u2069': 'PDI',
+    '\u200E': 'LRM', '\u200F': 'RLM', '\u061C': 'ALM'
+  };
+  const HIDDEN_SHOWN = /(?![\t\n\r])[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cc}\p{Co}\u2028\u2029]/gu;
+  const hex4 = (ch) => 'U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0');
+  const hiddenMarker = (ch) => '[' + (BIDI_SHORT[ch] || hex4(ch)) + ']';
+  const edgeMarker = (ch) => '[' + ({ ' ': 'space', '\t': 'tab', '\r': 'CR', '\n': 'LF' }[ch] || hex4(ch)) + ']';
+  function visibleText(value, opts) {
+    let t = String(value == null ? '' : value).replace(HIDDEN_SHOWN, hiddenMarker)
+      .replace(/[^\S\r\n]{8,}/g, (run) => '[' + run.length + ' spaces]')
+      .replace(/(?:\r?\n[^\S\r\n]*){4,}/g, (run) => '\n[' + (run.split('\n').length - 1) + ' line breaks]\n');
+    if (opts && opts.edges) {
+      t = t.replace(/^\s+/u, (run) => Array.from(run, edgeMarker).join('')).replace(/\s+$/u, (run) => Array.from(run, edgeMarker).join(''));
+    }
+    return t;
+  }
   // Today shifted by a whole number of days, as a local 'YYYY-MM-DD' string.
   function todayPlusDays(n) {
     const d = new Date();
@@ -680,6 +729,18 @@
   function timeToMinutes(hhmm) {
     const mm = String(hhmm || '').match(/^(\d{1,2}):(\d{2})$/);
     return mm ? Number(mm[1]) * 60 + Number(mm[2]) : null;
+  }
+  /* A stored time as a time box and a list show it: "9:00" is 09:00. A text that is not a time of day gives '' (a time box cannot show it).
+     The one copy: the booking dialogs, the calendar chips and the agendas all read it, so a list never shows "9:00" where a box shows "09:00". */
+  function timeShown(t) {
+    const mm = /^(\d{1,2}):(\d{2})$/.exec(String(t == null ? '' : t));
+    return mm && Number(mm[1]) < 24 && Number(mm[2]) < 60 ? (mm[1].length === 1 ? '0' : '') + mm[1] + ':' + mm[2] : '';
+  }
+  /* Minutes since midnight of a stored time for ORDERING a list of bookings; a blank time, or a text that is not a time, has none and
+     goes last (`Infinity`). Never compare time strings as text: "10:00" < "8:30" < "9:00" as text. */
+  function timeOrderKey(t) {
+    const m = timeToMinutes(t);
+    return m == null ? Infinity : m;
   }
   // Hours between two "HH:MM" times as a decimal (9:00->11:30 is 2.5). Missing or non-positive
   // spans count as 0 hours, so a booking with no times contributes nothing.
@@ -1004,7 +1065,10 @@
   // service-entry savers so a value rounded before storage can never disagree with how fmtMoney
   // displays it.
   function fmtMoney(n) {
-    const cur = (global.DB && global.DB.getConfig) ? global.DB.getConfig('currency', '$') : '$';
+    // The symbol is stored text, and a money figure is put on a page by a great many callers, some of which do not escape it (the figures
+    // are numbers). So it is made safe here, once: the characters that make markup are dropped from it, and it is cut at eight.
+    const raw = (global.DB && global.DB.getConfig) ? global.DB.getConfig('currency', '$') : '$';
+    const cur = String(raw == null ? '$' : raw).replace(/[<>&"'`]/g, '').slice(0, 8);
     return cur + round2(n)
       .toLocaleString(MONEY_LOCALE, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   }
@@ -1100,10 +1164,16 @@
     bookingPricedInputsChanged,
     ymd,
     today,
+    cancelledBadge,
+    cancelledEntryBadge,
+    withoutHidden,
+    visibleText,
     todayPlusDays,
     utcTimestampToLocalDay,
     outputEffectiveDate,
     timeToMinutes,
+    timeShown,
+    timeOrderKey,
     hoursBetween,
     billableStaffHours,
     parseTags,

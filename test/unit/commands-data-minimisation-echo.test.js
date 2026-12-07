@@ -172,7 +172,9 @@ describe('what the assistant is told while contact details are hidden: a fixed s
     const bad = await ext('bookings.price', { title: 'zz', date: '2027-03-01', start: '11:00', end: '10:00', instruments: [{ id: 1 }] });
     assert.deepEqual(bad.data.problems.map((p) => Object.keys(p)), [['field']], 'what is wrong is named by field, in the command\'s words');
     const clash = await ext('bookings.conflicts', { date: '2026-06-10', start: '09:30', end: '10:30', instrumentIds: [1], category: 'zz-category' });
-    assert.deepEqual(clash.data.conflicts, ['Scope is already booked 09:00–10:00 on "Imaging"']);
+    // (W-B: a sentence is never given while contacts are hidden: the clash is its pieces, a stored text each)
+    assert.deepEqual(clash.data.clashes.map((c) => [c.kind, c.instrument, c.title, c.start, c.end]), [['instrument-booked', 'Scope', 'Imaging', '09:00', '10:00']]);
+    assert.equal(clash.data.conflicts, undefined);
     assert.equal(clash.data.staffAdvisory, undefined);
     assert.ok(!/zz/.test(JSON.stringify(clash)));
   });

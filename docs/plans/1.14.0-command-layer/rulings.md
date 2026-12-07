@@ -797,3 +797,144 @@ O2 (DESIGN). Output and custom-field deletes keep today's single danger confirma
 - There is no recurring series: each occurrence is an independent booking.
 - A milestone may be due before its project starts.
 - Email addresses are not validated.
+
+## 6. Addenda of release 1.16.1
+
+A1 (OWNER, 1.16.1; addendum). "Every Settings change needs Admin Mode" was not true of the Assistant Connection card: 1.15.0 and 1.16.0 left
+    its switch, its port and code, Generate Code, Copy and Show open. OWNER: "fix everything that is fixable." The card is gated like the
+    other Settings cards. The particulars are DEFAULT:
+      Needs Admin Mode: turning the connection ON (`assistant-on`), Save Connection Settings (`assistant-save`: the port and the pairing
+        code), Generate Code (`assistant-code-generate`), Copy (`assistant-code-copy`) and Show (checked in its own handler). All are in
+        ADMIN_ACTS and go through requireAdmin; each control is drawn disabled with the usual hint, and the card says so in one line.
+      Stays open: turning the connection OFF (`assistant-off`), Hide (the code is hidden again), Deny and Turn Off in the approval dialog, and
+        the two switches that were already one-way (contact details and admin requests turn OFF freely).
+      A connection that is on is NOT cut when Admin Mode is switched off: switching Admin Mode off is not a request to stop the assistant, and
+        every change still waits for an Allow. A request to turn it ON, with Admin Mode off, is refused and the box put back. A connection that
+        was turned off for sending hidden characters three times is still turned back on only through Admin Mode (this was already so).
+      A code that was shown stays shown when the card is drawn again only while Admin Mode is on.
+      Tests: test/browser/assistant-card-admin.spec.js (every control, the dispatcher with the control switched back on from the page, a
+        refused click putting the box back, a live connection surviving Admin Mode going off, the sandbox's own state, a read-only tab).
+
+H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). The strict rule defends against planted or covert text, and
+    only the assistant sends any. A person at the app pastes ordinary text from Word, the web and chat apps, and the strict position rules
+    changed it and recorded a flag against the person (a direction mark after a number or a bracket, a phone number wrapped in isolate
+    controls inside a sentence). So the rule depends on the sender: actor `ai` (every request through runExternal) keeps the strict rule
+    unchanged; actor `ui` (a person at the app) gets C1 to C3, below. A lookup is never a person's text and is cleaned as before.
+      C1  a direction mark (U+200E, U+200F, U+061C) is kept wherever it stands and is never flagged; a run of the SAME mark collapses, silently,
+          to one. A run of DIFFERENT marks is kept as it is, to four (the first version collapsed "LRM RLM" to the first, which can flip the
+          direction the text reads in).
+      C2  a matched pair of direction embedding or isolate controls (U+202A or U+202B to U+202C; U+2066 to U+2068 to U+2069) is KEPT, in place and
+          unflagged. The first version DROPPED it; the third review showed that changes how the text reads, because the app draws its text left
+          to right with no isolation of its own (a phone number inside Hebrew displayed "4567 123 54 972+", a time range "12:00 - 10:00", "C++"
+          "++C"). What is kept: an outermost pair, and pairs properly nested in it to a depth of two, matching in kind and order, spanning at most
+          64 characters with no line break and no override among them, round at least one visible character. Anything else in a structure
+          (an unmatched or mismatched control, a third level, an override, a line break, a longer span, a stray end) is replaced and flagged as a
+          whole. A pair round nothing or round spaces only is dropped silently. IN A BOOKING'S HTML NOTE (round 3) a tag is not text: block tags are
+          line breaks, and a pair must sit in ONE text node of one line of one paragraph, so a pair is not kept across a line or paragraph break. The edge rule (up to four controls at each end of a value) still
+          drops a pair that wraps the whole value; a pair with one end inside the value is kept whole.
+      C3  kept where it does its job (`keptForPerson`): the Arabic number sign before a digit; a joiner or non-joiner right after a virama of
+          Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam or Sinhala, and a joiner between two letters of
+          those scripts; a variation selector after a Han ideograph or a kana; a Mongolian free variation selector after a Mongolian letter.
+      Still replaced and flagged for a person: the characters that reorder text, an unmatched, nested or long wrapper, the hidden tag
+        characters, and a value of only invisible characters and spaces (a name must not look empty).
+      C4  every h.line and h.clean call in every js/commands-<domain>.js names its field, so a flag says which field held the characters; a
+          source scan in test/unit/commands-hidden-characters-people.test.js fails for one that does not, and test/unit/commands-field-names.test.js
+          requires the name to be a property the same statement reads.
+      C5  IDENTIFIER fields never keep a direction character, for either actor (`identifierField` in the core, by field path: a person's email,
+          mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, a project's code and, from round 3, a grant's number and a research output's
+          DOI and web address). A kept mark inside an identifier changes what
+          it reads as and what is done with it: Email Attendees copied the mark into the address, "054 123<RLM> 4567 89" displayed "054 12389 4567",
+          "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand; the
+          assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. For both, an override INSIDE the value is
+          replaced and flagged ("12" + RLO + "34" stores "12_34"). An embedding or isolate control inside the value is replaced and flagged for the
+          assistant and dropped silently for a person ("12" + LRI + "34" + PDI + "56" stores "123456"). For both, up to four direction controls at
+          either END of the value (the wrapper a copied value comes in) are removed without a flag (RLO + "1234" + PDF stores "1234"). A stored identifier that holds
+          one is left alone until it is changed. The places that hand an identifier on strip hidden characters first (`UI.withoutHidden`): Email Attendees, the project code copy button and, from
+          round 3, every export (the People sheet, the Activity Certificate, a project report's PI and team email, project codes, grant numbers, DOIs and
+          web addresses; `idv` in js/exports.js). The stored value is never changed.
+      C6  A stored text an Edit dialog cannot hold (a carriage return, a NUL, a lone surrogate half: the HTML parser changes them in the control) is
+          put back as stored when a person's untouched control sends the changed form (`restoreFormEchoes`); the Group / Lab select is handled in the
+          dialog by a mark on the stored option (B19).
+      THE COST, stated: a person at the app can now store a direction mark wherever it stands, and a kept mark can carry a hidden bit. The
+        assistant cannot (its text is judged by the strict rule, and the approval dialog shows each such character in its request as a
+        visible marker). fold and foldLoose still drop every one of these characters, so a kept mark cannot make two names differ.
+        A kept PAIR adds the same kind of residual (whether a pair stands or not is a bit a person can choose); it is bounded by the 64-character,
+        depth-two rule above. The contact hiding reads the text through a view that drops these characters, so a contact value wrapped in a kept
+        pair is still hidden from the assistant (test/unit/commands-hidden-characters-pairs.test.js).
+      To reverse it: make `person` false in `cleanDeep`, in `h.cleanText` and in `settle` (js/commands.js); the strict rule is then the only rule
+        again. (`settle` re-cleans text a handler built for the actor, so it must follow, or a kept mark would be flagged there.)
+
+D1 (addendum, 1.16.1: the join class closed). The sixth review found that a sentence made of the code's own words and a stored text was hidden by
+    value as ONE string, and a contact value is compared by its letters and digits with spaces and punctuation ignored, so an Other ID
+    "ON1220" ran across the word "on" and the start of a stored title "1220 review": the title read [hidden] exactly when it was that title.
+    A stored limit of four digits that equals a Work ID read [hidden] inside a clash sentence for the same reason. DECISION (DEFAULT,
+    structural): a fixed word and a stored text, or a stored number, are never scrubbed as one string.
+      While contacts are hidden a clash is not a sentence. `bookings.conflicts` gives `clashes` and `byDate[].clashes` (`findClashes` in
+        commands-bookings.js; a person still reads `findConflicts`, the same sentences as always): a kind, the fixed sentence for the kind
+        (`CLASH_SAYS`), the stored instrument or staff name, title and times each as a text of its own, and the limit as a JSON number; the
+        instruments marked Maintenance or Down come as `unavailable`. `existingOverlap` is a fixed sentence of the code (`assistantFixed`).
+      `assistantFixed` names the places where the code wrote the text (a kind, a weekday, a status word); it is given as it is and never hidden by
+        value. Wording that holds stored text (a refusal listing the labs, a list of allowed values) is given in PIECES (`pieces`, `noteText` in
+        the core): the words as they are, each stored text hidden on its own. test/unit/commands-data-minimisation-joins.test.js walks every join
+        of one to three adjacent pieces of every answer, plants it as a Work ID, an Other ID and a mobile number, and requires the answer not to
+        change by a byte; a source scan fails for an `assistant: { message }` built from a template string or a join.
+      Lists the assistant reads are sorted by the text it is shown (`byShown`); round 3 made the tie-breaks explicit so a stored hidden value never
+        ranks a row: the shown text compared case-sensitively, then the shown fields, then the id, and by position only when the whole shown row is
+        identical. The database's own order stands for everyone else.
+        An id filter that names a record that does not exist is refused `not-found` (`needIds`). A plus-tagged mailbox is found by a walk that is
+        linear in the text (`plusAddresses`; round 3: a tagged address after an apostrophe is hidden whatever its length). A stored contact has a length
+        bound when it CHANGES: an email over 254 characters and an ID or a phone number over 100 are refused, and a stored value over the bound stays
+        editable until that field changes.
+      SUPERSEDES the fourth review's "Left, and stored" about the clash sentences' limits: a stored limit is a number now, so it can no longer be
+        told by a Work ID. The invariant (no number inside a string that is scrubbed by value) holds without that exception.
+      WHAT STAYS, inherent, one sentence each: a change a person approves that writes a guess and is read back can confirm it; the person's own
+        Allow or Deny is something the assistant learns from; a lab, list term, project code or custom-field name that itself holds a contact
+        value is accepted or refused by equality with the stored name; a status, sample or category already on a record is accepted for that record
+        and refused for another, which a trial run can tell; a phone number written exactly like a date inside a note is shown as the date it
+        resembles; a 7-digit number stored without its area code is not found inside a longer unbroken run of digits; disguised spellings and people
+        never registered or deleted for good are not recognised; an ID that is an ordinary word hides that word in every stored text (N1).
+
+B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agree about shapes an older version allowed.
+    B19  (third review) The dialog selects the lab the booking holds by a MARK on its option (`data-stored`), never by the text, and sends the
+         stored text verbatim while that option is the chosen one: a lab stored with a carriage return or a NUL byte cannot be carried by an HTML
+         attribute, so a select matched by text found no option and an unrelated edit blanked the lab and re-priced the booking. Before that,
+         moving a booking from a lab stored with a stray space ("BioLab ") to the listed lab ("BioLab") is a real change of lab and re-prices the
+         booking. The Edit dialog sends the lab as stored until a person picks another, so only an exact echo of the stored text keeps the stored
+         lab (`labRaw` in `overlay`, the fifth argument of `checkLab`); for a person a value that equals the stored text only after trimming and
+         is exactly a listed lab is a deliberate move; a save that leaves the lab alone changes nothing. For the assistant the same trimmed
+         spelling is a choice between two labs that differ only by spaces, which it cannot make: it is told to leave the lab out.
+         EDGE-WHITESPACE LABS (round 3): when two labs on the list differ only by blank space at an edge ("BioLab" at 20 percent and "BioLab<NBSP>"
+         at 7 percent, both listed), the person's pick is the OPTION's exact text, and the command honours it (a value that is exactly a listed lab
+         is that lab, whichever lab its trimmed form would match). The dialog tells the two apart (`UI.visibleText(lab, { edges: true })`:
+         `BioLab[U+00A0]`, `CrLab[CR]`; the option value stays the exact text) in the Group / Lab list of both booking dialogs, in the person's lab
+         list and in the cost panel's "Group discount" line, and asks `bookings.price` with that exact text before Save.
+    B20  `bookings.conflicts` for an edit (`excludeId`) whose date, times, instruments and staff did not move reports no clash, as `bookings.update`
+         does not check that slot; if the booking already overlaps another live booking it adds `existingOverlap`, a note and not a clash
+         (`holdsOverlap`, built on `findClashes`). The dialog shows the note in place of "No conflicts with existing bookings."
+    B21  A time stored without its leading zero ("9:00") is the same time as "09:00" (`padTime`, `sameStoredTime`, `PADDED` in the overlap
+         SQL): the dialog shows 09:00 and an unrelated edit leaves the stored text and the price alone; a time a person really changes is stored
+         padded. A stored text that is not a time at all ("9:7") is shown blank with its stored text beside it ("Stored: 9:7 \u2014 not a time; type a time to
+         replace it.", a hint the 1.16.1 release only claimed and the third review found missing) and left out of what is sent while untouched,
+         for the booking's own start and end and for each staff window. It can be cleared: typing in the booking's own box and clearing it sends
+         the blank. THE BOTH-BLANK RULE (round 3): a booking needs both times or neither, and two blank boxes do not show that one holds a stored
+         text. For the booking's own times, when one end is such a kept text and the OTHER end is cleared, both are sent blank. For a staff window,
+         when the window holds such a text, EITHER end is cleared and BOTH boxes are blank, both are sent blank (the whole booking window), the
+         cleared box being the one that holds the text or the other. A box that holds a time is always sent as it reads: a typed time is
+         never thrown away, and a window left with one end is refused by the command, which the dialog lists under the total before Save. A booking with instruments or staff must have times: the dialog says so under the total before Save
+         (`bookings.price`'s `problems`) and marks both boxes, and Save refuses with the command's own answer; the manual says "type a time". A kept
+         text beside a typed time is sent as it stands and the command decides. The hint shows the stored text as `UI.visibleText` does (hidden
+         characters as markers, `[RLO]`) inside <bdi>, so a stored override cannot reverse its own words. The live clash line and the live price are
+         asked with the same fields as Save: a field the dialog cannot show is LEFT OUT (the command takes the stored value), never sent blank.
+         The Calendar's month cell lists its chips by `UI.timeOrderKey` and shows `UI.timeShown`. A staff entry that leaves out its start or end keeps what is stored for a person already on the booking, and a blank one is
+         still the whole booking window. Every ORDER BY on a time column goes through `DB.timeOrder`, the one padded expression (the Dashboard's
+         agenda listed "9:00" after "23:30").
+    B22  Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking, with one badge helper (`UI.cancelledBadge`: the same label,
+         class and tooltip on the card, in the dialog, in a project's bookings and in a person's and an instrument's activity; a service entry's mark is
+         `UI.cancelledEntryBadge`, the same label, class and tooltip worded for an entry, on the project and on the Reports screen); the project pickers of the booking dialogs mark an archived
+         project; a booking keeps a grant that is no longer on record ("Grant no longer on record").
+
+Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):
+- "Apply" the lab's group discount on a booking whose lab is a variant spelling of a listed lab writes 0 percent, and the dialog says so.
+- A save that changes nothing else still trims stray spaces and line breaks from the single-line fields it sends.
+- The policy questions the owner has not ruled on stay at their DEFAULT: who sends the text (H1 above), and which of the fields the assistant
+  still reads (names, labs, departments, positions, notes, projects, bookings, costs, staff rates, grants) should also be hidden from it.

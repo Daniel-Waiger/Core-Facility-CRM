@@ -109,9 +109,9 @@ flowchart TB
 
 - **Zero-Install & Zero-Server:** Runs on PC, Mac, Linux, Android, and iPad in modern web browsers (Chrome, Edge, Firefox, Safari). No Node.js, Python, or account required. On desktop you can open `index.html` directly; **on tablets you need to open it from a web address for saving to work** — see [Running on Tablets](#running-on-tablets-android--ipad).
 - **Installable:** Served over `https`, it can be added to your home screen and opens like any other app — including offline, with no connection. (This is what a "progressive web app", or PWA, means.)
-- **Optional: Ask an AI Assistant (Claude Desktop, through MCP):** A small extension for Claude Desktop (an MCP server, see [AI Assistant Connection](#ai-assistant-connection-mcp-server) below) lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
+- **Optional: Ask an AI Assistant (Claude Desktop, through MCP):** A small extension for Claude Desktop (an MCP server, see [AI Assistant Connection](#ai-assistant-connection-mcp-server) below) lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. The Assistant Connection card needs Admin Mode, like every other Settings card: you need Admin Mode to turn the connection on, to save the port or the code, and to make, show or copy the code, and never to turn it off. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
 - **What the Assistant Can See:** Whatever the assistant reads goes to the company that runs it, so a person's email address, mobile number, Work ID, ORCID iD and Other ID are **hidden from it by default**: it sees `[hidden]` where one would be, cannot search by them, and sees `[hidden]` wherever a note, message or question quotes one that is on record, whether the person has it now or had it before an edit (in the spellings people actually write; not in a disguise such as "dana (at) x.org"). While they are hidden its answers are short by design: nothing it types is repeated back (except the dates, times and record numbers it sent, on their own), a refusal is one fixed sentence, and a change says only that it was done and returns numbers, dates, times and ids (you see the full wording in the app, and turning the switch on restores full answers), so a guess cannot be checked by a search or an error message; only a change you approve that writes the guess and is then read back, or a lab, list term or custom field name that itself holds a contact detail, can. An ID that is an ordinary word is hidden wherever the word appears, so avoid those. You still see everything in the app and in the approval dialog. A switch on the Assistant Connection card, **Let the Assistant See Contact Details**, allows them; turning it on needs Admin Mode and a confirmation, and turning it off needs neither. Names, labs, notes, projects, bookings, costs and staff hourly rates are visible to the assistant either way.
-- **A Real Database, Inside the Browser:** Your data lives in a genuine SQLite database that runs in the browser itself (`sql.js`) and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
+- **A Real Database, Inside the Browser:** Your data lives in a real database that runs in the browser itself and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
 - **Welcome & Onboarding Experience:**
   - **Demo Sandbox & Walkthrough:** Opens a realistic bioimaging facility dataset (Multiphoton, STED, Lightsheet, etc.), with an interactive step-by-step tour, in its own separate browser tab — kept in its own storage, so it can never touch your real records.
   - **Start Fresh (Empty Workspace):** One click sets up a clean, empty database, ready for your own records.
@@ -161,7 +161,7 @@ A selection follows.
 
 **Onboarding & first run**
 
-<img src="docs/screenshots/01-onboarding.png" width="720" alt="Welcome onboarding modal">
+<img src="docs/screenshots/01-onboarding.png" width="720" alt="Welcome dialog">
 
 *Figure 1 — The startup dialog offers a demo sandbox with a guided walkthrough, or a clean empty workspace.*
 
@@ -229,11 +229,11 @@ A selection follows.
 
 **Billing & cost tracking**
 
-<img src="docs/screenshots/35-booking-group-required-lock.png" width="420" alt="Booking modal with the people and core-staff pickers locked until a Group/Lab is chosen">
+<img src="docs/screenshots/35-booking-group-required-lock.png" width="420" alt="Booking dialog with the people and core-staff pickers locked until a Group/Lab is chosen">
 
 *Figure 15 — A booking starts with its Group / Lab. Until one is picked (directly, or auto-filled from the project's PI), the "Assign People" and "Assign Facility Staff" dropdowns stay locked with a "Choose Group/Lab First" hint — and the cost breakdown has no lab rate to bill against yet.*
 
-<img src="docs/screenshots/34-booking-group-discount-revoke.png" width="420" alt="Booking modal showing the live cost breakdown with an applied group discount and its Revoke control">
+<img src="docs/screenshots/34-booking-group-discount-revoke.png" width="420" alt="Booking dialog showing the live cost breakdown with an applied group discount and its Revoke control">
 
 *Figure 16 — With a lab chosen, its standing discount is applied automatically and the Cost & Time Breakdown recomputes live: instrument time, group discount (with an admin-only **Revoke** control), stacked overhead, tax, and total.*
 
@@ -331,14 +331,19 @@ plain words.
 - **It has no Admin Mode unless you let it ask, and only while Admin Mode is on in the app.** See **Let the Assistant Request Admin Changes**
   under Key Features. Settings, backups, clearing data and project files are always out of reach.
 - **Contact details are hidden from it by default** (email, mobile, Work ID, ORCID iD, Other ID).
+- **The Assistant Connection card is gated.** Turning the connection on, saving its port and code, and
+  making, showing or copying the code need Admin Mode. Turning it off, hiding the code again and **Deny and
+  Turn Off** never do. A connection that is on keeps working when you switch Admin Mode off.
+- **Text a person pastes is judged more gently than text the assistant sends.** In a dialog, ordinary direction
+  marks stay and are not flagged. The assistant's text keeps the strict rule.
 - **What the assistant reads leaves your computer:** it goes to the company that runs the
   assistant. The app itself still sends nothing anywhere.
 
 **Set it up (short version)**
 
 1. Open the app from a web address (`https://…` or `http://localhost`), not as a file: the
-   connection does not work from a file. Then **Settings → Assistant Connection → Generate Code →
-   Copy**.
+   connection does not work from a file. Switch **Admin Mode** on (the switch in the top bar). Then
+   **Settings → Assistant Connection → Generate Code → Copy**.
 2. In Claude Desktop: **Settings → Desktop app → Manage** (next to Extensions) **→ Advanced
    settings → Install Extension**, pick the `.mcpb` file, and paste the code into **Pairing Code**.
    (Menu names come from Anthropic's published instructions and may differ in your version.)
@@ -397,7 +402,7 @@ Core-Facility-CRM/
 │   ├── consts.js         # Shared vocabularies (modalities, statuses, priorities)
 │   ├── db.js             # sql.js engine, schema, IndexedDB persistence, sample dataset & clear
 │   ├── ui.js             # Toasts, dialogs, theme switcher, icons, interactive tour engine
-│   ├── commands.js       # The command layer's core: every rule lives behind a command, run under one contract
+│   ├── commands.js       # The rules of the app: every change is made by a named command, and every command follows the same rules
 │   ├── commands-*.js     # The commands themselves, one file per area (people, bookings, projects, instruments,
 │   │                     #   grants & service entries, outputs) plus read-only lookups
 │   ├── bridge.js         # The app's half of the assistant connection (off until switched on in Settings)
@@ -435,7 +440,7 @@ TZ='Asia/Jerusalem' node --test 'test/browser/*.spec.js'   # needs Playwright; s
 ```
 
 The fast checks cover the billing calculation, the date handling, the database rules, every rule
-in the command layer, and whether every button is wired to something. The browser checks confirm
+of every command, and whether every button is wired to something. The browser checks confirm
 the demo sandbox cannot reach real records, that every screen still loads, and that each dialog
 hands its command the right fields and shows what it answers. See [`test/README.md`](test/README.md) for what each
 file guards — and for what they deliberately do not prove.
@@ -511,7 +516,7 @@ No code changes are needed — all asset paths are relative.
 
 ## Sharing the App with Colleagues
 
-`index.html` on its own is **not** enough — it loads its stylesheet, scripts, and the SQLite engine from relative paths (`css/`, `js/`, `libs/`), so the folder structure has to travel together.
+`index.html` on its own is **not** enough — it loads its stylesheet, scripts, and the database engine from the folders next to it (`css/`, `js/`, `libs/`), so the folders have to travel together.
 
 **What to send:** the whole project folder (or a zip of it) containing at minimum:
 

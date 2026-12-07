@@ -113,13 +113,15 @@ describe('the assistant connector', { skip }, () => {
   });
 
   // A test that failed with a dialog open must not leave it for the next one.
-  beforeEach(async () => { errors.length = 0; if (page) await page.evaluate(() => UI.closeAllModals()); });
+  beforeEach(async () => { errors.length = 0; if (page) await page.evaluate(() => { UI.closeAllModals(); UI.storage.setItem('admin-mode', '0'); }); });
 
   const status = () => page.evaluate(() => Bridge.status());
   const waitStatus = (s, timeout = 15000) => page.waitForFunction((want) => Bridge.status() === want, s, { timeout });
   const modalCount = () => page.evaluate(() => document.querySelectorAll('.modal').length);
   const dialog = () => page.waitForSelector('.modal-dim .modal', { timeout: 10000 });
-  const goSettings = async () => { await page.evaluate(() => App.route('settings')); await page.waitForSelector('#assistant-card'); };
+  // The connection card is a Settings card: turning the connection on, saving it and making the code need Admin Mode (ruling A1, release 1.16.1),
+  // so a test that works its controls puts Admin Mode on first (`beforeEach` puts it off again). A test about the gate says so itself.
+  const goSettings = async () => { await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('settings'); }); await page.waitForSelector('#assistant-card'); };
   // The assistant's examples are bookings: a booking needs no Admin Mode, so the assistant can make
   // one (after the person allows it). While "Let the Assistant Request Admin Changes" is off, as it is
   // in this file, the facility's side is refused outright; see the Admin Mode test below (the setting on
@@ -1144,7 +1146,7 @@ describe('the assistant connector, when the browser denies local network access'
 
   test('a connection that cannot be made while that permission is denied reads "blocked", with the plain instruction', async () => {
     const dead = await freePort();      // nothing is listening
-    await page.evaluate(() => App.route('settings'));
+    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.route('settings'); });
     await page.fill('#assistant-port', String(dead));
     await page.fill('#assistant-code', CODE);
     await page.click('#assistant-on');
@@ -1154,6 +1156,7 @@ describe('the assistant connector, when the browser denies local network access'
       'Your browser blocked the connection. Allow this site to access devices on your local network (the padlock icon in the address bar), then turn the connection on again.'
     );
     await page.click('#assistant-on');
+    await page.evaluate(() => UI.storage.setItem('admin-mode', '0'));
   });
 });
 
@@ -1646,11 +1649,10 @@ describe('the assistant connector against stand-in helpers', { skip }, () => {
     await page.waitForSelector('#assistant-card');
     assert.equal(await page.isChecked('#assistant-on'), false);
     assert.match(await page.textContent('#assistant-status'), /The connection was turned off because the assistant sent hidden characters three times\. Turn on Admin Mode to turn it back on\./);
-    // Switching it on without Admin Mode does nothing but say why.
-    await page.fill('#assistant-port', String(f.port));
-    await page.fill('#assistant-code', CODE);
-    await page.click('#assistant-on');
-    assert.equal(await page.evaluate(() => { const all = document.querySelectorAll('#toasts .toast span:last-child'); return all[all.length - 1].textContent; }), 'Turn on Admin Mode (the switch in the top bar) to turn the assistant connection back on.');
+    // Switching it on without Admin Mode does nothing but say why (the control is disabled; switched back on from the page it is still refused).
+    assert.equal(await page.isDisabled('#assistant-on'), true);
+    await page.evaluate(({ port, code }) => { for (const [id, v] of [['assistant-port', port], ['assistant-code', code]]) { const el = document.getElementById(id); el.disabled = false; el.value = v; } const box = document.getElementById('assistant-on'); box.disabled = false; box.click(); }, { port: String(f.port), code: CODE });
+    assert.equal(await page.evaluate(() => { const all = document.querySelectorAll('#toasts .toast span:last-child'); return all[all.length - 1].textContent; }), 'Turn on Admin Mode (the switch in the top bar) to turn on the assistant connection.');
     assert.equal(await page.isChecked('#assistant-on'), false);
     assert.equal(await status(), 'suspended');
     assert.equal(await page.evaluate(() => UI.storage.getItem('assistant-bridge-suspended')), '1');

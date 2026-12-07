@@ -211,8 +211,9 @@ describe('a lookup and a duplicate check see through the marks a person pastes',
     assert.equal(res.ok, false);
     assert.equal(res.confirm.code, 'duplicate-name');
     assert.equal(res.hiddenCharacters, undefined);
-    // The same controls INSIDE the name are replaced and flagged, and the name is still the namesake.
-    const inside = Commands.run('people.create', { name: 'דנה‫ ‬לוי', email: 'other@x.org' }, ADMIN);
+    // The same controls INSIDE the name are replaced and flagged when the ASSISTANT sends them, and the name is still the namesake.
+    // (A person's balanced pair inside a name is dropped without a flag, W-C: commands-hidden-characters-people.test.js.)
+    const inside = Commands.run('people.create', { name: 'דנה‫ ‬לוי', email: 'other@x.org' }, { admin: true, actor: 'ai', confirmed: ['admin-decision'] });
     assert.equal(inside.ok, false);
     assert.equal(inside.confirm.code, 'duplicate-name');
     assert.deepEqual(inside.hiddenCharacters, { count: 2, fields: ['name'] });

@@ -57,7 +57,7 @@ describe('1: the letters of a tag or an entity are not English letters (a bookin
 
   let day = 0;
   const saveNote = (note, ctx) => {
-    const res = Commands.run('bookings.create', { title: 'Note', date: '2027-04-' + String(++day).padStart(2, '0'), note }, ctx || { actor: 'ui', admin: false });
+    const res = Commands.run('bookings.create', { title: 'Note', date: '2027-04-' + String(++day).padStart(2, '0'), note }, ctx || { actor: 'ai', admin: false });   // the strict rule is the assistant's (W-C): a person's text is tested in commands-hidden-characters-people.test.js
     assert.equal(res.ok, true, JSON.stringify(res));
     return [DB.row('SELECT note FROM meetings WHERE id=?', [res.id]).note, res.hiddenCharacters ? res.hiddenCharacters.count : 0, res];
   };
@@ -291,7 +291,9 @@ describe('5: a name that fits several labs is refused unless they bill the same'
     const r = await Commands.runExternal('bookings.create', { title: 'Lab', date: '2027-03-01', groupOrg: 'BIOLAB' }, {}, trusted);
     assert.equal(r.ok, false);
     // What the assistant typed is not quoted back (owner's ruling D1); the labs it must choose between are told, in one sentence whatever the reason.
-    assert.equal(r.errors[0].message, 'That lab does not match exactly one lab on the list. Send the exact name of one of: Bio Lab, biolab, BioLab, Core.');
+    // (Third review of 1.16.1: the labs are listed in the order of the shown text, capitals folded first and then exactly, so "BioLab" before "biolab"
+    // whatever the database holds; the stored order used to decide this tie.)
+    assert.equal(r.errors[0].message, 'That lab does not match exactly one lab on the list. Send the exact name of one of: Bio Lab, BioLab, biolab, Core.');
     assert.match(Commands.forPerson(r).errors[0].message, /^"BIOLAB" could be any of "biolab", "BioLab"\./, 'the person reads the whole of it');
   });
 
@@ -387,7 +389,7 @@ describe('7c: Samaritan, Mandaic, Adlam and Hanifi Rohingya read right to left',
       assert.equal(r.hiddenCharacters, undefined);
     });
     test(`${script} beside itself: a mark between its letters is not at a change and is flagged`, () => {
-      const r = Commands.run('bookings.create', { title: 'T', date: '2027-03-01', actions: `${word} ${RLM}${word}` }, { actor: 'ui', admin: false });
+      const r = Commands.run('bookings.create', { title: 'T', date: '2027-03-01', actions: `${word} ${RLM}${word}` }, { actor: 'ai', admin: false });   // the strict rule is the assistant's (W-C)
       assert.equal(r.hiddenCharacters.count, 1);
     });
   }
