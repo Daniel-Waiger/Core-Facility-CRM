@@ -706,7 +706,7 @@
         };
         if (hasAnythingToClear()) {
           if (!requireAdmin('clear the data already in this browser')) return;
-          UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, and bookings currently stored in this browser. This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
+          UI.confirmModal('Start Fresh?', 'This will permanently delete all existing projects, people, instruments, milestones, bookings, grants, service entries, training records, files and the change history currently stored in this browser. This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then((ok) => {
             if (ok) proceed();
           });
         } else {
@@ -1541,7 +1541,7 @@
         return;
       }
       case 'clear-data': {
-        UI.confirmModal('Clear All Facility Data', 'Are you sure you want to delete all projects, people, instruments, milestones, and bookings? This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then(async (yes) => {
+        UI.confirmModal('Clear All Facility Data', 'Are you sure you want to delete all projects, people, instruments, milestones, bookings, grants, service entries, training records, files and the change history? This cannot be undone.', { danger: true, confirmText: 'Delete Everything' }).then(async (yes) => {
           if (yes && requireAdmin('clear all data')) {
             // Item 4 (second review): clearAllData() now propagates an upload-deletion failure
             // instead of swallowing it — report that honestly rather than claiming success.
