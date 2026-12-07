@@ -1754,8 +1754,44 @@
     return [sa, sb];
   }
 
+  // Two 32-bit polynomial hashes of a text (an apostrophe of any kind counts as the plain one), and the same for the local part of each stored
+  // mailbox, so that "is the text between k and q a stored local part, before this domain?" costs the same whatever its length.
+  const HASH_BASES = [0x01000193, 0x2545f491];
+  const hashCode = (c) => (c === 0x2018 || c === 0x2019 || c === 0x02bc ? 39 : c);
+  function mailboxHashes(V, idx) {
+    if (!idx.mailboxKeys) {
+      idx.mailboxKeys = new Set();
+      idx.addresses.forEach((a) => {
+        const at = a.lastIndexOf('@');
+        if (at < 1) return;
+        const h = HASH_BASES.map((B) => { let x = 0; for (let i = 0; i < at; i++) x = (Math.imul(x, B) + hashCode(a.charCodeAt(i))) | 0; return x; });
+        idx.mailboxKeys.add(`${a.slice(at)}|${at}|${h[0]}|${h[1]}`);
+      });
+    }
+    let prefix = null; let power = null;
+    const build = () => {
+      const n = V.length;
+      prefix = HASH_BASES.map(() => new Int32Array(n + 1)); power = HASH_BASES.map(() => new Int32Array(n + 1));
+      HASH_BASES.forEach((B, j) => {
+        power[j][0] = 1;
+        for (let i = 0; i < n; i++) {
+          prefix[j][i + 1] = (Math.imul(prefix[j][i], B) + hashCode(V.charCodeAt(i))) | 0;
+          power[j][i + 1] = Math.imul(power[j][i], B);
+        }
+      });
+    };
+    return {
+      known(k, q, domain) {
+        if (!prefix) build();
+        const h = HASH_BASES.map((B, j) => (prefix[j][q] - Math.imul(prefix[j][k], power[j][q - k])) | 0);
+        return idx.mailboxKeys.has(`${domain}|${q - k}|${h[0]}|${h[1]}`);
+      }
+    };
+  }
+
   // The same mailbox written with a "+tag": alice.levi+x@lab.org for alice.levi@lab.org. Linear in the text (a walk over the "@" signs, not a pattern that backtracks).
   function plusAddresses(V, idx, span) {
+    const hashes = mailboxHashes(V, idx);
     const maxLocal = Math.max(64, idx.maxLocal);        // the longest STORED mailbox, whatever its length (a "+" ends the walk, so the cost stays linear)
     for (let at = V.indexOf('@'); at !== -1; at = V.indexOf('@', at + 1)) {
       DOMAIN_AT.lastIndex = at + 1;
@@ -1779,6 +1815,9 @@
         for (let i = starts.length - 1; i >= 0; i--) {
           const k = starts[i];
           if (k >= q) continue;
+          // A candidate is looked up by a hash of its local part (constant time), not by building and comparing a string as long as the
+          // mailbox for every start: a long run of apostrophes made that quadratic. A hit is confirmed with the real comparison.
+          if (!hashes.known(k, q, domain)) continue;
           if (idx.addresses.has(V.slice(k, q).replace(APOSTROPHES, '\'') + domain)) { span(k, end); break; }
         }
       }
@@ -1824,6 +1863,18 @@
         if (!atBefore) { atBefore = new Int32Array(V.length + 1); for (let q = 0; q < V.length; q++) atBefore[q + 1] = atBefore[q] + (V.charCodeAt(q) === 64 ? 1 : 0); }
         return atBefore[b] - atBefore[a] > 0;
       };
+      const seenRuns = new Set();
+      let runInfo = null;
+      const runs = () => {
+        if (runInfo) return runInfo;
+        const L = V.length;
+        const left = new Int32Array(L + 1); const right = new Int32Array(L + 1); const alnumEnd = new Int32Array(L + 1);
+        for (let i = 0; i <= L; i++) left[i] = i > 0 && ADDRESS_CHAR.test(V[i - 1]) && view.to[i - 1] === view.from[i] ? left[i - 1] : i;
+        for (let j = L; j >= 0; j--) right[j] = j < L && ADDRESS_CHAR.test(V[j]) && view.to[j - 1] === view.from[j] ? right[j + 1] : j;
+        for (let j = 0; j <= L; j++) alnumEnd[j] = j > 0 && !/[A-Za-z0-9]/.test(V[j - 1]) ? alnumEnd[j - 1] : j;
+        runInfo = { left, right, alnumEnd };
+        return runInfo;
+      };
       if (hits.length) {
         // A value stands at the edge of a word; two written together with nothing between them ("EMP-77123EMP-88456") are
         // one run, whose edges are the edges of the pair, so the run is found whole.
@@ -1837,10 +1888,12 @@
           // run of address characters around it is hidden with it.
           if (end.at && (end.long ? atIn(a, b) : spelled.includes('@'))) {
             // (not across a tag: text on either side of markup is another piece of text)
-            while (a > 0 && ADDRESS_CHAR.test(V[a - 1]) && view.to[a - 1] === view.from[a]) a -= 1;
-            while (b < V.length && ADDRESS_CHAR.test(V[b]) && view.to[b - 1] === view.from[b]) b += 1;
-            while (b > pos[m] + 1 && !/[A-Za-z0-9]/.test(V[b - 1])) b -= 1;
-            span(a, b);
+            // (the ends of every run of address characters are worked out once per string, so a text with many hits is not walked once per hit)
+            const r = runs();
+            a = r.left[a]; b = r.right[b];
+            b = Math.max(pos[m] + 1, r.alnumEnd[b]);
+            const key = a + ',' + b;
+            if (!seenRuns.has(key)) { seenRuns.add(key); span(a, b); }
             return;
           }
           if (end.free) { span(a, b); return; }

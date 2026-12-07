@@ -18,11 +18,11 @@
     type: { type: 'string', description: 'Position / Role — a term from the facility\'s Position / Role list (for example PhD, Postdoc, PI, Facility Staff), or blank.' },
     organization: { type: 'string', description: 'Lab / Group / Company. Free text; a new name creates a new lab.' },
     department: { type: 'string', description: 'Department. Free text.' },
-    email: { type: 'string', description: 'Email address. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one.' },
-    mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
-    workId: { type: 'string', description: 'Work ID: the person\'s employee, student or staff number at their institution. One of the five identifiers.' },
+    email: { type: 'string', description: 'Email address, at most 254 characters. One of the five identifiers (email, mobile, workId, orcid, otherId): a person needs at least one.' },
+    mobile: { type: 'string', description: 'Mobile phone number, at most 100 characters. One of the five identifiers.' },
+    workId: { type: 'string', description: 'Work ID: the person\'s employee, student or staff number at their institution, at most 100 characters. One of the five identifiers.' },
     orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), written with or without dashes or the https://orcid.org/ address in front; it is stored as 0000-0000-0000-000X. Anything else is refused. One of the five identifiers.' },
-    otherId: { type: 'string', description: 'Any other identifier (for example a national ID number or a visitor badge). One of the five identifiers.' },
+    otherId: { type: 'string', description: 'Any other identifier (for example a national ID number or a visitor badge), at most 100 characters. One of the five identifiers.' },
     campus: { type: 'string', description: 'Campus.' },
     note: { type: 'string', description: 'Research focus notes.' },
     isStaff: { type: 'boolean', description: 'True for facility staff, who can be assigned to bookings and billed by the hour. False for researchers and lab members.' },
@@ -97,11 +97,16 @@
     // How long an identifier may be (third review of 1.16.1): the longest an email address can be, and a generous length for a number or an ID.
     // The scrubber that hides contact details looks for every stored value in every text it returns, so the length of a stored value is a
     // cost; a value this long is not a real one. Judged on what CHANGED, like every rule on an edit: a longer value an older version stored
-    // stays as it is, stays editable in every other field, and is still hidden (the scrubber handles it in linear time).
+    // stays as it is, stays editable in every other field, and is still hidden (the scrubber handles it in linear time). For the assistant while contact
+    // details are hidden the limit applies whenever the request SENDS the field (see below).
     [['email', 254, 'Email address'], ['mobile', 100, 'Mobile number'], ['workId', 100, 'Work ID'], ['otherId', 100, 'Other ID']].forEach(([field, max, label]) => {
       if (out[field].length <= max) return;
       const was = current ? fromRow(current)[field] : null;
-      if (was !== null && (out[field] === was || out[field] === String(was).trim())) return;
+      // Owner's ruling D1, as for the ORCID iD above: for an outside caller whose contact details are hidden a value that is SENT is
+      // checked even when it equals the stored one, or a dry run (no Allow) would answer ok to the right guess and too-long to a wrong
+      // one of the same length. A person at the app keeps the exemption.
+      const sentByHiddenCaller = h.ctx.actor === 'ai' && h.ctx.contactsHidden === true && !!patch && Object.prototype.hasOwnProperty.call(patch, field);
+      if (!sentByHiddenCaller && was !== null && (out[field] === was || out[field] === String(was).trim())) return;
       h.fail('too-long', `${label} can be at most ${max} characters`, field);
     });
     // A new person needs one identifier. An edit is refused only when it takes away the LAST one a

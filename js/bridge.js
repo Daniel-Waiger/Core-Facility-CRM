@@ -692,10 +692,15 @@
     : '[U+' + ch.codePointAt(0).toString(16).toUpperCase().padStart(4, '0') + ']');
 
   function visible(value) {
-    return String(value)
+    const t = String(value)
       .replace(HIDDEN_RE, marker)
       .replace(/[^\S\r\n]{8,}/g, (run) => '[' + run.length + ' spaces]')
       .replace(/(?:\r?\n[^\S\r\n]*){4,}/g, (run) => '\n[' + (run.split('\n').length - 1) + ' line breaks]\n');
+    // Blank space at either end of a value is marked as everywhere else in the app ("BioLab[U+00A0]"), so two values that differ only by
+    // such a character (two labs, say) are not shown alike. The one shared rule is UI.visibleText; the markers above are not touched by it.
+    // Any value that gets a marker is shown with its length (callers compare visible(v) with v).
+    const ui = UI();
+    return ui && typeof ui.visibleText === 'function' ? ui.visibleText(t, { edges: true }) : t;
   }
 
   /* ---------------- Names for the ids a request carries ---------------- */

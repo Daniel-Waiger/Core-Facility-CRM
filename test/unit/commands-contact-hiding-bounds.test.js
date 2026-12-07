@@ -55,16 +55,51 @@ describe('F5: the cost of hiding does not grow with the length of a stored value
   test('the other shapes that walk the text (a +tag run, apostrophes, a long numeric ID) stay linear too', async () => {
     const { Commands, DB } = shared.reset(); seedContacts(DB);
     DB.run('UPDATE people SET email=?, work_id=? WHERE id=4', ['z'.repeat(5000) + '@lab-example.org', '7'.repeat(3000)]);
-    for (const [name, text] of Object.entries({
-      plusRun: 'a+'.repeat(N / 2) + '@lab-example.org',
-      apostrophes: "'a".repeat(99000) + '+x@lab-example.org ',
-      segments: ("'a".repeat(2499) + '+x@lab-example.org ').repeat(Math.floor(N / 5020)),
-      digits: '7'.repeat(N),
-      noPlus: 'z'.repeat(N)
+    // What this measures: how the time grows, not how long it takes. Each shape is run at a quarter of the size and at the full size; linear
+    // work makes the large run about 4 times the small one, and quadratic work about 16 times. The limit is 8 times, with a floor so that
+    // two tiny timings cannot flake. (A wall-clock limit failed on a loaded machine.)
+    for (const [name, make] of Object.entries({
+      plusRun: (n) => 'a+'.repeat(n / 2) + '@lab-example.org',
+      apostrophes: (n) => "'a".repeat(n / 2 - 1000) + '+x@lab-example.org ',
+      segments: (n) => ("'a".repeat(2499) + '+x@lab-example.org ').repeat(Math.floor(n / 5020)),
+      digits: (n) => '7'.repeat(n),
+      noPlus: (n) => 'z'.repeat(n)
     })) {
-      const { ms } = await timed(Commands, DB, text);
-      assert.ok(ms < 1500, `${name} took ${ms} ms`);
+      const best = async (n) => { let b = Infinity; for (let i = 0; i < 3; i++) b = Math.min(b, (await timed(Commands, DB, make(n))).ms); return b; };
+      const small = await best(N / 4); const big = await best(N);
+      assert.ok(big <= Math.max(8 * small, small + 300), `${name}: ${N / 4} characters took ${small} ms, ${N} took ${big} ms`);
     }
+  });
+
+  test('a stored mailbox of 2,550 and of 10,050 characters costs the same against a text full of apostrophes and +tags', async () => {
+    const { Commands, DB } = shared.reset(); seedContacts(DB);
+    const text = ("'a".repeat(2499) + '+x@lab-example.org ').repeat(20);
+    const ms = [];
+    for (const L of [2550, 10050]) {
+      DB.run('UPDATE people SET email=? WHERE id=4', ['z'.repeat(L) + '@lab-example.org']);
+      let b = Infinity; for (let i = 0; i < 3; i++) b = Math.min(b, (await timed(Commands, DB, text)).ms);
+      ms.push(b);
+    }
+    // A four-times longer stored mailbox: work that grew with it would take about 4 times as long; the limit is 2.5 times plus a floor.
+    assert.ok(ms[1] <= Math.max(2.5 * ms[0], ms[0] + 150), `2,550: ${ms[0]} ms, 10,050: ${ms[1]} ms`);
+  });
+
+  test('a stored email found 1,000 and 4,000 times in one run of address characters costs about the length of the text', async () => {
+    const { Commands, DB } = shared.reset(); seedContacts(DB);
+    DB.run('UPDATE people SET email=? WHERE id=4', ['dana@lab-example.org']);
+    const best = async (n) => { let b = Infinity; let seen; for (let i = 0; i < 3; i++) { const r = await timed(Commands, DB, Array(n).fill('dana@lab-example.org').join('.')); b = Math.min(b, r.ms); seen = r.seen; } return { ms: b, seen }; };
+    const small = await best(1000); const big = await best(4000);
+    assert.equal(small.seen, '[hidden]');
+    assert.equal(big.seen, '[hidden]');
+    assert.ok(big.ms <= Math.max(8 * small.ms, small.ms + 300), `1,000 took ${small.ms} ms, 4,000 took ${big.ms} ms`);
+  });
+
+  test('stored "a@" repeated 150 times against a note of "a@" repeated 5,000 and 20,000 times: about linear', async () => {
+    const { Commands, DB } = shared.reset(); seedContacts(DB);
+    DB.run('UPDATE people SET email=? WHERE id=4', ['a@'.repeat(150)]);
+    const best = async (n) => { let b = Infinity; for (let i = 0; i < 3; i++) b = Math.min(b, (await timed(Commands, DB, 'a@'.repeat(n))).ms); return b; };
+    const small = await best(5000); const big = await best(20000);
+    assert.ok(big <= Math.max(8 * small, small + 300), `5,000 took ${small} ms, 20,000 took ${big} ms`);
   });
 
   describe('a new identifier is bounded: email 254, mobile / Work ID / Other ID 100', () => {
@@ -106,6 +141,47 @@ describe('F5: the cost of hiding does not grow with the length of a stored value
       // and what is stored is hidden
       const seen = await noteAsSeen(Commands, DB, `mail ${longEmail} or id ${longId}`);
       assert.ok(!seen.includes('x-example.org') && !seen.includes('WWWWWWWWWW'), seen.slice(0, 120));
+    });
+
+    test('for the assistant with contacts hidden, a right and a wrong guess of an over-long stored value get the same answer (people.update, no Allow)', async () => {
+      const { Commands, DB } = shared.reset(); seedContacts(DB);
+      const stored = 'x'.repeat(300) + '@lab-example.org';
+      const wrong = 'y'.repeat(300) + '@lab-example.org';
+      DB.run('UPDATE people SET email=? WHERE id=4', [stored]);
+      const trusted = { admin: true, contacts: false, approve: async () => true };
+      const right = await Commands.runExternal('people.update', { id: 4, email: stored }, { dryRun: true }, trusted);
+      const bad = await Commands.runExternal('people.update', { id: 4, email: wrong }, { dryRun: true }, trusted);
+      assert.equal(right.ok, false);
+      assert.equal(right.errors[0].code, 'too-long');
+      assert.deepEqual(right, bad);
+      for (const [field, col, max] of [['mobile', 'mobile', 100], ['workId', 'work_id', 100], ['otherId', 'other_id', 100]]) {
+        DB.run(`UPDATE people SET ${col}=? WHERE id=4`, ['5'.repeat(max + 20)]);
+        const a = await Commands.runExternal('people.update', { id: 4, [field]: '5'.repeat(max + 20) }, { dryRun: true }, trusted);
+        const b = await Commands.runExternal('people.update', { id: 4, [field]: '6'.repeat(max + 20) }, { dryRun: true }, trusted);
+        assert.equal(a.ok, false, field);
+        assert.deepEqual(a, b, field);
+      }
+    });
+
+    test('an edit of another field still works for the assistant (the over-long value is not sent) and for a person (it is sent back)', async () => {
+      const { Commands, DB } = shared.reset(); seedContacts(DB);
+      const stored = 'x'.repeat(300) + '@lab-example.org';
+      DB.run('UPDATE people SET email=? WHERE id=4', [stored]);
+      const viaAssistant = await Commands.runExternal('people.update', { id: 4, department: 'Optics' }, {}, { admin: true, contacts: false, approve: async () => true });
+      assert.equal(viaAssistant.ok, true, JSON.stringify(viaAssistant));
+      const person = ui(Commands, 'people.update', { id: 4, name: 'Eli Again', email: stored });
+      assert.equal(person.ok, true, JSON.stringify(person));
+      assert.equal(DB.row('SELECT email FROM people WHERE id=4').email, stored);
+    });
+
+    test('projects.create with a new PI whose email is over-long is refused for the assistant the same whatever it equals', async () => {
+      const { Commands, DB } = shared.reset(); seedContacts(DB);
+      DB.run('UPDATE people SET email=? WHERE id=4', ['x'.repeat(300) + '@lab-example.org']);
+      const trusted = { admin: true, contacts: false, approve: async () => true };
+      const ask = (email) => Commands.runExternal('projects.create', { title: 'P', newPi: { firstName: 'New', lastName: 'PI', email } }, { dryRun: true }, trusted);
+      const a = await ask('x'.repeat(300) + '@lab-example.org'); const b = await ask('y'.repeat(300) + '@lab-example.org');
+      assert.equal(a.ok, false);
+      assert.deepEqual(a, b);
     });
 
     test('for the assistant the refusal is one fixed sentence (no request text)', async () => {

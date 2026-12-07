@@ -104,11 +104,11 @@
       lastName: { type: 'string', description: 'Last name.' },
       type: { type: 'string', description: 'Position / Role — a term from the Position / Role list. Defaults to PI.' },
       organization: { type: 'string', description: 'Lab / Group / Company. Free text.' },
-      email: { type: 'string', description: 'Email address. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId.' },
-      mobile: { type: 'string', description: 'Mobile phone number. One of the five identifiers.' },
-      workId: { type: 'string', description: 'Work ID: employee, student or staff number at their institution. One of the five identifiers.' },
+      email: { type: 'string', description: 'Email address, at most 254 characters. A new person needs at least one of the five identifiers: email, mobile, workId, orcid or otherId.' },
+      mobile: { type: 'string', description: 'Mobile phone number, at most 100 characters. One of the five identifiers.' },
+      workId: { type: 'string', description: 'Work ID: employee, student or staff number at their institution, at most 100 characters. One of the five identifiers.' },
       orcid: { type: 'string', description: 'ORCID iD: 16 characters (15 digits and a final digit or X), with or without dashes or the https://orcid.org/ address. One of the five identifiers.' },
-      otherId: { type: 'string', description: 'Any other identifier. One of the five identifiers.' }
+      otherId: { type: 'string', description: 'Any other identifier, at most 100 characters. One of the five identifiers.' }
     }
   };
 

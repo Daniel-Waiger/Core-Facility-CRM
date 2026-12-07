@@ -688,6 +688,18 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         assert.deepEqual(made, { group_org: 'Other Lab', group_discount_pct: 25 });
       });
 
+      test('a lab typed with a no-break space at its end is shown with an edge marker, and its length', async () => {
+        const f = await setup();
+        const id = send(f, 'bookings.create', { title: 'Edge Run', date: DAY, groupOrg: 'Other Lab\u00A0', groupDiscount: 'apply' });
+        await dialog();
+        const d = await view();
+        const typed = box(d, 'groupOrg', 'Typed');
+        assert.ok(typed && typed.includes('Other Lab[U+00A0]'), `the typed lab reads ${JSON.stringify(typed)}`);
+        assert.notEqual(box(d, 'groupOrg', 'Will Be'), typed, 'the lab without the character is not shown alike');
+        await no();
+        await answer(f, id);
+      });
+
       test('revoke names the resolved lab and stores 0; a lab with no discount says 0 percent and stores 0', async () => {
         const f = await setup();
         await seedMore2('UPDATE meetings SET group_discount_pct=10 WHERE id=1');
