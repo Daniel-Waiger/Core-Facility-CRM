@@ -829,7 +829,8 @@ H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). Th
           "++C"). What is kept: an outermost pair, and pairs properly nested in it to a depth of two, matching in kind and order, spanning at most
           64 characters with no line break and no override among them, round at least one visible character. Anything else in a structure
           (an unmatched or mismatched control, a third level, an override, a line break, a longer span, a stray end) is replaced and flagged as a
-          whole. A pair round nothing or round spaces only is dropped silently. The edge rule (up to four controls at each end of a value) still
+          whole. A pair round nothing or round spaces only is dropped silently. IN A BOOKING'S HTML NOTE (round 3) a tag is not text: block tags are
+          line breaks, and a pair must sit in ONE text node of one line of one paragraph, so a pair is not kept across a line or paragraph break. The edge rule (up to four controls at each end of a value) still
           drops a pair that wraps the whole value; a pair with one end inside the value is kept whole.
       C3  kept where it does its job (`keptForPerson`): the Arabic number sign before a digit; a joiner or non-joiner right after a virama of
           Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam or Sinhala, and a joiner between two letters of
@@ -840,11 +841,14 @@ H1 (addendum, 1.16.1: WHO SENDS THE TEXT; DEFAULT, the owner can reverse it). Th
           source scan in test/unit/commands-hidden-characters-people.test.js fails for one that does not, and test/unit/commands-field-names.test.js
           requires the name to be a property the same statement reads.
       C5  IDENTIFIER fields never keep a direction character, for either actor (`identifierField` in the core, by field path: a person's email,
-          mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, and a project's code). A kept mark inside an identifier changes what
+          mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, a project's code and, from round 3, a grant's number and a research output's
+          DOI and web address). A kept mark inside an identifier changes what
           it reads as and what is done with it: Email Attendees copied the mark into the address, "054 123<RLM> 4567 89" displayed "054 12389 4567",
           "<RLM>12 34" displayed "34 12". A person's are dropped silently wherever they stand (an override is still replaced and flagged); the
           assistant's are replaced and flagged, the one mark the strict rule keeps at each end of a value included. A stored identifier that holds
-          one is left alone until it is changed. The places that hand an address or a code on strip hidden characters first (`UI.withoutHidden`).
+          one is left alone until it is changed. The places that hand an identifier on strip hidden characters first (`UI.withoutHidden`): Email Attendees, the project code copy button and, from
+          round 3, every export (the People sheet, the Activity Certificate, a project report's PI and team email, project codes, grant numbers, DOIs and
+          web addresses; `idv` in js/exports.js). The stored value is never changed.
       C6  A stored text an Edit dialog cannot hold (a carriage return, a NUL, a lone surrogate half: the HTML parser changes them in the control) is
           put back as stored when a person's untouched control sends the changed form (`restoreFormEchoes`); the Group / Lab select is handled in the
           dialog by a mark on the stored option (B19).
@@ -871,9 +875,13 @@ D1 (addendum, 1.16.1: the join class closed). The sixth review found that a sent
         the core): the words as they are, each stored text hidden on its own. test/unit/commands-data-minimisation-joins.test.js walks every join
         of one to three adjacent pieces of every answer, plants it as a Work ID, an Other ID and a mobile number, and requires the answer not to
         change by a byte; a source scan fails for an `assistant: { message }` built from a template string or a join.
-      Lists the assistant reads are sorted by the text it is shown (`byShown`), ties by id; the database's own order stands for everyone else.
+      Lists the assistant reads are sorted by the text it is shown (`byShown`); round 3 made the tie-breaks explicit so a stored hidden value never
+        ranks a row: the shown text compared case-sensitively, then the shown fields, then the id, and by position only when the whole shown row is
+        identical. The database's own order stands for everyone else.
         An id filter that names a record that does not exist is refused `not-found` (`needIds`). A plus-tagged mailbox is found by a walk that is
-        linear in the text (`plusAddresses`).
+        linear in the text (`plusAddresses`; round 3: a tagged address after an apostrophe is hidden whatever its length). A stored contact has a length
+        bound when it CHANGES: an email over 254 characters and an ID or a phone number over 100 are refused, and a stored value over the bound stays
+        editable until that field changes.
       SUPERSEDES the fourth review's "Left, and stored" about the clash sentences' limits: a stored limit is a number now, so it can no longer be
         told by a Work ID. The invariant (no number inside a string that is scrubbed by value) holds without that exception.
       WHAT STAYS, inherent, one sentence each: a change a person approves that writes a guess and is read back can confirm it; the person's own
@@ -892,6 +900,11 @@ B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agre
          lab (`labRaw` in `overlay`, the fifth argument of `checkLab`); for a person a value that equals the stored text only after trimming and
          is exactly a listed lab is a deliberate move; a save that leaves the lab alone changes nothing. For the assistant the same trimmed
          spelling is a choice between two labs that differ only by spaces, which it cannot make: it is told to leave the lab out.
+         EDGE-WHITESPACE LABS (round 3): when two labs on the list differ only by blank space at an edge ("BioLab" at 20 percent and "BioLab<NBSP>"
+         at 7 percent, both listed), the person's pick is the OPTION's exact text, and the command honours it (a value that is exactly a listed lab
+         is that lab, whichever lab its trimmed form would match). The dialog tells the two apart (`UI.visibleText(lab, { edges: true })`:
+         `BioLab[U+00A0]`, `CrLab[CR]`; the option value stays the exact text) in the Group / Lab list of both booking dialogs, in the person's lab
+         list and in the cost panel's "Group discount" line, and asks `bookings.price` with that exact text before Save.
     B20  `bookings.conflicts` for an edit (`excludeId`) whose date, times, instruments and staff did not move reports no clash, as `bookings.update`
          does not check that slot; if the booking already overlaps another live booking it adds `existingOverlap`, a note and not a clash
          (`holdsOverlap`, built on `findClashes`). The dialog shows the note in place of "No conflicts with existing bookings."
@@ -900,12 +913,20 @@ B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agre
          padded. A stored text that is not a time at all ("9:7") is shown blank with its stored text beside it ("Stored: 9:7 \u2014 not a time; type a time to
          replace it.", a hint the 1.16.1 release only claimed and the third review found missing) and left out of what is sent while untouched,
          for the booking's own start and end and for each staff window. It can be cleared: typing in the booking's own box and clearing it sends
-         the blank, and clearing one end of a staff window while the other end is such a stored text sends both ends blank (the whole booking
-         window). A staff entry that leaves out its start or end keeps what is stored for a person already on the booking, and a blank one is
+         the blank. THE BOTH-BLANK RULE (round 3): a booking needs both times or neither, and two blank boxes do not show that one holds a stored
+         text. For the booking's own times, when one end is such a kept text and the OTHER end is cleared, both are sent blank. For a staff window,
+         when the window holds such a text and EITHER end is cleared, both are sent blank (the whole booking window), the cleared box being the one
+         that holds the text or the other. A booking with instruments or staff must have times: the dialog says so under the total before Save
+         (`bookings.price`'s `problems`) and marks both boxes, and Save refuses with the command's own answer; the manual says "type a time". A kept
+         text beside a typed time is sent as it stands and the command decides. The hint shows the stored text as `UI.visibleText` does (hidden
+         characters as markers, `[RLO]`) inside <bdi>, so a stored override cannot reverse its own words. The live clash line and the live price are
+         asked with the same fields as Save: a field the dialog cannot show is LEFT OUT (the command takes the stored value), never sent blank.
+         The Calendar's month cell lists its chips by `UI.timeOrderKey` and shows `UI.timeShown`. A staff entry that leaves out its start or end keeps what is stored for a person already on the booking, and a blank one is
          still the whole booking window. Every ORDER BY on a time column goes through `DB.timeOrder`, the one padded expression (the Dashboard's
          agenda listed "9:00" after "23:30").
     B22  Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking, with one badge helper (`UI.cancelledBadge`: the same label,
-         class and tooltip on the card, in the dialog, in a project's bookings and in a person's and an instrument's activity); the project pickers of the booking dialogs mark an archived
+         class and tooltip on the card, in the dialog, in a project's bookings and in a person's and an instrument's activity; a service entry's mark is
+         `UI.cancelledEntryBadge`, the same label, class and tooltip worded for an entry, on the project and on the Reports screen); the project pickers of the booking dialogs mark an archived
          project; a booking keeps a grant that is no longer on record ("Grant no longer on record").
 
 Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):

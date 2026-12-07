@@ -229,12 +229,12 @@ it does its job (`keptForPerson`): the Arabic number sign before a digit, a join
 joiner between two of their letters, a variation selector after a Han ideograph or a kana, a Mongolian free variation selector after a
 Mongolian letter. Still replaced and flagged for a person: the characters that reorder text, an unmatched, nested-too-deep or long wrapper, hidden
 tag characters, and a value of only invisible characters and spaces. **Identifier fields keep no direction character at all** (`identifierField` in the
-core, one declared list by field path: a person's email, mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, and a project's `code`;
+core, one declared list by field path: a person's email, mobile, Work ID, ORCID iD and Other ID, the same five under `newPi`, a project's `code`, a grant's `number` and a research output's `doi` and `url`;
 `commands-hidden-characters-identifiers.test.js` walks every schema so a new one is not missed): a mark inside "dana\u200F.levi@lab.org" is copied into
 the address Email Attendees hands to the mail program, "054 123\u200F 4567 89" reads "054 12389 4567", "\u200F12 34" reads "34 12". For a person at the
 app they are dropped silently wherever they stand (an override is still replaced and flagged); for the assistant they are replaced and flagged, the one
 mark the strict rule keeps at each end of a value included. A stored identifier that already holds one is left alone until it is changed (`restoreEchoes`),
-and the places that HAND an address or a code on (Email Attendees, the project code copy button) strip hidden characters with `UI.withoutHidden`.
+and the places that HAND an identifier on strip hidden characters with `UI.withoutHidden`: Email Attendees, the project code copy button and every export (`idv` in `js/exports.js`: the People sheet, the Activity Certificate, a project report's PI and team email, every project code, a grant number, a DOI and a web address; the stored value is never changed; `exports-hidden-identifiers.test.js` scans every sheet and paragraph). In a booking's HTML note a pair is kept only inside one line of one paragraph: block tags count as line breaks, and a pair must sit in one text node (the core's comment has the rule; a pair that wraps nothing or only spaces is dropped). Read this paragraph against `js/commands.js` once the round's command changes are merged: the sentences about the identifier list and the note come from the ruling, not from this file's own code.
 **The stated cost:** a person at the app can now store a direction mark wherever it stands (outside an identifier) and a kept mark or pair can carry
 a hidden bit; the assistant cannot, and the approval dialog shows each such character in its
 request as a marker. `fold` and `foldLoose` are unchanged, so a kept mark or pair cannot make two names differ, and the contact hiding reads the text
@@ -725,10 +725,10 @@ and `assistant-connector.spec.js` does it through the real bridge) and what it R
   exception). The JOIN WALK in that file (`joinWalk`) plants every alphanumeric join of one to three adjacent pieces of every answer as a Work
   ID, an Other ID and a mobile number and requires the answer not to change by a byte; a new lookup is covered by adding its request to
   `REQUESTS` there. **Lists the assistant reads are sorted by the text it is shown** (`byShown` in `js/commands-queries.js`: the database sorts by
-  the stored text, which would rank a name that reads `[hidden]` by its hidden value; ties by id; for everyone else the database's order
-  stands). That covers the labs the lab refusal lists, the allowed values `h.oneOf` lists, every list of `lists.get` and the booking tags' order (a tie
+  the stored text, which would rank a name that reads `[hidden]` by its hidden value; ties broken by the shown text compared case-sensitively, then the shown fields, then the id, and by position only when the whole shown row is identical; for
+  everyone else the database's order stands). That covers the labs the lab refusal lists, the allowed values `h.oneOf` lists, every list of `lists.get` and the booking tags' order (a tie
   between two tags is broken by what is shown, never by the stored text); **an id filter that names a record that does not exist is refused `not-found`** (`needIds`), and a plus-tagged mailbox is found by a
-  walk that is linear in the text (`plusAddresses`, not a pattern that backtracks). A new lookup, a new `data` text or a new `assistantKeep` key
+  walk that is linear in the text (`plusAddresses`, not a pattern that backtracks; a tagged address after an apostrophe is hidden whatever its length, the boundary being the character class of the mailbox and not a length). A stored contact has a size bound when it CHANGES (an email over 254 characters, an ID or a phone number over 100): a stored value over the bound stays editable until that field changes. A new lookup, a new `data` text or a new `assistantKeep` key
   must not write a count, an amount, a duration or an index into a string; the "steered numbers" walk
   (`steeredWalk` in `helpers/differential.js`: the request fixed, the STORED contact varied to every number the answer holds, every answer
   byte-identical) and the scan in `commands-data-minimisation-steered.test.js` (no digit run of four or more in any text of an answer unless
@@ -1184,14 +1184,29 @@ cases of it, each with a unit test in `commands-booking-leftovers.test.js` and a
   booking window. A new Edit form with a time or a date must do the same. **A stored text that is not a time is shown and can be cleared (third
   review):** `storedTimeHint` puts "Stored: 9:7 \u2014 not a time; type a time to replace it." (escaped) beside the booking's start and end box and, with "Start
   time." or "End time." in front, under a staff window's boxes (`.stored-time-hint`; it goes once there is a time or the box was touched). Typing in the
-  booking's own start or end box and clearing it again is a decision to clear: the box is marked touched and `timeSent` then sends the blank. Clearing ONE
-  end of a staff window while the other end is an untouched text the box cannot show sends BOTH ends blank (the whole booking window), because the command
-  refuses a window with one end and both boxes would look blank. **Every ORDER BY on a time column uses `DB.timeOrder(col)`** (`js/db.js`, the same
+  booking's own start or end box and clearing it again is a decision to clear: the box is marked touched and `timeSent` then sends the blank. **The both-blank rule
+  (third review, round 3):** a booking needs both times or neither, and two blank boxes do not show that one holds a stored text. `timesSent` (the booking's
+  own start and end): when one end is such a kept text and the OTHER end was cleared by the person (`timeCleared`: blank, something was stored, and it was a
+  time they emptied or a text they typed over and cleared again), both are sent blank, and a booking with instruments or staff then gets the command's own
+  `times-required` answer, which `bookings.price`'s `problems` already shows under the total before Save; `paintBom` marks both boxes (`is-invalid`, held by
+  `data-live-mark` so the page's input listener does not remove it). `windowSent` (a staff window): when the window holds a stored text its boxes cannot show
+  and EITHER end is cleared, both are sent blank (the whole booking window), the cleared box being the one that holds the text or the other one. A kept
+  text beside a TYPED time is sent as it stands and the command decides. The expectations are written out in `time-clearing.spec.js` (every start, end,
+  stored-shape and action). ****The live clash line and price line ask the way Save will see the booking:** `renderBookingConflicts` builds its question from `readBookingForm` (the date
+  by `putDate`, the times by `timesSent`), so a field the dialog cannot show (a stored date "2026/06/10", a stored time "9:7") is LEFT OUT of the
+  `bookings.conflicts` request exactly when it is left out of the save, and `bookings.price` already took the same form. The commands treat a left-out
+  field as the stored value (the command half of the round), so the line shows the clash that Save would refuse. A new live line must read the form, never
+  the boxes. **A stored odd text is SHOWN through `UI.visibleText(text, { edges })`** (`js/ui.js`, the approval dialog's markers): a direction control or
+  other hidden character is `[RLO]` or `[U+200B]`, and `edges` marks blank space at either end (`[space]`, `[U+00A0]`, `[CR]`), so `storedTimeHint` cannot be
+  reversed by a stored override (it wraps the text in `<bdi>`) and two labs that differ only by an edge character are told apart in the Group / Lab list,
+  the person's lab list and the cost panel's "Group discount" line. The option VALUE stays the exact text. **The calendar cell sorts by `UI.timeOrderKey`**
+  (minutes; a blank or a non-time last) and shows `UI.timeShown` (the one copy of the zero-padding rule that the dialogs, the chips and the lists read);
+  `time-order-keys.test.js` reads every ORDER BY clause key by key and fails for a JavaScript `.sort(` that compares the text of a time. **Every ORDER BY on a time column uses `DB.timeOrder(col)`** (`js/db.js`, the same
   expression as the clash check's `PADDED`): the Dashboard's agenda, the person and instrument lists, the exports and the two lookups. The domain files
   never reach into each other, and `time-order.test.js` scans `js/` and fails for a plain `ORDER BY` on `start_time` or `end_time`.
 - **Screens.** Today's Agenda (the dialog and the Dashboard card) marks a cancelled booking (a `Cancelled` badge, `Cancelled · charged` when the
   charge stands, the row dim) with ONE helper, `UI.cancelledBadge(booking)` in `js/ui.js`: the same label, the same class (`badge neutral`) and the same
-  tooltip on the card, in Today's Agenda, in a project's bookings and in a person's and an instrument's activity (service entries keep their own mark); the project `<select>` of both booking dialogs appends `(Archived)`; `grantSelectField(..., { keepMissing: true })` keeps
+  tooltip on the card, in Today's Agenda, in a project's bookings and in a person's and an instrument's activity (a service entry's mark is `UI.cancelledEntryBadge`, beside it in `js/ui.js`: the same label, class and tooltip on the project's Service Entries card and the Reports screen, worded for an entry); the project `<select>` of both booking dialogs appends `(Archived)`; `grantSelectField(..., { keepMissing: true })` keeps
   a grant id with no grant behind it as "Grant no longer on record".
 
 ### Dates are local calendar days, never UTC instants
@@ -1283,6 +1298,24 @@ by what it does for the reader.
 global listener. Modals are built as template-string HTML (see any `newX`/`editX` function in
 `app.js` for the pattern), optionally with an `onMount(modalEl)` callback for wiring up
 non-declarative behavior (e.g. token pickers, rich-text editors) after insertion.
+
+### Stored text is never trusted as HTML
+
+Every text a screen shows was typed by a person, restored from a backup or written by an older version, so any of it may be hostile. The rules:
+
+- **Everything interpolated into a template string is escaped with `esc()`**: text nodes, `title=`, `value=`, `data-*=`, `aria-label=`, `style=`, option values.
+  That includes what looks harmless: a TEXT column that holds a date or a time, a number column (SQLite stores text in any column), a colour, a status used
+  as a class name. A figure that is a number is `esc(String(n))` or comes from a helper that returns safe text (`UI.fmtMoney` drops markup characters from
+  the currency symbol, because it is stored text and many callers do not escape a money figure).
+- **A web address becomes a link only through `UI.isSafeUrl`** (http and https only, so a `javascript:` address is plain text) and is then escaped; a DOI
+  link is built from `UI.doiUrl`, which always starts with `https://doi.org/`.
+- **A stored note is HTML and goes through `UI.sanitizeHtml`/`UI.noteHtml` before it reaches the page**; to read its text, parse it in an inert document
+  (`new DOMParser().parseFromString`), never assign it to a live element's `innerHTML` (an `<img>` in it loads and runs its `onerror`: Email Attendees did).
+- **The proof is `test/browser/stored-text-hostile.spec.js`**: it reads every table and column from `sqlite_master`, plants hostile text in them (text
+  columns together, each date column alone, the number columns, the address columns with a script address and with a safe address and a hostile tail),
+  visits every screen and opens every dialog, and asserts that no script ran (`window.__pwned`), that no element was made from stored text and that no page
+  error was thrown. A new table or column is covered without a line; a new screen or dialog needs to be added to its visit. `time-order-keys.test.js` is the
+  neighbouring scan for times.
 
 ### Versioning: two places, not one
 

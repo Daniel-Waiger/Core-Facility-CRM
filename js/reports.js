@@ -1850,12 +1850,12 @@
               const waived = r.is_cancelled && !r.billing_retained;
               return `
               <tr class="${r.is_cancelled ? 'row-retired' : ''}">
-                <td class="font-medium small">${esc(r.description)}${r.is_cancelled ? ` <span class="badge neutral" data-tooltip="${waived ? 'Cancelled — charge dropped' : 'Cancelled — charge stands'}">Cancelled${waived ? '' : ' · charged'}</span>` : ''}</td>
+                <td class="font-medium small">${esc(r.description)}${r.is_cancelled ? ' ' + global.UI.cancelledEntryBadge(r) : ''}</td>
                 <td class="small">${r.project_id == null ? 'Facility-wide' : esc(r.project_code ? r.project_code + ' — ' + r.project_title : r.project_title)}</td>
                 <td class="small">${r.person_name ? nameCell(r.person_name, r.person_retired) : '<span class="faint">—</span>'}</td>
                 <td class="small">${r.instrument_name ? nameCell(r.instrument_name, r.instrument_retired) : '<span class="faint">—</span>'}</td>
                 <td class="mono small faint">${esc(r.date || '—')}</td>
-                <td class="mono small" style="text-align:right">${r.qty || 0}</td>
+                <td class="mono small" style="text-align:right">${esc(r.qty || 0)}</td>
                 <td class="small">${esc(r.unit || '—')}</td>
                 <td class="mono small" style="text-align:right">${fmtMoney(r.countedCost)}</td>
                 <td style="text-align:right">
