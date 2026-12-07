@@ -63,7 +63,7 @@
   // maximum below the minimum) is applied on an edit only when the value it concerns CHANGES from
   // what is stored — otherwise that record could not have even its location edited.
   function validate(v, h, current) {
-    const name = h.line(v.name);
+    const name = h.line(v.name, 'name');
     if (!name) h.fail('required', 'Instrument name required', 'name');
     const cost = Number(v.cost) || 0;
     const minDuration = Number(v.minDurationMins) || 0;
@@ -106,7 +106,7 @@
     // silently change how bookings are priced. Blank means time, as in the dialog.
     const costUnit = h.vocab('UNIT', clean(v.costUnit), { field: 'costUnit', label: 'cost unit', current: current ? current.cost_unit : null }) || 'time';
     return {
-      name, kind, status, location: h.line(v.location), note: h.line(v.note), cost, costUnit,
+      name, kind, status, location: h.line(v.location, 'location'), note: h.line(v.note, 'note'), cost, costUnit,
       minDuration, maxDuration, minGap, minNotice
     };
   }
@@ -325,7 +325,7 @@
       h.fail('self-trainer', 'A person cannot be their own trainer', 'trainerId');
     }
     h.assignableOne('people', trainerId, { field: 'trainerId', label: 'Person', current: cur && cur.trainer_id != null ? cur.trainer_id : null });
-    return { instrumentId: instrument.id, level, trainedOn, trainerId, expiresOn, note: h.line(v.note) };
+    return { instrumentId: instrument.id, level, trainedOn, trainerId, expiresOn, note: h.line(v.note, 'note') };
   }
 
   Commands.define({

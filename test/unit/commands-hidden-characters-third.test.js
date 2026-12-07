@@ -52,9 +52,11 @@ function echoCommand() {
   });
 }
 // What the text becomes, and how many characters were reported (null when nothing was).
-function stored(text) {
+// The position rules this file tests are the assistant's (W-C): a person's text is left alone where these replace it, and
+// commands-hidden-characters-people.test.js tests that side. So the helper runs the command as the assistant.
+function stored(text, ctx) {
   echoCommand();
-  const r = Commands.run('test.echo', { text }, {});
+  const r = Commands.run('test.echo', { text }, ctx || { actor: 'ai' });
   assert.equal(r.ok, true, JSON.stringify(r));
   return [r.data.text, r.hiddenCharacters ? r.hiddenCharacters.count : null];
 }
