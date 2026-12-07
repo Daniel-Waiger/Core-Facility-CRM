@@ -5059,7 +5059,8 @@
     const fromEl = document.getElementById('rename-org-from');
     const toEl = document.getElementById('rename-org-to');
     if (!fromEl || !toEl) return;
-    const oldName = fromEl.value;
+    // Trimmed like DB.renameOrganization trims it, so the dialog counts the name the rename acts on.
+    const oldName = fromEl.value.trim();
     const newName = toEl.value.trim();
     if (!newName) { UI.toast('Enter a new name', 'error'); return; }
     if (newName === oldName) { UI.toast('That’s already the current name', 'error'); return; }

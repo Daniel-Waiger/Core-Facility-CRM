@@ -69,6 +69,8 @@ describe('labels: UI.unitLabel', () => {
 
   test('a facility-added (unknown) unit value falls through unchanged, since UNIT is user-extensible', () => {
     assert.equal(UI.unitLabel('per-slide'), 'per-slide');
+    // 'other' is billed cost x the number typed, like every non-time unit, so it is not a flat rate.
+    assert.equal(UI.unitLabel('other'), 'per item');
   });
 });
 
