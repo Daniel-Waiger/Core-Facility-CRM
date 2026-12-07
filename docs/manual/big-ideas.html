@@ -75,7 +75,7 @@
 
     <section>
       <h2 id="archive">Projects archive in the same way that people retire</h2>
-      <p>The same idea applies to a whole project. The app does not delete a finished or cancelled project. The app <strong>archives</strong> the project. The app deletes a project only when the project has nothing in it (no team, instruments, milestones, bookings, service entries, files, custom fields or research outputs).</p>
+      <p>The same idea applies to a whole project. The app does not delete a finished or cancelled project. The app <strong>archives</strong> the project. The app deletes a project only when the project has nothing in it. That is, it has no team, instruments, milestones, bookings, service entries, files, custom fields or research outputs.</p>
       <p>An archived project does not appear on the dashboard or in the everyday project list. Every milestone, booking and cost of the project stays. You can restore the project at any time. See <a href="projects.html#archive-restore">Archive &amp; restore</a>.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> A project's cost history is real billing history. Archiving lets your active list stay focused on live work, without ever throwing away the record of what was billed and when.</p></div>
     </section>
@@ -91,7 +91,7 @@
       <h2 id="cost-snapshots">A booking's cost is frozen the moment you save it</h2>
       <p>When you save a booking, the app calculates the cost at that time. The app uses the rates, the overhead and the tax of that day. The app saves the total in the booking.</p>
       <p>If you later change the hourly rate or the overhead percentage, each saved booking keeps its <em>original</em> total. This is true until you change a field that sets the price of that booking. Only new bookings and those edits use the new numbers. See <a href="costs-math.html#worked-example">How Costs Are Calculated</a>.</p>
-      <p>If you edit the times, instruments, amounts, staff, lab, category or a discount of a booking, the app calculates the cost again at the current rates.</p>
+      <p>Some edits of a booking make the app calculate the cost again at the current rates. These are edits of the times, instruments, amounts, staff, lab, category or a discount.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Imagine invoicing a lab for a session from six months ago, and the total silently changes because you updated this year's tax rate. Freezing the cost at save time is what makes a booking's total trustworthy as a real historical bill, not a number that drifts.</p></div>
     </section>
 
@@ -128,7 +128,7 @@
         <li>Create, archive, restore or duplicate a project.</li>
         <li>Change a setting in Settings, or add a new term to a list.</li>
         <li>Click <strong>Restore from Backup</strong> or <strong>Clear All Data</strong>.</li>
-        <li>Make a billing decision inside a booking. These decisions are a manual discount, a revoke or re-apply of the discount of a lab, and a waiver of a charge. Two edits of a booking that has started are also billing decisions: a move to a time that has not started yet, and a change that makes the charge lower.</li>
+        <li>Make a billing decision inside a booking. These decisions are a manual discount, a revoke or re-apply of the discount of a lab, and a waiver of a charge. Two edits of a booking after its start time are also billing decisions. One is a move to a time in the future. The other is a change that makes the charge lower.</li>
       </ul>
       <p>The assistant cannot use Admin Mode unless you let it ask. Without that permission, the assistant has the same reach as a person without Admin Mode. To let the assistant ask, select <strong>Let the Assistant Request Admin Changes</strong> in Settings and turn on Admin Mode. Even then, the assistant only asks. You must allow each change. See <a href="settings-admin.html#admin-mode">Settings, Admin Mode &amp; Discounts</a>.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> Admin Mode is not a login and is not a security feature. The app has no accounts and no passwords. Anyone at the browser can turn Admin Mode on or off. Use Admin Mode to show that you do facility administration now. Do not use it as access control.</p></div>

@@ -120,7 +120,7 @@
       <ol class="steps">
         <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>).</li>
         <li>Open the <strong>Edit Instrument</strong> dialog of the instrument.</li>
-        <li>Find <strong>Per-Tier Rate Overrides</strong>. This field shows only when at least one tier is not retired, or when the instrument has a rate for a retired tier.</li>
+        <li>Find <strong>Per-Tier Rate Overrides</strong>. The field shows if at least one tier is not retired. It also shows if the instrument has a rate for a retired tier.</li>
         <li>Type a rate in the field of each tier that must charge a different rate.</li>
         <li>To use the normal <strong>Cost</strong> for a tier, leave the field of that tier blank.</li>
         <li>Click <strong>Save Changes</strong>.</li>
@@ -300,7 +300,8 @@
       <p>The group discounts and the <strong>Rename / Merge Lab</strong> tool stay visible on this page, so you can see what exists. They are grey until you turn on Admin Mode.</p>
       <p>While Admin Mode is off, a line at the top of the Projects, People &amp; Labs, Instruments and Settings screens tells you to turn it on. The welcome screen also tells you. Turn on Admin Mode before you add your first people and instruments.</p>
       <p>By default, an <a href="ai-assistant.html">AI assistant connected through Claude Desktop</a> works like a person without Admin Mode, even when Admin Mode is on here. The assistant cannot use Admin Mode unless you let it ask. To let it ask, turn on <strong>Let the Assistant Request Admin Changes</strong> (see <a href="#assistant-connection">Assistant Connection</a>).</p>
-      <p>The assistant then only asks. While Admin Mode is on, it can ask for the actions in the Admin Mode on column on people, instruments, training records, grants, service entries and projects, and for the billing decisions inside a booking. Each change happens only after you click <strong>Allow</strong> in a dialog. The other items of that column stay closed to the assistant. These are the settings on this page, new list terms, a rename of a lab, <strong>Restore from Backup</strong>, <strong>Clear All Data</strong>, the reset of the demo sandbox and the two assistant controls.</p>
+      <p>The assistant then only asks. While Admin Mode is on, it can ask for some actions in the Admin Mode on column. These are the actions on people, instruments, training records, grants, service entries and projects. It can also ask for the billing decisions inside a booking. Each change happens only after you click <strong>Allow</strong> in a dialog.</p>
+      <p>The other items of that column stay closed to the assistant. These are the settings on this page, new list terms and a rename of a lab. They are also <strong>Restore from Backup</strong>, <strong>Clear All Data</strong>, the reset of the demo sandbox and the two assistant controls.</p>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The whole app is <a href="big-ideas.html#your-data-lives-here">a single database sitting in one browser</a> with no server checking who's allowed to do what. Building a real permission system on top of that would be misleading — it would look like security without providing any. A plain toggle is honest about what it actually is: convenience, not protection. See <a href="big-ideas.html#admin-mode">Admin Mode isn't security</a> for more.</p></div>
     </section>
