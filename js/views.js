@@ -2320,7 +2320,7 @@
         </div>
         <div class="divider"></div>
         <div style="font-weight:600" class="mb-8">Group (Lab / Organization) Discounts &amp; Pricing Tiers</div>
-        <div class="faint small mb-8">A standing discount percent per lab, auto-applied on a booking whose project's PI belongs to that lab (see the booking's Cost &amp; Time Breakdown) — applies to time-billed instrument cost only. The tier picks which overhead percent that same booking uses; "No tier (legacy)" keeps pricing at the Internal + External overhead sum from Billing Rates above.</div>
+        <div class="faint small mb-8">A standing discount percent per lab, auto-applied on a booking whose Group / Lab is that lab (see the booking's Cost &amp; Time Breakdown) — applies to time-billed instrument cost only. The tier picks which overhead percent that same booking uses; "No tier (legacy)" keeps pricing at the Internal + External overhead sum from Billing Rates above.</div>
         ${adminOn ? '' : '<div class="faint small mb-8" id="cfg-group-admin-hint">Turn on Admin Mode (the switch in the top bar) to change group discounts and tiers.</div>'}
         ${orgs.length ? orgs.map((org) => {
           const currentTierId = global.DB.getGroupTierId(org);

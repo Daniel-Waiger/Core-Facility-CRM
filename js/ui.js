@@ -1014,7 +1014,7 @@
      'time' in the cost calculator, so it stays lowercase; only the label changes.
      UNIT is vocab-extensible (facilities add their own via "+ Add New"), so an unknown value
      must fall through to itself rather than render blank. */
-  const UNIT_LABELS = { time: 'per hour', unit: 'per unit', weight: 'per weight', other: 'flat rate' };
+  const UNIT_LABELS = { time: 'per hour', unit: 'per unit', weight: 'per weight', other: 'per item' };
   function unitLabel(u) {
     const v = String(u == null || u === '' ? 'time' : u);
     return UNIT_LABELS[v] || v;

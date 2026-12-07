@@ -3519,7 +3519,7 @@
     // has zeroed the standing rate. Admin Mode only, like every billing decision.
     const adminOn = UI.storage.getItem('admin-mode') === '1';
     let groupControl = '';
-    if (adminOn && d.standingGroupPct > 0) {
+    if (adminOn && d.standingGroupPct > 0 && !(m._bom && m._bom.locked)) {
       groupControl = d.groupPct > 0
         ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-revoke" data-tooltip="Remove this lab's discount">Revoke</button>`
         : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-group-apply" data-tooltip="Restore this lab's standing discount">Apply</button>`;
