@@ -21,3 +21,6 @@ node_modules/
 # University IT proposal, BookitLab comparison, email drafts: private, kept only in the
 # facility's Google Drive folder, never in this public repository
 docs/proposal/
+
+# Remote mode settings hold a real key: never commit them
+connector/remote/.env

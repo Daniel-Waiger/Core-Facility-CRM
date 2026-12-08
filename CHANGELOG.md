@@ -3,6 +3,14 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.17.0] — 2026-12-08
+
+### Added
+- **The assistant connector can be used from claude.ai, through an ngrok tunnel (advanced, optional).** `node connector/server.js --remote` runs a Streamable HTTP endpoint at `/mcp` on `127.0.0.1` (port 3000 by default) next to the usual face for the app. Every request needs a long secret key (`Authorization: Bearer ...`); a request with a wrong key, or from an unlisted origin, is refused, and there is no lockout. Changes still wait for your Allow at the PC, and contact details are still hidden by default. `connector/remote/start-remote.ps1` sets it up on Windows (it was not run on Windows before release). What claude.ai accepts and how long it waits are unverified.
+
+### Changed
+- The helper's message handling is shared by both ways in (Claude Desktop and the remote endpoint). The extension behaves as before, and the extension file does not contain the remote files.
+
 ## [1.16.2] — 2026-12-07
 
 ### Changed

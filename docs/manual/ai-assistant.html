@@ -666,6 +666,19 @@
     </section>
 
     <section>
+      <h2 id="remote">Using it from claude.ai (optional, advanced)</h2>
+      <p>Most people never need this. It lets you use the assistant on the claude.ai website, not only in Claude Desktop, by opening a protected door from your computer to the internet. A small program called ngrok makes the door.</p>
+      <ul>
+        <li>The computer must stay on, with Core Facility Tracker open in the browser, for it to work.</li>
+        <li>Every change still waits for your <strong>Allow</strong> in the app on that computer. You cannot allow a change from anywhere else.</li>
+        <li>Only someone who has the secret key can use the door. Keep the key private, like a password.</li>
+        <li>What the assistant reads travels through ngrok and goes to the company that runs the assistant. People&rsquo;s contact details are still hidden from it unless you allow them.</li>
+        <li>A university network may not allow this kind of tunnel. Ask your IT department before you try.</li>
+      </ul>
+      <p>The setup steps are in the helper&rsquo;s file <code>connector/README.md</code>, in the section &ldquo;Remote use from claude.ai (advanced)&rdquo;. This has not been tested with the real claude.ai website yet. To stop it, close the window that the start script opened.</p>
+    </section>
+
+    <section>
       <h2 id="turn-off">Turn it off, and remove it</h2>
       <h3>To pause the connection</h3>
       <ol class="steps">

@@ -162,9 +162,55 @@ answer tells the assistant not to retry blindly but to ask the person to look at
 Recent Assistant Changes. A change allowed after a client gave up WITHOUT sending `cancelled` is still
 made, and shows in Recent Assistant Changes; the manual says so.
 
+## Remote use from claude.ai (advanced)
+
+**What it is.** `node connector/server.js --remote` (or `CFT_REMOTE=1`) runs the helper's usual face for the tab AND a
+second face for claude.ai: a Streamable HTTP MCP endpoint (specification 2025-06-18) at `/mcp` on
+`127.0.0.1:<CFT_REMOTE_PORT>` (default 3000). The endpoint is bound to the loopback address only; an ngrok tunnel
+(`ngrok http 3000 --url https://<your domain>`) is what makes it reachable from claude.ai. In remote mode stdin is not
+used for MCP and closing it does not stop the helper. Everything else is as before: the helper holds no data, every call
+goes to the open tab and every change waits for **Allow at the PC**. There is no way to approve remotely.
+
+**Security model.**
+- The address is public. Every request to `/mcp` must carry `Authorization: Bearer <CFT_REMOTE_KEY>`, compared in constant
+  time. A missing or wrong key is a bare `401` with `WWW-Authenticate: Bearer` and no reason; there is no lockout (anyone
+  could set it off). Any other path is `404`.
+- The key is at least 32 characters, must differ from the pairing code, and is never logged or put in a response (a result
+  that holds it, or the pairing code, has it replaced by `[removed]`). Remote mode refuses to start (a plain sentence on
+  stderr, exit code 1) for a missing or short key, a key equal to the pairing code, or no usable pairing code.
+- A request with an `Origin` header outside `CFT_REMOTE_ORIGINS` (default `https://claude.ai,https://claude.com`) gets
+  `403`; no CORS headers are ever sent. An `MCP-Protocol-Version` header must be one of the versions the helper knows.
+- Sessions: `initialize` returns an `Mcp-Session-Id` (128 random bits); other requests without a known id get `404`. At most
+  50 sessions, one idle for 24 hours is dropped, `DELETE /mcp` ends one. `GET /mcp` is `405`.
+- A `tools/call` is answered as a server-sent stream when the client accepts `text/event-stream` (a comment line every 15 s, and
+  `notifications/progress` when the call has a progress token), otherwise as JSON when the result is ready. If the client
+  closes the connection first, the call is withdrawn exactly as `notifications/cancelled` does and the tab is told.
+- What passes through the tunnel and to the company that runs the assistant is what the assistant reads; people's contact
+  details are still hidden from it by default (see the app's Settings). The ngrok service sees the traffic of its tunnel.
+- If another copy of the helper (Claude Desktop's extension) holds the tab port, remote mode says to turn the extension off
+  while it runs and exits with code 1.
+
+**Setup (Windows).** Install Node 18+ and ngrok (`winget install ngrok.ngrok`, then `ngrok config add-authtoken <token>`).
+Run `connector\remote\start-remote.ps1`: the first time it creates `connector/remote/.env` from `.env.example` with a fresh random
+`CFT_REMOTE_KEY` and stops; fill in `CFT_PAIRING_CODE` (Settings, Assistant Connection) and `NGROK_URL` and run it again. It starts
+the helper and the tunnel; Ctrl+C stops both. `start-remote.ps1 -CopyKey` copies the key to the clipboard without printing it.
+`.env` is git-ignored and is never part of the extension bundle. Settings read from `.env`: `CFT_PAIRING_CODE`, `CFT_PORT`,
+`CFT_REMOTE_KEY`, `CFT_REMOTE_PORT`, `CFT_REMOTE_ORIGINS`, `NGROK_URL`; a variable already in the environment wins.
+In claude.ai: Customize, Connectors, Add custom connector, URL `https://<your ngrok domain>/mcp`, and the request header
+`Authorization` with the value `Bearer <key>`.
+
+**Stopping it.** Ctrl+C in the script's window (stops the tunnel and the helper). Then the public address no longer answers.
+To revoke the key, change `CFT_REMOTE_KEY` in `.env` and start again.
+
+**UNVERIFIED** (not tested against the real services): the exact claude.ai menu names and whether its custom connector accepts a
+fixed `Authorization` header; how long claude.ai waits for a tool result (the helper sends progress and comments, but whether
+claude.ai resets its timer on them is unknown); ngrok's free plan may show a browser warning page on a first visit in a
+browser, which a server-to-server call should not meet, and its other free-plan limits. `start-remote.ps1` was written without
+being run on Windows.
+
 ## Tests
 
 ```bash
-TZ='Asia/Jerusalem' node --test test/unit/connector-server.test.js test/unit/connector-tools.test.js test/unit/connector-bundle.test.js
+TZ='Asia/Jerusalem' node --test test/unit/connector-server.test.js test/unit/connector-tools.test.js test/unit/connector-bundle.test.js test/unit/connector-remote.test.js
 TZ='Asia/Jerusalem' node --test test/browser/assistant-connector.spec.js   # needs Playwright
 ```
