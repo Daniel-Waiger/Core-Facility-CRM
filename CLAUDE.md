@@ -1049,6 +1049,13 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   Restore Backup travels and its confirmation says so. From `Sync.onApplying` until `Sync.onApplied` the page
   takes no action. A passphrase is never logged, toasted, stored or put in an attribute; a new one needs 12
   characters, a rule held in the engine. Device names and messages come from other devices and are escaped.
+- **Progress and the time estimate are display only.** While files move, `status().progress` is `{ direction,
+  filesDone, filesTotal, bytesDone, bytesTotal, secondsLeft }` and no decision reads it (a unit test runs the same
+  seeded history with and without progress reports and requires identical results). The estimate is ONE pure
+  function, `Sync.estimateTimeLeft` (bytes still to go divided by a smoothed speed; nothing for the first 2 seconds,
+  at zero speed or above 6 hours), and the wording is ONE pure function, `Views.syncRoundTimeLeft`; each carries its
+  explanation in plain words. An adapter may call `onProgress(bytesSoFar)` inside `get` / `put`; without it progress
+  moves file by file. A progress change repaints only the indicator and `#sync-status-area`.
 - **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
   auto-backup folder.
 - **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`
