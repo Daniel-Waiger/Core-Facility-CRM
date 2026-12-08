@@ -1662,7 +1662,7 @@
         const again = await listFolder();
         if (!again.has(fileName)) throw e;
         ctx.sentFiles.add(fileName);
-        fileDropped(f);
+        fileFinished(f, sealedFile.length);   // it is in the folder (and what was counted of it stays counted)
         return false;
       }
       ctx.sentFiles.add(fileName);
