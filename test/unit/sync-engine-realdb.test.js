@@ -17,7 +17,7 @@ const path = require('node:path');
 const { loadApp, REPO } = require('./helpers/load-module');
 const { makeFakeIndexedDB, writesPrefix } = require('./helpers/fake-idb');
 const { createCloud } = require('./helpers/sync-memory-adapter');
-const { manualTimers, realPort, PASS, FAST } = require('./helpers/sync-world');
+const { manualTimers, PASS, FAST } = require('./helpers/sync-world');
 
 const SQL_ASM = path.join(REPO, 'libs', 'sql-asm.js');
 const savedBroadcastChannel = globalThis.BroadcastChannel;
@@ -63,7 +63,7 @@ describe('the engine over the real database', () => {
     /* ---- the PC: data, an attachment, and sync set up ---- */
     const pc = await openOn(storageA);
     const A = pc.DB;
-    const engine = (tab, DB, name, timers) => tab.Sync.createEngine({ db: realPort(DB), adapter: cloud.device({ name }), appVersion: tab.APP_VERSION, timers: timers || manualTimers(), iterations: FAST });
+    const engine = (tab, DB, name, timers) => tab.Sync.createEngine({ db: DB, adapter: cloud.device({ name }), appVersion: tab.APP_VERSION, timers: timers || manualTimers(), iterations: FAST });
     addProject(A, 'P-A1');
     await attach(A, 'p1/1700000000-notes.txt', new Blob(['hello from the PC'], { type: 'text/plain' }));
     const ea = engine(pc, A, 'PC');
@@ -180,7 +180,7 @@ describe('the engine over the real database', () => {
     const cloud = createCloud();
     const pc = await openOn(makeFakeIndexedDB());
     addProject(pc.DB, 'P-A1');
-    const ea = pc.Sync.createEngine({ db: realPort(pc.DB), adapter: cloud.device({ name: 'PC' }), appVersion: pc.APP_VERSION, timers: manualTimers(), iterations: FAST });
+    const ea = pc.Sync.createEngine({ db: pc.DB, adapter: cloud.device({ name: 'PC' }), appVersion: pc.APP_VERSION, timers: manualTimers(), iterations: FAST });
     await ea.connect();
     assert.equal((await ea.setUp({ passphrase: PASS, deviceName: 'PC' })).ok, true);
 
@@ -189,7 +189,7 @@ describe('the engine over the real database', () => {
     const B = tablet.DB;
     B.run("INSERT INTO grants (name) VALUES ('A grant and nothing else')");
     assert.ok(Object.values(B.liveSummary().counts).every((n) => n === 0));
-    const eb = tablet.Sync.createEngine({ db: realPort(B), adapter: cloud.device({ name: 'Tablet' }), appVersion: tablet.APP_VERSION, timers: manualTimers(), iterations: FAST });
+    const eb = tablet.Sync.createEngine({ db: B, adapter: cloud.device({ name: 'Tablet' }), appVersion: tablet.APP_VERSION, timers: manualTimers(), iterations: FAST });
     await eb.connect();
     assert.deepEqual(await eb.join({ passphrase: PASS, deviceName: 'Tablet' }), { ok: true, state: 'conflict' });
     assert.equal(eb.status().conflict.reason, 'unrelated');
@@ -206,13 +206,13 @@ describe('the engine over the real database', () => {
     const pc = await openOn(makeFakeIndexedDB());
     const A = pc.DB;
     addProject(A, 'P-A1');
-    const ea = pc.Sync.createEngine({ db: realPort(A), adapter: cloud.device({ name: 'PC' }), appVersion: pc.APP_VERSION, timers: manualTimers(), iterations: FAST });
+    const ea = pc.Sync.createEngine({ db: A, adapter: cloud.device({ name: 'PC' }), appVersion: pc.APP_VERSION, timers: manualTimers(), iterations: FAST });
     await ea.connect();
     assert.equal((await ea.setUp({ passphrase: PASS, deviceName: 'PC' })).ok, true);
     const storageB = makeFakeIndexedDB();
     const tablet = await openOn(storageB);
     const B = tablet.DB;
-    const eb = tablet.Sync.createEngine({ db: realPort(B), adapter: cloud.device({ name: 'Tablet' }), appVersion: tablet.APP_VERSION, timers: manualTimers(), iterations: FAST });
+    const eb = tablet.Sync.createEngine({ db: B, adapter: cloud.device({ name: 'Tablet' }), appVersion: tablet.APP_VERSION, timers: manualTimers(), iterations: FAST });
     await eb.connect();
     assert.deepEqual(await eb.join({ passphrase: PASS, deviceName: 'Tablet' }), { ok: true, state: 'synced' });
     const baseBefore = (await state(B)).base;
@@ -247,5 +247,116 @@ describe('the engine over the real database', () => {
     assert.equal((await state(B)).syncedRev, B.localRev());
     assert.equal((await ea.syncNow()).state, 'synced');
     assert.deepEqual(codes(A), ['P-A1', 'P-A2'], 'the PC\'s change stands');
+  });
+});
+
+/* ---- The answers to an independent review, over the real database (see also sync-engine-safety.test.js) ---- */
+
+const engineOn = (tab, cloud, name, extra = {}) => tab.Sync.createEngine({ db: tab.DB, adapter: cloud.device({ name }), appVersion: tab.APP_VERSION, timers: manualTimers(), iterations: FAST, ...extra });
+
+// A PC that set sync up and a tablet that joined empty, both on the real database.
+async function pairOnRealDb(cloud, { setUpPc = null } = {}) {
+  const pc = await openOn(makeFakeIndexedDB());
+  if (setUpPc) await setUpPc(pc.DB);
+  const ea = engineOn(pc, cloud, 'PC');
+  await ea.connect();
+  assert.deepEqual(await ea.setUp({ passphrase: PASS, deviceName: 'PC' }), { ok: true, state: 'synced' });
+  const tablet = await openOn(makeFakeIndexedDB());
+  const eb = engineOn(tablet, cloud, 'Tablet');
+  await eb.connect();
+  assert.deepEqual(await eb.join({ passphrase: PASS, deviceName: 'Tablet' }), { ok: true, state: 'synced' });
+  return { A: pc.DB, ea, B: tablet.DB, eb };
+}
+
+describe('the engine over the real database: the review\'s findings', () => {
+  test('a dialog that opens while the received copy is being prepared is noticed at the swap: nothing is replaced under it', async () => {
+    const cloud = createCloud();
+    const pc = await openOn(makeFakeIndexedDB());
+    addProject(pc.DB, 'P-A1');
+    const ea = engineOn(pc, cloud, 'PC');
+    await ea.connect();
+    assert.equal((await ea.setUp({ passphrase: PASS, deviceName: 'PC' })).ok, true);
+
+    const tablet = await openOn(makeFakeIndexedDB());
+    const B = tablet.DB;
+    let dialogOpen = false; let armed = false; let dialogOpenAtSwap = null; const applying = [];
+    const port = {};
+    for (const k of ['localRev', 'hasUnsavedChanges', 'snapshot', 'onPersisted', 'inspectBytes', 'isMemoryOnly', 'referencedUploadNames', 'listUploadNames', 'getUpload', 'saveUpload', 'deleteUpload', 'liveSummary', 'row']) port[k] = (...args) => B[k](...args);
+    port.syncStore = B.syncStore;
+    port.isReadOnly = () => !!B.isReadOnly;
+    port.replaceDatabase = (bytes, opts) => {
+      const inner = opts.alsoSet;
+      return B.replaceDatabase(bytes, { ...opts, alsoSet: (rev) => { dialogOpenAtSwap = dialogOpen; return inner(rev); } });
+    };
+    // The app's answer to "may the database be replaced this instant?": not while a dialog is open. The first time it is asked
+    // after `armed`, the person opens a dialog a moment later (the very next microtask; in a browser, the next click).
+    const gate = () => {
+      if (armed) { armed = false; queueMicrotask(() => { dialogOpen = true; }); }
+      return !dialogOpen;
+    };
+    const eb = tablet.Sync.createEngine({ db: port, adapter: cloud.device({ name: 'Tablet' }), appVersion: tablet.APP_VERSION, timers: manualTimers(), gate, iterations: FAST });
+    eb.onApplying((info) => applying.push({ info, codes: codes(B) }));
+    await eb.connect();
+    assert.deepEqual(await eb.join({ passphrase: PASS, deviceName: 'Tablet' }), { ok: true, state: 'synced' });
+    assert.equal(applying.length, 1, 'told at the swap of the receive at joining');
+    assert.deepEqual(applying[0].codes, ['P-A1'], 'the new data is in place when the screen is told');
+
+    addProject(pc.DB, 'P-A2');
+    assert.equal((await ea.syncNow()).state, 'synced');
+    armed = true; dialogOpenAtSwap = null;
+    const s = await eb.syncNow();
+    assert.equal(dialogOpen, true, '(the dialog did open during the check)');
+    assert.notEqual(dialogOpenAtSwap, true, `the database was swapped while a dialog was open; the tablet now holds ${JSON.stringify(codes(B))}`);
+    assert.equal(s.state, 'update-ready');
+    assert.deepEqual(codes(B), ['P-A1']);
+    dialogOpen = false;
+    eb.poke();
+    await eb.load();
+    assert.deepEqual(codes(B), ['P-A1', 'P-A2']);
+  });
+
+  test('Clear All Data on the tablet: the PC is asked and keeps its projects and its attachment', async () => {
+    const cloud = createCloud();
+    const X = '1_1700000000000_protocol.pdf';
+    const { A, ea, B, eb } = await pairOnRealDb(cloud, {
+      setUpPc: async (DB) => { addProject(DB, 'P-A1'); await attach(DB, X, new Blob(['the protocol'])); },
+    });
+    assert.deepEqual(codes(B), ['P-A1']);
+    await B.clearAllData();
+    assert.equal((await eb.syncNow()).state, 'synced');
+    const s = await ea.syncNow();
+    assert.equal(s.state, 'conflict');
+    assert.equal(s.conflict.reason, 'would-empty');
+    assert.ok(s.conflict.mine);
+    assert.deepEqual(codes(A), ['P-A1']);
+    assert.deepEqual(await A.listUploadNames(), [X]);
+    // Keeping it brings the data back to the tablet, which holds nothing and so is not asked.
+    assert.deepEqual(await ea.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.equal((await eb.syncNow()).state, 'synced');
+    assert.deepEqual(codes(B), ['P-A1']);
+    assert.deepEqual(await B.listUploadNames(), [X]);
+  });
+
+  test('a send is never stopped by an attachment its database refers to that is not stored here; the copy still lists it', async () => {
+    const cloud = createCloud();
+    const X = '1_1700000000000_protocol.pdf'; const Y = '1_1700000000001_missing.png';
+    const { A, ea, B, eb } = await pairOnRealDb(cloud, {
+      setUpPc: async (DB) => { addProject(DB, 'P-A1'); await attach(DB, X, new Blob(['the protocol'])); },
+    });
+    // The tablet gets a record whose file is stored nowhere (an import whose file never arrived, say), and sends.
+    B.run('INSERT INTO files (project_id, name, kind, path) VALUES (?,?,?,?)', [1, Y, 'upload', Y]);
+    addProject(B, 'P-B1');
+    assert.deepEqual(B.referencedUploadNames(), [X, Y]);
+    assert.deepEqual(await B.listUploadNames(), [X]);
+    assert.equal((await eb.syncNow()).state, 'synced', 'sent, although one file it refers to is not here');
+    assert.equal((await ea.syncNow()).state, 'synced');
+    assert.deepEqual(codes(A), ['P-A1', 'P-B1']);
+    assert.deepEqual(A.referencedUploadNames(), [X, Y], 'the PC received the record');
+    assert.deepEqual(await A.listUploadNames(), [X], 'and kept its own file');
+    // The file is stored on the tablet a moment later: it goes up at the next check, and the PC fetches it.
+    await B.saveUpload(Y, new Blob([Uint8Array.from([1, 2, 3])]));
+    assert.equal((await eb.syncNow()).state, 'synced');
+    assert.equal((await ea.syncNow()).state, 'synced');
+    assert.deepEqual((await A.listUploadNames()).sort(), [X, Y]);
   });
 });

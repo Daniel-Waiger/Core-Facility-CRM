@@ -180,12 +180,4 @@ function createWorld(Sync, { seed } = {}) {
   return { cloud, devices, device, now, snapNames, tips, readCopy, fileNameOf, converged, settle, pair, problems };
 }
 
-// The app's real DB (js/db.js) as the engine's port. The engine needs DB.referencedUploadNames (the attachments the database
-// refers to); until js/db.js offers it, the same question is asked with SQL here, as Sync.start()'s own port does.
-function realPort(DB) {
-  if (typeof DB.referencedUploadNames === 'function') return DB;
-  const referencedUploadNames = () => DB.rows("SELECT path FROM files WHERE kind='upload' AND path IS NOT NULL AND path != ''").map((r) => String(r.path));
-  return new Proxy(DB, { get: (target, key) => (key === 'referencedUploadNames' ? referencedUploadNames : target[key]) });
-}
-
-module.exports = { createWorld, seeded, manualTimers, realPort, PASS, FAST, AdapterError, TabDied };
+module.exports = { createWorld, seeded, manualTimers, PASS, FAST, AdapterError, TabDied };

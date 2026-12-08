@@ -2513,11 +2513,7 @@
       syncStore: { get: (k) => D().syncStore.get(k), set: (k, v) => D().syncStore.set(k, v), del: (k) => D().syncStore.del(k) },
       inspectBytes: (bytes) => D().inspectBytes(bytes),
       isMemoryOnly: () => D().isMemoryOnly(),
-      // The attachments the database refers to. Until js/db.js offers referencedUploadNames, the
-      // same question its own delete path asks (commands-projects.js) answers it.
-      referencedUploadNames: () => (typeof D().referencedUploadNames === 'function'
-        ? D().referencedUploadNames()
-        : D().rows("SELECT path FROM files WHERE kind='upload' AND path IS NOT NULL AND path != ''").map((r) => String(r.path))),
+      referencedUploadNames: () => D().referencedUploadNames(),
       listUploadNames: () => D().listUploadNames(),
       getUpload: (name) => D().getUpload(name),
       saveUpload: (name, blob) => D().saveUpload(name, blob),
@@ -2536,9 +2532,7 @@
     if (global.IS_DEMO) return false;
     if (!adapters.size) return false;
     const D = global.DB;
-    if (!D || PORT_FUNCTIONS.some((f) => f !== 'referencedUploadNames' && typeof D[f] !== 'function')) return false;
-    const s = D.syncStore;
-    if (!s || typeof s.get !== 'function' || typeof s.set !== 'function' || typeof s.del !== 'function') return false;
+    if (!portComplete(D)) return false;
     try { return D.isMemoryOnly() !== true; } catch (_) { return false; }
   }
 
