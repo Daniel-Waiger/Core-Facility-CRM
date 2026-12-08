@@ -3,8 +3,9 @@
  * Two devices are two browser CONTEXTS (separate storage, like a PC and a tablet), sharing one stand-in cloud folder held here, in
  * the Node test process. Each page gets the cloud's functions through `exposeFunction` and an in-page adapter that calls them
  * (bytes travel as base64); the adapter is handed to the app the only way the app accepts one: window.__CFT_TEST_HOOKS__ set and
- * window.__CFT_SYNC_TEST_ADAPTER__ provided by the harness before the scripts load (see SYNC_TEST_ADAPTER in js/app.js). Nothing
- * in the app registers an adapter of its own, so without it device sync is not available and nothing of it is drawn.
+ * window.__CFT_SYNC_TEST_ADAPTER__ provided by the harness before the scripts load (see SYNC_TEST_ADAPTER in js/app.js). The one
+ * cloud storage the app ships, Google Drive (js/sync-gdrive.js), stands aside when a harness hands one over, so the stand-in is the
+ * only cloud these devices see. Google Drive itself is tested in sync-gdrive.spec.js.
  *
  * The tests run in order and build on each other (A sets up, B joins, ...), like a person's afternoon with two devices.
  */
@@ -199,19 +200,34 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     if (srv) await srv.close();
   });
 
-  test('with no cloud storage built in: no card, no indicator, and the Settings screen is exactly what it was', async () => {
+  // Changed in phase 5 (deliberately): until then no cloud storage was built in and this test proved the card was not drawn at all.
+  // Google Drive is built in now, so without a stand-in the card IS drawn, offering Google Drive, and set-up waits for a Google Client
+  // ID; there is still no indicator while sync is off, and a page without the sync code still draws Settings.
+  test('without a stand-in cloud: the Google Drive card, set-up waiting for a client ID, no indicator, and the stand-in is not mixed in', async () => {
     const d = await device('plain', { adapter: false });
     const p = d.page;
     await settings(p);
-    assert.equal((await status(p)).available, false);
-    assert.equal(await p.locator('#device-sync-card').count(), 0);
+    const s = await status(p);
+    assert.equal(s.available, true);
+    assert.equal(s.enabled, false);
+    assert.equal(s.adapterId, 'gdrive');
+    assert.deepEqual(await p.evaluate(() => Sync.adapters()), [{ id: 'gdrive', label: 'Google Drive' }]);
+    assert.equal(await p.locator('#device-sync-card #sync-gdrive-client-id').count(), 1);
     assert.equal(await p.locator('#sync-indicator').count(), 0);
-    const same = await p.evaluate(() => {
-      const withSync = Views.settings();
+    await admin(p, true);
+    assert.equal(await p.getAttribute('#device-sync-card [data-act="sync-setup"]', 'title'), 'Save a Google Client ID above first.');
+    assert.equal(await p.isDisabled('#device-sync-card [data-act="sync-setup"]'), true);
+    await admin(p, false);
+    const drawn = await p.evaluate(() => {
       const S = window.Sync; window.Sync = undefined;
-      try { return withSync === Views.settings(); } finally { window.Sync = S; }
+      try { return Views.settings().includes('device-sync-card'); } finally { window.Sync = S; }
     });
-    assert.ok(same, 'the screen draws the same HTML as with no sync code at all');
+    assert.equal(drawn, false, 'without the sync code Settings draws no card');
+    // A device handed a stand-in sees only the stand-in: Google Drive stands aside.
+    const A = await device('peek');
+    assert.deepEqual(await A.page.evaluate(() => Sync.adapters()), [{ id: 'standin', label: 'Stand-In Cloud' }]);
+    await A.ctx.close();
+    delete devices.peek;
     assert.deepEqual(errors, []);
   });
 
@@ -1061,7 +1077,8 @@ describe('device sync: progress and the time left while files move', { skip }, (
     assert.deepEqual(errors, []);
   });
 
-  test('no progress is drawn in the demo, without a cloud storage, or in a read-only tab', async () => {
+  // ("plain" has no stand-in: since phase 5 it has Google Drive built in, not set up.)
+  test('no progress is drawn in the demo, on a device where sync is not set up, or in a read-only tab', async () => {
     const demo = await device('demo', { url: '/index.html?demo=1' });
     const plain = await device('plain', { adapter: false });
     for (const p of [demo, plain]) {
