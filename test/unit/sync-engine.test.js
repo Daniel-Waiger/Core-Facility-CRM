@@ -89,7 +89,7 @@ describe('first use', () => {
     assert.match(copy.header.at, /^2026-12-07T08:\d\d:\d\d\.000Z$/);
 
     const st = a.stored();
-    assert.deepEqual(Object.keys(st).sort(), ['adapterId', 'base', 'baseSeq', 'deviceId', 'deviceName', 'enabled', 'keyName', 'lastSyncedAt', 'owed', 'pending', 'syncedRev', 'uploadsDue', 'v', 'vaultId']);
+    assert.deepEqual(Object.keys(st).sort(), ['adapterId', 'base', 'baseSeq', 'deviceId', 'deviceName', 'enabled', 'keyName', 'lastSyncedAt', 'owed', 'pending', 'resetLeft', 'syncedRev', 'v', 'vaultId']);
     assert.equal(st.v, 1); assert.equal(st.enabled, true); assert.equal(st.base, snap.id); assert.equal(st.baseSeq, 1);
     assert.equal(st.syncedRev, a.fake.stored.rev); assert.equal(st.pending, null); assert.equal(st.vaultId, keyFile.vaultId);
     const s = a.status();
@@ -113,7 +113,9 @@ describe('first use', () => {
     const { w, a, b, cloud } = await pcAndTablet();
     assert.deepEqual(b.records(), ['a0']);
     assert.equal(b.state(), 'synced');
-    assert.deepEqual(b.applied, [{ deviceName: 'PC', at: (await w.readCopy(w.tips()[0])).header.at }]);
+    const at = (await w.readCopy(w.tips()[0])).header.at;
+    assert.deepEqual(b.applying, [{ deviceName: 'PC', at }], 'told at the instant of the swap');
+    assert.deepEqual(b.applied, [{ deviceName: 'PC', at, ok: true }], 'and again once the replace finished');
     assert.equal(cloud.uploads.filter((u) => isSnap(u.name)).length, 1, 'joining uploaded nothing');
     assert.equal(b.stored().base, a.stored().base);
     assert.notEqual(b.stored().deviceId, a.stored().deviceId);
@@ -131,10 +133,13 @@ describe('first use', () => {
       assert.deepEqual(r, { ok: true, state: 'conflict' });
       assert.deepEqual(b.records(), ['b0']);
       const c = b.status().conflict;
-      assert.deepEqual(Object.keys(c), ['reason', 'canUseTheirs', 'mine', 'theirs']);
+      assert.deepEqual(Object.keys(c), ['reason', 'mine', 'others', 'theirs', 'canUseTheirs']);
       assert.equal(c.reason, 'unrelated'); assert.equal(c.canUseTheirs, true);
       assert.deepEqual(c.mine, { deviceName: 'Tablet', counts: { projects: 1, people: 0, instruments: 0, meetings: 0, milestones: 0 }, newestBooking: '' });
-      assert.deepEqual(Object.keys(c.theirs), ['deviceName', 'at', 'app', 'counts', 'newestBooking', 'needsAppUpdate', 'unreadable']);
+      assert.equal(c.others.length, 1);
+      assert.deepEqual(c.theirs, c.others[0]);
+      assert.deepEqual(Object.keys(c.theirs), ['id', 'deviceName', 'at', 'app', 'counts', 'newestBooking', 'needsAppUpdate', 'unreadable']);
+      assert.equal(c.theirs.id, a.stored().base);
       assert.equal(c.theirs.deviceName, 'PC'); assert.equal(c.theirs.app, '1.16.2'); assert.equal(c.theirs.counts.projects, 2); assert.equal(c.theirs.needsAppUpdate, false);
       // The question stands: more checks neither send nor receive.
       await b.sync(); await b.sync();
@@ -866,10 +871,9 @@ describe('the tab dies at every step', () => {
         assert.ok(now.length === 1 || now.length === 2, 'old data or new data, never a mix');
         if (now.length === 1) assert.deepEqual(w.b.fake.uploadNames(), []);
         // The database stores the data first and the attachment after. Dying in between is the one moment the data is here
-        // without its attachment, and then the note saying what is still due was stored with the data.
-        else if (w.b.fake.uploadNames().length === 0) assert.deepEqual(w.b.stored().uploadsDue, { need: ['p1/1700000000-scan.png'], drop: [] });
+        // without its attachment: the database refers to a file it does not hold, and the next check fetches it.
+        else if (w.b.fake.uploadNames().length === 0) assert.deepEqual(w.b.db.files(), ['p1/1700000000-scan.png']);
         await w.settle();
-        assert.equal(w.b.stored().uploadsDue, null);
         assert.deepEqual(w.b.records(), ['a0', 'a1']);
         assert.deepEqual(w.b.fake.uploadNames(), ['p1/1700000000-scan.png']);
         assert.equal(w.a.conflictsSeen + w.b.conflictsSeen, 0);
@@ -927,7 +931,6 @@ describe('the tab dies at every step', () => {
           // The other side's attachment is on both devices, also when the tab died between the data and the attachment.
           assert.deepEqual(w.a.fake.uploadNames(), [SCAN]);
           assert.deepEqual(w.b.fake.uploadNames(), [SCAN]);
-          assert.equal(w.b.stored().uploadsDue, null);
         },
       });
     });
@@ -1299,22 +1302,28 @@ describe('attachments', () => {
     assert.ok(w.converged());
   });
 
-  test('a copy whose attachment is missing from the folder, or is not the file its name says, is not applied', async () => {
+  test('a copy whose attachment is missing from the folder, or is not the file its name says, is applied without it; the file follows', async () => {
     const { w, a, b, cloud } = await pcAndTablet();
     a.db.addUpload('p1/one.png', PNG, 'image/png');
     await a.sync();
     const fileName = cloud.names().find(isFile);
     const original = cloud.read(fileName);
     cloud.erase(fileName);
+    // The record arrives; the file is in neither place this device can reach. That is not an error and blocks nothing.
     let s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'attachment-missing');
-    assert.deepEqual(b.fake.uploadNames(), []);
-    assert.equal(b.fake.replaces.length, 1);
-    // Altered in place.
+    assert.equal(s.state, 'synced'); assert.equal(s.error, null);
+    assert.deepEqual(b.db.files(), ['p1/one.png'], 'the record is here');
+    assert.deepEqual(b.fake.uploadNames(), [], 'the file is not');
+    assert.equal(b.fake.replaces.length, 2);
+    // Altered in place: it does not open, so it is not stored; it is never deleted, and it is not downloaded again and again.
     cloud.write(fileName, original);
     cloud.damage(fileName, (bytes) => { bytes[20] ^= 0xff; return bytes; });
     s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'tampered');
+    assert.equal(s.state, 'synced');
+    assert.deepEqual(b.fake.uploadNames(), []);
+    const downloads = cloud.downloads.length;
+    await b.sync();
+    assert.equal(cloud.downloads.length, downloads, 'a file that did not open is not fetched again');
     // Another attachment's file under this one's name.
     a.db.addUpload('p1/two.png', Uint8Array.from([9, 9, 9]), 'image/png');
     await a.sync();
@@ -1322,23 +1331,65 @@ describe('attachments', () => {
     cloud.erase(fileName);
     cloud.write(fileName, cloud.read(second));
     s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'tampered');
-    assert.deepEqual(b.fake.uploadNames(), []);
-    // The device that has the file sends it again with its next change, and the other then receives.
+    assert.equal(s.state, 'synced');
+    assert.deepEqual(b.fake.uploadNames(), ['p1/two.png'], 'only the file that is what its name says');
+    assert.equal(cloud.removals.filter((r) => isFile(r.name)).length, 0, 'nothing is deleted from the folder');
+    // The device that has the file puts it back at its next check, even with nothing else to send; the other then fetches it.
     cloud.erase(fileName);
-    a.edit('a1');
-    await a.sync();
+    const copies = w.snapNames().length;
+    assert.equal((await a.sync()).state, 'synced');
     assert.ok(cloud.has(fileName));
+    assert.equal(w.snapNames().length, copies, 'no copy was sent for it');
     s = await b.sync();
     assert.equal(s.state, 'synced');
     assert.deepEqual(b.fake.uploadNames().sort(), ['p1/one.png', 'p1/two.png']);
     assert.ok(w.converged());
     assert.deepEqual(w.problems(), []);
   });
+
+  test('a file stored a moment after its record was sent goes up at the next check, with nothing else to send', async () => {
+    const { w, a, b, cloud } = await pcAndTablet();
+    a.db.addRecordOnly(SCAN);                       // the record is saved first …
+    assert.equal((await a.sync()).state, 'synced');  // … and sent, without its file, which is not here yet
+    assert.deepEqual((await w.readCopy(w.tips()[0])).header.uploads, [SCAN], 'the copy lists what its database refers to');
+    assert.equal(cloud.names().filter(isFile).length, 0);
+    assert.equal((await b.sync()).state, 'synced', 'the other device receives the record; nothing waits for the file');
+    assert.deepEqual(b.db.files(), [SCAN]);
+    a.db.storeUpload(SCAN, PNG, 'image/png');       // … then the file is stored (the counter does not move)
+    const copies = w.snapNames().length;
+    await a.sync();
+    assert.equal(cloud.names().filter(isFile).length, 1, 'the file went up');
+    assert.equal(w.snapNames().length, copies, 'and nothing else did');
+    await b.sync();
+    assert.deepEqual(b.fake.uploadNames(), [SCAN]);
+    assert.deepEqual(new Uint8Array(await b.fake.stored.uploads.get(SCAN).arrayBuffer()), PNG);
+    assert.ok(w.converged());
+    assert.deepEqual(w.problems(), []);
+  });
+
+  test('a device that refers to a file it does not hold still sends, and nobody deletes the file', async () => {
+    const { w, a, b, cloud } = await pcAndTablet();
+    a.db.addUpload(SCAN, PNG, 'image/png');
+    await a.sync();
+    cloud.erase(cloud.names().find(isFile));          // the tablet will never find it in the folder
+    await b.sync();
+    assert.deepEqual(b.fake.uploadNames(), []);
+    b.edit('b1');
+    assert.equal((await b.sync()).state, 'synced', 'the tablet sends although the file is not here');
+    assert.deepEqual((await w.readCopy(w.tips()[0])).header.uploads, [SCAN], 'and its copy still lists the file');
+    await a.sync();
+    assert.deepEqual(a.records(), ['a0', 'b1']);
+    assert.deepEqual(a.fake.uploadNames(), [SCAN], 'the PC keeps its file: the copy it received refers to it');
+    assert.equal(a.fake.replaces[a.fake.replaces.length - 1].removed.length, 0);
+    await b.sync();
+    assert.deepEqual(b.fake.uploadNames(), [SCAN], 'the PC put the file back; the tablet has it now');
+    assert.deepEqual(w.problems(), []);
+  });
 });
 
 describe('a receive whose attachments were left half done (the database stores the data first, the attachments after)', () => {
   // The PC sends a change with an attachment; the tablet's tab dies after the data was stored and before the attachment was.
+  // Nothing is written down about it: the tablet's database refers to a file it does not hold, and that is the whole story.
   async function diedInBetween() {
     const { w, a, b, cloud } = await pcAndTablet();
     a.db.addUpload(SCAN, PNG, 'image/png');
@@ -1348,19 +1399,19 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.equal(b.tab.dead, true);
     b.reopen();
     assert.deepEqual(b.records(), ['a0', 'a1'], 'the data is the new copy\'s');
-    assert.deepEqual(b.fake.uploadNames(), [], 'its attachment is not here yet');
-    assert.deepEqual(b.stored().uploadsDue, { need: [SCAN], drop: [] }, 'what is still due was stored with the data');
+    assert.deepEqual(b.db.files(), [SCAN], 'it refers to the attachment');
+    assert.deepEqual(b.fake.uploadNames(), [], 'which is not here yet');
+    assert.equal(b.stored().uploadsDue, undefined, 'and no note says so');
     assert.equal(b.stored().base, a.stored().base);
     return { w, a, b, cloud };
   }
 
-  test('the next check finishes the job before it sends anything, so no device is ever told the attachment is gone', async () => {
+  test('the next check fetches the file; a copy sent then lists it, so no device is ever told the attachment is gone', async () => {
     const { w, a, b } = await diedInBetween();
     b.edit('b1');
     const s = await b.sync();
     assert.equal(s.state, 'synced');
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
-    assert.equal(b.stored().uploadsDue, null);
     const sent = await w.readCopy(w.tips()[0]);
     assert.deepEqual(sent.records, ['a0', 'a1', 'b1']);
     assert.deepEqual(sent.header.uploads, [SCAN], 'the copy the tablet sent still lists the attachment');
@@ -1373,38 +1424,34 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.deepEqual(w.problems(), []);
   });
 
-  test('while the job cannot be finished (offline, or the file is not in the folder) nothing is sent from that device', async () => {
+  test('while the file cannot be fetched (offline, not in the folder, storage full) the device keeps syncing, and the file follows', async () => {
     const { w, a, b, cloud } = await diedInBetween();
     b.edit('b1');
-    const uploads = cloud.uploads.length;
     b.adapter.setOffline(true);
     assert.equal((await b.sync()).state, 'offline');
     b.adapter.setOffline(false);
     const fileName = cloud.names().find(isFile);
     cloud.erase(fileName);
     const s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'attachment-missing');
-    assert.equal(cloud.uploads.length, uploads, 'nothing went up');
-    assert.deepEqual(b.records(), ['a0', 'a1', 'b1']);
-    assert.deepEqual(b.stored().uploadsDue, { need: [SCAN], drop: [] });
-    // Storing the file fails once: still due, still nothing sent.
-    a.edit('a2'); await a.sync();                      // the PC has the file and puts it back with its next send
+    assert.equal(s.state, 'synced', 'a file in neither place is not an error');
+    assert.deepEqual((await w.readCopy(w.tips()[0])).header.uploads, [SCAN]);
+    assert.deepEqual(b.fake.uploadNames(), []);
+    // The PC receives the tablet's copy and keeps its file (the copy refers to it), and puts the file back in the folder.
+    await a.sync();
+    assert.deepEqual(a.records(), ['a0', 'a1', 'b1']);
+    assert.deepEqual(a.fake.uploadNames(), [SCAN]);
     assert.ok(cloud.has(fileName));
+    // Storing the file fails once on the tablet: an error for that check, and the next one stores it.
     b.db.fail('saveUpload', new Error('The browser\'s storage is full.'));
     assert.equal((await b.sync()).state, 'error');
     assert.deepEqual(b.fake.uploadNames(), []);
-    // Now it can be finished. Both devices changed since, so the person is asked; nothing was lost on the way.
-    const end = await b.sync();
-    assert.equal(end.state, 'conflict');
+    assert.equal((await b.sync()).state, 'synced');
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
-    assert.equal(b.stored().uploadsDue, null);
-    await b.engine.resolveConflict('mine');
-    await a.sync();
-    assert.deepEqual(a.fake.uploadNames(), [SCAN]);
     assert.ok(w.converged());
+    assert.deepEqual(w.problems(), []);
   });
 
-  test('an attachment that was to be removed is removed then, and one the person added in the meantime is not touched', async () => {
+  test('an attachment the received copy no longer refers to stays until the next receive removes it; one the person added is never touched', async () => {
     const { w, a, b } = await pcAndTablet();
     a.db.addUpload('p1/old.png', PNG, 'image/png');
     await a.sync(); await b.sync();
@@ -1414,13 +1461,14 @@ describe('a receive whose attachments were left half done (the database stores t
     await b.sync();
     b.reopen();
     assert.deepEqual(b.fake.uploadNames(), ['p1/old.png'], 'still here: the removal had not happened yet');
-    assert.deepEqual(b.stored().uploadsDue, { need: [], drop: ['p1/old.png'] });
+    assert.deepEqual(b.db.files(), [], 'and nothing refers to it');
     b.db.addUpload('p1/new.png', Uint8Array.from([7, 7, 7]), 'image/png');
     assert.equal((await b.sync()).state, 'synced');
-    assert.deepEqual(b.fake.uploadNames(), ['p1/new.png']);
+    assert.deepEqual((await w.readCopy(w.tips()[0])).header.uploads, ['p1/new.png'], 'a copy lists only what its database refers to');
     await a.sync();
     assert.deepEqual(a.fake.uploadNames(), ['p1/new.png']);
-    assert.deepEqual((await w.readCopy(w.tips()[0])).header.uploads, ['p1/new.png']);
+    a.edit('a1'); await a.sync(); await b.sync();
+    assert.deepEqual(b.fake.uploadNames(), ['p1/new.png'], 'the next receive removed the file nothing refers to');
     assert.ok(w.converged());
     assert.deepEqual(w.problems(), []);
   });
@@ -1429,18 +1477,21 @@ describe('a receive whose attachments were left half done (the database stores t
     const { w, a, b } = await pcAndTablet();
     a.db.addUpload(SCAN, PNG, 'image/png');
     a.edit('a1'); await a.sync();
-    const applied = b.applied.length; const base = b.stored().base;
+    const applied = b.applied.length; const applying = b.applying.length; const base = b.stored().base;
     b.db.fail('replaceDatabase.attachments', new Error('The browser\'s storage hiccuped.'));
     const s = await b.sync();
     assert.equal(s.state, 'error');
     assert.deepEqual(b.records(), ['a0']);
-    assert.equal(b.applied.length, applied, 'the screen is not told of a receive that did not happen');
+    // The screen was told at the swap, and told again when the replace was put back: it redraws the old data.
+    assert.equal(b.applying.length, applying + 1);
+    assert.equal(b.applied.length, applied + 1);
+    assert.equal(b.applied[b.applied.length - 1].ok, false, 'told that the replace did NOT go through');
     assert.equal(b.stored().base, base);
-    assert.equal(b.stored().uploadsDue, null);
     assert.deepEqual(b.fake.uploadNames(), []);
     assert.equal((await b.sync()).state, 'synced');
     assert.deepEqual(b.records(), ['a0', 'a1']);
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
+    assert.equal(b.applied[b.applied.length - 1].ok, true);
     assert.ok(w.converged());
     assert.deepEqual(w.problems(), []);
   });
@@ -1495,17 +1546,15 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.deepEqual(b.records(), ['a0', 'b1']);
   });
 
-  test('joining again (after a reset elsewhere) keeps the note: the device does not send its data as if it were whole', async () => {
+  test('joining again (after a reset elsewhere): the file still missing here is fetched from the new folder, and the copy lists it', async () => {
     const { w, a, b, cloud } = await diedInBetween();
-    assert.equal((await a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST })).ok, true);
+    assert.equal((await a.engine.resetCloud({ passphrase: 'fresh start again' })).ok, true);
     assert.equal((await b.sync()).state, 'needs-rejoin');
-    // Joining stores a fresh state, but what was still due is carried into it, and the first check finishes the job from the
-    // new folder (the PC sent the file again when it reset). Had the note been dropped, the tablet's data would go out
-    // listing no attachment.
+    // Joining stores a fresh state; nothing was written down about the file, and nothing needs to be: the first check sees
+    // a record without its file and fetches the file from the new folder (the PC sent it again when it reset).
     const calls = b.adapter.calls.get;
     assert.deepEqual(await b.join({ passphrase: 'fresh start again' }), { ok: true, state: 'conflict' });
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
-    assert.equal(b.stored().uploadsDue, null);
     assert.ok(b.adapter.calls.get >= calls + 2, 'the key file and the attachment were fetched');
     const uploads = cloud.uploads.length;
     assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
@@ -1516,18 +1565,15 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.deepEqual(w.problems(), []);
   });
 
-  test('a receive that has nothing to add or remove writes no note, and one that has clears it once the replace is back', async () => {
+  test('a receive stores the state once, with the data, whatever the attachments', async () => {
     const { a, b } = await pcAndTablet();
     const states = [];
-    b.fake.onReplace = () => {};
     const set = b.db.syncStore.set;
-    b.db.syncStore.set = (key, value) => { if (key === 'sync:state') states.push(JSON.stringify(value.uploadsDue)); return set(key, value); };
+    b.db.syncStore.set = (key, value) => { if (key === 'sync:state') states.push(value); return set(key, value); };
     a.edit('a1'); await a.sync(); await b.sync();
-    assert.deepEqual(states, [], 'no attachment work: the state went in with the data and nothing else was written');
-    assert.equal(b.stored().uploadsDue, null);
     a.db.addUpload(SCAN, PNG, 'image/png'); await a.sync(); await b.sync();
-    assert.deepEqual(states, ['null'], 'the note that went in with the data is cleared by one write afterwards');
-    assert.equal(b.stored().uploadsDue, null);
+    assert.deepEqual(states, [], 'the state went in with the data, and nothing else was written');
+    assert.deepEqual(b.fake.uploadNames(), [SCAN]);
   });
 });
 
@@ -1641,21 +1687,26 @@ describe('copies this device must not apply', () => {
 
   test('an altered, a cut-short, a renamed and a foreign file are each refused, never applied and never deleted', async () => {
     const damages = [
-      ['one byte changed', (bytes) => { bytes[bytes.length - 3] ^= 4; return bytes; }, 'tampered'],
-      ['cut short', (bytes) => bytes.slice(0, bytes.length - 40), 'tampered'],
-      ['cut to almost nothing', (bytes) => bytes.slice(0, 10), 'bad-format'],
-      ['not ours', () => new TextEncoder().encode('<html>Quota exceeded</html>'), 'bad-format'],
-      ['empty', () => new Uint8Array(0), 'bad-format'],
+      ['one byte changed', (bytes) => { bytes[bytes.length - 3] ^= 4; return bytes; }],
+      ['cut short', (bytes) => bytes.slice(0, bytes.length - 40)],
+      ['cut to almost nothing', (bytes) => bytes.slice(0, 10)],
+      ['not ours', () => new TextEncoder().encode('<html>Quota exceeded</html>')],
+      ['empty', () => new Uint8Array(0)],
     ];
-    for (const [what, damage, code] of damages) {
+    for (const [what, damage] of damages) {
       const { w, a, b, cloud } = await pcAndTablet();
       a.edit('a1'); await a.sync();
       const tip = w.tips()[0];
       const original = cloud.read(tip);
       cloud.damage(tip, damage);
+      // Not an error on every check with no way out: a question, in which this device's data can be kept.
       const s = await b.sync();
-      assert.equal(s.state, 'error', what);
-      assert.equal(s.error.code, code, what);
+      assert.equal(s.state, 'conflict', what);
+      assert.equal(s.conflict.reason, 'unreadable', what);
+      assert.equal(s.conflict.others.length, 1);
+      assert.equal(s.conflict.others[0].unreadable, true);
+      assert.equal(s.conflict.canUseTheirs, false);
+      assert.ok(s.conflict.mine, 'keeping this device\'s data is offered: it is the way out');
       assert.deepEqual(b.records(), ['a0'], what);
       assert.equal(b.fake.replaces.length, 1, what);
       assert.ok(cloud.has(tip), 'not deleted');
@@ -1673,9 +1724,16 @@ describe('copies this device must not apply', () => {
     const forged = N.snap({ seq: 9, id: 'zzzzzzzz', parents: [N.parseSnap(w.tips()[0]).id] });
     cloud.write(forged, cloud.read(first));
     const s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'tampered');
+    assert.equal(s.state, 'conflict'); assert.equal(s.conflict.reason, 'unreadable');
     assert.deepEqual(b.records(), ['a0']);
     assert.ok(cloud.has(forged));
+    // Keeping this device's data settles it: a copy naming the forged one as its parent, which every device then receives.
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(N.parseSnap(w.tips()[0]).parents, ['zzzzzzzz']);
+    assert.ok(cloud.has(forged), 'still not deleted');
+    assert.equal((await a.sync()).state, 'synced');
+    assert.deepEqual(a.records(), ['a0']);
+    assert.ok(w.converged());
   });
 
   test('a copy whose header is not the shape this app writes, or says a later format, is not applied', async () => {
@@ -1691,11 +1749,14 @@ describe('copies this device must not apply', () => {
     assert.equal(s.state, 'needs-app-update');
     await plant({ format: 1, app: '1.16.2', device: { id: 'aaaaaaaa', name: 'X' }, at: '', gzip: false, uploads: 'none' }, 3);
     s = await b.sync();
-    assert.equal(s.state, 'error'); assert.equal(s.error.code, 'bad-format');
-    // The right shape, but what is inside is not a database: the database itself refuses it, untouched.
+    assert.equal(s.state, 'conflict'); assert.equal(s.conflict.reason, 'unreadable');
+    // The right shape, but what is inside is not a database: the database says so, and the copy is a side that cannot be used.
     await plant({ format: 1, app: '1.16.2', device: { id: 'aaaaaaaa', name: 'X' }, at: '', gzip: false, uploads: [] }, 4);
     s = await b.sync();
-    assert.equal(s.state, 'error');
+    assert.equal(s.state, 'conflict'); assert.equal(s.conflict.reason, 'unreadable');
+    assert.equal(s.conflict.others[0].deviceName, 'X');
+    assert.equal(s.conflict.others[0].unreadable, true);
+    assert.equal((await b.engine.resolveConflict('theirs')).code, 'cannot-use-theirs');
     assert.deepEqual(b.records(), ['a0']);
     assert.deepEqual(a.records(), ['a0']);
   });
@@ -1894,7 +1955,17 @@ describe('a folder that was emptied or went backwards', () => {
       a.edit('a2'); await a.sync();
       await b.sync();
       cloud.erase(w.tips()[0]);                     // copy 3 is gone; the folder now ends at copy 2
-      const s = await a.sync();
+      // The first look might be a listing that is only behind: nothing is asked, sent or received yet.
+      const lists = a.adapter.calls.list;
+      const first = await a.sync();
+      assert.equal(first.state, 'synced');
+      assert.deepEqual(a.records(), ['a0', 'a1', 'a2']);
+      assert.deepEqual(a.timers.delays(), [10000], 'the folder is looked at again in 10 seconds');
+      // A check before then does not ask either.
+      assert.equal((await a.sync()).state, 'synced');
+      // The second look, after the wait, agrees: now the person is asked.
+      const s = await a.syncLater();
+      assert.ok(a.adapter.calls.list >= lists + 3);
       assert.equal(s.state, 'conflict');
       assert.equal(s.conflict.reason, 'rolled-back');
       assert.equal(s.conflict.theirs.counts.projects, 2);
@@ -1910,10 +1981,13 @@ describe('a folder that was emptied or went backwards', () => {
     const { w, a, b, cloud } = await pcAndTablet();
     a.edit('a1'); await a.sync();
     for (const n of w.snapNames()) cloud.erase(n);
-    const s = await a.sync();
+    assert.equal((await a.sync()).state, 'synced', 'first look: not asked yet');
+    const s = await a.syncLater();
     assert.equal(s.state, 'conflict');
     assert.equal(s.conflict.reason, 'rolled-back');
+    assert.deepEqual(s.conflict.others, []);
     assert.equal(s.conflict.theirs, null);
+    assert.ok(s.conflict.mine, 'keeping this device\'s data is the way out');
     assert.equal(s.conflict.canUseTheirs, false);
     assert.equal((await a.engine.resolveConflict('theirs')).code, 'cannot-use-theirs');
     assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
@@ -1922,8 +1996,10 @@ describe('a folder that was emptied or went backwards', () => {
     assert.deepEqual(a.records(), ['a0', 'a1']);
     // The tablet never saw copy 2: its base is gone and nothing is as new as it was... it is asked too, and loses nothing.
     b.edit('b1');
-    const sb = await b.sync();
+    assert.notEqual((await b.sync()).state, 'conflict');
+    const sb = await b.syncLater();
     assert.equal(sb.state, 'conflict');
+    assert.equal(sb.conflict.reason, 'base-missing');
     assert.deepEqual(b.records(), ['a0', 'b1']);
   });
 
@@ -2087,7 +2163,8 @@ describe('what is stored on the device is checked before it is used', () => {
     ['a pending note whose name says another id', (s) => ({ ...s, pending: { id: 'aaaaaaaa', seq: 2, rev: 1, name: N.snap({ seq: 2, id: 'bbbbbbbb', parents: ['0'] }) } })],
     ['an owed list that is not ids', (s) => ({ ...s, owed: ['x'] })],
     ['a key file name that is not one', (s) => ({ ...s, keyName: 'key.json' })],
-    ['attachments due that are not lists of names', (s) => ({ ...s, uploadsDue: { need: 'all', drop: [] } })],
+    ['a pending note whose size is not a number', (s) => ({ ...s, pending: { id: 'aaaaaaaa', seq: 2, rev: 1, name: N.snap({ seq: 2, id: 'aaaaaaaa', parents: ['0'] }), size: '120' } })],
+    ['old files of a reset that are not names', (s) => ({ ...s, resetLeft: ['notes.txt'] })],
     ['another vault\'s state', (s) => ({ ...s, vaultId: 'f'.repeat(32) })],
     ['another cloud\'s state', (s) => ({ ...s, adapterId: 'somewhere-else' })],
     ['no enabled flag', (s) => { const { enabled, ...rest } = s; return rest; }],

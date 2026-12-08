@@ -1460,14 +1460,18 @@
     //     tab died after a received copy's data was stored and before its attachments were);
     //   • one that is in neither place is left alone: it is not an error and blocks nothing.
     // Nothing is ever deleted here.
+    // Answers the folder to decide from: uploads can take a while and another device may have sent
+    // in the meantime, so after any upload the folder is listed again (null when it is no longer
+    // this device's vault, and the check must stop).
     async function keepAttachments(folder, ctx) {
       const referenced = referencedNow();
-      if (!referenced.length) return;
+      if (!referenced.length) return folder;
       const here = new Set(await db.listUploadNames());
+      let sent = 0;
       for (const storageKey of referenced) {
         const fileName = await codeOf(storageKey);
         if (here.has(storageKey)) {
-          if (!folder.has(fileName) && !ctx.sentFiles.has(fileName)) await putAttachment(folder, ctx, storageKey, fileName);
+          if (!folder.has(fileName) && !ctx.sentFiles.has(fileName) && await putAttachment(folder, ctx, storageKey, fileName)) sent++;
         } else {
           const blob = await fetchAttachment(folder, storageKey, fileName);
           if (!blob) continue;
@@ -1475,6 +1479,9 @@
           await db.saveUpload(storageKey, blob);
         }
       }
+      if (!sent) return folder;
+      const again = await listFolder();
+      return (await checkKey(again)) ? again : null;
     }
 
     /* ---------------------------------------------------------------- one check */
@@ -1486,6 +1493,9 @@
       if (!(await settleStore())) { later(); tell(); return; }
       try { await load(); } catch (e) { setPhase('error', errorOf(e)); tell(); return; }
       if (!runnable()) { tell(); return; }
+      // A copy that did not open is downloaded again at every check (the download itself may have
+      // been cut, or the provider may have put the file right); the other copies stay known.
+      for (const [name, c] of Array.from(copies)) if (c.unreadable) copies.delete(name);
       activity = 'checking';
       tell();
       try {
@@ -1494,8 +1504,8 @@
         if (await checkKey(folder)) {
           await finishReset(folder);
           const ctx = { sentFiles: new Set() };
-          await keepAttachments(folder, ctx);
-          await rounds(folder, ctx);
+          const now = await keepAttachments(folder, ctx);
+          if (now) await rounds(now, ctx);
         }
       } catch (e) { fail(e); }
       finally {
@@ -1765,11 +1775,16 @@
       return c;
     }
 
-    // What a copy holds, in the five counts the restore preview shows; a copy whose bytes are not a
-    // database the app can open is unreadable.
+    // What a copy holds, in the five counts the restore preview shows. A copy whose bytes the
+    // database says are not one of its databases (code 'bad-database') is unreadable; any other
+    // failure is the database's own trouble at this moment and ends the check (a later one asks again).
     async function summarize(c) {
       if (c.summary || c.unreadable || c.needsAppUpdate) return;
-      try { c.summary = await db.inspectBytes(c.bytes); } catch (_) { c.unreadable = true; c.bytes = null; }
+      try { c.summary = await db.inspectBytes(c.bytes); }
+      catch (e) {
+        if (!e || e.code !== 'bad-database') throw e;
+        c.unreadable = true; c.bytes = null;
+      }
     }
 
     // Downloads the attachments a copy refers to that this device does not have, when the folder
@@ -1956,18 +1971,20 @@
     }
 
     // Whether this device holds nothing the newest copies lack, so that keeping its data could
-    // only undo other devices' work. Exactly when EITHER
+    // only undo other devices' work (its data is an OLDER state of one of them). Exactly when EITHER
     //   • it is an installation nobody has changed (no data, save counter 0: see localEmpty), OR
-    //   • it has a base, nothing was changed since it last matched the cloud (the save counter is
-    //     where it was then, and nothing is waiting to be saved), and at least one of the newest
-    //     copies holds that base (it is the base, was made from it directly or through a chain, or
-    //     a copy on that chain names it as a parent).
+    //   • it has a base; nothing was changed since it last matched the cloud (the save counter is
+    //     where it was then, and nothing is waiting to be saved); its base is NOT itself one of the
+    //     newest copies (if it is, this device's data is one of the current sides, and keeping it
+    //     is a real choice); and at least one of the newest copies holds that base (was made from
+    //     it, directly or through a chain, or a copy on that chain names it as a parent).
     function holdsNothingNew(folder, d) {
       if (localEmpty()) return true;
       if (!st.base) return false;
       try {
         if (db.localRev() !== st.syncedRev || db.hasUnsavedChanges() === true) return false;
       } catch (_) { return false; }
+      if (d.tips.some((name) => { const t = parseSnap(name); return !!t && t.id === st.base; })) return false;
       const h = history(folder.names());
       const byName = new Map(h.snaps.map((s) => [s.name, s]));
       return d.tips.some((name) => byName.has(name) && holdsCopy(h, byName.get(name), st.base));
@@ -1986,8 +2003,8 @@
 
     // Builds what the conflict dialog shows.
     //   mine    this device's side, from the live database; null when this device holds nothing the
-    //           newest copies lack (holdsNothingNew) and one of them can be used, now or after an
-    //           app update. Never null when every other copy is unreadable (keeping this device's
+    //           newest copies lack (holdsNothingNew: its data is an older state of one of them) and
+    //           one of them can be used, now or after an app update. Never null when every other copy is unreadable (keeping this device's
     //           data is then the way out), nor for 'would-empty' (keeping it is what the question
     //           offers).
     //   others  EVERY newest copy this device does not hold, newest first (highest counter, then
@@ -2247,8 +2264,8 @@
         const ctx = { sentFiles: new Set() };
         const d = (await checkPending(folder)) ? decideNow(folder).d : null;
         if (!d || d.action !== 'conflict' || conflictSig(d) !== shown.sig) {
-          await keepAttachments(folder, ctx);
-          await rounds(folder, ctx);
+          const now = await keepAttachments(folder, ctx);
+          if (now) await rounds(now, ctx);
           return refuse('conflict-changed', SAYS['conflict-changed']);
         }
         const tipIds = sortedIds(d.tips.map((n) => parseSnap(n).id));
@@ -2266,8 +2283,8 @@
         question = null;
         setPhase('synced');
         try {
-          await keepAttachments(folder, ctx);
-          await rounds(folder, ctx);
+          const now = await keepAttachments(folder, ctx);
+          if (now) await rounds(now, ctx);
         } catch (e) { fail(e); }
         return { ok: true, state: phase };
       });
