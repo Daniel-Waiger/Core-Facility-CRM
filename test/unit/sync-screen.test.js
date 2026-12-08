@@ -130,3 +130,53 @@ describe('device sync: the test hook and the passphrase', () => {
     assert.match(start, /if \(!s \|\| !s\.available \|\| !s\.enabled\) \{ paintSyncIndicator\(\); return; \}/, 'nothing waits when sync is off or not here');
   });
 });
+
+describe('device sync, round 2: the gate, whole-database actions, the swap, the choices', () => {
+  const bridge = readSource('bridge');
+
+  test('the gate stays shut while the assistant handles a change, while a whole-database action runs, and the app pokes when either ends', () => {
+    const gate = bodyOf(app, 'syncGateOpen');
+    assert.match(gate, /Bridge\.busy\(\)/);
+    assert.match(gate, /wholeDbActions === 0/);
+    assert.match(bodyOf(app, 'wireDeviceSync'), /Bridge\.onIdle\(pokeSync\)/);
+    assert.match(bodyOf(app, 'withWholeDb'), /wholeDbActions \+= 1;[\s\S]*finally \{ wholeDbActions -= 1; pokeSync\(\); \}/);
+    // Bridge.busy is a reading: it is held around the change, from its first dry run to its answer, and decides nothing.
+    const exec = bodyOf(bridge, 'execute');
+    assert.match(exec, /changing \+= 1;\s*try \{ return await executeChange\(/);
+    assert.ok(exec.indexOf('if (dryRun)') < exec.indexOf('changing += 1'), 'a dry run or a lookup does not make it busy');
+    assert.match(bridge, /busy: \(\) => changing > 0,/);
+  });
+
+  test('every DB.clearAllData, DB.restoreBackup and forced reseed of the screen runs with the gate shut; a clear turns sync off first', () => {
+    const code = app.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    const calls = code.match(/DB\.(clearAllData|restoreBackup)\(|DB\.seedSampleData\(\{ force: true \}\)/g) || [];
+    assert.equal(calls.length, 3, calls.join(', '));
+    assert.match(code, /await withWholeDb\(\(\) => DB\.restoreBackup\(data\)\);/);
+    assert.match(code, /await withWholeDb\(\(\) => DB\.seedSampleData\(\{ force: true \}\)\);/);
+    const clear = bodyOf(app, 'clearAllDataHere');
+    assert.match(clear, /return withWholeDb\(/);
+    assert.ok(clear.indexOf('Sync.turnOff()') >= 0 && clear.indexOf('Sync.turnOff()') < clear.indexOf('DB.clearAllData()'), 'sync is turned off before anything is cleared');
+    assert.match(clear, /if \(!r \|\| !r\.ok\) \{[\s\S]*?return false;/, 'a refused turn-off clears nothing');
+    assert.equal((code.match(/await clearAllDataHere\(\)/g) || []).length, 2, 'Clear All Data and Start Fresh both use it');
+  });
+
+  test('a copy being swapped in blocks the page until the engine says how it ended; "updated" is said only when it was stored', () => {
+    assert.match(bodyOf(app, 'wireDeviceSync'), /Sync\.onApplying\(onSyncApplying\)/);
+    const after = bodyOf(app, 'afterSyncApplied');
+    assert.ok(after.indexOf('endSyncApplying()') >= 0);
+    assert.ok(after.indexOf('info.ok !== true') < after.indexOf('Updated with changes from'), 'the update toast only when ok');
+    assert.match(app, /const syncBlocks = \(act\) => syncApplying && act !== 'close';/);
+  });
+
+  test('the conflict dialog has a sentence for every reason, lists every other copy and asks for the one chosen by id', () => {
+    const m = /const SYNC_REASONS = \{([\s\S]*?)\n  \};/.exec(app);
+    const keys = [...m[1].matchAll(/^\s*'?([a-z-]+)'?:/gm)].map((x) => x[1]).sort();
+    assert.deepEqual(keys, ['base-missing', 'both-changed', 'fork', 'rolled-back', 'unreadable', 'unrelated', 'would-empty']);
+    const dialog = bodyOf(app, 'openSyncConflictDialog');
+    assert.match(dialog, /others\.forEach\(/);
+    assert.match(dialog, /data-act="sync-use-theirs" data-id="\$\{esc\(o \? o\.id : ''\)\}"/);
+    assert.match(dialog, /c\.mine \?/, 'no "Keep" without a side of its own');
+    const use = bodyOf(app, 'syncUseTheirs');
+    assert.ok(use.indexOf("performBackupDownload('pre-sync')") < use.indexOf('Sync.resolveConflict({ use: pick.id })'), 'the backup comes first, for every copy');
+  });
+});
