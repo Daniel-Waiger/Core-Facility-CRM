@@ -7,18 +7,22 @@
  *
  *   • The save counter moves by one on every save of a person's change and never otherwise. A save that holds only the app's
  *     own upgrade writes does not move it, although hasUnsavedChanges() is true while such a save is waiting.
- *   • snapshot() saves anything pending and returns { bytes, rev, uploads }.
+ *   • snapshot() saves anything pending and returns { bytes, rev, uploads }, where `uploads` is the list of attachments THE
+ *     DATABASE REFERS TO (its file records), whether or not each file is stored on this device. referencedUploadNames() gives
+ *     the same list at any moment (synchronously); listUploadNames() lists the files STORED on this device.
  *   • replaceDatabase checks the bytes before touching anything (code 'bad-database'). With `expectRev` it first saves anything
- *     pending and then refuses (code 'local-changed') unless the counter is that number. `alsoSet` may be an object or a
- *     function of the counter the replace will store (the old counter plus one), called once, synchronously, before the swap;
- *     its keys must start with "sync:" (code 'bad-key').
+ *     pending and then refuses (code 'local-changed') unless the counter is that number. `allow`, when given, is called once in
+ *     the same synchronous step as that check and the swap: unless it returns exactly true, nothing is touched and the call
+ *     rejects with code 'not-allowed'. `alsoSet` may be an object or a function of the counter the replace will store (the old
+ *     counter plus one), called once, synchronously, before the swap; its keys must start with "sync:" (code 'bad-key').
+ *     `onSwap` is called in that step right after the swap; `onRevert` if the replace is then put back.
  *     IT WORKS IN TWO STEPS: the bytes, the counter and the `alsoSet` keys are stored together; only AFTER that are attachments
  *     removed (those not on `uploadNames` or in `addUploads`; none when `uploadNames` is left out) and written (`addUploads`).
  *     A tab can die between the two: storage then holds the new data and state without the attachment changes.
- *     If the second step FAILS, everything is put back as it was and the error is thrown. Memory is put back at once; storage
- *     is put back by a save, which normally follows immediately but can itself be held up. Until that save lands,
- *     syncStore.get still returns the state of the replace that failed, while localRev() and the live data are the old ones
- *     and hasUnsavedChanges() is true.
+ *     If the second step FAILS, everything is put back as it was (onRevert is called) and the error is thrown. Memory is put
+ *     back at once; storage is put back by a save, which normally follows immediately but can itself be held up. Until that save
+ *     lands, syncStore.get still returns the state of the replace that failed, while localRev() and the live data are the old
+ *     ones and hasUnsavedChanges() is true.
  *   • A read-only tab refuses snapshot, replaceDatabase and every syncStore write with an error carrying dbReadOnly: true.
  *   • syncStore copies what it is given (as IndexedDB does), so an engine that changes an object after storing it is caught.
  *   • onPersisted listeners are told of every save that moved the counter, the engine's own replace included.
@@ -176,7 +180,7 @@ function createFakeDb(options = {}) {
         if (ro) throw readOnlyError();
         flush();
         if (dirty || upgradeDirty || putBack) throw coded('save-failed', 'Could not save to this browser.');
-        return { bytes: stored.bytes.slice(), rev: stored.rev, uploads: Array.from(stored.uploads.keys()) };
+        return { bytes: stored.bytes.slice(), rev: stored.rev, uploads: decode(stored.bytes).files.slice() };
       }),
 
       async replaceDatabase(bytes, opts = {}) {
@@ -186,7 +190,7 @@ function createFakeDb(options = {}) {
         if (ro) throw readOnlyError();
         // Everything is checked before anything is touched.
         const content = decode(bytes);
-        const { uploadNames, addUploads, alsoSet, expectRev } = opts;
+        const { uploadNames, addUploads, alsoSet, expectRev, allow, onSwap, onRevert } = opts;
         if (uploadNames !== undefined && (!Array.isArray(uploadNames) || !uploadNames.every((n) => typeof n === 'string' && n))) throw new Error('uploadNames must be a list of names.');
         const adds = addUploads === undefined ? new Map() : addUploads;
         if (!(adds instanceof Map)) throw new Error('addUploads must be a Map.');
@@ -201,6 +205,8 @@ function createFakeDb(options = {}) {
         // "Only if the counter is this number and nothing is unsaved" (something can still be unsaved after the attempt
         // above when storage is refusing saves).
         if (conditional && (stored.rev !== expectRev || dirty || upgradeDirty || putBack)) throw coded('local-changed', 'The database changed since the copy was fetched.');
+        // "Only if the app says so at this instant": asked once, here, in the step that swaps.
+        if (typeof allow === 'function' && allow() !== true) throw coded('not-allowed', 'The app said "not now".');
         const rev = stored.rev + 1;
         let extra = {};
         if (typeof alsoSet === 'function') extra = alsoSet(rev);
@@ -222,6 +228,7 @@ function createFakeDb(options = {}) {
         mem = content;
         dirty = false; upgradeDirty = false;
         fake.replaces.push(record);
+        if (typeof onSwap === 'function') onSwap();
         notify(rev);
 
         // ---- step two, afterwards: the attachments. The tab can die here, and this step can fail by itself. ----
@@ -233,6 +240,7 @@ function createFakeDb(options = {}) {
           mem = was.mem; dirty = was.dirty; upgradeDirty = was.upgradeDirty;
           putBack = { rev: was.rev, sync: was.sync };
           record.putBack = true;
+          if (typeof onRevert === 'function') onRevert();
           if (!stuck) flush();
           throw f2.error;
         }
@@ -250,7 +258,8 @@ function createFakeDb(options = {}) {
         }
         if (record.rewritten.length) fake.problems.push('a replace rewrote attachments that were already stored: ' + record.rewritten.join(', '));
         if (uploadNames === undefined) fake.problems.push('a replace did not say which attachments the new database needs');
-        else for (const name of uploadNames) if (!stored.uploads.has(name)) fake.problems.push('a replace left a listed attachment missing: ' + name);
+        // Never delete a file the new database refers to (a file the new database refers to may be missing: it is fetched later).
+        for (const name of record.removed) if (content.files.includes(name)) fake.problems.push('a replace deleted an attachment the new database refers to: ' + name);
         record.attachmentsDone = true;
         tick('db.replaceDatabase:after');
         return { rev };
@@ -285,6 +294,7 @@ function createFakeDb(options = {}) {
       }),
       deleteUpload: (name) => run('deleteUpload', () => { stored.uploads.delete(name); }),
       liveSummary: () => summarize(mem),
+      referencedUploadNames: () => mem.files.slice(),
       get isReadOnly() { return ro; },
 
       /* ------------------------------------------------ what only a test uses */
@@ -304,6 +314,16 @@ function createFakeDb(options = {}) {
         dirty = true;
         flush();
       },
+      // An attachment's record, saved WITHOUT its file (the file is stored later, or never: storeUpload).
+      addRecordOnly(name) {
+        mem.files.push(name);
+        dirty = true;
+        flush();
+      },
+      // An attachment's file, stored with no change to the database (its record came first): the counter does not move.
+      storeUpload(name, bytes, type = 'application/octet-stream') {
+        stored.uploads.set(name, new Blob([bytes], { type }));
+      },
       removeUpload(name) {
         stored.uploads.delete(name);
         mem.files = mem.files.filter((n) => n !== name);
@@ -318,6 +338,7 @@ function createFakeDb(options = {}) {
       // replaceDatabase.attachments (the second step fails: everything is put back, storage included),
       // replaceDatabase.attachments+stuck (the same, but the save that puts storage back has not happened yet),
       // syncStore.get, syncStore.set, syncStore.del, inspectBytes, listUploadNames, getUpload, saveUpload, deleteUpload.
+      // (replaceDatabase.allow is not a fault: a test closes the gate it hands the engine.)
       fail(op, error, { nth = 1 } = {}) { faults.push({ op, error, left: nth }); },
       clearFaults() { faults.length = 0; },
     };

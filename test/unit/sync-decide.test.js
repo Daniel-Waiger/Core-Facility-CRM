@@ -49,15 +49,32 @@ describe('the table of section 5', () => {
     ['base cleaned up, one tip, no changes: receive it', [S(25, D, C), S(26, E, D)], st({ base: A, baseSeq: 3 }), { action: 'pull', tip: S(26, E, D) }],
     ['base cleaned up, one tip, changes: both changed', [S(25, D, C), S(26, E, D)], st({ base: A, baseSeq: 3, changed: true }),
       { action: 'conflict', reason: 'both-changed', tips: [S(26, E, D)] }],
-    ['base cleaned up, counter not known: treated as cleaned up', [S(25, D, C), S(26, E, D)], st({ base: A }), { action: 'pull', tip: S(26, E, D) }],
+    ['base gone, counter not known: cleanup cannot be shown to explain it, so ask', [S(25, D, C), S(26, E, D)], st({ base: A }),
+      { action: 'conflict', reason: 'base-missing', tips: [S(26, E, D)] }],
+    // Cleanup removes a copy only when the newest is MORE than 20 counters ahead of it, oldest first. A base missing while the
+    // newest copy is 20 or fewer ahead, or while an older copy is still listed, was not removed by cleanup: ask, never receive.
+    ['base gone, the newest copy exactly 20 ahead: not cleanup, ask', [S(22, D, C), S(23, E, D)], st({ base: A, baseSeq: 3 }),
+      { action: 'conflict', reason: 'base-missing', tips: [S(23, E, D)] }],
+    ['base gone, the newest copy 21 ahead: cleanup explains it, receive', [S(23, D, C), S(24, E, D)], st({ base: A, baseSeq: 3 }), { action: 'pull', tip: S(24, E, D) }],
+    ['base gone, newest far ahead, but an OLDER copy is still listed: cleanup removes oldest first, so not cleanup: ask', [S(2, X), S(25, D, C), S(26, E, D)],
+      st({ base: A, baseSeq: 3 }), { action: 'conflict', reason: 'base-missing', tips: [S(2, X), S(26, E, D)] }],
+    ['base gone (cleanup explains it), two newest copies: fork', [S(25, D, C), S(26, E, D), S(26, M, D)], st({ base: A, baseSeq: 3 }),
+      { action: 'conflict', reason: 'fork', tips: [S(26, E, D), S(26, M, D)] }],
+    ['base gone, not explained, with changes: still base-missing', [S(1, A), S(2, B, A)], st({ base: D, baseSeq: 2, changed: true }),
+      { action: 'conflict', reason: 'base-missing', tips: [S(2, B, A)] }],
+    // REVIEW 1: this device sent copy 10 (made from copy 9); that file vanished, and another device sent ITS copy 10.
+    ['this device\'s newest copy vanished and another device sent one of the same age: ask, never receive',
+      [S(8, A), S(9, B, A), S(10, C, B)], st({ base: D, baseSeq: 10 }), { action: 'conflict', reason: 'base-missing', tips: [S(10, C, B)] }],
+    ['…and the other device has gone a few copies further (still far inside the 20 cleanup keeps): ask',
+      [S(8, A), S(9, B, A), S(10, C, B), S(11, E, C), S(12, M, E)], st({ base: D, baseSeq: 10 }), { action: 'conflict', reason: 'base-missing', tips: [S(12, M, E)] }],
     ['base gone and the highest counter is below it: rolled back', [S(1, A), S(2, B, A)], st({ base: D, baseSeq: 5 }),
       { action: 'conflict', reason: 'rolled-back', tips: [S(2, B, A)] }],
     ['rolled back, with changes', [S(1, A), S(2, B, A)], st({ base: D, baseSeq: 5, changed: true }),
       { action: 'conflict', reason: 'rolled-back', tips: [S(2, B, A)] }],
     ['rolled back to a fork: still rolled back', [S(1, A), S(2, B, A), S(2, C, A)], st({ base: D, baseSeq: 5 }),
       { action: 'conflict', reason: 'rolled-back', tips: [S(2, B, A), S(2, C, A)] }],
-    ['base gone and the highest counter EQUALS it: not rolled back (a sibling of the same age)', [S(4, C, B), S(5, E, C)], st({ base: D, baseSeq: 5 }),
-      { action: 'pull', tip: S(5, E, C) }],
+    ['base gone and the highest counter EQUALS it: not rolled back, but not cleanup either (a sibling of the same age): ask',
+      [S(4, C, B), S(5, E, C)], st({ base: D, baseSeq: 5 }), { action: 'conflict', reason: 'base-missing', tips: [S(5, E, C)] }],
     ['the folder is empty while base is set: rolled back, no tips', [], st({ base: A, baseSeq: 1 }), { action: 'conflict', reason: 'rolled-back', tips: [] }],
     ['the folder holds only other files while base is set: rolled back', ['key-0001-aaaaaaa1.json', 'notes.txt'], st({ base: A, baseSeq: 1, changed: true }),
       { action: 'conflict', reason: 'rolled-back', tips: [] }],
@@ -212,18 +229,40 @@ describe('prunable', () => {
     assert.deepEqual(Sync.prunable(names, 0), [S(1, A), S(2, B, A), S(2, C, A), S(3, M, B, C)]);
   });
 
-  test('deleting in the order given never leaves two tips at any point', () => {
-    const names = [...chainOf(30)];
-    const gone = Sync.prunable(names, 3);
+  test('deleting in the order given never leaves two tips at any point, and every device whose base went receives', () => {
+    const names = [...chainOf(50)];
+    const gone = Sync.prunable(names);
+    assert.deepEqual(gone, names.slice(0, 29));
     let left = names.slice();
     for (const g of gone) {
       left = left.filter((n) => n !== g);
-      assert.deepEqual(Sync.tips(left), [names[29]]);
-      for (let base = 22; base <= 30; base++) {
+      assert.deepEqual(Sync.tips(left), [names[49]]);
+      for (let base = 1; base <= 50; base++) {
         const d = Sync.decide(left, st({ base: 'c' + String(base).padStart(7, '0'), baseSeq: base }));
-        assert.ok(d.action === 'idle' || d.action === 'pull', JSON.stringify(d));
+        // A device whose base cleanup removed receives the newest copy; a device whose base is still there does too (or is idle).
+        // The only one asked is a device whose base is gone while an older copy is still listed: cleanup cannot have removed
+        // it yet (it removes the oldest first), so it is not cleanup that took it.
+        const baseLeft = left.some((n) => N.parseSnap(n).seq === base);
+        const olderLeft = left.some((n) => N.parseSnap(n).seq < base);
+        if (base === 50) assert.deepEqual(d, { action: 'idle' });
+        else if (baseLeft || !olderLeft) assert.deepEqual(d, { action: 'pull', tip: names[49] }, `base ${base}`);
+        else assert.equal(d.reason, 'base-missing', `base ${base}`);
       }
     }
+  });
+
+  test('cleanup and the decision rule share one number: KEEP_COPIES (20)', () => {
+    assert.equal(Sync.KEEP_COPIES, 20);
+    const names = chainOf(21 + Sync.KEEP_COPIES);
+    // Removing exactly what prunable offers never turns a device whose base was removed into a question.
+    const left = names.filter((n) => !Sync.prunable(names).includes(n));
+    for (const gone of Sync.prunable(names)) {
+      const s = N.parseSnap(gone);
+      assert.deepEqual(Sync.decide(left, st({ base: s.id, baseSeq: s.seq })), { action: 'pull', tip: names[names.length - 1] });
+    }
+    // One copy more than prunable offers, and the device whose base that was is asked.
+    const extra = N.parseSnap(left[0]);
+    assert.equal(Sync.decide(left.slice(1), st({ base: extra.id, baseSeq: extra.seq })).reason, 'base-missing');
   });
 
   test('a keep that is not a whole number of 0 or more is refused', () => {
@@ -299,7 +338,20 @@ function simulate(seed, { steps = 70 } = {}) {
   };
   const stateOf = (d) => ({ base: d.base, baseSeq: d.baseSeq, changed: d.rev !== d.syncedRev, pending: d.pending, localEmpty: d.data === null });
   const nameOf = (id) => folder.find((n) => N.parseSnap(n) && N.parseSnap(n).id === id);
-  const upload = (name, data) => { folder.push(name); content.set(name, data); };
+  const ever = new Map();                     // id → every snapshot ever uploaded, listed or not
+  // Ids of copies removed by something other than the engine's own cleanup: the provider lost them, or a cleanup that kept
+  // fewer than KEEP_COPIES removed them (the engine never does that; the simulation does it to make the rule ask more).
+  const lostByProvider = new Set();
+  const upload = (name, data) => { folder.push(name); content.set(name, data); const p = N.parseSnap(name); ever.set(p.id, p); };
+  const madeFromEver = (name, id) => {
+    const todo = [N.parseSnap(name)]; const seen = new Set();
+    while (todo.length) {
+      const x = todo.pop();
+      if (x.id === id) return true;
+      for (const p of x.parents) if (!seen.has(p) && ever.has(p)) { seen.add(p); todo.push(ever.get(p)); }
+    }
+    return false;
+  };
   const shuffled = (arr) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
   // Every invariant, for one device, on the folder as it is now. Returns the decision.
@@ -316,7 +368,7 @@ function simulate(seed, { steps = 70 } = {}) {
     // The shape.
     const shapes = { idle: ['action'], push: ['action', 'parents', 'seq'], pull: ['action', 'tip'], adopt: ['action', 'tip'], conflict: ['action', 'reason', 'tips'] };
     if (!shapes[dec.action] || JSON.stringify(Object.keys(dec)) !== JSON.stringify(shapes[dec.action])) fail(`device ${d.n}: shape ${JSON.stringify(dec)}`);
-    if (dec.action === 'conflict' && !['both-changed', 'fork', 'unrelated', 'rolled-back'].includes(dec.reason)) fail(`reason ${dec.reason}`);
+    if (dec.action === 'conflict' && !['both-changed', 'fork', 'unrelated', 'rolled-back', 'base-missing'].includes(dec.reason)) fail(`reason ${dec.reason}`);
     if (dec.action === 'conflict' && JSON.stringify(dec.tips) !== JSON.stringify(refTips)) fail(`device ${d.n}: a conflict names ${JSON.stringify(dec.tips)}, not the tips`);
     if (dec.action === 'push' && dec.seq !== ref.maxSeq + 1) fail(`device ${d.n}: push counter ${dec.seq}, highest listed ${ref.maxSeq}`);
     const baseListed = !!(d.base && ref.byId.has(d.base));
@@ -336,6 +388,13 @@ function simulate(seed, { steps = 70 } = {}) {
       if (!refTips.includes(dec.tip) || refTips.length !== 1) fail(`device ${d.n}: pull of ${dec.tip}, which is not the single tip`);
       // "decide never returns pull of a tip that is not made from base while base is still listed."
       if (baseListed && !ref.madeFrom(N.parseSnap(dec.tip), d.base)) fail(`device ${d.n}: pull of a tip not made from its base`);
+      // "decide never returns pull of a tip that does not hold the device's base", judged on the WHOLE history, every copy
+      // ever uploaded included (the ones the provider lost and the ones cleanup removed): a pull of anything else replaces
+      // what the device sent in its base, silently. KNOWN LIMIT, not covered here: a base the PROVIDER lost, after which the
+      // other devices made more than KEEP_COPIES copies and cleanup removed every copy older than the base, looks exactly like
+      // a base cleanup removed (the names are all there is to go on), and is received.
+      if (d.base && !lostByProvider.has(d.base) && !madeFromEver(dec.tip, d.base)) fail(`device ${d.n}: pull of ${dec.tip}, which was never made from its base ${d.base}`);
+      if (d.base && !baseListed && ref.maxSeq - d.baseSeq <= Sync.KEEP_COPIES) fail(`device ${d.n}: pull with its base missing and the newest copy within ${Sync.KEEP_COPIES}`);
     }
     if (baseListed && dec.action === 'conflict' && dec.reason === 'unrelated') fail(`device ${d.n}: "unrelated" while its base is listed`);
     if (dec.action === 'adopt' && (N.parseSnap(dec.tip).id !== d.pending || !folder.includes(dec.tip))) fail(`device ${d.n}: adopt of something not its own`);
@@ -430,20 +489,42 @@ function simulate(seed, { steps = 70 } = {}) {
       // Only the two sends are simultaneous; anything else the second device does, it decides on the listing as it now is.
       act(d1, dec1); act(d2, dec2.action === 'push' ? dec2 : check(d2));
     } else if (x < 0.8) {
-      const keep = Math.floor(r() * 4);
+      // Mostly the cleanup the engine does (the shared KEEP_COPIES); sometimes one that keeps less, which can only make the
+      // rule ask more, never receive where it should not.
+      const keep = r() < 0.6 ? undefined : Math.floor(r() * 4);
       const gone = Sync.prunable(folder, keep);
+      if (keep !== undefined) for (const g of gone) lostByProvider.add(N.parseSnap(g).id);
       const tipsBefore = Sync.tips(folder);
       for (const g of gone) {
         folder = folder.filter((n) => n !== g);
         if (JSON.stringify(Sync.tips(folder)) !== JSON.stringify(tipsBefore)) fail('cleanup changed the tips partway through');
       }
-      if (gone.length) say(`cleanup (keep ${keep}) removes ${gone.length}`);
+      if (gone.length) say(`cleanup (keep ${keep === undefined ? Sync.KEEP_COPIES : keep}) removes ${gone.length}`);
     } else if (x < 0.83 && folder.length) {
-      // The provider loses its newest copies.
-      const top = reference(folder).maxSeq;
-      folder = folder.filter((n) => !N.parseSnap(n) || N.parseSnap(n).seq !== top);
-      say(`the provider loses every copy numbered ${top}`);
+      if (r() < 0.5) {
+        // The provider loses its newest copies.
+        const top = reference(folder).maxSeq;
+        for (const n of folder) if (N.parseSnap(n) && N.parseSnap(n).seq === top) lostByProvider.add(N.parseSnap(n).id);
+        folder = folder.filter((n) => !N.parseSnap(n) || N.parseSnap(n).seq !== top);
+        say(`the provider loses every copy numbered ${top}`);
+      } else {
+        // The provider loses one copy, any copy (or a person deletes it in the cloud's own screen).
+        const victim = pick(folder);
+        lostByProvider.add(N.parseSnap(victim).id);
+        folder = folder.filter((n) => n !== victim);
+        say(`the provider loses ${victim}`);
+      }
     } else if (x < 0.87 && devices.length < 5) addDevice(r() < 0.5);
+    else if (x < 0.89) {
+      // One device works alone for a while (the others are switched off): more than KEEP_COPIES copies in a row, then cleanup.
+      // The devices that were away come back to a folder whose copies they synced with were cleaned up.
+      const d = pick(devices);
+      say(`device ${d.n} works alone for a while`);
+      for (let k = 0; k < Sync.KEEP_COPIES + 3; k++) { edit(d); act(d, check(d), { settleChance: 1 }); }
+      const gone = Sync.prunable(folder);
+      folder = folder.filter((n) => !gone.includes(n));
+      if (gone.length) say(`cleanup removes ${gone.length}`);
+    }
     else { for (const d of devices) check(d); }
     for (const d of devices) check(d);
   }
@@ -471,11 +552,15 @@ describe('generated histories (seeded)', () => {
     let steps = 0;
     for (let seed = 1; seed <= 400; seed++) steps += simulate(seed);
     assert.ok(steps > 400 * 40, 'the simulation did run');
-    const expected = ['idle', 'push', 'pull', 'pull:base-gone', 'adopt', 'conflict:both-changed', 'conflict:fork', 'conflict:unrelated', 'conflict:rolled-back'];
-    assert.deepEqual(expected.filter((k) => !MET.has(k)), [], 'the generated histories reach every answer');
   });
 
   test('longer histories, fewer seeds', () => {
     for (let seed = 1001; seed <= 1030; seed++) simulate(seed, { steps: 300 });
+  });
+
+  test('the generated histories reach every answer', () => {
+    const expected = ['idle', 'push', 'pull', 'pull:base-gone', 'adopt', 'conflict:both-changed', 'conflict:fork', 'conflict:unrelated', 'conflict:rolled-back',
+      'conflict:base-missing'];
+    assert.deepEqual(expected.filter((k) => !MET.has(k)), []);
   });
 });

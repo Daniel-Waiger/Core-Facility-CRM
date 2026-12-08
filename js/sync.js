@@ -239,11 +239,42 @@
     return false;
   }
 
+  // Whether the copy `tip` holds everything the copy with id `baseId` held, even when that copy is
+  // no longer listed: either the walk above arrives at it, or a copy on the walk (the tip itself
+  // included) names it as a parent. A copy is only ever made from copies it names, so naming it is
+  // proof enough.
+  function holdsCopy(h, tip, baseId) {
+    if (madeFrom(h, tip, baseId)) return true;
+    if (tip.parents.includes(baseId)) return true;
+    for (const s of ancestors(h, tip).values()) if (s.parents.includes(baseId)) return true;
+    return false;
+  }
+
   // The counter for the next copy: the highest counter in the list, plus one (1 for an empty
   // folder). It only puts the list in order for cleanup and display; whether a copy was made from
   // another is read from the parent ids, never from the counters.
   function nextSeq(list) {
     return history(list).maxSeq + 1;
+  }
+
+  // How many steps of history cleanup keeps behind the newest copy. ONE number, used by cleanup
+  // (prunable) and by the decision rule (decide): the rule works out what cleanup CAN have removed,
+  // so the two must agree. A cleanup that kept fewer would make the rule ask questions it need not;
+  // never the other way round.
+  const KEEP_COPIES = 20;
+
+  // Whether cleanup can explain why this device's base copy is no longer in the folder.
+  //
+  // Cleanup removes a copy only when the newest copy is more than KEEP_COPIES counters ahead of it,
+  // and it removes the oldest first, so after it removed the base no copy with a lower counter is
+  // left. If either of those does not hold, something else removed the base: the provider lost it,
+  // a person deleted it in the cloud's own screen, or the listing is behind. Then this device must
+  // not take the newest copy as "made from my base": that would replace what it sent in the lost
+  // copy without asking anyone. A base whose counter is not known is never explained.
+  function cleanupExplains(h, baseSeq) {
+    if (baseSeq === null) return false;
+    if (h.maxSeq - baseSeq <= KEEP_COPIES) return false;
+    return h.snaps.every((s) => s.seq >= baseSeq);
   }
 
   /* ================================================================================================
@@ -286,7 +317,7 @@
   //   { action: 'adopt', tip }                    this copy is this device's own interrupted send:
   //                                               take it as base without downloading anything
   //   { action: 'conflict', reason, tips }        ask the person (reason: both-changed, fork,
-  //                                               unrelated, rolled-back)
+  //                                               unrelated, rolled-back, base-missing)
   // It reads nothing else (no clock, no randomness), so the same input always gives the same answer,
   // and the order of the list makes no difference.
   function decide(list, state) {
@@ -317,8 +348,18 @@
 
     const baseListed = h.byId.has(st.base);
 
-    // 4. The base is gone and nothing listed is as new as it was: the folder went backwards.
-    if (!baseListed && st.baseSeq !== null && h.maxSeq < st.baseSeq) return conflict('rolled-back', tips);
+    // 4. The base is gone, and cleanup cannot have removed it (see cleanupExplains). Then the
+    //    person is asked, whatever else the folder shows:
+    //      rolled-back   nothing listed is as new as the base was: the folder went backwards
+    //      base-missing  the base alone is missing (lost, deleted by hand, or the listing is
+    //                    behind). Receiving the newest copy here would replace what this device
+    //                    sent in the missing copy, on the very device it was made on.
+    //    (The engine looks at the folder a second time, a moment later, before it asks either: a
+    //    listing that is only behind has caught up by then.)
+    if (!baseListed && !cleanupExplains(h, st.baseSeq)) {
+      if (st.baseSeq !== null && h.maxSeq < st.baseSeq) return conflict('rolled-back', tips);
+      return conflict('base-missing', tips);
+    }
 
     // 5. Two or more newest copies: two devices sent at the same moment.
     if (tips.length >= 2) return conflict('fork', tips);
@@ -335,8 +376,8 @@
       return st.changed ? conflict('both-changed', tips) : pull(tip);
     }
 
-    // 8. The base was cleaned up. Cleanup only ever removes ancestors of the single newest copy,
-    //    so the newest copy was made from it.
+    // 8. The base was cleaned up (step 4 made sure cleanup explains its absence). Cleanup only
+    //    ever removes ancestors of the single newest copy, so the newest copy was made from it.
     return st.changed ? conflict('both-changed', tips) : pull(tip);
   }
 
@@ -360,7 +401,8 @@
 
   // The snapshot names that are safe to delete.
   //
-  // In: the list of names and `keep` (default 20). Out: names, oldest counter first.
+  // In: the list of names and `keep` (default KEEP_COPIES, 20; the engine always uses the default,
+  // which the decision rule counts on). Out: names, oldest counter first.
   // Only when there is exactly one newest copy, only copies it was made from, and only those whose
   // counter is more than `keep` below its counter. Anything else (a fork, a device's base that is
   // not an ancestor) is never offered, so a device whose base was cleaned up can still trust the
@@ -370,7 +412,7 @@
   // removing the oldest first never leaves a copy whose children are gone, which would make an old
   // copy look like a second newest copy (a false fork) to a device that checks halfway through.
   function prunable(list, keep) {
-    const k = keep === undefined ? 20 : keep;
+    const k = keep === undefined ? KEEP_COPIES : keep;
     if (!Number.isInteger(k) || k < 0) throw syncError('invalid-input', 'keep must be a whole number, 0 or more.');
     const h = history(list);
     if (h.tips.length !== 1) return [];
@@ -714,8 +756,8 @@
    *
    *   db       the database "port": the functions of plan section 14.3 (localRev,
    *            hasUnsavedChanges, snapshot, replaceDatabase, onPersisted, syncStore, inspectBytes,
-   *            isMemoryOnly) plus listUploadNames, getUpload, saveUpload, deleteUpload, liveSummary
-   *            and isReadOnly
+   *            isMemoryOnly) plus referencedUploadNames, listUploadNames, getUpload, saveUpload,
+   *            deleteUpload, liveSummary and isReadOnly
    *   adapter  one cloud: sign in, list, get, put, remove (plan section 8)
    *
    * THE ONE RULE EVERYTHING BELOW SERVES: a person's change is never thrown away without that
@@ -730,17 +772,48 @@
    *   v, enabled, adapterId, vaultId, deviceId, deviceName
    *   base, baseSeq   the cloud copy this device's data came from, and that copy's counter
    *   syncedRev       the database's save counter when it last matched that copy
-   *   pending         { id, seq, rev, name }: a copy this device started to upload
+   *   pending         { id, seq, rev, name, size }: a copy this device started to upload, and the
+   *                   size in bytes of what it uploaded
    *   owed            the ids of the newest copies of a conflict the person has already settled in
    *                   favour of the data this device now holds; the copy that says so still has
    *                   to be sent (null when nothing is owed)
-   *   uploadsDue      { need, drop }: attachments a received copy still has to be given (need) or
-   *                   rid of (drop). The database stores a received copy first and its attachments
-   *                   after; if the tab dies in between, this note is how the next check finishes
-   *                   the job before anything is sent (null when nothing is due)
+   *   resetLeft       the names of the old files a reset of the cloud copy still has to remove
+   *                   (null when none). Until they are gone this device neither sends nor
+   *                   receives, so it never mistakes an old copy for another device's.
    *   keyName         the name of the key file this device last saw in force
    *   lastSyncedAt    when this device last sent or received
    * and, under "sync:key", the two unlocked keys (usable, not readable).
+   *
+   * ATTACHMENTS are never written down. A copy lists the attachments its database REFERS TO,
+   * whether or not each file is stored on the device that sent it, and at every check the engine
+   * works out from what is true right then what is missing where:
+   *   • an attachment this database refers to that is stored here and not in the folder goes up
+   *     (also when nothing else needs sending: a file stored a moment after its record was sent);
+   *   • one it refers to that is not stored here is fetched, if the folder has it;
+   *   • one that is in neither place blocks nothing: the copy is still sent and still received,
+   *     and the file is fetched if it ever appears.
+   * A device that receives a copy deletes only the attachments that copy does NOT refer to. So no
+   * note can be lost (by turning sync off, a reset, a tab that died) that would make a device tell
+   * the others that a file it merely lacks was deleted.
+   *
+   * WHAT THE ENGINE REQUIRES OF AN ADAPTER, AND WHAT IT TOLERATES (plan section 8)
+   *   REQUIRES  list() returns EVERY file in the folder (all pages of a paged listing), each with
+   *             the size in bytes the provider holds. A listing that leaves files out for good
+   *             would make the engine take copies for missing; it then asks the person rather
+   *             than receive, but it would ask needlessly.
+   *   REQUIRES  put(name, bytes) never leaves a partial file under the final name. If a provider
+   *             can (an upload cut off part-way that it keeps anyway), the listing must show that
+   *             file with a size other than the bytes that were put: the engine records the size
+   *             of every copy it uploads and takes an interrupted upload of its own as sent only
+   *             at exactly that size. A copy of its own at another size is removed and sent again.
+   *             (Another device's cut-short copy does not open: it is shown as a copy that cannot
+   *             be used, and this device's data can still be kept.)
+   *   TOLERATES a listing that lags behind a recent upload (its own or another device's). A
+   *             listing that lacks a copy can never make this device receive in its place: when
+   *             this device's base is missing and cleanup cannot have removed it, the engine looks
+   *             again CONFIRM_DELAY_MS later, and only asks the person if it is still missing.
+   *             A missing newer copy only delays a receive until the next check.
+   *   Every error an adapter throws has kind 'auth', 'offline' or 'other'.
    */
 
   const STATE_KEY = 'sync:state';
@@ -748,14 +821,19 @@
   const STATE_VERSION = 1;
   const SNAP_FORMAT = 1;
   const FILE_FORMAT = 1;
-  const SEND_DELAY_MS = 3000;   // a send starts this long after the last save reached storage
-  const KEEP_COPIES = 20;       // cleanup keeps this many steps of history behind the newest copy
-  const MAX_ROUNDS = 6;         // decisions inside one check (take up an own upload, look again, decide again)
-  const MAX_RERUNS = 8;         // checks the engine may start by itself, one after another
-  const MIN_PASSPHRASE = 12;    // characters a NEW passphrase needs (set up, change, reset); joining is never checked
+  const SEND_DELAY_MS = 3000;     // a send starts this long after the last save reached storage
+  const CONFIRM_DELAY_MS = 10000; // a base missing from the folder is looked for again after this long, before anyone is asked
+  const LATER_LIMIT = 3;          // checks in a row the database could not serve before the screen stops saying "Synced"
+  const MAX_ROUNDS = 6;           // decisions inside one check (take up an own upload, look again, decide again)
+  const MAX_RERUNS = 8;           // checks the engine may start by itself, one after another
+  const MIN_PASSPHRASE = 12;      // characters a NEW passphrase needs (set up, change, reset); joining is never checked
+  const MAX_NAMES = 100000;
   const ADAPTER_FUNCTIONS = ['signIn', 'signOut', 'account', 'list', 'get', 'put', 'remove'];
   const PORT_FUNCTIONS = ['localRev', 'hasUnsavedChanges', 'snapshot', 'replaceDatabase', 'onPersisted', 'inspectBytes',
-    'isMemoryOnly', 'listUploadNames', 'getUpload', 'saveUpload', 'deleteUpload', 'liveSummary'];
+    'isMemoryOnly', 'referencedUploadNames', 'listUploadNames', 'getUpload', 'saveUpload', 'deleteUpload', 'liveSummary'];
+  // The questions that arise because this device's base is not in the folder. A listing that is
+  // only behind looks exactly like that, so these are asked only once a second listing agrees.
+  const CONFIRM_FIRST = new Set(['rolled-back', 'base-missing']);
 
   // The engine has a function of its own called changePassphrase; this is the one above, which
   // locks the same two keys under a new passphrase.
@@ -848,8 +926,8 @@
   // A stored state as one text, field by field in a fixed order, for "is this still the same?".
   function stateText(s) {
     return JSON.stringify([s.v, s.enabled, s.adapterId, s.vaultId, s.deviceId, s.deviceName, s.base, s.baseSeq, s.syncedRev,
-      s.pending ? [s.pending.id, s.pending.seq, s.pending.rev, s.pending.name] : null, s.lastSyncedAt, s.keyName, s.owed || null,
-      s.uploadsDue ? [s.uploadsDue.need, s.uploadsDue.drop] : null]);
+      s.pending ? [s.pending.id, s.pending.seq, s.pending.rev, s.pending.name, s.pending.size] : null, s.lastSyncedAt, s.keyName, s.owed || null,
+      s.resetLeft || null]);
   }
 
   const sortedIds = (list) => list.slice().sort();
@@ -868,10 +946,23 @@
     return out;
   }
 
+  // Whether a database summary says "no data at all": every count it gives is zero. (The summary
+  // of a received copy gives the five counts the restore preview shows, and a grant count where the
+  // database offers one; a copy holding only grants is then asked about too, which is the safe side.)
+  function summaryEmpty(sum) {
+    const counts = sum && sum.counts;
+    if (!isPlainObject(counts)) return false;
+    const values = Object.values(counts);
+    return values.length > 0 && values.every((n) => Number(n) === 0);
+  }
+
+  const isOurName = (n) => typeof n === 'string' && !!(parseSnap(n) || parseKey(n) || parseFile(n));
+
   // Checks what is stored under sync:state and returns a fresh copy, or null when it is not a
   // state this version wrote. Nothing read from storage is trusted to have the right shape: the
   // decision rule refuses a malformed state, and a state that is only nearly right (a base with no
-  // counter beside it) could make a device believe it has nothing to send.
+  // counter beside it) could make a device believe it has nothing to send. (A note `uploadsDue`
+  // written by an earlier build is ignored: what attachments are missing is worked out afresh.)
   function readStored(s) {
     if (!isPlainObject(s) || s.v !== STATE_VERSION) return null;
     const idOrNull = (v) => v === null || (typeof v === 'string' && ID_RE.test(v));
@@ -890,7 +981,9 @@
       const p = s.pending;
       const parsed = isPlainObject(p) ? parseSnap(p.name) : null;
       if (!parsed || parsed.id !== p.id || parsed.seq !== p.seq || !isRev(p.rev)) return null;
-      pending = { id: p.id, seq: p.seq, rev: p.rev, name: p.name };
+      const size = p.size === undefined || p.size === null ? null : p.size;
+      if (size !== null && !isRev(size)) return null;
+      pending = { id: p.id, seq: p.seq, rev: p.rev, name: p.name, size };
     }
     let owed = null;
     if (s.owed !== null && s.owed !== undefined) {
@@ -898,12 +991,10 @@
       if (new Set(s.owed).size !== s.owed.length) return null;
       owed = sortedIds(s.owed);
     }
-    let uploadsDue = null;
-    if (s.uploadsDue !== null && s.uploadsDue !== undefined) {
-      const u = s.uploadsDue;
-      const namesOk = (list) => Array.isArray(list) && list.length <= 100000 && list.every((v) => typeof v === 'string' && v.length > 0 && v.length <= 2000);
-      if (!isPlainObject(u) || !namesOk(u.need) || !namesOk(u.drop)) return null;
-      uploadsDue = { need: u.need.slice(), drop: u.drop.slice() };
+    let resetLeft = null;
+    if (s.resetLeft !== null && s.resetLeft !== undefined) {
+      if (!Array.isArray(s.resetLeft) || s.resetLeft.length > MAX_NAMES || !s.resetLeft.every(isOurName)) return null;
+      resetLeft = s.resetLeft.length ? s.resetLeft.slice() : null;
     }
     const keyName = s.keyName === undefined || s.keyName === null ? null : s.keyName;
     if (keyName !== null && !parseKey(keyName)) return null;
@@ -912,33 +1003,39 @@
     return {
       v: STATE_VERSION, enabled: s.enabled, adapterId: s.adapterId, vaultId: s.vaultId, deviceId: s.deviceId,
       deviceName: cap(s.deviceName, 60), base: s.base, baseSeq, syncedRev, pending,
-      lastSyncedAt: lastSyncedAt === null ? null : cap(lastSyncedAt, 40), keyName, owed, uploadsDue,
+      lastSyncedAt: lastSyncedAt === null ? null : cap(lastSyncedAt, 40), keyName, owed, resetLeft,
     };
   }
 
   // One listing of the folder: every name once, and for each name what the adapter needs to fetch
-  // or remove it. (A provider that allows two files of one name gives two entries; both are kept,
-  // so that removing the name removes both.)
+  // or remove it, and the size the provider holds. (A provider that allows two files of one name
+  // gives two entries; both are kept, so that removing the name removes both.)
   function folderView(entries) {
     const refs = new Map();
+    const sizes = new Map();
+    const add = (name, ref, size) => {
+      if (!refs.has(name)) { refs.set(name, []); sizes.set(name, []); }
+      refs.get(name).push(ref);
+      sizes.get(name).push(Number.isInteger(size) && size >= 0 ? size : null);
+    };
     for (const e of Array.isArray(entries) ? entries : []) {
       if (!e || typeof e.name !== 'string') continue;
-      if (!refs.has(e.name)) refs.set(e.name, []);
-      refs.get(e.name).push(e.ref);
+      add(e.name, e.ref, e.size);
     }
     return {
       names: () => Array.from(refs.keys()),
       has: (name) => refs.has(name),
       refs: (name) => refs.get(name) || [],
-      add: (name, ref) => { if (!refs.has(name)) refs.set(name, []); refs.get(name).push(ref); },
-      drop: (name) => { refs.delete(name); },
+      sizes: (name) => sizes.get(name) || [],
+      add,
+      drop: (name) => { refs.delete(name); sizes.delete(name); },
     };
   }
 
   const refuse = (code, message) => ({ ok: false, code, message });
 
   // What the database says when it cannot do something right now: a save is still running, timed
-  // out or failed. Nothing is wrong that a person must look at; the next check simply tries again.
+  // out or failed. Once is a busy moment; the next check simply tries again (see `later`).
   const isLater = (e) => !!e && (e.code === 'save-failed' || e.code === 'save-timeout' || e.code === 'busy' || e.dbSaveTimedOut === true);
   // The database refusing because this tab is not the one that saves.
   const isReadOnlyError = (e) => !!e && e.dbReadOnly === true;
@@ -954,12 +1051,16 @@
     'no-conflict': 'There is nothing to decide right now.',
     'conflict-changed': 'The cloud copy changed while you were deciding. Look at both sides again.',
     'cannot-use-theirs': 'The other device\'s copy cannot be used on this device.',
+    'not-offered': 'That copy is not one of the choices. Look at the choices again.',
+    'nothing-to-keep': 'This device holds nothing the newest copies lack, so keeping its data would only undo the other devices\' changes. Use one of the newest copies instead.',
     'changed-elsewhere': 'The passphrase was changed from another device at the same moment. Try again.',
     'too-many-keys': 'The passphrase has been changed too many times for this folder. Reset the cloud copy.',
     'unknown-adapter': 'That cloud storage is not available in this app.',
     'already-set-up': 'Turn sync off on this device before choosing another cloud storage.',
     'bad-state': 'What this device remembers about sync cannot be used. Join the synced copy again on this device.',
     'weak-passphrase': 'A passphrase needs at least 12 characters.',
+    'cannot-save': 'This device cannot save its changes right now, so nothing can be sent or received. Sync tries again by itself.',
+    'cleanup-pending': 'The new cloud copy is in force, but some old files could not be removed yet. The next check removes them and then sends this device\'s data.',
   };
 
   // Whether a NEW passphrase is too short to be chosen. Counted in characters as a person sees
@@ -977,6 +1078,9 @@
    *   gate        () → true when a received copy may replace the database this instant
    *   random      () → a number from 0 up to 1, for ids (a test passes a seeded one)
    *   timers      { set(fn, ms) → handle, clear(handle) } for the waits (a test passes its own)
+   *   iterations  the passphrase rounds of a NEW key file. For tests only (so they run fast): the
+   *               app's own engine (Sync.start) never passes it, and nothing the screen calls can,
+   *               so every key file the app writes uses the default 600,000.
    */
   function createEngine(options) {
     const o = isPlainObject(options) ? options : {};
@@ -988,6 +1092,7 @@
     const clock = typeof o.now === 'function' ? o.now : () => Date.now();
     const makeId = typeof o.random === 'function' ? () => idFrom(o.random) : newId;
     const timers = readTimers(o.timers);
+    const iterations = readIterations(o.iterations, DEFAULT_ITERATIONS);
     let gate = typeof o.gate === 'function' ? o.gate : null;
 
     // What this device remembers (a copy of what is stored under sync:state) and the unlocked keys.
@@ -998,19 +1103,25 @@
 
     // What the screen is told.
     let phase = 'off';
-    let problem = null;        // { code, message } for the states that carry one
+    let problem = null;        // { code, message } (and for app-update the other device's name and app) for the states that carry one
     let activity = null;       // null | 'checking' | 'sending' | 'receiving'
     let account = null;
     let signedIn = false;
 
     // Kept between checks so that nothing is downloaded twice.
-    let question = null;       // the standing conflict: { sig, tips, info, got (the other side's copy, already opened) }
-    let ready = null;          // a copy downloaded and waiting for the gate to open
-    let blockedTip = null;     // the name of a copy a newer app wrote
+    let question = null;       // the standing conflict: { sig, tips, info, copies (id → opened copy) }
+    const copies = new Map();  // copies already downloaded and opened, by name (what a name holds never changes)
+    let cacheVault = null;     // the vault the two caches below (and `copies`) belong to
+    const codes = new Map();   // storage key → the attachment's name in the folder
+    const badFiles = new Set(); // attachment files in the folder that did not open (name and ref)
     let foreignKey = null;     // the name of a key file already found to belong to another vault
+    let suspect = null;        // a base found missing once, waiting to be looked for again: { sig, ripe, handle }
+    let laterStreak = 0;       // checks in a row the database could not serve
+    let laterThisCheck = false;
 
     const changeListeners = new Set();
     const appliedListeners = new Set();
+    const applyingListeners = new Set();
     let lastTold = '';
 
     // One thing at a time: every check and every action the person starts waits its turn here.
@@ -1033,25 +1144,32 @@
       try { return gate ? gate() === true : true; } catch (_) { return false; }
     }
 
-    // Whether this device holds no data at all (only asked of a device that has never synced:
-    // an empty one receives the cloud copy without being asked). It leans towards "not empty":
-    // the five counts the restore preview shows must all be zero, and so must grants, the one
-    // kind of record a person can add that those five do not count (asked only of a database
-    // that can be asked). "Cannot tell" is answered "it holds data": then the person is asked,
-    // and nothing is replaced.
-    function localEmpty() {
+    // Whether this device holds any data: one of the five counts the restore preview shows is not
+    // zero, or there is a grant (the one kind of record a person can add that those five do not
+    // count; asked only of a database that can be asked). "Cannot tell" is answered "it holds
+    // data": then the person is asked, and nothing is replaced.
+    function holdsData() {
       try {
         const s = db.liveSummary();
         const counts = s && s.counts;
-        if (!isPlainObject(counts)) return false;
+        if (!isPlainObject(counts)) return true;
         const values = Object.values(counts);
-        if (!values.length || !values.every((n) => n === 0)) return false;
+        if (!values.length || !values.every((n) => n === 0)) return true;
         if (typeof db.row === 'function') {
           const r = db.row('SELECT COUNT(*) AS c FROM grants');
-          if (!r || Number(r.c) !== 0) return false;
+          if (!r || Number(r.c) !== 0) return true;
         }
-        return true;
-      } catch (_) { return false; }
+        return false;
+      } catch (_) { return true; }
+    }
+
+    // Whether this device is an installation nobody has changed: no data, AND a save counter of 0.
+    // (A device where only Settings were configured holds no records, but its counter moved: it is
+    // not empty, and it is asked before anything replaces those Settings.) Only an empty device
+    // receives the cloud copy without being asked when it joins.
+    function localEmpty() {
+      if (holdsData()) return false;
+      try { return db.localRev() === 0; } catch (_) { return false; }
     }
 
     /* ---------------------------------------------------------------- what the screen is told */
@@ -1066,7 +1184,7 @@
         deviceName: st ? st.deviceName : '',
         adapterId: adapter.id,
         lastSyncedAt: st ? st.lastSyncedAt : null,
-        error: problem ? { code: problem.code, message: problem.message } : null,
+        error: problem ? { ...problem } : null,
         conflict: phase === 'conflict' && question ? JSON.parse(JSON.stringify(question.info)) : null,
       };
     }
@@ -1083,9 +1201,19 @@
       }
     }
 
+    // Tells the listeners of a set, each with its own copy; one that throws stops nothing.
+    function announce(set, info) {
+      for (const fn of Array.from(set)) {
+        try { fn({ ...info }); } catch (_) { /* a listener's own fault */ }
+      }
+    }
+
     function setPhase(p, err) {
       phase = p;
-      problem = err ? { code: cap(String(err.code || 'failed'), 40), message: cap(String(err.message || ''), 300) || 'Sync could not finish.' } : null;
+      if (!err) { problem = null; return; }
+      problem = { code: cap(String(err.code || 'failed'), 40), message: cap(String(err.message || ''), 300) || 'Sync could not finish.' };
+      if (typeof err.deviceName === 'string') problem.deviceName = cap(err.deviceName, 80);
+      if (typeof err.app === 'string') problem.app = cap(err.app, 20);
     }
 
     const errorOf = (e) => ({
@@ -1094,20 +1222,36 @@
       message: (e && typeof e.message === 'string' && e.message) || 'Sync could not finish.',
     });
 
+    // The database could not serve this check (a save still running, slow or failing). Once is a
+    // busy moment, not a state to show: what was not sent is still "not sent", and the next check
+    // tries again. But LATER_LIMIT checks in a row mean that nothing this device changes can be
+    // saved or sent, and the screen must not go on saying "Synced".
+    function later() {
+      laterThisCheck = true;
+      laterStreak += 1;
+      if (laterStreak >= LATER_LIMIT) setPhase('error', { code: 'cannot-save', message: SAYS['cannot-save'] });
+    }
+
     // How a check ends when something went wrong. Signed out and offline are ordinary states, not
     // faults: the app keeps working on its own data and the next check picks up where this one
     // stopped. Nothing here touches what is stored.
     function fail(e) {
       if (e === CANCELLED || isReadOnlyError(e)) return;
-      // The database is busy saving: not a state to show. What was not sent is still "not sent".
-      if (isLater(e)) return;
+      if (isLater(e)) { later(); return; }
       if (e && e.kind === 'auth') setPhase('needs-sign-in', errorOf(e));
       else if (e && e.kind === 'offline') setPhase('offline', errorOf(e));
       else setPhase('error', errorOf(e));
     }
 
+    function clearSuspect() {
+      if (suspect && suspect.handle !== null) timers.clear(suspect.handle);
+      suspect = null;
+    }
+
     function forgetDownloads() {
-      question = null; ready = null; blockedTip = null;
+      question = null;
+      copies.clear();
+      clearSuspect();
     }
 
     function needRejoin(code, message) {
@@ -1136,6 +1280,8 @@
         else { st = v; keys = usable; broken = false; }
       }
       loaded = true;
+      // What was learnt about the folder belongs to one vault.
+      if (keys && keys.vaultId !== cacheVault) { copies.clear(); codes.clear(); badFiles.clear(); question = null; cacheVault = keys.vaultId; }
       const wasBadState = phase === 'needs-rejoin' && problem && problem.code === 'bad-state';
       if (broken) {
         if (!wasBadState) needRejoin('bad-state', SAYS['bad-state']);
@@ -1179,8 +1325,6 @@
     async function saveState(next) {
       checkpoint();
       await db.syncStore.set(STATE_KEY, next);
-      // A copy waiting for the gate was fetched for the old base; it is fetched again if needed.
-      if (!st || st.base !== next.base) ready = null;
       st = next;
     }
 
@@ -1245,12 +1389,101 @@
       return true;
     }
 
+    // A reset of the cloud copy from this device that could not remove every old file: the rest
+    // are removed now, oldest copy first, before anything is decided. (An old copy left in the
+    // folder would look like another device's newest copy.) A failure ends the check; the next one
+    // carries on where this one stopped.
+    async function finishReset(folder) {
+      const left = st.resetLeft;
+      if (!left || !left.length) return;
+      for (const name of left) {
+        checkpoint();
+        await removeName(folder, name);
+      }
+      await saveState({ ...st, resetLeft: null });
+    }
+
+    /* ---------------------------------------------------------------- attachments */
+
+    // An attachment's name in the folder: a code made from its real name with the vault's second
+    // key, so the provider never sees the real name, and the same attachment has the same code
+    // from every device: one look at the listing says whether it is already there.
+    async function codeOf(storageKey) {
+      if (keys.vaultId !== cacheVault) { copies.clear(); codes.clear(); badFiles.clear(); cacheVault = keys.vaultId; }
+      if (!codes.has(storageKey)) codes.set(storageKey, file(await fileCode(keys, storageKey)));
+      return codes.get(storageKey);
+    }
+
+    // The attachments this device's database refers to now (stored here or not).
+    function referencedNow() {
+      const list = db.referencedUploadNames();
+      if (!Array.isArray(list) || !list.every((u) => typeof u === 'string' && u)) throw syncError('bad-port', 'The database did not say which attached files it refers to.');
+      return Array.from(new Set(list));
+    }
+
+    // Uploads one attachment stored on this device. False when it is no longer stored here (the
+    // person removed it a moment ago): nothing to send.
+    async function putAttachment(folder, ctx, storageKey, fileName) {
+      const blob = await db.getUpload(storageKey);
+      if (!blob || typeof blob.arrayBuffer !== 'function') return false;
+      const sealedFile = await seal(keys, fileName, { format: FILE_FORMAT, key: storageKey, type: cap(blob.type, 200) }, new Uint8Array(await blob.arrayBuffer()));
+      checkpoint();
+      const fileRef = await cloud('put', fileName, sealedFile);
+      ctx.sentFiles.add(fileName);
+      folder.add(fileName, fileRef, sealedFile.length);
+      return true;
+    }
+
+    // Downloads one attachment and opens it, or null when the folder does not have it or it does
+    // not open. Its name in the folder is the code of its real name, and the real name is sealed
+    // inside it: a file put under another attachment's code is refused. A file that does not open
+    // is remembered and not downloaded again; it is never deleted, and it never stops a receive
+    // (the attachment is then simply one that is missing, as if the folder did not have it).
+    async function fetchAttachment(folder, storageKey, fileName) {
+      const refs = folder.refs(fileName);
+      if (!refs.length) return null;
+      const mark = fileName + '\n' + String(refs[0]);
+      if (badFiles.has(mark)) return null;
+      const raw = await cloud('get', refs[0]);
+      let o;
+      try { o = await open(keys, fileName, raw); } catch (_) { badFiles.add(mark); return null; }
+      if (o.header.format !== FILE_FORMAT || o.header.key !== storageKey) { badFiles.add(mark); return null; }
+      return new Blob([o.payload], { type: cap(o.header.type, 200) });
+    }
+
+    // Brings this device's attachments in line with its database, from what is true right now
+    // (nothing written down can be lost). Runs at the start of every check:
+    //   • every attachment the database refers to that is stored here and not in the folder goes
+    //     up, even when nothing else needs sending (a file stored a moment after its record was
+    //     sent would otherwise never reach the other devices);
+    //   • every one it refers to that is not stored here is fetched, if the folder has it (the
+    //     tab died after a received copy's data was stored and before its attachments were);
+    //   • one that is in neither place is left alone: it is not an error and blocks nothing.
+    // Nothing is ever deleted here.
+    async function keepAttachments(folder, ctx) {
+      const referenced = referencedNow();
+      if (!referenced.length) return;
+      const here = new Set(await db.listUploadNames());
+      for (const storageKey of referenced) {
+        const fileName = await codeOf(storageKey);
+        if (here.has(storageKey)) {
+          if (!folder.has(fileName) && !ctx.sentFiles.has(fileName)) await putAttachment(folder, ctx, storageKey, fileName);
+        } else {
+          const blob = await fetchAttachment(folder, storageKey, fileName);
+          if (!blob) continue;
+          checkpoint();
+          await db.saveUpload(storageKey, blob);
+        }
+      }
+    }
+
     /* ---------------------------------------------------------------- one check */
 
     // One check: read what is stored, list the folder once, make sure the folder is still this
     // device's vault, then decide and act. It never throws; how it ended is in the state.
     async function cycleOnce() {
-      if (!(await settleStore())) { tell(); return; }
+      laterThisCheck = false;
+      if (!(await settleStore())) { later(); tell(); return; }
       try { await load(); } catch (e) { setPhase('error', errorOf(e)); tell(); return; }
       if (!runnable()) { tell(); return; }
       activity = 'checking';
@@ -1259,11 +1492,22 @@
         if (!signedIn) await signIn(false);
         const folder = await listFolder();
         if (await checkKey(folder)) {
-          await finishAttachments(folder);
-          await rounds(folder, { sentFiles: new Set() });
+          await finishReset(folder);
+          const ctx = { sentFiles: new Set() };
+          await keepAttachments(folder, ctx);
+          await rounds(folder, ctx);
         }
       } catch (e) { fail(e); }
-      finally { activity = null; tell(); }
+      finally {
+        // The database served this whole check: a "cannot save" warning from earlier checks no
+        // longer holds.
+        if (!laterThisCheck) {
+          laterStreak = 0;
+          if (phase === 'error' && problem && problem.code === 'cannot-save') setPhase('synced');
+        }
+        activity = null;
+        tell();
+      }
     }
 
     // Decide, act, and where the action says so decide again (after taking up this device's own
@@ -1300,20 +1544,43 @@
       return { unsaved, rev, input: { base: st.base, baseSeq: st.baseSeq, changed, pending: st.pending ? st.pending.id : null, localEmpty: localEmpty() } };
     }
 
-    async function decideAndAct(folder, ctx) {
+    // The decision rule's answer, with what this engine has already learnt about the newest copy
+    // it would receive: one that does not open, or one that would leave this device with no data
+    // at all while it holds some, is a question for the person and never a receive.
+    // `d` is null when the stored state cannot be used.
+    function decideNow(folder) {
       const local = deviceNow();
       let d;
-      try { d = decide(folder.names(), local.input); }
-      catch (_) { needRejoin('bad-state', SAYS['bad-state']); return null; }
+      try { d = decide(folder.names(), local.input); } catch (_) { return { d: null, local }; }
+      if (d.action === 'pull') {
+        const c = copies.get(d.tip);
+        if (c && c.unreadable) d = { action: 'conflict', reason: 'unreadable', tips: [d.tip] };
+        else if (c && c.empty === true && holdsData()) d = { action: 'conflict', reason: 'would-empty', tips: [d.tip] };
+      }
+      return { d, local };
+    }
+
+    // Forgets the downloaded copies that are no longer among the newest (what they hold is not
+    // needed any more, and they can be large).
+    function trimCopies(folder) {
+      const tips = new Set(tipNames(folder.names()));
+      for (const name of Array.from(copies.keys())) if (!tips.has(name)) copies.delete(name);
+    }
+
+    async function decideAndAct(folder, ctx) {
+      if (!(await checkPending(folder))) return 'again';
+      trimCopies(folder);
+      const { d, local } = decideNow(folder);
+      if (!d) { needRejoin('bad-state', SAYS['bad-state']); return null; }
 
       switch (d.action) {
         case 'idle':
+          clearSuspect();
           // Nothing to do by the counter, but something is still on its way to storage. Let it be
           // saved: if that moves the counter it was a person's change, and it is sent now rather
-          // than left for later. If the database cannot save right now, a later check will.
+          // than left for later. A database that cannot save right now ends the check (see later).
           if (local.unsaved) {
-            let shot = null;
-            try { shot = await db.snapshot(); } catch (e) { if (!isLater(e)) throw e; }
+            const shot = await db.snapshot();
             if (shot && isRev(shot.rev) && shot.rev !== st.syncedRev) return 'again';
           }
           await dropOwed();
@@ -1321,12 +1588,15 @@
           setPhase('synced');
           return null;
         case 'adopt':
+          clearSuspect();
           await adoptOwnUpload(d.tip);
           return 'again';
         case 'push':
+          clearSuspect();
           await dropOwed();
           return send(folder, ctx, d.parents, d.seq, false);
         case 'pull':
+          clearSuspect();
           await dropOwed();
           return receive(folder, d.tip, local.rev);
         case 'conflict':
@@ -1342,11 +1612,29 @@
       if (st.owed) await saveState({ ...st, owed: null });
     }
 
-    // This device's own upload that it never heard back about is in the folder: it holds exactly
-    // what this device had at the save counter written down beside it. So it becomes the base,
-    // with nothing downloaded. Whatever was changed after that counter is still "changed", and the
-    // next decision sends it. (The copy need not be the newest: another device may already have
-    // built on it. The next decision deals with that too.)
+    // This device's own upload that it never heard back about is in the folder. It is taken as sent
+    // only if the folder holds it at exactly the size that was uploaded: a provider may keep a file
+    // whose upload was cut off part-way, and such a copy opens nowhere, so taking it as sent would
+    // leave this device saying "Synced" while its change is readable nowhere else. A copy of its own
+    // at another size (or one noted before sizes were written down) is removed, which is safe because
+    // only this device made it, and the change, still not sent, goes up again under a new name.
+    // Returns false when it removed one (decide again).
+    async function checkPending(folder) {
+      const p = st.pending;
+      if (!p || p.id === st.base || !folder.has(p.name)) return true;
+      const sizes = folder.sizes(p.name);
+      if (p.size !== null && sizes.length > 0 && sizes.every((n) => n === p.size)) return true;
+      checkpoint();
+      await removeName(folder, p.name);
+      await saveState({ ...st, pending: null });
+      return false;
+    }
+
+    // This device's own upload that it never heard back about is in the folder, whole (see
+    // checkPending): it holds exactly what this device had at the save counter written down beside
+    // it. So it becomes the base, with nothing downloaded. Whatever was changed after that counter
+    // is still "changed", and the next decision sends it. (The copy need not be the newest: another
+    // device may already have built on it. The next decision deals with that too.)
     async function adoptOwnUpload(tipName) {
       const s = parseSnap(tipName);
       const p = st.pending;
@@ -1359,24 +1647,22 @@
     // Sends this device's data as a new copy.
     //
     // The order is the whole point:
-    //   1. Take the database as it is saved now, with the save counter it belongs to.
-    //   2. Upload any attachment the folder does not have yet. Attachments go FIRST, so that a
-    //      copy in the folder never refers to a file that is not there.
-    //   3. Write down, on the device, the name of the copy about to be uploaded ("pending").
+    //   1. Take the database as it is saved now, with the save counter it belongs to and the list
+    //      of attachments those bytes refer to.
+    //   2. Upload every one of those attachments that is stored here and not in the folder yet.
+    //      Attachments go FIRST, so that a copy in the folder refers to a file that is there
+    //      whenever any device has it. One that is not stored here never stops the send.
+    //   3. Write down, on the device, the name and size of the copy about to be uploaded ("pending").
     //   4. Upload the copy.
     //   5. Only now record it as the base and its counter as "sent", and forget "pending".
     //   6. Remove copies that are too old to matter.
     // If the tab dies after 3, nothing is in the folder and the note is harmless. If it dies after
-    // 4, the next check finds a copy with the noted name and takes it as its own (adoptOwnUpload)
-    // instead of mistaking it for another device's. If the upload fails, step 5 never happens, so
-    // the changes are still "not sent" and go out with the next check. The note is left in place
-    // on purpose: an upload can fail on this side and still have arrived.
+    // 4, the next check finds a copy with the noted name and size and takes it as its own
+    // (adoptOwnUpload) instead of mistaking it for another device's. If the upload fails, step 5
+    // never happens, so the changes are still "not sent" and go out with the next check. The note
+    // is left in place on purpose: an upload can fail on this side and still have arrived.
     async function send(folder, ctx, parents, seq, settling) {
       checkpoint();
-      // A copy sent now would list only the attachments that are here (see finishAttachments).
-      // Every check finishes that job first, so this is never reached; it is here so that it
-      // stays that way.
-      if (st.uploadsDue) throw syncError('attachments-due', 'Attached files of the last received copy are still missing on this device. Nothing was sent.');
       activity = 'sending';
       tell();
       const shot = await db.snapshot();
@@ -1400,21 +1686,17 @@
         return null;
       }
 
-      // Step 2. An attachment's name in the folder is a code made from its real name with the
-      // vault's second key, so the provider never sees the real name, and the same attachment has
-      // the same code from every device: one look at the listing says whether it is already there.
+      // Step 2. An attachment that this copy refers to but that is not stored here is not this
+      // device's to send (another device holds it, or it is still being stored): the copy lists
+      // it all the same, so no device ever takes the copy to mean the attachment was deleted.
+      const referenced = Array.from(new Set(shot.uploads));
+      const here = new Set(await db.listUploadNames());
       let sent = 0;
-      for (const storageKey of shot.uploads) {
-        const fileName = file(await fileCode(keys, storageKey));
+      for (const storageKey of referenced) {
+        if (!here.has(storageKey)) continue;
+        const fileName = await codeOf(storageKey);
         if (folder.has(fileName) || ctx.sentFiles.has(fileName)) continue;
-        const blob = await db.getUpload(storageKey);
-        if (!blob || typeof blob.arrayBuffer !== 'function') throw syncError('attachment-unreadable', 'An attached file could not be read on this device.');
-        const sealedFile = await seal(keys, fileName, { format: FILE_FORMAT, key: storageKey, type: cap(blob.type, 200) }, new Uint8Array(await blob.arrayBuffer()));
-        checkpoint();
-        const fileRef = await cloud('put', fileName, sealedFile);
-        ctx.sentFiles.add(fileName);
-        folder.add(fileName, fileRef);
-        sent++;
+        if (await putAttachment(folder, ctx, storageKey, fileName)) sent++;
       }
       // Attachments can take long to go up, and another device may have sent in the meantime.
       // Look at the folder again and decide again, so the copy is made from what is there now.
@@ -1423,29 +1705,29 @@
       const id = makeId();
       const name = names.snap({ seq, id, parents });
       const packed = await compress(bytes);
-      const header = { format: SNAP_FORMAT, app: appVersion, device: { id: st.deviceId, name: st.deviceName }, at: nowIso(), gzip: !!packed, uploads: shot.uploads.slice() };
+      const header = { format: SNAP_FORMAT, app: appVersion, device: { id: st.deviceId, name: st.deviceName }, at: nowIso(), gzip: !!packed, uploads: referenced };
       const sealed = await seal(keys, name, header, packed || bytes);
 
-      await saveState({ ...st, pending: { id, seq, rev: shot.rev, name } });          // step 3
+      await saveState({ ...st, pending: { id, seq, rev: shot.rev, name, size: sealed.length } });       // step 3
       checkpoint();
-      const ref = await cloud('put', name, sealed);                                    // step 4
+      const ref = await cloud('put', name, sealed);                                                      // step 4
       await saveState({ ...st, base: id, baseSeq: seq, syncedRev: shot.rev, pending: null, owed: null, lastSyncedAt: nowIso() });   // step 5
-      folder.add(name, ref);
+      folder.add(name, ref, sealed.length);
       question = null;
       setPhase('synced');
-      await cleanUp(folder);                                                           // step 6
+      await cleanUp(folder);                                                                             // step 6
       // The person kept working while the copy went up: send again.
       if (db.hasUnsavedChanges() === true || db.localRev() !== st.syncedRev) rerun = true;
       return null;
     }
 
-    // Removes copies more than 20 steps behind the newest one. Oldest first, and at the first
-    // removal that fails the cleanup stops: removing a newer copy while an older one is still
+    // Removes copies more than KEEP_COPIES steps behind the newest one. Oldest first, and at the
+    // first removal that fails the cleanup stops: removing a newer copy while an older one is still
     // there would make the older one look like a second "newest copy" to the other devices.
     // A failure here is not a sync failure; the next send tries again.
     async function cleanUp(folder) {
       let old;
-      try { old = prunable(folder.names(), KEEP_COPIES); } catch (_) { return; }
+      try { old = prunable(folder.names()); } catch (_) { return; }
       for (const name of old) {
         if (stopping > 0 || isReadOnly()) return;
         try { await removeName(folder, name); } catch (_) { return; }
@@ -1454,86 +1736,57 @@
 
     /* ---------------------------------------------------------------- receive */
 
-    // Downloads one copy and opens it. Nothing here changes the device.
-    //   A file that does not open (altered, cut short, sealed with other keys, not ours) throws:
-    //   it is never applied and never deleted.
-    //   A copy from a newer app is returned marked `needsAppUpdate`, and is read no further.
-    async function fetchCopy(folder, name) {
+    // Downloads one copy and opens it, once: what is learnt is kept by name (what a name in the
+    // folder holds never changes), so nothing is downloaded twice. Nothing here changes the device.
+    // A failure to reach the cloud is thrown; anything wrong with the copy itself is recorded on it:
+    //   unreadable      it does not open (altered, cut short, sealed with other keys, not ours), its
+    //                   header is not the shape this app writes, or its data cannot be unpacked.
+    //                   It is never applied and never deleted.
+    //   needsAppUpdate  a newer app wrote it; it is read no further.
+    async function openCopy(folder, name) {
+      const known = copies.get(name);
+      if (known) return known;
       const s = parseSnap(name);
       const refs = folder.refs(name);
       if (!s || !refs.length) throw syncError('copy-missing', 'The newest copy is no longer in the cloud folder.');
       const raw = await cloud('get', refs[0]);
-      let opened;
-      try { opened = await open(keys, name, raw); }
-      catch (e) { throw syncError(e && e.code === 'bad-format' ? 'bad-format' : 'tampered', 'The newest copy in the cloud folder cannot be opened. It was not applied.'); }
-      const header = readSnapHeader(opened.header);
-      if (!header) throw syncError('bad-format', 'The newest copy in the cloud folder is not in a form this app can read. It was not applied.');
-      const needsAppUpdate = header.tooNew || isNewerApp(header.app, appVersion);
-      let bytes = null;
-      if (!needsAppUpdate) bytes = header.gzip ? await decompress(opened.payload) : opened.payload;
-      return { tip: name, id: s.id, seq: s.seq, header, bytes, needsAppUpdate, addUploads: new Map() };
+      const c = { tip: name, id: s.id, seq: s.seq, header: null, bytes: null, needsAppUpdate: false, unreadable: false, summary: null, empty: null, addUploads: new Map() };
+      try {
+        const opened = await open(keys, name, raw);
+        const header = readSnapHeader(opened.header);
+        if (!header) c.unreadable = true;
+        else {
+          c.header = header;
+          c.needsAppUpdate = header.tooNew || isNewerApp(header.app, appVersion);
+          if (!c.needsAppUpdate) c.bytes = header.gzip ? await decompress(opened.payload) : opened.payload;
+        }
+      } catch (_) { c.unreadable = true; c.bytes = null; }
+      copies.set(name, c);
+      return c;
     }
 
-    // Downloads one attachment and opens it. Its name in the folder is the code of its real name,
-    // and the real name is sealed inside it: a file put under another attachment's code is refused.
-    async function fetchAttachment(folder, storageKey) {
-      const fileName = file(await fileCode(keys, storageKey));
-      const refs = folder.refs(fileName);
-      if (!refs.length) throw syncError('attachment-missing', 'An attached file is missing from the cloud folder. The copy was not applied.');
-      const raw = await cloud('get', refs[0]);
-      let o;
-      try { o = await open(keys, fileName, raw); }
-      catch (_) { throw syncError('tampered', 'An attached file in the cloud folder cannot be opened. The copy was not applied.'); }
-      if (o.header.format !== FILE_FORMAT || o.header.key !== storageKey) throw syncError('tampered', 'An attached file in the cloud folder is not the one its name says. The copy was not applied.');
-      return new Blob([o.payload], { type: cap(o.header.type, 200) });
+    // What a copy holds, in the five counts the restore preview shows; a copy whose bytes are not a
+    // database the app can open is unreadable.
+    async function summarize(c) {
+      if (c.summary || c.unreadable || c.needsAppUpdate) return;
+      try { c.summary = await db.inspectBytes(c.bytes); } catch (_) { c.unreadable = true; c.bytes = null; }
     }
 
-    // Downloads the attachments a copy lists that this device does not have. Those already here
-    // are left alone; nothing is downloaded twice. A listed attachment that is neither here nor in
-    // the folder stops the receive: applying the copy without it would later make this device
-    // tell the others that the attachment no longer exists. Returns the names stored here now.
-    async function fetchAttachments(folder, got) {
+    // Downloads the attachments a copy refers to that this device does not have, when the folder
+    // has them. Those already here are left alone; nothing is downloaded twice. One that is in
+    // neither place does not stop the receive: it is fetched by a later check if it ever appears.
+    async function fetchAttachments(folder, c) {
       const here = new Set(await db.listUploadNames());
-      for (const storageKey of got.header.uploads) {
-        if (here.has(storageKey) || got.addUploads.has(storageKey)) continue;
-        got.addUploads.set(storageKey, await fetchAttachment(folder, storageKey));
+      for (const storageKey of c.header.uploads) {
+        if (here.has(storageKey) || c.addUploads.has(storageKey)) continue;
+        const blob = await fetchAttachment(folder, storageKey, await codeOf(storageKey));
+        if (blob) c.addUploads.set(storageKey, blob);
       }
-      return here;
     }
 
-    // Finishes a receive whose attachments were left half done.
-    //
-    // The database stores a received copy in two steps: first the data, the save counter and this
-    // engine's state, all together; then the attachments (new ones written, old ones removed). A
-    // tab that dies between the two has the new data without its new attachments. A copy sent from
-    // that state would list only the attachments that are here, and every other device would take
-    // that to mean the missing ones were deleted. So the names are written down with the data
-    // (`uploadsDue`), and this runs at the start of every check, BEFORE anything is decided or
-    // sent: what is still needed is downloaded and stored, what was to go is removed, and only
-    // then is the note cleared. Until it succeeds, nothing is sent from this device.
-    //
-    // `drop` holds exactly the names that were here when the copy was applied and are not part of
-    // it. Nothing else is ever removed, so an attachment the person added since is safe.
-    async function finishAttachments(folder) {
-      const due = st.uploadsDue;
-      if (!due) return;
-      const here = new Set(await db.listUploadNames());
-      for (const storageKey of due.need) {
-        if (here.has(storageKey)) continue;
-        const blob = await fetchAttachment(folder, storageKey);
-        checkpoint();
-        await db.saveUpload(storageKey, blob);
-      }
-      for (const storageKey of due.drop) {
-        if (!here.has(storageKey)) continue;
-        checkpoint();
-        await db.deleteUpload(storageKey);
-      }
-      await saveState({ ...st, uploadsDue: null });
-    }
-
-    // Replaces the local database with a downloaded copy. Returns false when the database refused
-    // because something changed locally in the meantime.
+    // Replaces the local database with a downloaded copy. Answers 'applied', or, when the database
+    // refused and nothing was touched: 'local-changed' (something changed locally in the meantime)
+    // or 'not-allowed' (the app said "not now" at the instant of the swap).
     //
     // The new state (this copy is now the base; the counter the database will have is "sent") is
     // handed to the database to store IN THE SAME STEP as the data, so there is never a moment
@@ -1543,67 +1796,89 @@
     // that number: then the person changed something in the meantime, nothing is replaced, and
     // the decision is made again. (Writes of the app's own that do not move the counter do not
     // make it refuse.)
-    // `here` is the set of attachment names stored on the device now.
-    async function apply(got, here, expectRev, owed) {
-      const wanted = new Set(got.header.uploads);
+    // `gated`: the app's gate is asked AGAIN by the database itself, in the very step that swaps
+    // the databases (`allow`). Asked only before the replace starts, a dialog opened during the
+    // several steps the database takes to prepare would have the data replaced under it.
+    // The attachments the copy does NOT refer to are deleted (and only those): `uploadNames` is the
+    // copy's own list. The screen is told at the instant of the swap (onApplying) and again when the
+    // replace has finished or was put back (onApplied, with `ok`), so it can block input in between.
+    async function apply(c, expectRev, owed, gated) {
+      const here = new Set(await db.listUploadNames());
+      const wanted = new Set(c.header.uploads);
       const addUploads = new Map();
-      for (const [k, v] of got.addUploads) if (wanted.has(k) && !here.has(k)) addUploads.set(k, v);
-      const drop = Array.from(here).filter((name) => !wanted.has(name));
-      // See finishAttachments: what the database still has to do after it has stored the data.
-      const uploadsDue = addUploads.size || drop.length ? { need: Array.from(addUploads.keys()), drop } : null;
-      const stateFor = (rev) => ({ ...st, base: got.id, baseSeq: got.seq, syncedRev: rev, pending: null, owed, uploadsDue, lastSyncedAt: nowIso() });
-      let next = null;
-      const opts = { uploadNames: got.header.uploads.slice(), addUploads, alsoSet: (rev) => { next = stateFor(rev); return { [STATE_KEY]: next }; } };
+      for (const [k, v] of c.addUploads) if (wanted.has(k) && !here.has(k)) addUploads.set(k, v);
+      const stateFor = (rev) => ({ ...st, base: c.id, baseSeq: c.seq, syncedRev: rev, pending: null, owed, lastSyncedAt: nowIso() });
+      const told = { deviceName: c.header.device.name, at: c.header.at };
+      let next = null; let swapped = false; let reverted = false;
+      const opts = {
+        uploadNames: c.header.uploads.slice(),
+        addUploads,
+        alsoSet: (rev) => { next = stateFor(rev); return { [STATE_KEY]: next }; },
+        onSwap: () => { swapped = true; announce(applyingListeners, told); },
+        onRevert: () => { reverted = true; },
+      };
+      if (gated) opts.allow = () => gateOpen();
       if (expectRev !== null) opts.expectRev = expectRev;
       checkpoint();
       // A replace that fails for any other reason has put everything back as it was (the database
       // does that itself), so the error simply ends this check: `st` is not touched, and nothing
       // more is written by this check. See settleStore for the one trace such a failure can leave.
       let res;
-      try { res = await db.replaceDatabase(got.bytes, opts); }
+      try { res = await db.replaceDatabase(c.bytes, opts); }
       catch (e) {
-        if (e && e.code === 'local-changed') return false;
+        if (swapped) announce(appliedListeners, { ...told, ok: false });
+        if (e && e.code === 'local-changed') return 'local-changed';
+        if (e && e.code === 'not-allowed') return 'not-allowed';
         throw e;
+      }
+      if (reverted) {
+        announce(appliedListeners, { ...told, ok: false });
+        throw syncError('reverted', 'The received copy could not be stored and was put back.');
       }
       if (next && isRev(next.syncedRev)) st = next;
       else {
         // A database that did not ask for the state: store it now, from the counter it reports.
         if (!res || !isRev(res.rev)) throw syncError('bad-port', 'The database did not report its save counter.');
-        next = { ...stateFor(res.rev), uploadsDue: null };
+        next = stateFor(res.rev);
         await db.syncStore.set(STATE_KEY, next);
         st = next;
       }
       forgetDownloads();
       setPhase('synced');
-      const told = { deviceName: got.header.device.name, at: got.header.at };
-      for (const fn of Array.from(appliedListeners)) {
-        try { fn({ ...told }); } catch (_) { /* a listener's own fault */ }
-      }
-      // The replace came back, so the attachments are in place. Clearing the note is tidying up,
-      // not part of the receive: if it cannot be written now, the next check finds nothing left
-      // to do and clears it then.
-      if (st.uploadsDue) {
-        try { await saveState({ ...st, uploadsDue: null }); } catch (_) { /* cleared by the next check */ }
-      }
-      return true;
+      announce(appliedListeners, { ...told, ok: true });
+      return 'applied';
     }
 
     // Receives the newest copy: only reached when this device has nothing unsent.
     async function receive(folder, tipName, rev) {
-      if (blockedTip === tipName) { setAppUpdate(); return null; }
+      // A copy already known to need a newer app is not looked at again (and nothing flickers).
+      const known = copies.get(tipName);
+      if (known && known.needsAppUpdate) { setAppUpdate(known.header); return null; }
       activity = 'receiving';
       tell();
-      let got = ready && ready.tip === tipName ? ready : null;
-      if (!got) {
-        got = await fetchCopy(folder, tipName);
-        if (got.needsAppUpdate) { blockedTip = tipName; setAppUpdate(); return null; }
-        ready = got;
+      const c = await openCopy(folder, tipName);
+      // A copy that does not open: decide again, and the decision becomes a question (decideNow)
+      // in which this device's data can be kept. Never an error on every check with no way out.
+      if (c.unreadable) return 'again';
+      if (c.needsAppUpdate) { setAppUpdate(c.header); return null; }
+      // A copy that would leave this device with no data at all, while it holds some, is never
+      // applied without asking (Clear All Data on another device, say): decide again, and the
+      // decision becomes a question (decideNow). A device that holds no data receives it as usual.
+      if (holdsData()) {
+        await summarize(c);
+        if (c.unreadable) return 'again';
+        c.empty = summaryEmpty(c.summary);
+        if (c.empty) return 'again';
       }
-      const here = await fetchAttachments(folder, got);
+      await fetchAttachments(folder, c);
       // The app says when replacing the database is safe (no dialog open, no command running).
       // Until then the copy waits, already downloaded, and the screen says an update is ready.
       if (!gateOpen()) { setPhase('update-ready'); return null; }
-      if (await apply(got, here, rev, null)) return null;
+      const r = await apply(c, rev, null, true);
+      if (r === 'applied') return null;
+      // The app said "not now" at the instant of the swap: the copy waits, as above, and a poke
+      // from the app tries again.
+      if (r === 'not-allowed') { setPhase('update-ready'); return null; }
       // The database refused. If the save counter moved, a person changed something: decide again
       // (it is now a conflict). If it did not, the database refused because something is still
       // unsaved that it could not save just now: asking again at once would only be refused
@@ -1612,31 +1887,62 @@
       return 'again';
     }
 
-    function setAppUpdate() {
-      setPhase('needs-app-update', { code: 'app-update', message: 'Update the app on this device to keep syncing: the newest copy was written by a newer version.' });
+    function setAppUpdate(header) {
+      setPhase('needs-app-update', {
+        code: 'app-update',
+        message: 'Update the app on this device to keep syncing: the newest copy was written by a newer version.',
+        deviceName: header ? header.device.name : '', app: header ? header.app : '',
+      });
     }
 
     /* ---------------------------------------------------------------- conflict */
 
     const conflictSig = (d) => d.reason + '|' + (st.base || '') + '|' + d.tips.join(',');
 
-    // Both sides changed, or two devices sent at once: the person is asked. Nothing is sent and
-    // nothing is replaced while the question stands. The only exception is a question the person
-    // has ALREADY answered on this device (`owed`): if the folder still shows exactly the newest
-    // copies they answered about, the copy that settles it is sent without asking again. If the
-    // folder shows anything else (another device sent since), the answer no longer covers what is
-    // there: it is forgotten, and the question is asked again.
+    // Both sides changed, two devices sent at once, the base went missing, the newest copy cannot
+    // be opened or would empty this device: the person is asked. Nothing is sent and nothing is
+    // replaced while the question stands.
+    //
+    // A question the person has ALREADY answered on this device (`owed`) is not asked again: if the
+    // folder still shows exactly the newest copies they answered about, the copy that settles it is
+    // sent. If the folder shows anything else (another device sent since), the answer no longer
+    // covers what is there: it is forgotten, and the question is asked again.
+    //
+    // A question that arises only because this device's base is not in the folder (CONFIRM_FIRST)
+    // is not asked on the first sighting: a listing that is only behind looks exactly the same. The
+    // folder is looked at again CONFIRM_DELAY_MS later, and the person is asked only if the second
+    // look agrees. Meanwhile nothing is sent or received.
     async function onConflict(folder, ctx, d) {
       const tipIds = sortedIds(d.tips.map((n) => parseSnap(n).id));
       if (st.owed && sameIds(st.owed, tipIds)) {
+        clearSuspect();
         // The copy that settles a conflict names every newest copy as its parent, so afterwards
         // there is one newest copy again and every other device receives it without being asked.
         const all = folder.names();
         return send(folder, ctx, tipIds.length ? mergeParents(all) : [ROOT_PARENT], nextSeq(all), true);
       }
       await dropOwed();
+      const sig = conflictSig(d);
+      if (CONFIRM_FIRST.has(d.reason) && !(question && question.sig === sig)) {
+        if (!suspect || suspect.sig !== sig) { armSuspect(sig); return null; }
+        if (!suspect.ripe) return null;
+      }
+      clearSuspect();
       await showConflict(folder, d);
       return null;
+    }
+
+    // Starts the wait before a base that went missing is looked for again.
+    function armSuspect(sig) {
+      clearSuspect();
+      const s = { sig, ripe: false, handle: null };
+      s.handle = timers.set(() => {
+        s.handle = null;
+        if (suspect !== s) return;
+        s.ripe = true;
+        request();
+      }, CONFIRM_DELAY_MS);
+      suspect = s;
     }
 
     function mineNow() {
@@ -1649,46 +1955,64 @@
       return { deviceName: st.deviceName, counts, newestBooking };
     }
 
-    // Builds what the conflict dialog shows: this device's side from the live database, the other
-    // side from the newest copy that is not this device's base (the one with the highest counter).
+    // Whether this device holds nothing the newest copies lack, so that keeping its data could
+    // only undo other devices' work. Exactly when EITHER
+    //   • it is an installation nobody has changed (no data, save counter 0: see localEmpty), OR
+    //   • it has a base, nothing was changed since it last matched the cloud (the save counter is
+    //     where it was then, and nothing is waiting to be saved), and at least one of the newest
+    //     copies holds that base (it is the base, was made from it directly or through a chain, or
+    //     a copy on that chain names it as a parent).
+    function holdsNothingNew(folder, d) {
+      if (localEmpty()) return true;
+      if (!st.base) return false;
+      try {
+        if (db.localRev() !== st.syncedRev || db.hasUnsavedChanges() === true) return false;
+      } catch (_) { return false; }
+      const h = history(folder.names());
+      const byName = new Map(h.snaps.map((s) => [s.name, s]));
+      return d.tips.some((name) => byName.has(name) && holdsCopy(h, byName.get(name), st.base));
+    }
+
+    const describeCopy = (c) => ({
+      id: c.id,
+      deviceName: c.header ? c.header.device.name : '',
+      at: c.header ? c.header.at : '',
+      app: c.header ? c.header.app : '',
+      counts: c.summary ? cleanCounts(c.summary.counts) : null,
+      newestBooking: c.summary ? cap(c.summary.newestBooking, 40) : '',
+      needsAppUpdate: c.needsAppUpdate,
+      unreadable: c.unreadable,
+    });
+
+    // Builds what the conflict dialog shows.
+    //   mine    this device's side, from the live database; null when this device holds nothing the
+    //           newest copies lack (holdsNothingNew) and one of them can be used, now or after an
+    //           app update. Never null when every other copy is unreadable (keeping this device's
+    //           data is then the way out), nor for 'would-empty' (keeping it is what the question
+    //           offers).
+    //   others  EVERY newest copy this device does not hold, newest first (highest counter, then
+    //           the latest time sent), each downloaded and opened once.
+    //   theirs  others[0]; canUseTheirs: whether it can be applied here.
     async function showConflict(folder, d) {
       const sig = conflictSig(d);
-      const mine = mineNow();
-      if (question && question.sig === sig) {
-        question.info.mine = mine;
-        setPhase('conflict');
-        return;
+      const known = question && question.sig === sig ? question : null;
+      const found = [];
+      for (const name of d.tips) {
+        const t = parseSnap(name);
+        if (!t || t.id === st.base) continue;
+        let c = known ? known.copies.get(t.id) : null;
+        if (!c || c.tip !== name) c = await openCopy(folder, name);
+        await summarize(c);
+        found.push(c);
       }
-      const foreign = d.tips.map(parseSnap).filter((t) => t && t.id !== st.base);
-      const pick = foreign.length ? foreign[foreign.length - 1] : null;
-      let theirs = null; let got = null; let canUseTheirs = false;
-      if (pick) {
-        theirs = { deviceName: '', at: '', app: '', counts: null, newestBooking: '', needsAppUpdate: false, unreadable: false };
-        try {
-          // A copy already fetched for a receive that the database then refused is not fetched again.
-          got = ready && ready.tip === pick.name ? ready : await fetchCopy(folder, pick.name);
-          theirs.deviceName = got.header.device.name;
-          theirs.at = got.header.at;
-          theirs.app = got.header.app;
-          theirs.needsAppUpdate = got.needsAppUpdate;
-        } catch (e) {
-          // The cloud could not be reached: this check ends as offline or signed out, and a later
-          // one shows the question. A copy that will not open is a side that cannot be chosen;
-          // the person can still keep this device's data.
-          if (e && e.kind) throw e;
-          got = null;
-          theirs.unreadable = true;
-        }
-        if (got && !got.needsAppUpdate) {
-          try {
-            const sum = await db.inspectBytes(got.bytes);
-            theirs.counts = cleanCounts(sum && sum.counts);
-            theirs.newestBooking = cap(sum && sum.newestBooking, 40);
-            canUseTheirs = true;
-          } catch (_) { theirs.unreadable = true; }
-        }
-      }
-      question = { sig, tips: d.tips.slice(), got: canUseTheirs ? got : null, info: { reason: d.reason, canUseTheirs, mine, theirs } };
+      found.sort((x, y) => y.seq - x.seq
+        || ((y.header ? y.header.at : '') > (x.header ? x.header.at : '') ? 1 : (y.header ? y.header.at : '') < (x.header ? x.header.at : '') ? -1 : 0)
+        || (y.tip > x.tip ? 1 : y.tip < x.tip ? -1 : 0));
+      const others = found.map(describeCopy);
+      const usable = (x) => !x.unreadable && !x.needsAppUpdate;
+      const mineNull = d.reason !== 'would-empty' && others.some((x) => !x.unreadable) && holdsNothingNew(folder, d);
+      const info = { reason: d.reason, mine: mineNull ? null : mineNow(), others, theirs: others[0] || null, canUseTheirs: !!others[0] && usable(others[0]) };
+      question = { sig, tips: d.tips.slice(), info, copies: new Map(found.map((c) => [c.id, c])) };
       setPhase('conflict');
     }
 
@@ -1758,20 +2082,20 @@
 
     /* ---------------------------------------------------------------- first use */
 
-    // Stores the keys and a fresh state: sync is on, and this device has no base yet.
-    // `uploadsDue` is carried over when a device JOINS: attachments its data still lacks are
-    // still lacking, and it must not send that data as if it were whole. When a device makes the
-    // vault (set up, reset) there is nowhere to fetch them from, and the note is dropped.
-    async function adoptVault(vaultKeys, keyName, deviceName, uploadsDue) {
+    // Stores the keys and a fresh state: sync is on, and this device has no base yet. `resetLeft`
+    // is the list of old files a reset still has to remove (null otherwise).
+    async function adoptVault(vaultKeys, keyName, deviceName, resetLeft) {
       checkpoint();
       const next = {
         v: STATE_VERSION, enabled: true, adapterId: adapter.id, vaultId: vaultKeys.vaultId, deviceId: makeId(), deviceName: cleanName(deviceName),
-        base: null, baseSeq: null, syncedRev: null, pending: null, lastSyncedAt: null, keyName, owed: null, uploadsDue: uploadsDue || null,
+        base: null, baseSeq: null, syncedRev: null, pending: null, lastSyncedAt: null, keyName, owed: null,
+        resetLeft: resetLeft && resetLeft.length ? resetLeft.slice() : null,
       };
       await db.syncStore.set(KEYS_KEY, vaultKeys);
       await db.syncStore.set(STATE_KEY, next);
       st = next; keys = vaultKeys; broken = false; loaded = true;
       forgetDownloads();
+      codes.clear(); badFiles.clear(); cacheVault = vaultKeys.vaultId;
       foreignKey = null;
       setPhase('synced');
     }
@@ -1779,6 +2103,8 @@
     // Signs in (a window may open) and says whether the folder already holds a synced copy.
     function connect() {
       return action(async () => {
+        const no = mayWrite();
+        if (no) return no;
         await signIn(true);
         const folder = await listFolder();
         return { ok: true, vaultExists: !!currentKey(folder.names()), account };
@@ -1799,7 +2125,7 @@
         let folder = await listFolder();
         if (currentKey(folder.names())) return refuse('vault-exists', SAYS['vault-exists']);
         if (folder.names().some((n) => parseSnap(n))) return refuse('folder-not-empty', SAYS['folder-not-empty']);
-        const vault = await createVault(o.passphrase, { iterations: o.iterations });
+        const vault = await createVault(o.passphrase, { iterations });
         const keyName = key(1, makeId());
         checkpoint();
         const ref = await cloud('put', keyName, utf8(JSON.stringify(vault.keyFile)));
@@ -1809,7 +2135,7 @@
           try { await removeName(folder, keyName); } catch (_) { /* a key file that is not in force is ignored by everyone */ }
           return refuse('vault-exists', SAYS['vault-exists']);
         }
-        await adoptVault(vault.keys, keyName, o.deviceName);
+        await adoptVault(vault.keys, keyName, o.deviceName, null);
         await cycleOnce();
         return { ok: true, state: phase };
       });
@@ -1829,7 +2155,7 @@
         if (!inForce) return refuse('no-vault', SAYS['no-vault']);
         const raw = await cloud('get', folder.refs(inForce)[0]);
         const vaultKeys = await openVault(textOf(raw), o.passphrase);
-        await adoptVault(vaultKeys, inForce, o.deviceName, st ? st.uploadsDue : null);
+        await adoptVault(vaultKeys, inForce, o.deviceName, null);
         await cycleOnce();
         return { ok: true, state: phase };
       });
@@ -1837,6 +2163,9 @@
 
     // Forgets the keys and the state on this device and signs out. The cloud folder and the
     // local database are not touched: the data stays here, and the other devices carry on.
+    // (Nothing about attachments is lost with the state: what is missing where is worked out
+    // afresh at every check, so a device that joins again neither lacks a file for good nor
+    // tells the others a file was deleted.)
     function turnOff() {
       stopping++;
       return exclusive(async () => {
@@ -1850,6 +2179,7 @@
         }
         st = null; keys = null; broken = false; loaded = true;
         forgetDownloads();
+        codes.clear(); badFiles.clear(); cacheVault = null;
         foreignKey = null;
         setPhase('off');
         try { await adapter.signOut(); } catch (_) { /* signing out is a courtesy */ }
@@ -1870,59 +2200,75 @@
 
     /* ---------------------------------------------------------------- settling a conflict */
 
-    // The person's answer to the standing question.
+    // The person's answer to the standing question:
+    //   'mine'          keep this device's data. Refused ('nothing-to-keep') when the question
+    //                   offers no "mine" (this device holds nothing the newest copies lack).
+    //   { use: id }     use the newest copy with that id, one of `conflict.others`.
+    //   'theirs'        the same as { use: conflict.others[0].id }.
     //
     // First the folder is listed again. If it no longer shows the question the person was shown
     // (another device sent, or settled it), nothing is done with the answer: it was about
     // something else. They are shown the new situation instead.
     //
-    // 'mine'   — the answer is written down (`owed`), then a copy holding this device's data and
-    //            naming every newest copy as its parent is sent. If the tab dies before the upload,
-    //            the next check sees the note and the same newest copies, and sends it then.
-    // 'theirs' — the local database is replaced with the other copy's data. No "unless nothing
-    //            changed" condition this time: discarding this device's changes is what the person
-    //            chose (the screen saves a backup file first). The same step stores the new base
-    //            and, when other newest copies remain, the note that a settling copy is owed.
+    // 'mine'  — the answer is written down (`owed`), then a copy holding this device's data and
+    //           naming every newest copy as its parent is sent. If the tab dies before the upload,
+    //           the next check sees the note and the same newest copies, and sends it then.
+    // a copy  — the local database is replaced with that copy's data. No "unless nothing changed"
+    //           condition this time: discarding this device's changes is what the person chose (the
+    //           screen saves a backup file first). The same step stores the new base and, when other
+    //           newest copies remain, the note that a settling copy is owed.
     function resolveConflict(choice) {
       return action(async () => {
-        if (choice !== 'mine' && choice !== 'theirs') return refuse('invalid-input', 'Choose "mine" or "theirs".');
+        let want;
+        if (choice === 'mine') want = { mine: true };
+        else if (choice === 'theirs') want = { first: true };
+        else if (isPlainObject(choice) && typeof choice.use === 'string' && ID_RE.test(choice.use)) want = { id: choice.use };
+        else return refuse('invalid-input', 'Choose "mine", "theirs" or { use: the id of one of the other copies }.');
         if (!enabledNow()) return refuse('not-set-up', SAYS['not-set-up']);
         const no = mayWrite();
         if (no) return no;
         if (phase !== 'conflict' || !question) return refuse('no-conflict', SAYS['no-conflict']);
         const shown = question;
+        let pick = null;
+        if (want.mine) {
+          if (!shown.info.mine) return refuse('nothing-to-keep', SAYS['nothing-to-keep']);
+        } else {
+          const other = want.first ? shown.info.others[0] : shown.info.others.find((x) => x.id === want.id);
+          if (!other) return want.first ? refuse('cannot-use-theirs', SAYS['cannot-use-theirs']) : refuse('not-offered', SAYS['not-offered']);
+          pick = shown.copies.get(other.id);
+          if (other.unreadable || other.needsAppUpdate || !pick || !pick.bytes) return refuse('cannot-use-theirs', SAYS['cannot-use-theirs']);
+        }
         activity = 'checking';
         tell();
         if (!signedIn) await signIn(false);
         const folder = await listFolder();
         if (!(await checkKey(folder))) return refuse(problem.code, problem.message);
+        await finishReset(folder);
         const ctx = { sentFiles: new Set() };
-        const d = decide(folder.names(), deviceNow().input);
-        if (d.action !== 'conflict' || conflictSig(d) !== shown.sig) {
-          await finishAttachments(folder);
+        const d = (await checkPending(folder)) ? decideNow(folder).d : null;
+        if (!d || d.action !== 'conflict' || conflictSig(d) !== shown.sig) {
+          await keepAttachments(folder, ctx);
           await rounds(folder, ctx);
           return refuse('conflict-changed', SAYS['conflict-changed']);
         }
         const tipIds = sortedIds(d.tips.map((n) => parseSnap(n).id));
-        if (choice === 'mine') {
-          // This device's data is about to be sent as it is: it must be whole first. ("Theirs"
-          // needs no such step: the replace brings the full list of attachments with it.)
-          await finishAttachments(folder);
+        if (want.mine) {
           await saveState({ ...st, owed: tipIds });
         } else {
-          const got = shown.got;
-          if (!shown.info.canUseTheirs || !got || !d.tips.includes(got.tip)) return refuse('cannot-use-theirs', SAYS['cannot-use-theirs']);
           activity = 'receiving';
           tell();
-          const here = await fetchAttachments(folder, got);
-          await apply(got, here, null, d.tips.length > 1 ? tipIds : null);
+          await fetchAttachments(folder, pick);
+          await apply(pick, null, d.tips.length > 1 ? tipIds : null, false);
         }
         // From here the answer is on record, and the question is no longer one. Whatever stops
         // the upload now (offline, signed out, a save that is slow) is an ordinary state, and the
         // next check finishes the job.
         question = null;
         setPhase('synced');
-        try { await rounds(folder, ctx); } catch (e) { fail(e); }
+        try {
+          await keepAttachments(folder, ctx);
+          await rounds(folder, ctx);
+        } catch (e) { fail(e); }
         return { ok: true, state: phase };
       });
     }
@@ -1932,9 +2278,8 @@
     // Writes the next key file (the same two keys, locked under the new passphrase), then removes
     // the older ones. Nothing is uploaded again: every copy was sealed with the two keys, not with
     // the passphrase. Devices already set up notice the new name and carry on.
-    function changePassphrase(oldPassphrase, newPassphrase, opts) {
+    function changePassphrase(oldPassphrase, newPassphrase) {
       return action(async () => {
-        const o = isPlainObject(opts) ? opts : {};
         if (!enabledNow()) return refuse('not-set-up', SAYS['not-set-up']);
         const no = mayWrite();
         if (no) return no;
@@ -1945,7 +2290,7 @@
         const inForce = parseKey(st.keyName);
         if (inForce.n >= MAX_KEY_N) return refuse('too-many-keys', SAYS['too-many-keys']);
         const raw = await cloud('get', folder.refs(st.keyName)[0]);
-        const nextFile = await relockVault(textOf(raw), oldPassphrase, newPassphrase, { iterations: o.iterations });
+        const nextFile = await relockVault(textOf(raw), oldPassphrase, newPassphrase, { iterations });
         const keyName = key(inForce.n + 1, makeId());
         checkpoint();
         const ref = await cloud('put', keyName, utf8(JSON.stringify(nextFile)));
@@ -1972,7 +2317,10 @@
     // The new key file goes up FIRST, with a higher number than any there, so it is in force at
     // once: from that moment every other device sees a vault that is not its own and stops (it
     // must join again), so none of them reads a half-emptied folder as "the cloud lost my data".
-    // Then every old copy, attachment and key file is removed, and this device sends copy 1.
+    // Then this device adopts the new vault, writing down every old copy, attachment and key file
+    // still to be removed (resetLeft), removes them, and sends copy 1.
+    // If a removal fails (offline, say), the reset has still happened: the answer is ok, with the
+    // warning 'cleanup-pending', and the next check removes the rest before it sends anything.
     function resetCloud(opts) {
       return action(async () => {
         const o = isPlainObject(opts) ? opts : {};
@@ -1985,15 +2333,20 @@
         let top = 0;
         for (const n of all) { const k = parseKey(n); if (k && k.n > top) top = k.n; }
         if (top >= MAX_KEY_N) return refuse('too-many-keys', 'This cloud folder cannot be reset again from the app. Empty the folder in the cloud storage itself, then set up sync.');
-        const vault = await createVault(o.passphrase, { iterations: o.iterations });
+        const vault = await createVault(o.passphrase, { iterations });
         const keyName = key(top + 1, makeId());
         const deviceName = typeof o.deviceName === 'string' && o.deviceName.trim() ? o.deviceName : (st ? st.deviceName : '');
-        checkpoint();
-        await cloud('put', keyName, utf8(JSON.stringify(vault.keyFile)));
-        await adoptVault(vault.keys, keyName, deviceName);
         const snaps = all.map(parseSnap).filter(Boolean).sort((a, b) => a.seq - b.seq || (a.name < b.name ? -1 : 1)).map((s) => s.name);
         const doomed = snaps.concat(all.filter((n) => parseFile(n)), all.filter((n) => parseKey(n)));
-        for (const name of doomed) await removeName(folder, name);
+        checkpoint();
+        await cloud('put', keyName, utf8(JSON.stringify(vault.keyFile)));
+        await adoptVault(vault.keys, keyName, deviceName, doomed);
+        try { await finishReset(folder); }
+        catch (e) {
+          if (e === CANCELLED) throw e;
+          fail(e);
+          return { ok: true, state: phase, warning: 'cleanup-pending', message: SAYS['cleanup-pending'] };
+        }
         await cycleOnce();
         return { ok: true, state: phase };
       });
@@ -2049,6 +2402,7 @@
 
     function stop() {
       if (stopWatching) { stopWatching(); stopWatching = null; }
+      clearSuspect();
     }
 
     function subscribe(set, fn) {
@@ -2066,6 +2420,12 @@
       }),
       status,
       onChange: (fn) => subscribe(changeListeners, fn),
+      // fn({ deviceName, at }) at the instant a received copy is swapped in (synchronously, inside
+      // the database's own step): from here until onApplied the screen shows data that is being
+      // replaced, and should take no input.
+      onApplying: (fn) => subscribe(applyingListeners, fn),
+      // fn({ deviceName, at, ok }) when a replace has finished (ok: true) or, after it reached the
+      // swap, was put back (ok: false: the old data is in place again). Either way, redraw.
       onApplied: (fn) => subscribe(appliedListeners, fn),
       setGate: (fn) => { gate = typeof fn === 'function' ? fn : null; },
       poke, start, stop,
@@ -2084,6 +2444,7 @@
   let appOptions = {};
   const appChange = new Set();
   const appApplied = new Set();
+  const appApplying = new Set();
 
   const offStatus = () => ({
     available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null,
@@ -2113,13 +2474,18 @@
       syncStore: { get: (k) => D().syncStore.get(k), set: (k, v) => D().syncStore.set(k, v), del: (k) => D().syncStore.del(k) },
       inspectBytes: (bytes) => D().inspectBytes(bytes),
       isMemoryOnly: () => D().isMemoryOnly(),
+      // The attachments the database refers to. Until js/db.js offers referencedUploadNames, the
+      // same question its own delete path asks (commands-projects.js) answers it.
+      referencedUploadNames: () => (typeof D().referencedUploadNames === 'function'
+        ? D().referencedUploadNames()
+        : D().rows("SELECT path FROM files WHERE kind='upload' AND path IS NOT NULL AND path != ''").map((r) => String(r.path))),
       listUploadNames: () => D().listUploadNames(),
       getUpload: (name) => D().getUpload(name),
       saveUpload: (name, blob) => D().saveUpload(name, blob),
       deleteUpload: (name) => D().deleteUpload(name),
       liveSummary: () => D().liveSummary(),
       isReadOnly: () => !!D().isReadOnly,
-      // One read-only question the engine asks of a device that joins (see localEmpty).
+      // One read-only question the engine asks to tell whether this device holds data (see holdsData).
       row: (sql) => D().row(sql),
     };
   }
@@ -2131,10 +2497,13 @@
     if (global.IS_DEMO) return false;
     if (!adapters.size) return false;
     const D = global.DB;
-    if (!portComplete(D)) return false;
+    if (!D || PORT_FUNCTIONS.some((f) => f !== 'referencedUploadNames' && typeof D[f] !== 'function')) return false;
+    const s = D.syncStore;
+    if (!s || typeof s.get !== 'function' || typeof s.set !== 'function' || typeof s.del !== 'function') return false;
     try { return D.isMemoryOnly() !== true; } catch (_) { return false; }
   }
 
+  // The app's engine never gets `iterations`: every key file the app writes uses the default.
   function buildApp(adapter) {
     if (appEngine) appEngine.stop();
     const engine = createEngine({
@@ -2143,6 +2512,7 @@
       gate: () => (appGate ? appGate() === true : true),
     });
     engine.onChange((s) => { for (const fn of Array.from(appChange)) { try { fn(s); } catch (_) { /* a listener's own fault */ } } });
+    engine.onApplying((info) => { for (const fn of Array.from(appApplying)) { try { fn(info); } catch (_) { /* a listener's own fault */ } } });
     engine.onApplied((info) => { for (const fn of Array.from(appApplied)) { try { fn(info); } catch (_) { /* a listener's own fault */ } } });
     appEngine = engine;
     return engine;
@@ -2150,11 +2520,13 @@
 
   // Called once by the app after the database has booted. Builds the app's engine and starts
   // watching for saves. It does not check the cloud: the app does that with checkAtBoot.
+  // `options` may hold `now`, `random` and `timers` (tests); anything else is ignored.
   function start(options) {
     if (appEngine) return Promise.resolve(appEngine.status());
     if (starting) return starting;
     if (!appCanSync()) return Promise.resolve(offStatus());
-    appOptions = isPlainObject(options) ? options : {};
+    const given = isPlainObject(options) ? options : {};
+    appOptions = { now: given.now, random: given.random, timers: given.timers };
     starting = (async () => {
       let adapterId = null;
       try {
@@ -2205,6 +2577,7 @@
     decide,
     mergeParents,
     MIN_PASSPHRASE_LENGTH: MIN_PASSPHRASE,
+    KEEP_COPIES,
     prunable,
     nextSeq,
     tips: tipNames,
@@ -2217,6 +2590,7 @@
     stop,
     status: () => (appEngine ? appEngine.status() : offStatus()),
     onChange: (fn) => subscribeApp(appChange, fn),
+    onApplying: (fn) => subscribeApp(appApplying, fn),
     onApplied: (fn) => subscribeApp(appApplied, fn),
     setGate: (fn) => { appGate = typeof fn === 'function' ? fn : null; },
     poke: () => { if (appEngine) appEngine.poke(); },

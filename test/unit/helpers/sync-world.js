@@ -55,6 +55,7 @@ function createWorld(Sync, { seed } = {}) {
       name, fake, app,
       gateOpen: true,
       applied: [],          // every onApplied call
+      applying: [],         // every onApplying call
       states: [],           // every state the screen was told, in order
       conflictsSeen: 0,     // how many times a check ended in the conflict state
       timers: manualTimers(),
@@ -65,8 +66,10 @@ function createWorld(Sync, { seed } = {}) {
       d.tab = createTab();
       d.db = fake.open({ tab: d.tab });
       d.adapter = cloud.device({ tab: d.tab, name, session });
-      d.engine = Sync.createEngine({ db: d.db, adapter: d.adapter, appVersion: d.app, now, gate: () => d.gateOpen, random, timers: d.timers });
+      // `iterations` is an engine option for tests only (the app's engine never gets one): key files made here are quick to open.
+      d.engine = Sync.createEngine({ db: d.db, adapter: d.adapter, appVersion: d.app, now, gate: () => d.gateOpen, random, timers: d.timers, iterations: FAST });
       d.engine.onApplied((info) => d.applied.push(info));
+      d.engine.onApplying((info) => d.applying.push(info));
       d.engine.onChange((s) => d.states.push(s.state));
       return d;
     };
@@ -77,12 +80,20 @@ function createWorld(Sync, { seed } = {}) {
       if (s.state === 'conflict') d.conflictsSeen += 1;
       return s;
     };
+    // A check, after every wait the engine has started has run out (the second look for a missing base, a send after a save):
+    // what a device that was left alone for a while would show.
+    d.syncLater = async () => {
+      d.timers.fire();
+      const s = await d.engine.syncNow();
+      if (s.state === 'conflict') d.conflictsSeen += 1;
+      return s;
+    };
     d.status = () => d.engine.status();
     d.state = () => d.engine.status().state;
     d.records = () => d.db.records();
     d.stored = () => fake.state();
     d.edit = (tag, opts) => d.db.edit(tag, opts);
-    d.setUp = (extra = {}) => d.engine.setUp({ passphrase: PASS, deviceName: name, iterations: FAST, ...extra });
+    d.setUp = (extra = {}) => d.engine.setUp({ passphrase: PASS, deviceName: name, ...extra });
     d.join = (extra = {}) => d.engine.join({ passphrase: PASS, deviceName: name, ...extra });
     d.boot();
     devices.push(d);
@@ -121,11 +132,12 @@ function createWorld(Sync, { seed } = {}) {
     let questions = 0;
     for (let i = 0; i < rounds; i++) {
       for (const d of list) {
-        let s = await d.sync();
+        let s = await d.syncLater();
         if (s.state === 'conflict') {
           if (!answer) throw new Error(`${d.name} was asked to settle a conflict (${s.conflict.reason}) where none was expected`);
           let choice = answer(d, s.conflict);
           if (choice === 'theirs' && !s.conflict.canUseTheirs) choice = 'mine';
+          if (choice === 'mine' && !s.conflict.mine) choice = { use: s.conflict.others.find((o) => !o.unreadable && !o.needsAppUpdate).id };
           questions += 1;
           if (resolve) await resolve(d, choice, s.conflict);
           else await d.engine.resolveConflict(choice);
