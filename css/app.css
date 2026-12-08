@@ -239,6 +239,13 @@ body {
 .sync-status[data-status="syncing"] .ast-dot, .sync-status[data-status="offline"] .ast-dot, .sync-status[data-status="update-ready"] .ast-dot { background: var(--warning); }
 .sync-status[data-status="needs-sign-in"] .ast-dot, .sync-status[data-status="conflict"] .ast-dot, .sync-status[data-status="needs-rejoin"] .ast-dot,
 .sync-status[data-status="needs-app-update"] .ast-dot, .sync-status[data-status="error"] .ast-dot { background: var(--danger); }
+/* While files move (Sync.status().progress): the dot pulses, the indicator's figures keep their width, and a bar sits under the card's status line. */
+.sync-indicator[data-progress] .dot, .sync-status[data-progress] .ast-dot { background: var(--primary); animation: pulse 1s infinite; }
+.sync-indicator[data-progress] .txt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.sync-progress { display: block; width: calc(100% - 16px); max-width: 440px; height: 8px; margin: -2px 0 12px 16px; -webkit-appearance: none; appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.sync-progress::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
+.sync-progress::-webkit-progress-value { background: var(--primary); border-radius: 999px; }
+.sync-progress::-moz-progress-bar { background: var(--primary); border-radius: 999px; }
 
 /* Admin Mode switch (top bar, every screen). The state is written in words ("On" / "Off"), the
    thumb position and a filled track say it again: colour is never the only signal. */

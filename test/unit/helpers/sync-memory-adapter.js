@@ -18,6 +18,13 @@
  *                                             A hook may throw (the operation then fails that way) or kill the tab.
  *   a.expire()                                the sign-in is gone and cannot be renewed without a person (interactive sign-in).
  *   a.setOffline(true)                        every operation fails as offline until set back.
+ *   a.reportProgress({ chunks, step, after }) from now on get and put report progress within each file the way a real provider may
+ *                                             (the engine's optional onProgress, plan section 8): `chunks` reports, the k-th being
+ *                                             size × k / chunks; before each one `await step({ op, k, chunks, size })` runs, which is
+ *                                             how a test makes a file take time (moving its clock, firing its timers). `after(onProgress,
+ *                                             size)` runs once the file is done: a misbehaving provider's late or nonsense reports.
+ *                                             reportProgress(null) stops it. Without it, the adapter reports nothing, as most may.
+ *   a.progressArgs                            for every get and put, whether it was handed an onProgress (true / false), in order.
  *   cloud.names() / read / write / erase / damage / calls ...   look at, and tamper with, the folder directly.
  *
  * A "tab" (createTab) is the life of one browser tab, shared by a device's adapter and its database: every operation ticks it
@@ -88,6 +95,8 @@ function createCloud() {
     const plans = [];       // { op, left, kind, after, times }
     const pauses = [];      // { op, left, hit, gate }
     const hooks = new Set();
+    let reporting = null;   // reportProgress settings, or null
+    const progressArgs = [];
     const calls = { signIn: 0, signOut: 0, account: 0, list: 0, get: 0, put: 0, remove: 0 };
 
     const tick = (text) => { if (tab) tab.tick(text); };
@@ -121,7 +130,19 @@ function createCloud() {
       return null;
     }
 
-    async function run(op, args, perform, { needsSignIn = true } = {}) {
+    // Reports progress within one file, when the test asked for it and the engine handed an onProgress.
+    async function report(op, opts, size) {
+      const fn = opts && typeof opts.onProgress === 'function' ? opts.onProgress : null;
+      if (op === 'get' || op === 'put') progressArgs.push(!!fn);
+      if (!reporting || !fn) return;
+      const { chunks = 4, step = null } = reporting;
+      for (let k = 1; k <= chunks; k++) {
+        if (step) await step({ op, k, chunks, size });
+        fn(Math.floor((size * k) / chunks));
+      }
+    }
+
+    async function run(op, args, perform, { needsSignIn = true, during = null } = {}) {
       tick('cloud.' + op + ':before');
       calls[op] += 1;
       await fire('before', op, args);
@@ -138,6 +159,7 @@ function createCloud() {
       if (offline || cloud.offline) throw new AdapterError('offline', 'The network is not reachable.');
       if (needsSignIn && !signedIn) throw new AdapterError('auth', 'Not signed in.');
       await Promise.resolve();
+      if (during) await during();
       const result = perform();
       if (plan && plan.after) throw new AdapterError(plan.kind, `${op} was carried out, but the answer was lost (${plan.kind})`);
       await fire('after', op, args, result);
@@ -169,16 +191,21 @@ function createCloud() {
           return out;
         });
       },
-      get(ref) {
+      get(ref, opts) {
+        const f0 = files.get(ref);
+        const size = f0 ? f0.bytes.length : 0;
+        const after = () => { if (reporting && reporting.after && opts && typeof opts.onProgress === 'function') reporting.after(opts.onProgress, size); };
         return run('get', [ref], () => {
           const f = files.get(ref);
           if (!f) throw new AdapterError('other', 'No such file.');
           cloud.downloads.push({ name: f.name, by: label });
           // A real provider hands back an ArrayBuffer; so does this.
+          after();
           return f.bytes.slice().buffer;
-        });
+        }, { during: () => report('get', opts, size) });
       },
-      put(name, bytes) {
+      put(name, bytes, opts) {
+        const size = bytes instanceof Uint8Array ? bytes.length : 0;
         return run('put', [name, bytes], () => {
           if (typeof name !== 'string' || !name) throw new AdapterError('other', 'A file needs a name.');
           if (!(bytes instanceof Uint8Array)) throw new AdapterError('other', 'put takes bytes.');
@@ -187,8 +214,9 @@ function createCloud() {
           const ref = 'ref-' + (nextRef++);
           files.set(ref, { name, bytes: bytes.slice() });
           cloud.uploads.push({ name, by: label });
+          if (reporting && reporting.after && opts && typeof opts.onProgress === 'function') reporting.after(opts.onProgress, size);
           return ref;
-        });
+        }, { during: () => report('put', opts, size) });
       },
       remove(ref) {
         return run('remove', [ref], () => {
@@ -214,6 +242,8 @@ function createCloud() {
       onOp(fn) { hooks.add(fn); return () => hooks.delete(fn); },
       expire() { signedIn = false; session.silentOk = false; },
       setOffline(v) { offline = !!v; },
+      reportProgress(settings) { reporting = settings ? { ...settings } : null; },
+      progressArgs,
       isSignedIn: () => signedIn,
       session,
     };

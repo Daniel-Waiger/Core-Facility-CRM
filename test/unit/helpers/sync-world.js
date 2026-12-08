@@ -40,15 +40,17 @@ function manualTimers() {
   };
 }
 
-function createWorld(Sync, { seed } = {}) {
+// `now`: a clock of the test's own (by default every reading moves the clock on by a second).
+function createWorld(Sync, { seed, now: ownClock } = {}) {
   const cloud = createCloud();
   let clock = Date.UTC(2026, 11, 7, 8, 0, 0);
-  const now = () => (clock += 1000);
+  const now = typeof ownClock === 'function' ? ownClock : () => (clock += 1000);
   const random = seed === undefined ? undefined : seeded(seed);
   const devices = [];
   const vaults = new Map();     // key file name → opened keys (for reading copies in assertions)
 
-  function device(name, { records = [], app = '1.16.2', db = {} } = {}) {
+  // `timers`: timers of the test's own (by default manualTimers, which run only when the test says so).
+  function device(name, { records = [], app = '1.16.2', db = {}, timers = null } = {}) {
     const fake = createFakeDb({ records, ...db });
     const session = { silentOk: true };
     const d = {
@@ -58,7 +60,7 @@ function createWorld(Sync, { seed } = {}) {
       applying: [],         // every onApplying call
       states: [],           // every state the screen was told, in order
       conflictsSeen: 0,     // how many times a check ended in the conflict state
-      timers: manualTimers(),
+      timers: timers || manualTimers(),
       tab: null, db: null, adapter: null, engine: null,
     };
     d.boot = () => {

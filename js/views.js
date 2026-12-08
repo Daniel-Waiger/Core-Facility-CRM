@@ -2006,6 +2006,106 @@
       default: return '';
     }
   }
+  /* syncRoundTimeLeft: the engine's estimate of the seconds a transfer still needs, rounded the way the screen says it.
+
+     WHAT GOES IN: a number of seconds (Sync.status().progress.secondsLeft), or null when the engine has no estimate.
+     WHAT COMES OUT: one of
+       null                          say nothing about time (no estimate, or a number that is not a real, non-negative one)
+       { few: true }                 under 10 seconds: "a few seconds"
+       { seconds: n }                under a minute: n is a multiple of 10 (10, 20 ... 50)
+       { minutes: n }                under an hour: n whole minutes (1 ... 59)
+       { hours: h, minutes: m }      an hour or more: m is a multiple of 5 (0, 5 ... 55)
+     STEP BY STEP
+       1. Under 10 seconds the exact number would change every moment and mean nothing: "a few seconds".
+       2. Under a minute, round to the nearest 10 seconds: 34 seconds is "30 seconds", 36 is "40". A value that rounds
+          to 60 (55 to 59 seconds) is "1 minute".
+       3. Under an hour, round to the nearest whole minute: 2 minutes 29 seconds is "2 minutes", 2 minutes 31 is "3".
+          A value that rounds to 60 minutes is "1 hour".
+       4. An hour or more, round to the nearest 5 minutes, then split into hours and minutes: 1 hour 7 minutes is
+          "1 hour and 5 minutes", 1 hour 58 minutes is "2 hours".
+     WHY ROUND AT ALL: the estimate is redrawn up to four times a second and is never exact. Shown to the second it would
+     flicker ("2 minutes 13 seconds", "2 minutes 17 seconds"); rounded more coarsely the longer the wait, the words stay put
+     long enough to be read and change only when the change means something.
+     It is a pure function: the same number in always gives the same answer out. */
+  function syncRoundTimeLeft(seconds) {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+    if (seconds < 10) return { few: true };
+    if (seconds < 60) {
+      const tens = Math.round(seconds / 10) * 10;
+      return tens < 60 ? { seconds: tens } : { minutes: 1 };
+    }
+    if (seconds < 3600) {
+      const m = Math.round(seconds / 60);
+      return m < 60 ? { minutes: m } : { hours: 1, minutes: 0 };
+    }
+    const fives = Math.round(seconds / 300) * 5;
+    return { hours: Math.floor(fives / 60), minutes: fives % 60 };
+  }
+  // The rounded time left in a sentence's words ("About 2 minutes left"), or '' when there is nothing to say.
+  function syncTimeLeftWords(seconds) {
+    const r = syncRoundTimeLeft(seconds);
+    if (!r) return '';
+    if (r.few) return 'A few seconds left';
+    if (r.seconds) return `About ${r.seconds} seconds left`;
+    if (r.hours === undefined) return r.minutes === 1 ? 'About 1 minute left' : `About ${r.minutes} minutes left`;
+    const h = r.hours === 1 ? '1 hour' : `${r.hours} hours`;
+    return `About ${h}${r.minutes ? ` and ${r.minutes} minutes` : ''} left`;
+  }
+  // The same as a short Title Case label for the top-bar indicator ("About 2 min Left"), or ''.
+  function syncTimeLeftLabel(seconds) {
+    const r = syncRoundTimeLeft(seconds);
+    if (!r) return '';
+    if (r.few) return 'A Few Seconds Left';
+    if (r.seconds) return `About ${r.seconds} sec Left`;
+    if (r.hours === undefined) return `About ${r.minutes} min Left`;
+    return `About ${r.hours} h${r.minutes ? ` ${r.minutes} min` : ''} Left`;
+  }
+  // Bytes as "41 of 310 MB" (or "120 of 800 KB" when the whole transfer is under 1 MB). 1 MB is 1,000,000 bytes, as a
+  // cloud storage counts them. Under 10 MB one decimal is shown ("0.4 of 2.5 MB"). The part done never reads above the total.
+  function syncSizes(done, total) {
+    const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+    const t = n(total); const d = Math.min(n(done), t);
+    if (t < 1e6) {
+      const tk = Math.max(1, Math.round(t / 1e3));
+      return `${Math.min(tk, Math.round(d / 1e3))} of ${tk} KB`;
+    }
+    const digits = t < 1e7 ? 1 : 0;
+    const f = (v) => (v / 1e6).toFixed(digits);
+    return `${f(d)} of ${f(t)} MB`;
+  }
+  // The number of the file being moved now ("3" of 12): the one after those done, or the last when all are done.
+  const syncFileNo = (p) => Math.max(1, p.filesDone < p.filesTotal ? p.filesDone + 1 : p.filesTotal);
+  // A transfer's progress (Sync.status().progress) as the indicator's label: "Sending 3 of 12 · About 2 min Left".
+  function syncProgressLabel(p) {
+    if (!p || !(p.filesTotal > 0)) return '';
+    const left = syncTimeLeftLabel(p.secondsLeft);
+    return `${p.direction === 'sending' ? 'Sending' : 'Receiving'} ${syncFileNo(p)} of ${p.filesTotal}${left ? ' · ' + left : ''}`;
+  }
+  // The same as the card's sentence: "Receiving from the cloud storage: 3 of 12 files (41 of 310 MB). About 2 minutes left."
+  function syncProgressText(p) {
+    if (!p || !(p.filesTotal > 0)) return '';
+    const what = p.direction === 'sending' ? 'Sending to the cloud storage' : 'Receiving from the cloud storage';
+    const size = p.bytesTotal > 0 ? syncSizes(p.bytesDone, p.bytesTotal) : '';
+    let head;
+    if (p.filesTotal > 1) head = `${what}: ${syncFileNo(p)} of ${p.filesTotal} files${size ? ` (${size})` : ''}.`;
+    else head = size ? `${what}: ${size}.` : `${what}.`;
+    const left = syncTimeLeftWords(p.secondsLeft);
+    return `${head} ${left ? left + '.' : 'Working out how long this will take…'}`;
+  }
+  // The card's status area: the status line, and while files move a progress bar under it. app.js draws it again on its
+  // own as progress moves (repaintSyncCard), so it holds nothing a person can focus or type in.
+  function syncStatusArea(s) {
+    const p = s.progress && s.progress.filesTotal > 0 ? s.progress : null;
+    const text = p ? syncProgressText(p) : syncStateText(s);
+    const sending = !!p && p.direction === 'sending';
+    const bar = p ? `
+          <progress class="sync-progress" id="sync-progress" max="${esc(String(p.bytesTotal > 0 ? p.bytesTotal : p.filesTotal))}" value="${esc(String(p.bytesTotal > 0 ? p.bytesDone : p.filesDone))}" aria-label="${sending ? 'Sending to the Cloud Storage' : 'Receiving from the Cloud Storage'}"></progress>` : '';
+    return `
+          <div class="assistant-status sync-status mb-8" id="sync-state" data-status="${esc(s.state)}"${p ? ` data-progress="${sending ? 'sending' : 'receiving'}" aria-busy="true"` : ''} role="status">
+            <span class="ast-dot" aria-hidden="true"></span>
+            <span class="sync-state-text">${esc(text)}</span>
+          </div>${bar}`;
+  }
   function deviceSyncCard() {
     const S = global.Sync;
     if (!S || global.IS_DEMO) return '';
@@ -2061,9 +2161,7 @@
         <div class="ar-list mb-8" id="sync-details">
           ${rows.map(([k, v]) => `<div class="ar-row"><div class="ar-k">${k}</div><div class="ar-v">${v}</div></div>`).join('')}
         </div>
-        <div class="assistant-status sync-status mb-8" id="sync-state" data-status="${esc(s.state)}" role="status">
-          <span class="ast-dot" aria-hidden="true"></span>
-          <span class="sync-state-text">${esc(syncStateText(s))}</span>
+        <div id="sync-status-area">${syncStatusArea(s)}
         </div>
         <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
           ${stateAct}
@@ -2504,6 +2602,12 @@
     assistantCard,
     deviceSyncCard,
     syncStateText,
+    syncStatusArea,
+    syncRoundTimeLeft,
+    syncTimeLeftWords,
+    syncTimeLeftLabel,
+    syncProgressLabel,
+    syncProgressText,
     navCalendar,
     calToday,
     statusBadge,

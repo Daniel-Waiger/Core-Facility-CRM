@@ -5247,10 +5247,15 @@
       el = wrap.firstElementChild;
       dot.parentNode.insertBefore(el, dot);
     }
-    const label = SYNC_LABELS[s.state] || 'Needs Attention';
+    // While files move the indicator says how far along they are ("Receiving 3 of 12 · About 2 min Left"), whatever the state.
+    const moving = s.progress ? Views.syncProgressLabel(s.progress) : '';
+    const label = moving || SYNC_LABELS[s.state] || 'Needs Attention';
     el.dataset.state = s.state;
-    el.querySelector('.txt').textContent = label;
-    el.title = s.state === 'needs-sign-in' ? 'Signed out of the cloud storage. Click to reconnect.' : (Views.syncStateText(s) || 'Device sync') + ' Click for Device Sync in Settings.';
+    if (moving) el.dataset.progress = s.progress.direction === 'sending' ? 'sending' : 'receiving'; else delete el.dataset.progress;
+    const txt = el.querySelector('.txt');
+    if (txt.textContent !== label) txt.textContent = label;
+    el.title = s.state === 'needs-sign-in' ? 'Signed out of the cloud storage. Click to reconnect.'
+      : (moving ? Views.syncProgressText(s.progress) : (Views.syncStateText(s) || 'Device sync')) + ' Click for Device Sync in Settings.';
   }
 
   function syncIndicatorClicked() {
@@ -5260,14 +5265,24 @@
     if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
   }
 
-  // The card drawn again from the engine's status (it holds no box a person types in).
+  // The card drawn again from the engine's status (it holds no box a person types in). When only its status area differs (progress
+  // moving, up to four times a second), only that area is drawn again: the buttons stay the same elements, so one that has the focus
+  // keeps it, and nothing else on the screen is touched.
   function repaintSyncCard() {
     const card = document.getElementById('device-sync-card');
     if (!card) return;
     const wrap = document.createElement('div');
     wrap.innerHTML = Views.deviceSyncCard();
     const next = wrap.firstElementChild;
-    if (next) card.replaceWith(next); else card.remove();
+    if (!next) { card.remove(); return; }
+    const area = card.querySelector('#sync-status-area');
+    const nextArea = next.querySelector('#sync-status-area');
+    if (area && nextArea) {
+      if (area.innerHTML === nextArea.innerHTML && card.isEqualNode(next)) return;
+      const rest = (el) => { const c = el.cloneNode(true); c.querySelector('#sync-status-area').innerHTML = ''; return c; };
+      if (rest(card).isEqualNode(rest(next))) { area.innerHTML = nextArea.innerHTML; return; }
+    }
+    card.replaceWith(next);
   }
 
   // A read-only tab does not sync: every action says so (its controls are drawn disabled; this is for one switched back on).
