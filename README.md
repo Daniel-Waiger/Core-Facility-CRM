@@ -396,6 +396,20 @@ described for developers in [`connector/README.md`](connector/README.md).
 
 ---
 
+**Optional and advanced: use it from claude.ai through ngrok**
+
+`node connector/server.js --remote` (started for you by `connector/remote/start-remote.ps1` on Windows) also opens an MCP
+address for claude.ai, reached through an ngrok tunnel. It is protected by a long secret key, changes still wait for your
+**Allow** at the PC, and the PC must stay on with the app open. Steps in claude.ai (names **unverified**, they may differ):
+
+1. Run `start-remote.ps1` once to make `connector/remote/.env`, fill in the pairing code and your ngrok domain, run it again.
+2. In claude.ai open **Customize > Connectors > Add custom connector**.
+3. URL: `https://<your ngrok domain>/mcp`.
+4. Request header `Authorization` with the value `Bearer <key>` (`start-remote.ps1 -CopyKey` copies the key). Unverified: whether claude.ai accepts this header name.
+
+Unverified too: how long claude.ai waits for a tool result, and ngrok's free-plan browser warning page. Full details and the
+security model: [`connector/README.md`](connector/README.md#remote-use-from-claudeai-advanced).
+
 ## Directory Structure
 
 ```text

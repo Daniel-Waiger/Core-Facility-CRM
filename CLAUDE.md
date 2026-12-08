@@ -1005,6 +1005,19 @@ command is classed admin or open), `assistant-docs.test.js` (the manual chapter 
 status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
 Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
+**Remote mode (1.17.0): the same helper, a second way in, for claude.ai through ngrok.** `node connector/server.js --remote` (or `CFT_REMOTE=1`) adds a
+Streamable HTTP MCP endpoint (`/mcp`, spec 2025-06-18) on `127.0.0.1:<CFT_REMOTE_PORT>` (default 3000), next to the unchanged tab face. The JSON-RPC
+handling is `createMcpHandler` (`handle(msg, send, ctx)`), shared by stdio and HTTP; `createRemote` is the HTTP half. Rules, each with a test in
+`test/unit/connector-remote.test.js`: every request needs `Authorization: Bearer <CFT_REMOTE_KEY>` (constant time through `sameToken`; a bare 401 with
+`WWW-Authenticate: Bearer`, no reason, **no lockout** for the reason given above); the key is 32+ characters and differs from the pairing code, and remote
+mode refuses to start (stderr sentence, exit 1) without a usable key and pairing code, or when the tab port is taken (Claude Desktop's own copy); neither
+secret is ever logged or put in a response (`[removed]`); an `Origin` outside `CFT_REMOTE_ORIGINS` is 403 and no CORS header is sent; sessions are
+`Mcp-Session-Id` (50 at most, idle 24 h); a client that closes the connection mid-call withdraws it like `notifications/cancelled`. **There is no remote
+Allow: every change still waits for the approval dialog at the PC**, contact details stay hidden by default, and nothing in remote mode changes what
+`Commands.runExternal` believes. Settings come from the environment or `connector/remote/.env` (git-ignored; `.env.example` has placeholders);
+`connector/remote/start-remote.ps1` starts the helper and the tunnel on Windows. The bundle holds only `server.js`, `tools.json`, the manifest and the
+readme, never `connector/remote/`. What claude.ai's UI accepts and how long it waits for a result are UNVERIFIED (`connector/README.md`).
+
 ### The database is relational, but display strings are denormalized alongside it
 
 Several entities keep a human-readable, denormalized text column *in addition to* a real

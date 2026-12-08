@@ -15,6 +15,10 @@
  *                     /events and /result carry `Authorization: Bearer <session token>`; the token is
  *                     made by the tab from the pairing code and the challenge (see "Handshake").
  *
+ * Remote mode (`--remote` or CFT_REMOTE=1, see "Remote use from claude.ai" in connector/README.md): the same
+ * helper also serves MCP over Streamable HTTP on 127.0.0.1:<CFT_REMOTE_PORT>/mcp, behind a bearer key, for an
+ * ngrok tunnel. stdin is then not used. Changes still wait for the person's Allow in the app, at the PC.
+ *
  * The tools are connector/tools.json, a snapshot of Commands.list({ assistant: true }) written by build-tools.js; a
  * unit test fails when the snapshot and the live command list differ.
  *
@@ -38,7 +42,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 
-const HELPER_VERSION = '1.16.2';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
+const HELPER_VERSION = '1.17.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
 const APP_ID = 'core-facility-connector';
 const DEFAULT_PORT = 47821;
 const MAX_BODY = 2 * 1024 * 1024;
@@ -82,7 +86,7 @@ function generateCode() {
 // or { problem } when the setting is not a usable code (too short, or the extension's own placeholder
 // text that was never filled in). A problem does not stop the helper: it keeps speaking MCP, without
 // opening its port, and says in plain words what to do (see main).
-function loadPairingCode() {
+function loadPairingCode({ create = true } = {}) {
   const fromEnv = process.env.CFT_PAIRING_CODE;
   if (fromEnv !== undefined && fromEnv !== '') {
     if (/^\$\{/.test(fromEnv)) {
@@ -99,6 +103,7 @@ function loadPairingCode() {
     const existing = fs.readFileSync(file, 'utf8').trim();
     if (existing.length >= MIN_CODE_LENGTH) return { code: existing, source: 'the file ' + file };
   } catch (_) { /* first start */ }
+  if (!create) return { code: '' };   // remote mode never invents a code: the person copies it from the app
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const code = generateCode();
   fs.writeFileSync(file, code + '\n', { mode: 0o600 });
@@ -394,61 +399,37 @@ function createHttp({ relay, getCode, getPort }) {
   });
 }
 
-/* ---------------- MCP face ---------------- */
+/* ---------------- MCP face (shared by stdio and Streamable HTTP) ---------------- */
 
-function main() {
-  let pairing;
-  try { pairing = loadPairingCode(); } catch (e) { log(e.message); process.exit(1); }
-  // No usable code: say why on stderr (for whoever reads the helper's log) and keep answering the
-  // assistant, so it can tell the person what to do instead of just seeing the helper vanish.
-  if (pairing.problem) log(pairing.problem + ' The helper is not listening for the app until that is fixed.');
-
-  // An optional extension setting the person left empty may reach us as its own placeholder text
-  // (UNVERIFIED how Claude Desktop substitutes an unset optional value), so that counts as unset.
-  const portText = process.env.CFT_PORT;
-  const portUnset = portText === undefined || portText.trim() === '' || /^\$\{user_config\./.test(portText);
-  const port = portUnset ? DEFAULT_PORT : Number(portText);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) { log('CFT_PORT must be a whole number from 1 to 65535.'); process.exit(1); }
-
-  const { tools, byMcpName } = loadTools();
-  const relay = createRelay();
-  let listening = false;
-  let listenError = '';
-
-  const server = pairing.problem ? null : createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
-  if (server) {
-    server.on('error', (e) => {
-      listenError = e.code === 'EADDRINUSE'
-        ? `Port ${port} is already in use, probably by another copy of this helper.`
-        : `The helper could not listen on port ${port}: ${e.message}`;
-      log(listenError);
-    });
-    server.listen(port, '127.0.0.1', () => { listening = true; log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`); });
-  }
-
-  const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
-  const reply = (id, result) => out({ jsonrpc: '2.0', id, result });
-  const fail = (id, code, message) => out({ jsonrpc: '2.0', id, error: { code, message } });
+// The JSON-RPC handling knows nothing of where a message came from. handle(msg, send, ctx) answers through
+// send(obj), which writes one message to whoever asked. ctx.pending (a Map) holds the withdrawal handles of the
+// calls that transport has waiting, so a transport with several clients (HTTP: one map per session) keeps
+// them apart; stdio uses the default one. `secrets` are texts that must never reach a tool answer.
+function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, secrets }) {
+  const hidden = (secrets || []).filter((x) => typeof x === 'string' && x !== '');
+  const defaultPending = new Map();
   const toolText = (text, isError) => ({ content: [{ type: 'text', text }], isError: !!isError });
+  const scrub = (text) => hidden.reduce((t, secret) => t.split(secret).join('[removed]'), text);
 
   function statusText() {
     const connected = relay.connected();
+    const info = statusInfo();
     return JSON.stringify({
       connected,
       port,
-      helperListening: listening,
+      helperListening: info.listening,
       message: connected
         ? 'Core Facility Tracker is open and connected.'
-        : (listenError || NOT_CONNECTED),
+        : (info.listenError || NOT_CONNECTED),
       pairingCode: 'Enter the same pairing code you gave this extension, in Settings, Assistant Connection, in Core Facility Tracker. Settings has a Generate Code button that makes one.',
       adminRequests: ADMIN_SENTENCE,
       contactDetails: CONTACTS_SENTENCE
     });
   }
 
-  const pendingByRequest = new Map();   // JSON-RPC id -> the queued call's cancel()
-
-  async function callTool(msg) {
+  async function callTool(msg, send, pendingByRequest) {
+    const reply = (id, result) => send({ jsonrpc: '2.0', id, result });
+    const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } });
     const p = msg.params || {};
     if (typeof p.name !== 'string') return fail(msg.id, -32602, 'tools/call needs a tool name');
     const def = byMcpName.get(p.name);
@@ -475,7 +456,7 @@ function main() {
       let n = 0;
       ticker = setInterval(() => {
         n += 1;
-        out({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: n, message: 'Still waiting for the person to answer in Core Facility Tracker.' } });
+        send({ jsonrpc: '2.0', method: 'notifications/progress', params: { progressToken: token, progress: n, message: 'Still waiting for the person to answer in Core Facility Tracker.' } });
       }, PROGRESS_MS);
     }
     let outcome;
@@ -487,12 +468,16 @@ function main() {
     if (outcome.kind === 'lost') return reply(msg.id, toolText(LOST, true));
     const result = outcome.result;
     // The token is never given to the tab, so it cannot come back — but a result is text from
-    // outside this process, and the one thing that must never reach the assistant is the code.
-    const text = JSON.stringify(result).split(pairing.code).join('[removed]');
+    // outside this process, and the one thing that must never reach the assistant is the code
+    // (nor, in remote mode, the key that opens the public address).
+    const text = scrub(JSON.stringify(result));
     return reply(msg.id, toolText(text, result.ok === false));
   }
 
-  function handle(msg) {
+  function handle(msg, send, ctx) {
+    const pendingByRequest = (ctx && ctx.pending) || defaultPending;
+    const reply = (id, result) => send({ jsonrpc: '2.0', id, result });
+    const fail = (id, code, message) => send({ jsonrpc: '2.0', id, error: { code, message } });
     if (!msg || typeof msg !== 'object' || Array.isArray(msg) || typeof msg.method !== 'string') {
       if (msg && typeof msg === 'object' && msg.id !== undefined && !('method' in msg)) return;   // a response to us; we never ask
       return fail(msg && msg.id !== undefined ? msg.id : null, -32600, 'Invalid request');
@@ -502,6 +487,8 @@ function main() {
     if (msg.method === 'notifications/cancelled') {
       const cancel = pendingByRequest.get(msg.params && msg.params.requestId);
       if (cancel) cancel();
+      // A notification is never answered; the same method sent as a request (with an id) is answered, so it cannot hang.
+      if (isRequest) return fail(msg.id, -32600, 'notifications/cancelled is a notification and takes no id');
       return;
     }
     if (!isRequest) return;
@@ -522,7 +509,7 @@ function main() {
         // a second answer under that id would be taken by the client for the first call's. The second
         // is dropped, with a line in the log: nothing is written to the client for it.
         if (pendingByRequest.has(msg.id)) { log('dropped a tools/call: its request id is already in use by a call still waiting'); return; }
-        callTool(msg).catch((e) => { log('tools/call failed: ' + (e && e.stack || e)); fail(msg.id, -32603, 'Internal error'); });
+        callTool(msg, send, pendingByRequest).catch((e) => { log('tools/call failed: ' + (e && e.stack || e)); fail(msg.id, -32603, 'Internal error'); });
         return;
       }
       default:
@@ -530,12 +517,272 @@ function main() {
     }
   }
 
+  return { handle };
+}
+
+/* ---------------- Remote mode: Streamable HTTP (MCP 2025-06-18) ---------------- */
+
+const MAX_REMOTE_BODY = 1024 * 1024;
+const MAX_SESSIONS = 50;
+const SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
+const SSE_KEEPALIVE_MS = positive('CFT_SSE_KEEPALIVE_MS', 15 * 1000);
+const MIN_KEY_LENGTH = 32;
+const DEFAULT_ORIGINS = 'https://claude.ai,https://claude.com';
+const ENV_FILE_KEYS = ['CFT_PAIRING_CODE', 'CFT_PORT', 'CFT_REMOTE_KEY', 'CFT_REMOTE_PORT', 'CFT_REMOTE_ORIGINS', 'NGROK_URL'];
+
+// connector/remote/.env: KEY=value lines, # comments. A variable already in the environment wins.
+function loadEnvFile(file) {
+  let text;
+  try { text = fs.readFileSync(file, 'utf8'); } catch (_) { return; }
+  text.split(/\r?\n/).forEach((line) => {
+    if (line.trim().startsWith('#')) return;
+    const m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (!m || !ENV_FILE_KEYS.includes(m[1])) return;
+    let value = m[2];
+    if (value.length >= 2 && /^(["']).*\1$/.test(value)) value = value.slice(1, -1);
+    if (process.env[m[1]] === undefined || process.env[m[1]] === '') process.env[m[1]] = value;
+  });
+}
+
+function createRemote({ handler, remoteKey, origins }) {
+  const sessions = new Map();   // id -> { lastSeen, pending: Map, calls: Map(requestId -> end()) }
+
+  function dropSession(id) {
+    const s = sessions.get(id);
+    if (!s) return;
+    sessions.delete(id);
+    // End every answer still open for this session first (an SSE stream would otherwise keep sending keep-alives
+    // forever: a cancelled call sends nothing), then withdraw its calls from the tab.
+    Array.from(s.calls.values()).forEach((end) => end());
+    s.pending.forEach((cancel) => cancel());
+  }
+  function prune() {
+    const now = Date.now();
+    for (const [id, s] of sessions) if (now - s.lastSeen > SESSION_IDLE_MS) dropSession(id);
+  }
+  function newSession() {
+    prune();
+    while (sessions.size >= MAX_SESSIONS) {
+      let oldest = null;
+      for (const [id, s] of sessions) if (oldest === null || s.lastSeen < sessions.get(oldest).lastSeen) oldest = id;
+      dropSession(oldest);
+    }
+    const id = crypto.randomBytes(16).toString('hex');
+    sessions.set(id, { lastSeen: Date.now(), pending: new Map(), calls: new Map() });
+    return id;
+  }
+
+  const plain = (res, status, headers, body) => {
+    res.writeHead(status, Object.assign({ 'Cache-Control': 'no-store' }, body === undefined ? {} : { 'Content-Type': 'application/json; charset=utf-8' }, headers));
+    res.end(body === undefined ? '' : JSON.stringify(body));
+  };
+  const rpcError = (res, status, code, message) => plain(res, status, {}, { jsonrpc: '2.0', id: null, error: { code, message } });
+  const scrubbed = (obj) => JSON.stringify(obj).split(remoteKey).join('[removed]');
+
+  function readBody(req, res, cb) {
+    const chunks = [];
+    let size = 0;
+    let over = false;
+    req.on('data', (c) => {
+      if (over) return;
+      size += c.length;
+      if (size > MAX_REMOTE_BODY) {
+        over = true;
+        chunks.length = 0;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8', Connection: 'close' });
+        res.end(JSON.stringify({ error: 'too large' }), () => { try { req.destroy(); } catch (_) { /* gone */ } });
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!over) cb(Buffer.concat(chunks).toString('utf8')); });
+    req.on('error', () => { /* the client went away */ });
+  }
+
+  return http.createServer((req, res) => {
+    let url;
+    try { url = new URL(req.url, 'http://127.0.0.1'); } catch (_) { plain(res, 400, {}, { error: 'bad url' }); return; }
+    if (url.pathname !== '/mcp') { plain(res, 404, {}, { error: 'not found' }); return; }
+
+    // Nothing is said about why: the same bare answer for a missing key and a wrong one. No lockout (see the
+    // header): any stranger could set one off and the real client would then be turned away.
+    const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
+    if (!bearer || !sameToken(bearer[1], remoteKey)) {
+      res.writeHead(401, { 'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store', 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Unauthorized');
+      return;
+    }
+    const origin = req.headers.origin;
+    if (origin !== undefined && !origins.includes(origin)) { plain(res, 403, {}, { error: 'forbidden origin' }); return; }
+    const version = req.headers['mcp-protocol-version'];
+    if (version !== undefined && !KNOWN_PROTOCOLS.includes(version)) { plain(res, 400, {}, { error: 'unsupported protocol version' }); return; }
+
+    const sid = req.headers['mcp-session-id'];
+    prune();
+
+    if (req.method === 'DELETE') {
+      if (typeof sid !== 'string' || !sessions.has(sid)) { plain(res, 404, {}, { error: 'unknown session' }); return; }
+      dropSession(sid);
+      plain(res, 204, {});
+      return;
+    }
+    if (req.method !== 'POST') { plain(res, 405, { Allow: 'POST, DELETE' }, { error: 'method not allowed' }); return; }
+    if (!/^application\/json\s*(;|$)/i.test(req.headers['content-type'] || '')) { plain(res, 415, {}, { error: 'content type must be application/json' }); return; }
+
+    readBody(req, res, (text) => {
+      let msg;
+      try { msg = JSON.parse(text); } catch (_) { rpcError(res, 400, -32700, 'Parse error'); return; }
+      if (Array.isArray(msg)) { rpcError(res, 400, -32600, 'Batches are not supported: send one message at a time'); return; }
+      if (!msg || typeof msg !== 'object') { rpcError(res, 400, -32600, 'Invalid request'); return; }
+      const isRequest = typeof msg.method === 'string' && msg.id !== undefined && msg.id !== null;
+      if (typeof msg.method !== 'string' && !('result' in msg || 'error' in msg)) { rpcError(res, 400, -32600, 'Invalid request'); return; }
+
+      let session;
+      let newId = null;
+      if (isRequest && msg.method === 'initialize') {
+        newId = newSession();
+        session = sessions.get(newId);
+      } else {
+        session = typeof sid === 'string' ? sessions.get(sid) : undefined;
+        if (!session) { plain(res, 404, {}, { error: 'unknown session' }); return; }
+      }
+      session.lastSeen = Date.now();
+
+      if (!isRequest) {
+        // A notification or a response from the client: nothing is answered. A withdrawal also ends the answer
+        // that was waiting for the withdrawn call.
+        handler.handle(msg, () => {}, { pending: session.pending });
+        if (msg.method === 'notifications/cancelled' && msg.params) {
+          const end = session.calls.get(msg.params.requestId);
+          if (end) end();
+        }
+        res.writeHead(202, { 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+
+      const isCall = msg.method === 'tools/call';
+      const wantsStream = isCall && /text\/event-stream/i.test(req.headers.accept || '');
+      let finished = false;
+      let keepalive = null;
+      const done = () => { finished = true; clearInterval(keepalive); session.calls.delete(msg.id); };
+      if (isCall && session.calls.has(msg.id)) { rpcError(res, 400, -32600, 'That request id is already waiting for an answer'); return; }
+      if (isCall) {
+        session.calls.set(msg.id, () => { if (finished) return; done(); try { res.end(); } catch (_) { /* gone */ } });
+        // The client closed the connection before the answer: withdraw the call, as notifications/cancelled does.
+        res.on('close', () => {
+          if (finished) return;
+          done();
+          const cancel = session.pending.get(msg.id);
+          if (cancel) cancel();
+        });
+      }
+      if (wantsStream) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+        keepalive = setInterval(() => { try { res.write(': keep-alive\n\n'); } catch (_) { /* gone */ } }, SSE_KEEPALIVE_MS);
+      }
+      const send = (obj) => {
+        if (finished) return;
+        if (typeof obj.method === 'string') {     // progress: only a stream can carry it
+          if (wantsStream) { try { res.write('event: message\ndata: ' + scrubbed(obj) + '\n\n'); } catch (_) { /* gone */ } }
+          return;
+        }
+        done();
+        if (wantsStream) { try { res.write('event: message\ndata: ' + scrubbed(obj) + '\n\n'); res.end(); } catch (_) { /* gone */ } return; }
+        const headers = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
+        if (newId) headers['Mcp-Session-Id'] = newId;
+        res.writeHead(200, headers);
+        res.end(scrubbed(obj));
+      };
+      try { handler.handle(msg, send, { pending: session.pending }); } catch (e) {
+        log('handler failed: ' + (e && e.stack || e));
+        send({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } });
+      }
+    });
+  });
+}
+
+/* ---------------- main ---------------- */
+
+function refuse(message) { log(message); process.exit(1); }
+
+function main() {
+  const remote = process.argv.includes('--remote') || process.env.CFT_REMOTE === '1';
+  if (remote) loadEnvFile(process.env.CFT_REMOTE_ENV_FILE || path.join(__dirname, 'remote', '.env'));
+
+  let pairing;
+  try { pairing = loadPairingCode({ create: !remote }); } catch (e) { log(e.message); process.exit(1); }
+  // No usable code: say why on stderr (for whoever reads the helper's log) and keep answering the
+  // assistant, so it can tell the person what to do instead of just seeing the helper vanish.
+  // Remote mode refuses instead: it would be a public address with nothing behind it.
+  if (remote && pairing.problem) refuse('Remote mode cannot start: ' + pairing.problem);
+  if (remote && !pairing.code) refuse('Remote mode cannot start: there is no pairing code. Put the code from Core Facility Tracker (Settings, Assistant Connection) in CFT_PAIRING_CODE in connector/remote/.env.');
+  if (pairing.problem) log(pairing.problem + ' The helper is not listening for the app until that is fixed.');
+
+  // An optional extension setting the person left empty may reach us as its own placeholder text
+  // (UNVERIFIED how Claude Desktop substitutes an unset optional value), so that counts as unset.
+  const portText = process.env.CFT_PORT;
+  const portUnset = portText === undefined || portText.trim() === '' || /^\$\{user_config\./.test(portText);
+  const port = portUnset ? DEFAULT_PORT : Number(portText);
+  if (!Number.isInteger(port) || port < 1 || port > 65535) { log('CFT_PORT must be a whole number from 1 to 65535.'); process.exit(1); }
+
+  let remoteKey = '';
+  let remotePort = 3000;
+  let origins = [];
+  if (remote) {
+    remoteKey = process.env.CFT_REMOTE_KEY || '';
+    if (remoteKey.length < MIN_KEY_LENGTH) refuse('Remote mode cannot start: CFT_REMOTE_KEY is missing or shorter than ' + MIN_KEY_LENGTH + ' characters. Set a long random key in connector/remote/.env (start-remote.ps1 makes one).');
+    if (remoteKey === pairing.code) refuse('Remote mode cannot start: CFT_REMOTE_KEY must not be the same as the pairing code. Use a different long random key.');
+    const rp = (process.env.CFT_REMOTE_PORT || '').trim();
+    remotePort = rp === '' ? 3000 : Number(rp);
+    if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) refuse('Remote mode cannot start: CFT_REMOTE_PORT must be a whole number from 1 to 65535.');
+    if (remotePort === port) refuse('Remote mode cannot start: CFT_REMOTE_PORT must differ from CFT_PORT.');
+    origins = (process.env.CFT_REMOTE_ORIGINS || DEFAULT_ORIGINS).split(',').map((x) => x.trim()).filter(Boolean);
+  }
+
+  const { tools, byMcpName } = loadTools();
+  const relay = createRelay();
+  let listening = false;
+  let listenError = '';
+
+  const handler = createMcpHandler({
+    relay, tools, byMcpName, pairing, port,
+    statusInfo: () => ({ listening, listenError }),
+    secrets: [pairing.code, remoteKey]
+  });
+
+  const server = pairing.problem ? null : createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
+  if (server) {
+    server.on('error', (e) => {
+      if (remote && e.code === 'EADDRINUSE') refuse(`Port ${port} is already in use, probably by Claude Desktop's own copy of this helper. Turn the extension off in Claude Desktop while remote mode runs, then start it again.`);
+      listenError = e.code === 'EADDRINUSE'
+        ? `Port ${port} is already in use, probably by another copy of this helper.`
+        : `The helper could not listen on port ${port}: ${e.message}`;
+      log(listenError);
+      if (remote) process.exit(1);
+    });
+    server.listen(port, '127.0.0.1', () => {
+      listening = true;
+      log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`);
+      if (!remote) return;
+      const remoteServer = createRemote({ handler, remoteKey, origins });
+      remoteServer.on('error', (e) => refuse(`Remote mode could not listen on port ${remotePort}: ${e.message}`));
+      remoteServer.listen(remotePort, '127.0.0.1', () => log(`remote endpoint listening on 127.0.0.1:${remotePort}/mcp`));
+    });
+  }
+
+  if (remote) return;   // remote mode does not use stdin for MCP, and does not stop when it closes
+
+  const out = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', (line) => {
     if (!line.trim()) return;
     let msg;
-    try { msg = JSON.parse(line); } catch (_) { return fail(null, -32700, 'Parse error'); }
-    try { handle(msg); } catch (e) { log('handler failed: ' + (e && e.stack || e)); if (msg && msg.id !== undefined) fail(msg.id, -32603, 'Internal error'); }
+    try { msg = JSON.parse(line); } catch (_) { return out({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }); }
+    try { handler.handle(msg, out); } catch (e) {
+      log('handler failed: ' + (e && e.stack || e));
+      if (msg && msg.id !== undefined) out({ jsonrpc: '2.0', id: msg.id, error: { code: -32603, message: 'Internal error' } });
+    }
   });
   rl.on('close', () => { if (server) server.close(); process.exit(0); });
 }
