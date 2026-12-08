@@ -4,7 +4,7 @@
 //
 // GitHub Pages serves this file (and manual.css) with `cache-control: max-age=600` and no other
 // invalidation — every <script src="manual.js?v=N"> and <link href="manual.css?v=N"> tag across
-// all 18 manual pages must have its `?v=N` bumped whenever either file changes, or visitors keep
+// all 20 manual pages must have its `?v=N` bumped whenever either file changes, or visitors keep
 // getting the stale cached copy for up to 10 minutes after a change ships (this is the same class
 // of bug CLAUDE.md documents for the app shell's own `?v=`/service-worker cache-busting).
 (function () {
@@ -39,13 +39,15 @@
       blurb: 'Pull instrument hours, staff time, and spend by project or lab over any date range.' },
     { num: 14, file: 'backups-exports.html', title: 'Backups, Restore & Exports',
       blurb: 'Back up your data, restore it, move it to a new computer, and export projects or reports to file.' },
-    { num: 15, file: 'settings-admin.html', title: 'Settings, Admin Mode & Discounts',
+    { num: 15, file: 'device-sync.html', title: 'Device Sync',
+      blurb: 'Keep the same data on your PC and your tablet through your own Google Drive, and know what to do when two devices disagree.' },
+    { num: 16, file: 'settings-admin.html', title: 'Settings, Admin Mode & Discounts',
       blurb: 'Set billing rates, turn on Admin Mode, and manage per-lab group discounts.' },
-    { num: 16, file: 'ai-assistant.html', title: 'Using an AI Assistant',
+    { num: 17, file: 'ai-assistant.html', title: 'Using an AI Assistant',
       blurb: 'Connect Claude Desktop to the app, see what the assistant can look up and propose, and approve or deny every change.' },
-    { num: 17, file: 'rough-edges.html', title: 'Appendix A — Rough Edges & Workarounds',
+    { num: 18, file: 'rough-edges.html', title: 'Appendix A — Rough Edges & Workarounds',
       blurb: 'Known quirks and awkward corners of the app, and the workaround for each.' },
-    { num: 18, file: 'glossary-faq.html', title: 'Appendix B — Glossary & FAQ',
+    { num: 19, file: 'glossary-faq.html', title: 'Appendix B — Glossary & FAQ',
       blurb: 'Plain-English definitions of every term used in this manual, plus answers to common questions.' }
   ];
 

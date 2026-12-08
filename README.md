@@ -96,9 +96,9 @@ flowchart TB
 - **The reports and the exports do not do their own arithmetic.** Both read the same figures from
   the same place, so a number you exported and a number you read off the screen cannot disagree.
 - **None of this is on a server.** Every box above is stored in one real database that lives inside
-  your browser, on that device. There are no accounts and nothing is uploaded. Moving to another
-  device is a deliberate backup file you export and restore — see
-  [Data Safety & Privacy](#data-safety--privacy).
+  your browser, on that device. There are no accounts and nothing is uploaded unless you turn on the
+  optional [Device Sync](#device-sync). Without it, moving to another device is a deliberate backup
+  file you export and restore — see [Data Safety & Privacy](#data-safety--privacy).
 - **Nothing is deleted while it still carries history.** People and instruments retire, projects
   archive, bookings cancel. They stay on every record they already belong to and simply stop
   appearing when you assign new work.
@@ -111,7 +111,8 @@ flowchart TB
 - **Installable:** Served over `https`, it can be added to your home screen and opens like any other app — including offline, with no connection. (This is what a "progressive web app", or PWA, means.)
 - **Optional: Ask an AI Assistant (Claude Desktop, through MCP):** A small extension for Claude Desktop (an MCP server, see [AI Assistant Connection](#ai-assistant-connection-mcp-server) below) lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. The Assistant Connection card needs Admin Mode, like every other Settings card: you need Admin Mode to turn the connection on, to save the port or the code, and to make, show or copy the code, and never to turn it off. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
 - **What the Assistant Can See:** Whatever the assistant reads goes to the company that runs it, so a person's email address, mobile number, Work ID, ORCID iD and Other ID are **hidden from it by default**: it sees `[hidden]` where one would be, cannot search by them, and sees `[hidden]` wherever a note, message or question quotes one that is on record, whether the person has it now or had it before an edit (in the spellings people actually write; not in a disguise such as "dana (at) x.org"). While they are hidden its answers are short by design: nothing it types is repeated back (except the dates, times and record numbers it sent, on their own), a refusal is one fixed sentence, and a change says only that it was done and returns numbers, dates, times and ids (you see the full wording in the app, and turning the switch on restores full answers), so a guess cannot be checked by a search or an error message; only a change you approve that writes the guess and is then read back, or a lab, list term or custom field name that itself holds a contact detail, can. An ID that is an ordinary word is hidden wherever the word appears, so avoid those. You still see everything in the app and in the approval dialog. A switch on the Assistant Connection card, **Let the Assistant See Contact Details**, allows them; turning it on needs Admin Mode and a confirmation, and turning it off needs neither. Names, labs, notes, projects, bookings, costs and staff hourly rates are visible to the assistant either way.
-- **A Real Database, Inside the Browser:** Your data lives in a real database that runs in the browser itself and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere.
+- **Optional: Device Sync (your own Google Drive):** Keeps the same data on one person's devices, a PC and a tablet for example. Each device sends a copy, scrambled with a passphrase only you know, to a hidden folder in your own Google Drive and fetches the newest copy. It is off until you set it up, it needs Admin Mode and a Google Client ID, and it is not for several people editing at the same time: if two devices both changed the data while apart, the app asks which to keep. **This first version has not yet been tried with a real Google account.** See [Device Sync](#device-sync) below.
+- **A Real Database, Inside the Browser:** Your data lives in a real database that runs in the browser itself and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere unless you set up Device Sync.
 - **Welcome & Onboarding Experience:**
   - **Demo Sandbox & Walkthrough:** Opens a realistic bioimaging facility dataset (Multiphoton, STED, Lightsheet, etc.), with an interactive step-by-step tour, in its own separate browser tab — kept in its own storage, so it can never touch your real records.
   - **Start Fresh (Empty Workspace):** One click sets up a clean, empty database, ready for your own records.
@@ -396,6 +397,55 @@ described for developers in [`connector/README.md`](connector/README.md).
 
 ---
 
+## Device Sync
+
+**What it is**
+
+Device Sync keeps the same data on the devices of one person, for example a PC in the office and a
+tablet in the lab. Each device sends a scrambled copy of the whole database to a hidden folder in
+**your own Google Drive** and fetches the newest copy when you open the app. Each device keeps its
+own full copy and works without a connection.
+
+It is **optional and off until you set it up**. Until then the app never contacts Google. It is
+not available in the demo sandbox.
+
+**Where the data goes, and who can read it**
+
+- To a hidden folder of your own Google Drive that only this app can use. It does not appear in the
+  Google Drive screen, and the app cannot see any other file in your Drive.
+- The data is scrambled on the device with a passphrase before it leaves. Google can see how many
+  files there are, how big they are and when they change, but cannot read them.
+- The passphrase is typed once on each device and is never sent. **Nobody can recover it.**
+- Check your institution's rules on where personal data may be stored before you turn it on.
+
+**Before you start**
+
+- Open the app from its web address, not as a file.
+- Switch **Admin Mode** on (setting up, joining and answering a conflict need it).
+- A Google account, and a **Google Client ID** from Google Cloud Console (a public name for the app
+  that Google ties to the address you open it from). The manual chapter has the steps.
+
+**The limits, in one line each**
+
+- **For one person's devices, not for several people editing at once.** The app does not combine
+  the changes of two devices. If both changed the data while apart, it asks which data to keep, and
+  the side you do not keep is replaced (using the other device's data first downloads a backup file).
+- **Not yet tried with a real Google account.** It was built from Google's documentation and tested
+  against a stand-in. Keep exporting backups.
+- **One click to reconnect** about once an hour and in each new tab (**Reconnect to Sync**). Nothing
+  is lost meanwhile.
+- **Clear All Data does not reach the other devices** (it turns Device Sync off on that device
+  first); **Restore Backup does**, and says so.
+- Admin Mode, the theme, the assistant connection and the automatic backup folder stay separate on
+  each device.
+
+The steps, the indicator and status lines, what to do when the app asks which data to keep, every
+message, and the full list of limits are in the manual chapter
+[Device Sync](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/device-sync.html).
+To set it up, go to [Set up the first device](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/device-sync.html#set-up).
+
+---
+
 ## Directory Structure
 
 ```text
@@ -415,6 +465,8 @@ Core-Facility-CRM/
 │   ├── commands-*.js     # The commands themselves, one file per area (people, bookings, projects, instruments,
 │   │                     #   grants & service entries, outputs) plus read-only lookups
 │   ├── bridge.js         # The app's half of the assistant connection (off until switched on in Settings)
+│   ├── sync.js           # Device Sync's engine (optional; off until set up)
+│   ├── sync-gdrive.js    # Device Sync's connection to your own Google Drive
 │   ├── views.js          # Screen renderers (Dashboard, Projects, Detail, People, Instruments, Calendar, Settings)
 │   ├── reports.js        # Reports & Utilization (utilization, staff time, project/lab spend, consults,
 │   │                     #   service entries, stewardship, breadth, activity mix, funnel, charts, custom reports)
@@ -490,6 +542,7 @@ Browsers only allow permanent saving (IndexedDB) in a "secure context" — an `h
    - **Android:** open in **Chrome** → menu (⋮) → **Add to Home screen**.
    - **iPad / iPhone:** open in **Safari** → Share → **Add to Home Screen**.
 3. Launch it from the new home-screen icon. It now saves normally on that device and works offline.
+4. To see the same data on your PC and your tablet, use a backup file or the optional [Device Sync](#device-sync).
 
 ### If you open it as a file anyway
 
@@ -547,22 +600,22 @@ libs/
 - **Zip the folder** and send it directly — the recipient unzips it and opens `index.html` on a computer.
 - **Share the GitHub repo** (clone or "Download ZIP") so everyone always gets the latest version.
 
-No installation, server, or account is required. Note that **sharing the app is not sharing data** — each person's data is saved locally in their own browser, so colleagues won't see each other's projects unless they exchange a backup file (**Settings → Export Backup**).
+No installation, server, or account is required. Note that **sharing the app is not sharing data** — each person's data is saved locally in their own browser, so colleagues won't see each other's projects unless they exchange a backup file (**Settings → Export Backup**). The optional [Device Sync](#device-sync) is for one person's own devices; it is not a way to share data between colleagues.
 
 ---
 
 ## Data Safety & Privacy
 
-### Your data is per-device — there is no sync
+### Your data is per-device — syncing is optional and off by default
 
-All project data, attachments, and metadata remain **100% local to your machine**. No data is ever sent to external cloud servers or third parties.
+All project data, attachments, and metadata remain **100% local to your machine** unless you turn on [Device Sync](#device-sync). The app sends nothing to external cloud servers or third parties on its own. With Device Sync on, a scrambled copy goes to a hidden folder in your own Google Drive and nowhere else.
 
-Because of that, please be clear on what this means in practice:
+Please be clear on what this means in practice:
 
-- Data lives in **one browser on one device**. Your tablet and your laptop each hold a **separate, independent database**.
+- Data lives in **one browser on one device**. Your tablet and your laptop each hold a **separate, independent database**, unless you set up Device Sync on both.
 - **Hosting the app does not share data.** Two people opening the same hosted link each get their own private database — you will not see each other's projects.
-- There is **no multi-user or live collaboration.** The app is designed for single-device use.
-- The only way to move data between devices or people is **Settings → Export Backup** → send/copy the `.json` file → **Restore from Backup** on the other device.
+- There is **no multi-user or live collaboration.** The app is designed for one person's devices. Device Sync keeps one person's devices in step; it does not let several people edit at once.
+- Without Device Sync, the way to move data between devices or people is **Settings → Export Backup** → send/copy the `.json` file → **Restore from Backup** on the other device. With Device Sync, the other device fetches the newest copy by itself (see [Device Sync](#device-sync); this first version is not yet tried with a real Google account, so keep exporting backups).
 
 The app states this up front on first run so it's never a surprise.
 
@@ -572,7 +625,7 @@ Backups (including attachments) can be exported anytime via **Settings → Expor
 
 ### Using a cloud folder (Google Drive, Dropbox, OneDrive)
 
-You can point backups at a cloud-synced folder, or drop exported backups there manually, as a convenience. **This is a manual backup, not sync** — know the trade-offs:
+You can point backups at a cloud-synced folder, or drop exported backups there manually, as a convenience. **This is a manual backup, not sync** (the sync is the optional [Device Sync](#device-sync)) — know the trade-offs:
 
 - **It's only as current as your last export.** The live database stays in browser storage; nothing updates the cloud file until a backup runs or you export one.
 - **Editing on two devices will lose work.** If both devices have changes and you import a backup, whichever you import *last* overwrites the other device's edits entirely. There is no merge.
