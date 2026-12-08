@@ -487,6 +487,8 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
     if (msg.method === 'notifications/cancelled') {
       const cancel = pendingByRequest.get(msg.params && msg.params.requestId);
       if (cancel) cancel();
+      // A notification is never answered; the same method sent as a request (with an id) is answered, so it cannot hang.
+      if (isRequest) return fail(msg.id, -32600, 'notifications/cancelled is a notification and takes no id');
       return;
     }
     if (!isRequest) return;
@@ -549,6 +551,9 @@ function createRemote({ handler, remoteKey, origins }) {
     const s = sessions.get(id);
     if (!s) return;
     sessions.delete(id);
+    // End every answer still open for this session first (an SSE stream would otherwise keep sending keep-alives
+    // forever: a cancelled call sends nothing), then withdraw its calls from the tab.
+    Array.from(s.calls.values()).forEach((end) => end());
     s.pending.forEach((cancel) => cancel());
   }
   function prune() {

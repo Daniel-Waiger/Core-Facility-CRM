@@ -328,6 +328,29 @@ test('notifications/cancelled works per session and ends the waiting answer', as
   await sleep(100);
 });
 
+test('DELETE while a streamed call waits ends that stream and withdraws the call (review of 1.17.0)', async () => {
+  const h = await shared();
+  const { session } = await initialize(h);
+  const tab = await openTab(h);
+  const s = openStream(h, session, { jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'people_find', arguments: {} } });
+  await s.ready;
+  const ev = await tab.next();
+  assert.equal((await mcp(h, 'DELETE', '/mcp', { session })).status, 204);
+  assert.equal((await tab.next('cancel')).id, ev.id);
+  await waitFor(() => s.ended);
+  tab.close();
+  await sleep(100);
+});
+
+test('notifications/cancelled sent with an id is answered with an error, never left hanging (review of 1.17.0)', async () => {
+  const h = await shared();
+  const { session } = await initialize(h);
+  const r = await mcp(h, 'POST', '/mcp', { session, json: { jsonrpc: '2.0', id: 9, method: 'notifications/cancelled', params: { requestId: 1 } } });
+  const body = JSON.parse(r.text);
+  assert.equal(body.id, 9);
+  assert.equal(body.error.code, -32600);
+});
+
 test('DELETE ends a session (204) and the session id is then unknown', async () => {
   const h = await shared();
   const { session } = await initialize(h);
