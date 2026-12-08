@@ -95,7 +95,8 @@
     'popup-blocked': 'The Google sign-in window could not open. Allow pop-ups for this site in the browser, then try again.',
     'not-finished': 'Google sign-in was not finished, so nothing was changed. Try again when you are ready.',
     'sign-in-failed': 'Google sign-in stopped before it finished. Try again.',
-    'no-scope': 'Google did not give access to this app\'s own folder in your Google Drive, so nothing can be synced. Sign in again and allow it when Google asks.',
+    'short-token': 'Google\'s sign-in ran out almost at once, so nothing was changed. Try again.',
+    'no-scope':'Google did not give access to this app\'s own folder in your Google Drive, so nothing can be synced. Sign in again and allow it when Google asks.',
     'signed-out': 'Signed out of Google Drive. Reconnect to keep syncing.',
     'scope-lost': 'This app\'s access to Google Drive is no longer enough. Reconnect and allow access to the app\'s own folder.',
     'storage-full': 'Your Google Drive is full, so nothing could be sent. Free up space in Google Drive, then sync again. Nothing was lost: the changes stay on this device.',
@@ -436,6 +437,7 @@
         if (!hasScope(o, resp)) { finish(fail('auth', 'no-scope')); return; }
         const secs = Number(resp.expires_in);
         const life = Number.isFinite(secs) && secs > 0 ? Math.min(secs, 24 * 3600) : 3000;
+        if (life * 1000 < TOKEN_MIN_LEFT_MS) { finish(fail('auth', 'short-token')); return; }
         saveToken({ token: resp.access_token, expiresAt: Date.now() + life * 1000, clientId: id });
         accountName = null; accountAsked = null;
         finish(null);
@@ -658,10 +660,11 @@
           nothing exists in the folder (a session that is never finished creates no file).
        2. Send the bytes in pieces (chunkAt), each with a Content-Range header saying where it belongs. Google answers 308 ("send
           more") with a Range header saying how many bytes it holds, or 200/201 with the new file once the last byte arrived.
-       3. If a piece fails (no network, Google busy), ask Google how much it holds (an empty PUT whose Content-Range is "bytes", a star, a slash and the total) and carry on
-          from there. If the session itself is gone (404), start again from step 1, once.
-     A 308 must say how much Google holds. When the Range header cannot be read, the piece is sent again from the same place, and
-     if that brings no progress twice in a row the upload stops ("cannot-resume"): never a guess about which bytes arrived. */
+       3. If a piece fails (no network, Google busy), ask Google how much it holds (an empty PUT whose Content-Range is "bytes", a
+          star, a slash and the total) and carry on from there. If the session itself is gone (404), start again from step 1, once.
+     A 308 must say how much Google holds. When this browser cannot read the Range header, the upload stops ("cannot-resume"); when
+     Google holds no more after a piece than before it, the piece is sent once more, and a second such answer stops the upload.
+     Never a guess about which bytes arrived. */
   async function putResumable(name, bytes, onProgress) {
     const total = bytes.length;
     for (let session = 1; session <= 2; session++) {
@@ -695,6 +698,7 @@
     let stuck = 0;        // pieces in a row Google answered "send more" to without holding more
     let tries = 0;        // failed requests in a row
     let ask = false;      // the next request asks Google how much it holds instead of sending a piece
+    let rangeSeen = false; // Google's Range header has been readable in this session
     const report = (n) => { if (onProgress) { try { onProgress(Math.min(total, n)); } catch (_) { /* only shown */ } } };
     for (;;) {
       let r;
@@ -712,7 +716,15 @@
       if (r.status === 404 || r.status === 410) return { sessionGone: true };
       if (r.status === 308) {
         tries = 0;
-        const has = parseRange(r.header('Range'));
+        // Google's documentation: a 308 without a Range header means no bytes arrived. But a browser also hides a header Google
+        // did not mark as readable from other sites, and the two look the same from here. Only once this session has shown a
+        // Range header (so the browser can read it) is a missing one taken at its word. Before that, rather than guess which bytes
+        // Google holds (a piece sent again from 0 when Google holds more is refused), the upload stops: the session is never
+        // finished, so no file is made.
+        const rangeText = r.header('Range');
+        if ((rangeText === null || rangeText === '') && !rangeSeen) throw fail('other', 'cannot-resume');
+        if (rangeText) rangeSeen = true;
+        const has = parseRange(rangeText);
         if (!Number.isInteger(has) || has < 0 || has > total) throw fail('other', 'cannot-resume');
         if (has > offset) { offset = has; stuck = 0; report(offset); continue; }
         // No progress. After a question that is only where to carry on; after a piece, the piece is sent again from where Google
