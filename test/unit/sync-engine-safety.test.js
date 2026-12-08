@@ -296,6 +296,23 @@ describe('no note about attachments can be lost: what is missing is worked out f
     assert.deepEqual(b.fake.uploadNames(), [SCAN], 'the PC put it back in the folder, and the tablet has it now');
   });
 
+  test('a received copy refers to a file only this device holds: it goes up in the same check, not at a later one', async () => {
+    const { w, a, b, cloud } = await pcAndTablet();
+    a.db.addRecordOnly(SCAN); await a.sync();          // the PC's record goes out without its file
+    await b.sync();                                     // the tablet has the record
+    a.db.removeUpload(SCAN); await a.sync();            // the PC removes it again; the tablet keeps it and changes something
+    b.edit('b1');
+    assert.equal((await b.sync()).conflict.reason, 'both-changed');
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });   // the tablet's data, which refers to the file, wins
+    a.db.storeUpload(SCAN, PNG, 'image/png');          // the PC's file is stored after all (its import finished late)
+    assert.equal((await a.sync()).state, 'synced');     // the PC receives the tablet's data, which refers to the file it holds
+    assert.deepEqual(a.db.files(), [SCAN]);
+    assert.equal(cloud.names().filter((n) => N.parseFile(n)).length, 1, 'the file went up in that same check');
+    await b.sync();
+    assert.deepEqual(b.fake.uploadNames(), [SCAN]);
+    assert.ok(w.converged());
+  });
+
   test('a reset from the device that lacks the file: the others keep theirs, and it arrives once a device that holds it joins again', async () => {
     const { w, a, b, cloud } = await pcAndTablet();
     a.db.addUpload(SCAN, PNG, 'image/png');
