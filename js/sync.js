@@ -1618,8 +1618,9 @@
           return send(folder, ctx, d.parents, d.seq, false);
         case 'pull':
           clearSuspect();
-          await dropOwed();
-          return receive(folder, d.tip, local.rev);
+          // `owed` is NOT dropped here: after a reload this engine does not know yet that the copy is unreadable or
+          // would empty this device, and then the person's answer still stands. A receive that goes through clears it.
+          return receive(folder, ctx, d.tip, local.rev);
         case 'conflict':
           return onConflict(folder, ctx, d);
         default:
@@ -1876,7 +1877,7 @@
     }
 
     // Receives the newest copy: only reached when this device has nothing unsent.
-    async function receive(folder, tipName, rev) {
+    async function receive(folder, ctx, tipName, rev) {
       // A copy already known to need a newer app is not looked at again (and nothing flickers).
       const known = copies.get(tipName);
       if (known && known.needsAppUpdate) { setAppUpdate(known.header); return null; }
@@ -1901,7 +1902,12 @@
       // Until then the copy waits, already downloaded, and the screen says an update is ready.
       if (!gateOpen()) { setPhase('update-ready'); return null; }
       const r = await apply(c, rev, null, true);
-      if (r === 'applied') return null;
+      if (r === 'applied') {
+        // The copy may refer to a file that only this device holds and the folder lacks (stored here after its record
+        // went out, say): it goes up now, not at some later check.
+        await keepAttachments(folder, ctx);
+        return null;
+      }
       // The app said "not now" at the instant of the swap: the copy waits, as above, and a poke
       // from the app tries again.
       if (r === 'not-allowed') { setPhase('update-ready'); return null; }

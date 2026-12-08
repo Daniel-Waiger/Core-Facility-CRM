@@ -1035,8 +1035,10 @@ describe('the cloud fails at every step', () => {
       },
       operate: (w) => w.a.sync(),
       after: async (w, { kind, hit }) => {
-        // A failure while removing old copies is not a sync failure.
-        assert.equal(w.a.state(), hit.startsWith('remove') ? 'synced' : STATE_FOR[kind]);
+        // A failure while removing old copies is not a sync failure. Nor is a refused upload of an attachment that a fresh
+        // listing shows is there after all (a provider that refuses a second file of a name the listing did not show yet).
+        const fileWentUp = kind === 'other' && hit === 'put:after' && w.cloud.names().some(isFile) && w.a.state() === 'synced';
+        assert.equal(w.a.state(), hit.startsWith('remove') || fileWentUp ? 'synced' : STATE_FOR[kind]);
         assert.equal(w.a.records().length, 23, 'local work carries on, with everything in it');
       },
       finish: async (w) => {

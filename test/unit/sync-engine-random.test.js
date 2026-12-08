@@ -159,10 +159,22 @@ async function simulate(seed, { steps = 45, loseFiles = true } = {}) {
     if (choice === 'mine' && !s.conflict.mine) return;    // nothing can be chosen here (only a newer app's copy): leave it
     const mine = d.db.records();
     const copies = [];
+    const readable = async (name) => { try { return (await w.readCopy(name)).records; } catch (_) { return null; } };
     for (const name of w.tips()) {
-      let records = null;
-      try { records = (await w.readCopy(name)).records; } catch (_) { records = null; }   // a copy that does not open
-      copies.push({ id: N.parseSnap(name).id, records });
+      let records = await readable(name);
+      // A copy that does not open held at least what the copies it was made from held: an answer that sets it aside sets
+      // those aside too, so they are counted from its nearest readable ancestors.
+      const counted = records ? null : new Set();
+      for (let todo = records ? [] : N.parseSnap(name).parents.slice(), seen = new Set(); todo.length;) {
+        const pid = todo.pop();
+        if (seen.has(pid)) continue;
+        seen.add(pid);
+        const pname = w.snapNames().find((n) => N.parseSnap(n).id === pid);
+        if (!pname) continue;
+        const pr = await readable(pname);
+        if (pr) pr.forEach((t) => counted.add(t)); else todo.push(...N.parseSnap(pname).parents);
+      }
+      copies.push({ id: N.parseSnap(name).id, records, counted });
     }
     const useId = choice === 'mine' ? null : choice === 'theirs' ? s.conflict.theirs.id : choice.use;
     // (If the folder has moved on since the question was built the copy may be gone: the engine then refuses the answer, and
@@ -171,7 +183,7 @@ async function simulate(seed, { steps = 45, loseFiles = true } = {}) {
     const kept = new Set(useId === null || !chosen || !chosen.records ? mine : chosen.records);
     const lost = new Set();
     for (const tag of mine) if (!kept.has(tag)) lost.add(tag);
-    for (const x of copies) for (const tag of x.records || []) if (!kept.has(tag)) lost.add(tag);
+    for (const x of copies) for (const tag of x.records || x.counted || []) if (!kept.has(tag)) lost.add(tag);
 
     const replacesBefore = d.fake.replaces.length;
     d.resolving = useId !== null;

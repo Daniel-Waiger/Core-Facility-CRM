@@ -314,6 +314,19 @@ function createFakeDb(options = {}) {
         dirty = true;
         flush();
       },
+      // Clear All Data: no records, no attachment records, no stored attachments; a change like any other (the counter moves).
+      clearAll() {
+        mem.records = []; mem.files = [];
+        stored.uploads.clear();
+        dirty = true;
+        flush();
+      },
+      // The records become exactly these (a restored backup, say): a change like any other.
+      restore(records) {
+        mem.records = records.slice();
+        dirty = true;
+        flush();
+      },
       // An attachment's record, saved WITHOUT its file (the file is stored later, or never: storeUpload).
       addRecordOnly(name) {
         mem.files.push(name);
