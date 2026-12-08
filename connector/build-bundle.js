@@ -15,6 +15,7 @@
  *     manifest.json        connector/manifest.json, with the tool list filled in from tools.json
  *     icon.png             icons/icon-512.png
  *     README.md            connector/bundle-readme.md
+ *     server/start.js      connector/start.js (the entry point: it always starts the helper)
  *     server/server.js     connector/server.js
  *     server/tools.json    connector/tools.json
  * test/unit/connector-bundle.test.js fails whenever the committed file differs in CONTENT from what
@@ -41,6 +42,7 @@ function bundleEntries() {
     { name: 'manifest.json', data: Buffer.from(JSON.stringify(manifest, null, 2) + '\n') },
     { name: 'icon.png', data: read('icons/icon-512.png') },
     { name: 'README.md', data: read('connector/bundle-readme.md') },
+    { name: 'server/start.js', data: read('connector/start.js') },
     { name: 'server/server.js', data: read('connector/server.js') },
     { name: 'server/tools.json', data: read('connector/tools.json') }
   ];

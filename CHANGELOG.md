@@ -3,6 +3,11 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.17.1] — 2026-12-08
+
+### Fixed
+- **The Claude Desktop extension now starts.** On Windows it was installed but never answered, and Claude Desktop said it "didn't respond within 2 minutes". Claude Desktop's built-in Node.js loads the extension's file in a way that the helper did not recognise as "being started", so the helper loaded and then did nothing. The extension now starts from a small file that always starts the helper. Reinstall the extension from the new `core-facility-connector.mcpb` (your Pairing Code setting may need to be entered again).
+
 ## [1.17.0] — 2026-12-08
 
 ### Added

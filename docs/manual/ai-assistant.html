@@ -591,6 +591,11 @@
         <thead><tr><th>Symptom</th><th>Cause</th><th>What to do</th></tr></thead>
         <tbody>
           <tr>
+            <td>Claude Desktop says that Core Facility Tracker Connector "didn't respond within 2 minutes". The status line in the app says that the helper is not running.</td>
+            <td>The extension is from version 1.17.0 or older. Those versions did not start in Claude Desktop on Windows.</td>
+            <td>Download <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a> again and install it again (see <a href="#set-up">Set it up, step by step</a>). If Claude Desktop asks for the Pairing Code again, paste it again. Then quit Claude Desktop completely and open it again.</td>
+          </tr>
+          <tr>
             <td>The assistant says that Core Facility Tracker is not connected.</td>
             <td>The app is not open, or the connection is off. Or this tab is read-only (see the status table).</td>
             <td>Open the app. Open Settings. Check the check box and the status line. You can also ask the assistant to check the connection.</td>
