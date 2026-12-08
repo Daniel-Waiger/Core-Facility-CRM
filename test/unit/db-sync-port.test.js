@@ -239,14 +239,15 @@ describe('the save counter', () => {
 
     // The same boot, but a person changes something before the save happens: one save, one move.
     const fake2 = makeFakeIndexedDB();
-    fake2.records.set('core.db', { k: 'core.db', v: donor.oldShape }); // no `rev` field: reads as 0
+    fake2.records.set('core.db', { k: 'core.db', v: donor.oldShape }); // no `rev` field: an older version saved it
     const DB2 = await openOn(fake2);
-    assert.equal(DB2.localRev(), 0, 'a record written before the counter existed reads as 0');
+    const fresh = DB2.localRev();
+    assert.ok(fresh > 1, 'a record written before the counter existed reads as a number no save stored, never 0 (see db-sync-port-legacy.test.js)');
     addProject(DB2, 'P-NEW');
     await DB2.flushNow();
-    assert.equal(DB2.localRev(), 1, 'the save holds a person\'s change as well as the upgrade, so it moves the counter');
+    assert.equal(DB2.localRev(), fresh + 1, 'the save holds a person\'s change as well as the upgrade, so it moves the counter (once)');
     assert.equal(fake2.commits.length, 1, 'in one save');
-    assert.equal(storedRev(fake2), 1);
+    assert.equal(storedRev(fake2), fresh + 1);
   });
 
   test('the in-memory fallback keeps the same counter and says it is memory only', async () => {
@@ -333,8 +334,12 @@ describe('DB.snapshot', () => {
     await DB.flushNow();
     await DB.saveUpload('scan.tif', new Blob(['pixels']));
     await DB.saveUpload('notes.txt', new Blob(['words']));
+    await DB.saveUpload('stray.bin', new Blob(['stored, but no record refers to it']));
 
     addProject(DB, 'P-A');
+    // The records that refer to two of them; one record refers to a file that is not stored here.
+    for (const key of ['scan.tif', 'notes.txt', 'missing-here.pdf']) DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (1, ?, 'upload', ?)", [key, key]);
+    DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (1, 'a link', 'link', 'https://example.org/x')");
     let release;
     fake.holdOnce(writesKey('core.db'), new Promise((r) => { release = r; }));
     const pending = DB.snapshot(); // starts the save of P-A, which is now held in the store
@@ -349,7 +354,10 @@ describe('DB.snapshot', () => {
     assert.equal(storedRev(fake), snap.rev, 'the store holds that counter');
     assert.deepEqual(Buffer.from(fake.value('core.db')), Buffer.from(snap.bytes), 'beside exactly those bytes');
     assert.equal(DB.hasUnsavedChanges(), false);
-    assert.deepEqual(snap.uploads.sort(), ['notes.txt', 'scan.tif'], 'the stored attachments are listed by name');
+    assert.deepEqual(snap.uploads.slice().sort(), ['missing-here.pdf', 'notes.txt', 'scan.tif'],
+      'the attachments the bytes refer to are listed by name: a stored file no record refers to is not, a referred-to file not stored here is, a link is not');
+    assert.deepEqual(DB.referencedUploadNames(), ['missing-here.pdf', 'notes.txt', 'scan.tif'], 'DB.referencedUploadNames is the same list outside a snapshot (sorted)');
+    assert.deepEqual((await DB.listUploadNames()).sort(), ['notes.txt', 'scan.tif', 'stray.bin'], 'DB.listUploadNames still lists what is stored on this device');
 
     // What is typed after the snapshot is in neither part of it, and moves the counter past it.
     addProject(DB, 'P-C');
@@ -370,6 +378,9 @@ describe('DB.snapshot', () => {
     const DB = await openOn(fake);
     await DB.flushNow();
     await DB.saveUpload('big.bin', new Blob(['x'.repeat(1000)]));
+    addProject(DB, 'P-0');
+    DB.run("INSERT INTO files (project_id, name, kind, path) VALUES (1, 'big.bin', 'upload', 'big.bin')");
+    await DB.flushNow();
 
     // The fake notes every record whose value it hands out. Listing must hand out none.
     fake.reads.length = 0;
@@ -389,10 +400,10 @@ describe('DB.snapshot', () => {
     addProject(DB, 'P-1');
     fake.failOnce(writesKey('core.db'));
     await assert.rejects(DB.snapshot(), (e) => e.code === 'save-failed');
-    assert.equal(DB.localRev(), 0, 'nothing was stored, and the counter says so');
+    assert.equal(DB.localRev(), 1, 'nothing was stored, and the counter says so');
     const later = await DB.snapshot(); // the store works again
-    assert.equal(later.rev, 1);
-    assert.deepEqual(await codes(later.bytes), ['P-1']);
+    assert.equal(later.rev, 2);
+    assert.deepEqual(await codes(later.bytes), ['P-0', 'P-1']);
   });
 });
 
@@ -492,12 +503,14 @@ describe('DB.syncStore, backups and Clear All Data', () => {
     for (const name of ['restoreBackup', 'replaceDatabase']) {
       const body = bodyOf(name);
       assert.ok(body.includes('swapInDatabase('), `${name} must hand over to the shared body`);
-      assert.ok(body.includes('assertWritable()'), `${name} must refuse in a read-only tab`);
+      // A person starts a restore and is told (assertWritable toasts); device sync's replace is refused silently.
+      if (name === 'restoreBackup') assert.ok(body.includes('assertWritable()') && body.includes('refuse: assertWritable'), `${name} must refuse in a read-only tab, with its toast`);
+      else assert.ok(body.includes('refuseIfReadOnly()') && body.includes('refuse: refuseIfReadOnly') && !body.includes('assertWritable'), `${name} must refuse in a read-only tab, silently`);
       for (const own of ['dbGeneration', 'migrate(', 'waitForSaveIdle', 'idbWriteDb', 'idbSet(', 'idbDelete(']) {
         assert.equal(body.includes(own), false, `${name} must not have its own copy of ${own}`);
       }
     }
-    const shared = bodyOf('swapInDatabase');
+    const shared = bodyOf('swapInDatabaseNow');
     assert.equal(src.split('dbGeneration++').length - 1, 2, 'the generation is bumped in two places only');
     assert.equal(shared.split('dbGeneration++').length - 1, 2, 'both in the shared body: the swap and its rollback');
     assert.equal(src.split('asUpgrade(migrate)').length - 1, 2, 'migrate() runs at boot and in the shared body, both times as the app\'s own upgrade');
