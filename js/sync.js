@@ -1428,7 +1428,18 @@
       if (!blob || typeof blob.arrayBuffer !== 'function') return false;
       const sealedFile = await seal(keys, fileName, { format: FILE_FORMAT, key: storageKey, type: cap(blob.type, 200) }, new Uint8Array(await blob.arrayBuffer()));
       checkpoint();
-      const fileRef = await cloud('put', fileName, sealedFile);
+      let fileRef;
+      try { fileRef = await cloud('put', fileName, sealedFile); }
+      catch (e) {
+        // A listing that lagged behind may have hidden a file that is there (uploaded a moment ago, by this
+        // device or another), and a provider refuses a second file of that name. An attachment's name
+        // says which attachment it holds, so if a fresh listing shows the name, the file is there.
+        if (e.kind !== 'other') throw e;
+        const again = await listFolder();
+        if (!again.has(fileName)) throw e;
+        ctx.sentFiles.add(fileName);
+        return false;
+      }
       ctx.sentFiles.add(fileName);
       folder.add(fileName, fileRef, sealedFile.length);
       return true;
@@ -1939,8 +1950,13 @@
       await dropOwed();
       const sig = conflictSig(d);
       if (CONFIRM_FIRST.has(d.reason) && !(question && question.sig === sig)) {
-        if (!suspect || suspect.sig !== sig) { armSuspect(sig); return null; }
-        if (!suspect.ripe) return null;
+        const waiting = !suspect || suspect.sig !== sig || !suspect.ripe;
+        if (waiting) {
+          if (!suspect || suspect.sig !== sig) armSuspect(sig);
+          // This check reached the folder and the database: a fault an earlier check reported is over.
+          if (phase === 'error' || phase === 'offline' || phase === 'needs-sign-in') setPhase('synced');
+          return null;
+        }
       }
       clearSuspect();
       await showConflict(folder, d);

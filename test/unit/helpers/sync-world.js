@@ -114,6 +114,16 @@ function createWorld(Sync, { seed } = {}) {
     return { header, records: content.records, files: content.files };
   }
 
+  // The name an attachment has in the folder under the key file now in force (null when the folder has no key file).
+  async function fileNameOf(storageKey, passphrase = PASS) {
+    const keyName = Sync.names.currentKey(cloud.names());
+    if (!keyName) return null;
+    if (!vaults.has(keyName + passphrase)) {
+      vaults.set(keyName + passphrase, await Sync.crypto.openVault(new TextDecoder().decode(cloud.read(keyName)), passphrase));
+    }
+    return Sync.names.file(await Sync.crypto.fileCode(vaults.get(keyName + passphrase), storageKey));
+  }
+
   // Whether every device listed holds the single newest copy and nothing unsent.
   function converged(list = devices) {
     const t = tips();
@@ -167,7 +177,15 @@ function createWorld(Sync, { seed } = {}) {
     return devices.flatMap((d) => d.fake.problems.map((p) => `${d.name}: ${p}`));
   }
 
-  return { cloud, devices, device, now, snapNames, tips, readCopy, converged, settle, pair, problems };
+  return { cloud, devices, device, now, snapNames, tips, readCopy, fileNameOf, converged, settle, pair, problems };
 }
 
-module.exports = { createWorld, seeded, manualTimers, PASS, FAST, AdapterError, TabDied };
+// The app's real DB (js/db.js) as the engine's port. The engine needs DB.referencedUploadNames (the attachments the database
+// refers to); until js/db.js offers it, the same question is asked with SQL here, as Sync.start()'s own port does.
+function realPort(DB) {
+  if (typeof DB.referencedUploadNames === 'function') return DB;
+  const referencedUploadNames = () => DB.rows("SELECT path FROM files WHERE kind='upload' AND path IS NOT NULL AND path != ''").map((r) => String(r.path));
+  return new Proxy(DB, { get: (target, key) => (key === 'referencedUploadNames' ? referencedUploadNames : target[key]) });
+}
+
+module.exports = { createWorld, seeded, manualTimers, realPort, PASS, FAST, AdapterError, TabDied };
