@@ -63,7 +63,7 @@ describe('first use', () => {
   test('the first device sets sync up: one key file and copy 1; the cloud holds no readable data', async () => {
     const w = createWorld(Sync);
     const a = w.device('Imaging-Suite-Desktop', { records: ['secret-record-one', 'secret-record-two'] });
-    assert.deepEqual(a.status(), { available: true, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: 'memory', lastSyncedAt: null, error: null, conflict: null });
+    assert.deepEqual(a.status(), { available: true, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: 'memory', lastSyncedAt: null, error: null, conflict: null, progress: null });
     assert.deepEqual(await a.engine.connect(), { ok: true, vaultExists: false, account: 'person@example.org' });
     assert.deepEqual(await a.setUp(), { ok: true, state: 'synced' });
 
@@ -2116,15 +2116,17 @@ describe('where sync never runs', () => {
 describe('what the screen is told', () => {
   test('status() is plain data (no keys, no bytes) in every state, and listeners hear each change once', async () => {
     const { a, b } = await pcAndTablet();
-    const KEYS = ['available', 'enabled', 'state', 'busy', 'account', 'deviceName', 'adapterId', 'lastSyncedAt', 'error', 'conflict'];
+    const KEYS = ['available', 'enabled', 'state', 'busy', 'account', 'deviceName', 'adapterId', 'lastSyncedAt', 'error', 'conflict', 'progress'];
     const check = (d) => { const s = d.status(); assert.deepEqual(Object.keys(s), KEYS); assert.deepEqual(JSON.parse(JSON.stringify(s)), s); return s; };
     check(a);
     const heard = [];
     b.engine.onChange(() => { throw new Error('a listener that throws'); });
-    const stop = b.engine.onChange((s) => { assert.deepEqual(Object.keys(s), KEYS); heard.push(s.state + (s.busy ? '*' : '')); });
+    const moved = (p) => (p ? ` ${p.direction} ${p.filesDone}/${p.filesTotal}` : '');
+    const stop = b.engine.onChange((s) => { assert.deepEqual(Object.keys(s), KEYS); heard.push(s.state + (s.busy ? '*' : '') + moved(s.progress)); });
     a.edit('a1'); await a.sync();
     await b.sync();
-    assert.deepEqual(heard, ['synced*', 'syncing*', 'synced'], 'checking, receiving, done');
+    // Checking, receiving (the one copy planned, then arrived, then no longer moving: sync-progress.test.js), done.
+    assert.deepEqual(heard, ['synced*', 'syncing*', 'syncing* receiving 0/1', 'syncing* receiving 1/1', 'syncing*', 'synced'], 'checking, receiving, done');
     assert.deepEqual(b.records(), ['a0', 'a1'], 'the throwing listener broke nothing');
     heard.length = 0;
     await b.sync();
@@ -2296,7 +2298,7 @@ describe('Sync.start() and the screen-facing functions', () => {
   // A fresh copy of js/sync.js (its registry and its app engine are per load), as a normal tab or as the demo sandbox.
   const fresh = (search = '') => { loadApp(['consts', 'sync'], { search }); return globalThis.Sync; };
   const restore = () => { delete globalThis.DB; loadApp(['consts', 'sync']); };
-  const OFF = { available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null };
+  const OFF = { available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null, progress: null };
 
   test('with no adapter registered, sync is not available and nothing a person sees changes', async () => {
     try {

@@ -813,6 +813,15 @@
    *             this device's base is missing and cleanup cannot have removed it, the engine looks
    *             again CONFIRM_DELAY_MS later, and only asks the person if it is still missing.
    *             A missing newer copy only delays a receive until the next check.
+   *   OPTIONAL  progress within one file. For the copies of the database and the attachments it
+   *             moves, the engine calls get(ref, { onProgress }) and put(name, bytes, { onProgress }).
+   *             An adapter MAY call onProgress(bytesSoFar) while that one file is on its way (the
+   *             bytes of that file moved so far, a plain number). It need not: an adapter that
+   *             ignores the third argument works exactly as before, and the screen's progress then
+   *             moves file by file. Whatever an adapter reports is only shown, never believed: a
+   *             number above the file's size counts as its size, one below what was already counted
+   *             is ignored, a call after the file finished is ignored, and a finished file always
+   *             counts as its full size. (The key file and listings are never called with it.)
    *   Every error an adapter throws has kind 'auth', 'offline' or 'other'.
    */
 
@@ -834,6 +843,71 @@
   // The questions that arise because this device's base is not in the folder. A listing that is
   // only behind looks exactly like that, so these are asked only once a second listing agrees.
   const CONFIRM_FIRST = new Set(['rolled-back', 'base-missing']);
+
+  // Progress, for the screen only (see "progress" inside createEngine). No decision reads any of these.
+  const PROGRESS_TELL_MS = 250;      // the screen is told of moving progress at most about four times a second
+  const SPEED_SAMPLE_MS = 500;       // the speed is measured again at most every half second
+  const ESTIMATE_AFTER_S = 2;        // no estimate before a transfer has run this long
+  const ESTIMATE_MAX_S = 6 * 3600;   // an estimate of more than six hours is not given
+  const SPEED_WEIGHT = 0.3;          // how much the newest stretch counts in the smoothed speed
+
+  /* estimateTimeLeft: how many seconds a transfer still needs, or null when that cannot honestly be said.
+   *
+   * WHAT GOES IN (plain numbers the engine measures while files move):
+   *   bytesTotal      how big everything in this transfer is, added up
+   *   bytesDone       how much of it has arrived (or gone up) so far
+   *   secondsElapsed  how many seconds ago the transfer started
+   *   previousSpeed   the speed this function answered last time, in bytes per second (null the first time)
+   *   bytesSince      how many bytes moved since that last time
+   *   secondsSince    how many seconds passed since that last time
+   *
+   * WHAT COMES OUT: { speed, secondsLeft }. The engine keeps `speed` and hands it back in next time as
+   * previousSpeed. `secondsLeft` is what the screen turns into words ("About 2 minutes left"), or null.
+   *
+   * STEP BY STEP
+   *   1. The speed of the stretch just past: bytesSince divided by secondsSince.
+   *      Example: 3 MB in 2 seconds is 1.5 MB a second.
+   *   2. Smoothing. The first time bytes have moved there is nothing to smooth with, so the speed is
+   *      simply everything moved so far divided by every second so far. From then on the speed is moved
+   *      30 percent of the way from the old speed towards the speed of the stretch just past:
+   *          new speed = old speed + 0.3 × (stretch's speed − old speed)
+   *      Example: the old speed is 1.5 MB a second and the last stretch ran at 0.5 MB a second, so the
+   *      new speed is 1.5 + 0.3 × (0.5 − 1.5) = 1.2 MB a second.
+   *      Why: a connection is never steady. Without smoothing, one slow moment (another program using
+   *      the network, a weak Wi-Fi spot) would make "2 minutes left" jump to "20 minutes left" and back
+   *      again. With it, a short hiccup moves the number a little, and only a change that lasts moves it
+   *      a lot. (This kind of running average is called an exponential moving average.)
+   *   3. Time left = the bytes still to go divided by the speed, where the bytes still to go are
+   *      bytesTotal − bytesDone.
+   *      Example: 300 MB still to go at 1.2 MB a second is 250 seconds.
+   *
+   * WHEN IT SAYS NOTHING (secondsLeft is null)
+   *   • Less than 2 seconds have passed, or nothing has moved yet. The first moments of a transfer
+   *     (the first file just starting) say almost nothing about its speed; a guess from them would be wild.
+   *   • The speed is zero or not a real number (the connection has stalled). Dividing by it gives no answer.
+   *   • The answer is more than 6 hours. A number that large means the connection has all but stopped,
+   *     and it would not be believed anyway.
+   * It is a pure function: the same numbers in always give the same answer out, and it reads no clock.
+   */
+  function estimateTimeLeft(input) {
+    const o = isPlainObject(input) ? input : {};
+    const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : NaN);
+    const total = num(o.bytesTotal); const done = num(o.bytesDone); const elapsed = num(o.secondsElapsed);
+    const prev = num(o.previousSpeed); const since = num(o.bytesSince); const secs = num(o.secondsSince);
+    let speed = prev >= 0 ? prev : null;
+    if (speed === null) {
+      if (done > 0 && elapsed > 0) speed = done / elapsed;                       // step 2, the first time
+    } else if (secs > 0 && since >= 0) {
+      speed += SPEED_WEIGHT * (since / secs - speed);                            // steps 1 and 2
+    }
+    if (speed !== null && !(Number.isFinite(speed) && speed >= 0)) speed = null;
+    let secondsLeft = null;
+    if (elapsed >= ESTIMATE_AFTER_S && done > 0 && speed !== null && speed > 0 && total >= 0) {
+      const left = Math.max(0, total - done) / speed;                            // step 3
+      if (Number.isFinite(left) && left <= ESTIMATE_MAX_S) secondsLeft = Math.ceil(left);
+    }
+    return { speed, secondsLeft };
+  }
 
   // The engine has a function of its own called changePassphrase; this is the one above, which
   // locks the same two keys under a new passphrase.
@@ -1186,8 +1260,157 @@
         lastSyncedAt: st ? st.lastSyncedAt : null,
         error: problem ? { ...problem } : null,
         conflict: phase === 'conflict' && question ? JSON.parse(JSON.stringify(question.info)) : null,
+        progress: progressNow(),
       };
     }
+
+    /* ---------------------------------------------------------------- progress (for the screen only)
+
+       While files move, status().progress says how far along the transfer is:
+         { direction: 'sending' | 'receiving', filesDone, filesTotal, bytesDone, bytesTotal, secondsLeft }
+       and it is null whenever nothing is being transferred (a check that only lists the folder never
+       has one). The copy of the database and every attachment of the transfer are its files. Each file is
+       planned, with its size, before the first byte moves: for a send the size of what will be uploaded
+       (an attachment's size as stored here, the copy's size once it is sealed, and until then the size of
+       the copy this device last sent), for a receive the size the folder listing gives. A receive learns
+       which attachments it needs only once it has opened the copy, so its total grows once, after the
+       first file.
+       What this holds is numbers only: no file name, no device name, no key. NOTHING THE ENGINE DECIDES
+       READS IT. The functions below are called beside the steps that move files and change nothing else;
+       every one of them ignores a file that is not part of the transfer now shown (a late call from an
+       adapter, a transfer that already ended). */
+    const moving = { sending: null, receiving: null };
+    let movingNow = null;          // the direction shown, or null
+    let progressTimer = null;      // a waiting "tell the screen" (see progressMoved)
+    let progressToldAt = -Infinity;
+
+    const sizeOf = (n) => (typeof n === 'number' && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+    const byteLength = (raw) => { const b = toBytes(raw); return b ? b.length : 0; };
+    const live = (f) => !!f && !f.finished && moving[f.t.direction] === f.t;
+    const totals = (t) => {
+      let bytesDone = 0; let bytesTotal = 0; let filesDone = 0;
+      for (const f of t.files) { bytesDone += f.done; bytesTotal += f.size; if (f.finished) filesDone++; }
+      return { bytesDone, bytesTotal, filesDone };
+    };
+
+    function progressNow() {
+      const t = movingNow ? moving[movingNow] : null;
+      if (!t || !t.files.length) return null;
+      const { bytesDone, bytesTotal, filesDone } = totals(t);
+      return { direction: t.direction, filesDone, filesTotal: t.files.length, bytesDone, bytesTotal, secondsLeft: t.secondsLeft };
+    }
+
+    // The transfer in one direction, started now if there is none.
+    function transferOf(direction) {
+      let t = moving[direction];
+      if (!t) {
+        t = { direction, files: [], startedAt: clock(), sampleAt: null, sampleBytes: 0, speed: null, secondsLeft: null, database: null };
+        moving[direction] = t;
+      }
+      if (!movingNow || !moving[movingNow]) movingNow = direction;
+      return t;
+    }
+
+    // Adds one file to a transfer. The screen is told by the caller, once the whole batch is planned.
+    function planFile(direction, size) {
+      const t = transferOf(direction);
+      const f = { t, size: sizeOf(size), done: 0, finished: false };
+      t.files.push(f);
+      return f;
+    }
+
+    // The copy of the database in a send, planned once per transfer: planned early (when attachments go
+    // up first) with the size of the copy this device last sent, and given its real size when sealed.
+    function planDatabase(size) {
+      const t = transferOf('sending');
+      if (!live(t.database)) t.database = planFile('sending', size);
+      return t.database;
+    }
+
+    // The real size of a file, known only now (an upload, once it is sealed). Only before any of its bytes
+    // were counted, so what was counted never goes backwards.
+    function fileSized(f, size) {
+      if (live(f) && f.done === 0) f.size = sizeOf(size);
+    }
+
+    // The bytes of one file moved so far, as an adapter reports them. Never above the file's size, never
+    // backwards.
+    function fileBytes(f, n) {
+      if (!live(f) || typeof n !== 'number' || !Number.isFinite(n)) return;
+      const v = Math.min(f.size, Math.max(0, Math.floor(n)));
+      if (v <= f.done) return;
+      f.done = v;
+      movingNow = f.t.direction;
+      sample(f.t, false);
+      progressMoved();
+    }
+
+    // A file arrived (or went up): it counts as its full size, whatever was reported. A file whose size
+    // the listing did not give counts as the bytes that actually arrived.
+    function fileFinished(f, actual) {
+      if (!live(f)) return;
+      if (f.size === 0) f.size = sizeOf(actual);
+      f.done = f.size;
+      f.finished = true;
+      movingNow = f.t.direction;
+      sample(f.t, false);
+      progressMoved();
+    }
+
+    // A planned file that is not moved after all (no longer stored here, not in the folder): it leaves the totals.
+    function fileDropped(f) {
+      if (!live(f)) return;
+      const i = f.t.files.indexOf(f);
+      if (i >= 0) f.t.files.splice(i, 1);
+      f.finished = true;
+      progressMoved();
+    }
+
+    // Ends the transfer in one direction (done, failed, stopped or waiting): the screen is told at once.
+    function endTransfer(direction) {
+      if (!moving[direction]) return;
+      moving[direction] = null;
+      if (movingNow === direction) movingNow = moving.sending ? 'sending' : moving.receiving ? 'receiving' : null;
+      if (!moving.sending && !moving.receiving && progressTimer !== null) { timers.clear(progressTimer); progressTimer = null; }
+      tell();
+    }
+    function endTransfers() { endTransfer('sending'); endTransfer('receiving'); }
+
+    // Measures the speed again (at most every SPEED_SAMPLE_MS) and works out the time left from it
+    // (estimateTimeLeft, above). `again`: only the total changed (files were planned): the time left is
+    // worked out again from the speed already measured, and no new speed is measured.
+    function sample(t, again) {
+      const now = clock();
+      if (!again && t.sampleAt !== null && now - t.sampleAt < SPEED_SAMPLE_MS) return;
+      const { bytesDone, bytesTotal } = totals(t);
+      const r = estimateTimeLeft({
+        bytesTotal, bytesDone, secondsElapsed: (now - t.startedAt) / 1000, previousSpeed: t.speed,
+        bytesSince: again ? 0 : bytesDone - t.sampleBytes, secondsSince: again ? 0 : (now - (t.sampleAt === null ? t.startedAt : t.sampleAt)) / 1000,
+      });
+      t.speed = r.speed;
+      t.secondsLeft = r.secondsLeft;
+      if (!again) { t.sampleAt = now; t.sampleBytes = bytesDone; }
+    }
+
+    // A batch of files was planned: the time left is worked out again for the new total, and the screen told.
+    function planned(direction) {
+      const t = moving[direction];
+      if (t && t.speed !== null) sample(t, true);
+      progressMoved();
+    }
+
+    // Tells the screen that progress moved, at most once every PROGRESS_TELL_MS: a burst of reports from an
+    // adapter is one redraw, and the last of them is never lost (a wait is set for it).
+    function progressMoved() {
+      if (progressTimer !== null) return;
+      const now = clock();
+      const wait = PROGRESS_TELL_MS - (now - progressToldAt);
+      if (!(wait > 0)) { progressToldAt = now; tell(); return; }
+      progressTimer = timers.set(() => { progressTimer = null; progressToldAt = clock(); tell(); }, wait);
+    }
+
+    // The third argument of get and put for a file of the transfer (see the adapter contract above).
+    const withProgress = (f) => ({ onProgress: (n) => { try { fileBytes(f, n); } catch (_) { /* only shown */ } } });
 
     // Tells the listeners, once per real change. Each gets its own copy, and one that throws
     // stops neither the others nor the engine.
@@ -1332,8 +1555,8 @@
 
     // Every call to the provider goes through here, so every failure has one of three kinds:
     // auth (the person must reconnect), offline (try again later), other (show the message).
-    async function cloud(op, a, b) {
-      try { return await adapter[op](a, b); }
+    async function cloud(op, a, b, c) {
+      try { return await (c === undefined ? adapter[op](a, b) : adapter[op](a, b, c)); }
       catch (e) {
         const kind = e && (e.kind === 'auth' || e.kind === 'offline') ? e.kind : 'other';
         const err = syncError('cloud-' + kind, cap(e && typeof e.message === 'string' ? e.message : '', 300) || 'The cloud storage did not answer as expected.');
@@ -1422,14 +1645,15 @@
     }
 
     // Uploads one attachment stored on this device. False when it is no longer stored here (the
-    // person removed it a moment ago): nothing to send.
-    async function putAttachment(folder, ctx, storageKey, fileName) {
+    // person removed it a moment ago): nothing to send. `f` is its place in the progress (or null).
+    async function putAttachment(folder, ctx, storageKey, fileName, f) {
       const blob = await db.getUpload(storageKey);
-      if (!blob || typeof blob.arrayBuffer !== 'function') return false;
+      if (!blob || typeof blob.arrayBuffer !== 'function') { fileDropped(f); return false; }
       const sealedFile = await seal(keys, fileName, { format: FILE_FORMAT, key: storageKey, type: cap(blob.type, 200) }, new Uint8Array(await blob.arrayBuffer()));
+      fileSized(f, sealedFile.length);
       checkpoint();
       let fileRef;
-      try { fileRef = await cloud('put', fileName, sealedFile); }
+      try { fileRef = await cloud('put', fileName, sealedFile, withProgress(f)); }
       catch (e) {
         // A listing that lagged behind may have hidden a file that is there (uploaded a moment ago, by this
         // device or another), and a provider refuses a second file of that name. An attachment's name
@@ -1438,11 +1662,41 @@
         const again = await listFolder();
         if (!again.has(fileName)) throw e;
         ctx.sentFiles.add(fileName);
+        fileDropped(f);
         return false;
       }
       ctx.sentFiles.add(fileName);
       folder.add(fileName, fileRef, sealedFile.length);
+      fileFinished(f, sealedFile.length);
       return true;
+    }
+
+    // The attachments about to go up, planned in the progress with their size as stored here (they are
+    // read again when each is sealed; this read only measures). A size that cannot be read counts as 0.
+    // Answers storage key → its place in the progress.
+    async function planUploads(list) {
+      const out = new Map();
+      if (!list.length) return out;
+      for (const storageKey of list) {
+        let size = 0;
+        try { const b = await db.getUpload(storageKey); size = b && typeof b.size === 'number' ? b.size : 0; } catch (_) { size = 0; }
+        out.set(storageKey, planFile('sending', size));
+      }
+      return out;
+    }
+
+    // Whether an attachment can be downloaded from the folder (fetchAttachment will try it): the folder has
+    // it and it is not one already found not to open.
+    function fetchable(folder, fileName) {
+      const refs = folder.refs(fileName);
+      return refs.length > 0 && !badFiles.has(fileName + '\n' + String(refs[0]));
+    }
+
+    // The attachments about to be downloaded, planned in the progress with the size the listing gives.
+    function planDownloads(folder, list) {
+      const out = new Map();
+      for (const [storageKey, fileName] of list) out.set(storageKey, planFile('receiving', folder.sizes(fileName)[0]));
+      return out;
     }
 
     // Downloads one attachment and opens it, or null when the folder does not have it or it does
@@ -1450,12 +1704,13 @@
     // inside it: a file put under another attachment's code is refused. A file that does not open
     // is remembered and not downloaded again; it is never deleted, and it never stops a receive
     // (the attachment is then simply one that is missing, as if the folder did not have it).
-    async function fetchAttachment(folder, storageKey, fileName) {
+    async function fetchAttachment(folder, storageKey, fileName, f) {
       const refs = folder.refs(fileName);
-      if (!refs.length) return null;
+      if (!refs.length) { fileDropped(f); return null; }
       const mark = fileName + '\n' + String(refs[0]);
-      if (badFiles.has(mark)) return null;
-      const raw = await cloud('get', refs[0]);
+      if (badFiles.has(mark)) { fileDropped(f); return null; }
+      const raw = await cloud('get', refs[0], withProgress(f));
+      fileFinished(f, byteLength(raw));
       let o;
       try { o = await open(keys, fileName, raw); } catch (_) { badFiles.add(mark); return null; }
       if (o.header.format !== FILE_FORMAT || o.header.key !== storageKey) { badFiles.add(mark); return null; }
@@ -1478,21 +1733,55 @@
       const referenced = referencedNow();
       if (!referenced.length) return folder;
       const here = new Set(await db.listUploadNames());
+      // For the progress only: what this loop will move, planned before it starts (the same tests as the loop's).
+      const ups = []; const downs = [];
+      for (const storageKey of referenced) {
+        const fileName = await codeOf(storageKey);
+        if (here.has(storageKey)) { if (!folder.has(fileName) && !ctx.sentFiles.has(fileName)) ups.push(storageKey); }
+        else if (fetchable(folder, fileName)) downs.push([storageKey, fileName]);
+      }
+      const upFiles = await planUploads(ups);
+      // A change goes up after its attachments: its copy is part of this send (planned at the size of the copy
+      // this device last sent). Only a guess for the screen; whether it is sent is decided afterwards, as always.
+      if (ups.length && sendLikely()) planDatabase(lastCopySize(folder));
+      const downFiles = planDownloads(folder, downs);
+      if (ups.length) planned('sending');
+      if (downs.length) planned('receiving');
       let sent = 0;
       for (const storageKey of referenced) {
         const fileName = await codeOf(storageKey);
         if (here.has(storageKey)) {
-          if (!folder.has(fileName) && !ctx.sentFiles.has(fileName) && await putAttachment(folder, ctx, storageKey, fileName)) sent++;
+          if (!folder.has(fileName) && !ctx.sentFiles.has(fileName) && await putAttachment(folder, ctx, storageKey, fileName, upFiles.get(storageKey) || null)) sent++;
         } else {
-          const blob = await fetchAttachment(folder, storageKey, fileName);
+          const blob = await fetchAttachment(folder, storageKey, fileName, downFiles.get(storageKey) || null);
           if (!blob) continue;
           checkpoint();
           await db.saveUpload(storageKey, blob);
         }
       }
+      endTransfer('receiving');
+      const t = moving.sending;
+      if (!t || !t.files.some((f) => !f.finished)) endTransfer('sending');
       if (!sent) return folder;
       const again = await listFolder();
       return (await checkKey(again)) ? again : null;
+    }
+
+    // For the progress only: whether this device has something to send, so that a copy of the database will
+    // follow the attachments going up now. Read from the same counter the decision reads; it decides nothing.
+    function sendLikely() {
+      try { return st.base === null || db.hasUnsavedChanges() === true || db.localRev() !== st.syncedRev; } catch (_) { return false; }
+    }
+
+    // For the progress only: the size of the copy this device last sent (its base, in the folder), the best
+    // guess of the size of the next one before it is made. 0 when there is none.
+    function lastCopySize(folder) {
+      if (!st || !st.base) return 0;
+      for (const name of folder.names()) {
+        const s = parseSnap(name);
+        if (s && s.id === st.base) return sizeOf(folder.sizes(name)[0]);
+      }
+      return 0;
     }
 
     /* ---------------------------------------------------------------- one check */
@@ -1527,6 +1816,7 @@
           if (phase === 'error' && problem && problem.code === 'cannot-save') setPhase('synced');
         }
         activity = null;
+        endTransfers();
         tell();
       }
     }
@@ -1705,6 +1995,7 @@
       if (!settling && st.base !== null && shot.rev === st.syncedRev) {
         question = null;
         setPhase('synced');
+        endTransfer('sending');
         return null;
       }
 
@@ -1713,12 +2004,22 @@
       // it all the same, so no device ever takes the copy to mean the attachment was deleted.
       const referenced = Array.from(new Set(shot.uploads));
       const here = new Set(await db.listUploadNames());
+      // For the progress only: the copy and the attachments this send will move (the same tests as the loop's).
+      const dbFile = planDatabase(lastCopySize(folder) || bytes.length);
+      const ups = [];
+      for (const storageKey of referenced) {
+        if (!here.has(storageKey)) continue;
+        const fileName = await codeOf(storageKey);
+        if (!folder.has(fileName) && !ctx.sentFiles.has(fileName)) ups.push(storageKey);
+      }
+      const upFiles = await planUploads(ups);
+      planned('sending');
       let sent = 0;
       for (const storageKey of referenced) {
         if (!here.has(storageKey)) continue;
         const fileName = await codeOf(storageKey);
         if (folder.has(fileName) || ctx.sentFiles.has(fileName)) continue;
-        if (await putAttachment(folder, ctx, storageKey, fileName)) sent++;
+        if (await putAttachment(folder, ctx, storageKey, fileName, upFiles.get(storageKey) || null)) sent++;
       }
       // Attachments can take long to go up, and another device may have sent in the meantime.
       // Look at the folder again and decide again, so the copy is made from what is there now.
@@ -1729,10 +2030,13 @@
       const packed = await compress(bytes);
       const header = { format: SNAP_FORMAT, app: appVersion, device: { id: st.deviceId, name: st.deviceName }, at: nowIso(), gzip: !!packed, uploads: referenced };
       const sealed = await seal(keys, name, header, packed || bytes);
+      fileSized(dbFile, sealed.length);
 
       await saveState({ ...st, pending: { id, seq, rev: shot.rev, name, size: sealed.length } });       // step 3
       checkpoint();
-      const ref = await cloud('put', name, sealed);                                                      // step 4
+      const ref = await cloud('put', name, sealed, withProgress(dbFile));                               // step 4
+      fileFinished(dbFile, sealed.length);
+      endTransfer('sending');
       await saveState({ ...st, base: id, baseSeq: seq, syncedRev: shot.rev, pending: null, owed: null, lastSyncedAt: nowIso() });   // step 5
       folder.add(name, ref, sealed.length);
       question = null;
@@ -1771,7 +2075,10 @@
       const s = parseSnap(name);
       const refs = folder.refs(name);
       if (!s || !refs.length) throw syncError('copy-missing', 'The newest copy is no longer in the cloud folder.');
-      const raw = await cloud('get', refs[0]);
+      const f = planFile('receiving', folder.sizes(name)[0]);
+      planned('receiving');
+      const raw = await cloud('get', refs[0], withProgress(f));
+      fileFinished(f, byteLength(raw));
       const c = { tip: name, id: s.id, seq: s.seq, header: null, bytes: null, needsAppUpdate: false, unreadable: false, summary: null, empty: null, addUploads: new Map() };
       try {
         const opened = await open(keys, name, raw);
@@ -1804,9 +2111,18 @@
     // neither place does not stop the receive: it is fetched by a later check if it ever appears.
     async function fetchAttachments(folder, c) {
       const here = new Set(await db.listUploadNames());
+      // For the progress only: the attachments the loop will download (the same tests as the loop's).
+      const downs = [];
       for (const storageKey of c.header.uploads) {
         if (here.has(storageKey) || c.addUploads.has(storageKey)) continue;
-        const blob = await fetchAttachment(folder, storageKey, await codeOf(storageKey));
+        const fileName = await codeOf(storageKey);
+        if (fetchable(folder, fileName)) downs.push([storageKey, fileName]);
+      }
+      const downFiles = planDownloads(folder, downs);
+      if (downs.length) planned('receiving');
+      for (const storageKey of c.header.uploads) {
+        if (here.has(storageKey) || c.addUploads.has(storageKey)) continue;
+        const blob = await fetchAttachment(folder, storageKey, await codeOf(storageKey), downFiles.get(storageKey) || null);
         if (blob) c.addUploads.set(storageKey, blob);
       }
     }
@@ -1876,8 +2192,13 @@
       return 'applied';
     }
 
-    // Receives the newest copy: only reached when this device has nothing unsent.
+    // Receives the newest copy: only reached when this device has nothing unsent. However it ends (applied,
+    // waiting for the gate, refused, failed), what it downloaded is no longer "being transferred".
     async function receive(folder, ctx, tipName, rev) {
+      try { return await receiveNow(folder, ctx, tipName, rev); } finally { endTransfer('receiving'); }
+    }
+
+    async function receiveNow(folder, ctx, tipName, rev) {
       // A copy already known to need a newer app is not looked at again (and nothing flickers).
       const known = copies.get(tipName);
       if (known && known.needsAppUpdate) { setAppUpdate(known.header); return null; }
@@ -1898,6 +2219,7 @@
         if (c.empty) return 'again';
       }
       await fetchAttachments(folder, c);
+      endTransfer('receiving');
       // The app says when replacing the database is safe (no dialog open, no command running).
       // Until then the copy waits, already downloaded, and the screen says an update is ready.
       if (!gateOpen()) { setPhase('update-ready'); return null; }
@@ -2044,6 +2366,7 @@
         await summarize(c);
         found.push(c);
       }
+      endTransfer('receiving');
       found.sort((x, y) => y.seq - x.seq
         || ((y.header ? y.header.at : '') > (x.header ? x.header.at : '') ? 1 : (y.header ? y.header.at : '') < (x.header ? x.header.at : '') ? -1 : 0)
         || (y.tip > x.tip ? 1 : y.tip < x.tip ? -1 : 0));
@@ -2106,6 +2429,7 @@
           return refuse(err.code, cap(err.message, 300));
         } finally {
           activity = null;
+          endTransfers();
           tell();
           // The action's own check wanted another one (the person kept working meanwhile).
           if (rerun) { rerun = false; request(); }
@@ -2297,6 +2621,7 @@
           activity = 'receiving';
           tell();
           await fetchAttachments(folder, pick);
+          endTransfer('receiving');
           await apply(pick, null, d.tips.length > 1 ? tipIds : null, false);
         }
         // From here the answer is on record, and the question is no longer one. Whatever stops
@@ -2487,6 +2812,7 @@
 
   const offStatus = () => ({
     available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null,
+    progress: null,
   });
 
   // A cloud provider's file (js/sync-<provider>.js, phase 5) announces itself here at load time.
@@ -2615,6 +2941,7 @@
     nextSeq,
     tips: tipNames,
     crypto: cryptoApi,
+    estimateTimeLeft,
 
     registerAdapter,
     adapters: listAdapters,
