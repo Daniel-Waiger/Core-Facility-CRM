@@ -1123,9 +1123,9 @@
     const { infoNeeded, folderNeeded } = parts;
     return new Promise((resolve) => {
       const infoHtml = infoNeeded ? `
-          <p>Your data is stored <strong>only in this browser, on this device</strong>. It does not sync between devices or people automatically.</p>
-          <p>To move data to another device, or share a snapshot with a colleague, use <strong>Settings → Export Backup</strong>, then <strong>Restore from Backup</strong> on the other device.</p>
-          <p>You can put an exported backup <em>file</em> in a cloud-synced folder (Google Drive, Dropbox, etc.) as a manual convenience — but it's a snapshot, not live sync: it's only as current as your last export, and editing on two devices before re-importing means whichever backup you import last overwrites the other device's changes.</p>` : '';
+          <p>Your data is stored <strong>only in this browser, on this device</strong>, unless you set up the optional <strong>Device Sync</strong> in Settings, which keeps one person's own devices in step. It is never shared between people automatically.</p>
+          <p>To move data to another device without Device Sync, or to share a snapshot with a colleague, use <strong>Settings → Export Backup</strong>, then <strong>Restore from Backup</strong> on the other device.</p>
+          <p>You can put an exported backup <em>file</em> in a cloud-synced folder (Google Drive, Dropbox, etc.) as a manual convenience — but that is a snapshot, not live sync: it's only as current as your last export, and editing on two devices before re-importing means whichever backup you import last overwrites the other device's changes.</p>` : '';
       const folderHtml = folderNeeded ? `
           <div class="card" id="device-notice-folder-card" style="background:var(--surface-2);border-style:dashed;padding:12px">
             <div style="font-weight:600;font-size:12.5px;margin-bottom:4px">${ic('folder')} Optional: silent automatic backups on this device</div>
@@ -1467,7 +1467,7 @@
     // Device Sync (a Settings card like the others): setting up or joining, changing the passphrase, resetting the cloud copy and choosing
     // which data to keep after a difference need Admin Mode, both the control that opens each dialog and the dialog's own button. Sync Now,
     // Reconnect, Reload and turning sync off are open to everyone (sync-now, sync-reconnect, sync-reload, sync-off).
-    'sync-gdrive-client-save': 'change the Google client ID',
+    'sync-gdrive-client-save': 'change the Google Client ID',
     'sync-setup': 'set up or join device sync',
     'sync-setup-save': 'set up or join device sync',
     'sync-join-save': 'set up or join device sync',
@@ -5268,7 +5268,7 @@
         txt.appendChild(span);
       }
     }
-    el.title = s.state === 'needs-sign-in' ? 'Signed out of the cloud storage. Click to reconnect.'
+    el.title = s.state === 'needs-sign-in' ? 'Signed out of ' + Views.syncStorageName(s) + '. Click to reconnect.'
       : (moving ? Views.syncProgressText(s.progress) : (Views.syncStateText(s) || 'Device sync')) + ' Click for Device Sync in Settings.';
   }
 
@@ -5311,7 +5311,7 @@
      storage (UI.storage, namespaced like every key); it is not synced: each device saves its own. */
   function saveGoogleClientId() {
     if (syncReadOnly()) return;
-    if (!requireAdmin('change the Google client ID')) return;
+    if (!requireAdmin('change the Google Client ID')) return;
     const el = document.getElementById('sync-gdrive-client-id');
     if (!el) return;
     const problem = Views.googleClientIdProblem(el.value);
@@ -5367,7 +5367,7 @@
     if (syncNotHere()) return;
     const r = await syncAction(null, () => Sync.reconnect());
     if (!r) return;
-    if (r.ok) { UI.toast('Reconnected to the cloud storage.'); afterSyncAction(r); }
+    if (r.ok) { UI.toast('Reconnected to ' + Views.syncStorageName(Sync.status()) + '.'); afterSyncAction(r); }
     else UI.toast(r.message || 'Could not reconnect. Try again.', 'error');
   }
 
@@ -5442,7 +5442,7 @@
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('layers')} Set Up Device Sync</span></div>
       <div class="body"><div class="stack" id="sync-setup-form">
-        <p class="mt-0 mb-0">Your cloud storage holds no synced copy yet, so this device starts one with its data. Then set up each other device with Join, using the same passphrase.</p>
+        <p class="mt-0 mb-0">Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</p>
         ${syncNameField()}
         ${syncPassField('sync-pass', 'Passphrase')}
         ${syncPassField('sync-pass-again', 'Repeat Passphrase')}

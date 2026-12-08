@@ -97,7 +97,7 @@
     'sign-in-failed': 'Google sign-in stopped before it finished. Try again.',
     'short-token': 'Google\'s sign-in ran out almost at once, so nothing was changed. Try again.',
     'no-scope':'Google did not give access to this app\'s own folder in your Google Drive, so nothing can be synced. Sign in again and allow it when Google asks.',
-    'signed-out': 'Signed out of Google Drive. Reconnect to keep syncing.',
+    'signed-out': 'Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.',
     'scope-lost': 'This app\'s access to Google Drive is no longer enough. Reconnect and allow access to the app\'s own folder.',
     'storage-full': 'Your Google Drive is full, so nothing could be sent. Free up space in Google Drive, then sync again. Nothing was lost: the changes stay on this device.',
     'rate-limited': 'Google Drive is busy and asked the app to slow down. Sync tries again at the next check.',
@@ -109,6 +109,8 @@
     'cannot-resume': 'Google Drive did not let this browser carry on with a large upload, so it was stopped before anything was stored. Sync tries again at the next check.',
     'not-found': 'A file in the sync folder is no longer in Google Drive.',
     'bad-request': 'Google Drive refused the request.',
+    // One sentence for the four faults inside the app itself (codes bad-ref, boundary, bad-name, bad-bytes): the person cannot act on which.
+    internal: 'Something went wrong inside the app while it was talking to Google Drive, so nothing was changed. Sync tries again at the next check.',
   };
   const fail = (kind, code, extra) => failure(kind, code, SAYS[code] + (extra ? ' ' + extra : ''));
 
@@ -484,7 +486,12 @@
     return { c, message, retryAfter: retryAfterMs(res.headers && res.headers.get ? res.headers.get('Retry-After') : null) };
   }
   function finalFailure(c, message, status) {
-    if (c.code === 'bad-request') return failure(c.kind, 'bad-request', `${SAYS['bad-request']} (status ${Number(status) || 0})${message ? ' Google said: ' + message : ''}`);
+    if (c.code === 'bad-request') {
+      // Google's own words are kept (cut, and escaped wherever they are shown); the number stays in `status` for troubleshooting, not in the sentence.
+      const e = failure(c.kind, 'bad-request', `${SAYS['bad-request']}${message ? ' Google\'s message: ' + message : ''}`);
+      e.status = Number(status) || 0;
+      return e;
+    }
     return fail(c.kind, c.code);
   }
 
@@ -518,7 +525,7 @@
   const is2xx = (s) => s >= 200 && s <= 299;
   const DRIVE_ID = /^[A-Za-z0-9_-]{1,200}$/;
   function refOk(ref) {
-    if (typeof ref !== 'string' || !DRIVE_ID.test(ref)) throw failure('other', 'bad-ref', 'The file to fetch from Google Drive is not named the way Drive names files.');
+    if (typeof ref !== 'string' || !DRIVE_ID.test(ref)) throw failure('other', 'bad-ref', SAYS.internal);
     return ref;
   }
 
@@ -641,7 +648,7 @@
       boundary = newBoundary();
       try { body = multipartBody(metaFor(name), bytes, boundary); } catch (_) { body = null; }
     }
-    if (!body) throw failure('other', 'boundary', 'The file could not be packed for Google Drive. Sync tries again at the next check.');
+    if (!body) throw failure('other', 'boundary', SAYS.internal);
     const sent = onProgress ? (n) => onProgress(Math.max(0, Math.min(bytes.length, Math.round(n * bytes.length / body.length)))) : null;
     for (let attempt = 1; ; attempt++) {
       const token = tokenOrThrow();
@@ -742,9 +749,9 @@
   }
 
   async function put(name, raw, opts) {
-    if (typeof name !== 'string' || !name || name.length > 1000) throw failure('other', 'bad-name', 'A file for Google Drive needs a name.');
+    if (typeof name !== 'string' || !name || name.length > 1000) throw failure('other', 'bad-name', SAYS.internal);
     const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : null;
-    if (!bytes) throw failure('other', 'bad-bytes', 'There was nothing to send to Google Drive.');
+    if (!bytes) throw failure('other', 'bad-bytes', SAYS.internal);
     const onProgress = opts && typeof opts.onProgress === 'function' ? opts.onProgress : null;
     tokenOrThrow();
     return bytes.length <= MULTIPART_MAX ? putMultipart(name, bytes, onProgress) : putResumable(name, bytes, onProgress);

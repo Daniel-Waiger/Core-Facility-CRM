@@ -390,10 +390,10 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
       save: (({ disabled, title }) => ({ disabled, title }))(document.querySelector('[data-act="sync-gdrive-client-save"]')),
       setup: (({ disabled, title }) => ({ disabled, title }))(document.querySelector('[data-act="sync-setup"]')),
     }));
-    assert.deepEqual(off, { box: true, save: { disabled: true, title: hint('change the Google client ID') }, setup: { disabled: true, title: hint('set up or join device sync') } });
+    assert.deepEqual(off, { box: true, save: { disabled: true, title: hint('change the Google Client ID') }, setup: { disabled: true, title: hint('set up or join device sync') } });
     // A Save switched back on from the page does nothing.
     await A.evaluate((id) => { const b = document.getElementById('sync-gdrive-client-id'); b.disabled = false; b.value = id; const s = document.querySelector('[data-act="sync-gdrive-client-save"]'); s.disabled = false; s.click(); }, CLIENT_ID);
-    assert.equal(await lastToast(A), hint('change the Google client ID'));
+    assert.equal(await lastToast(A), hint('change the Google Client ID'));
     assert.equal(await A.evaluate(() => UI.storage.getItem('sync-gdrive-client-id')), null);
     // With Admin Mode: Set Up is held back for want of a client ID (not for Admin Mode's sake).
     await admin(A, true);
@@ -594,7 +594,7 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
     await clearToasts(A);
     await A.click('#sync-indicator');
     await waitToast(A);
-    assert.equal(await lastToast(A), 'Reconnected to the cloud storage.');
+    assert.equal(await lastToast(A), 'Reconnected to Google Drive.');
     assert.equal(google.asks.length, asks + 1);
     assert.equal(google.asks[google.asks.length - 1].login_hint, EMAIL, 'Google is offered the account signed in with before');
     assert.equal((await status(A)).state, 'synced');
@@ -604,7 +604,7 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
     assert.equal(await titleOf(B, 'ALPHA'), 'Alpha, edited on the PC', 'nothing was received while signed out');
     await clearToasts(B);
     await B.click('#sync-indicator');
-    await B.waitForFunction(() => [...document.querySelectorAll('#toasts .toast span:last-child')].some((t) => t.textContent === 'Reconnected to the cloud storage.'));
+    await B.waitForFunction(() => [...document.querySelectorAll('#toasts .toast span:last-child')].some((t) => t.textContent === 'Reconnected to Google Drive.'));
     assert.equal(await titleOf(B, 'ALPHA'), 'Alpha, after the token ran out', 'the reconnect received what A sent meanwhile');
     // A reload of the tab keeps the token (this tab's session only): no window.
     const windows = google.asks.length;

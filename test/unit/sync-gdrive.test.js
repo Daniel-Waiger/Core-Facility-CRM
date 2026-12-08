@@ -243,7 +243,7 @@ describe('the Google Client ID: one rule, used by the card\'s Save and by the co
     const m = /function saveGoogleClientId\(\) \{([\s\S]*?)\n  \}/.exec(app);
     assert.ok(m);
     const body = m[1];
-    assert.ok(body.indexOf("requireAdmin('change the Google client ID')") < body.indexOf('Views.googleClientIdProblem(el.value)'));
+    assert.ok(body.indexOf("requireAdmin('change the Google Client ID')") < body.indexOf('Views.googleClientIdProblem(el.value)'));
     assert.match(body, /if \(problem\) \{[^}]*return; \}/);
     assert.match(body, /UI\.storage\.setItem\(Views\.GOOGLE_CLIENT_ID_KEY, el\.value\.trim\(\)\)/);
   });

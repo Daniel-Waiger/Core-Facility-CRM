@@ -1984,6 +1984,17 @@
   }
   const syncWhen = (at) => { const d = new Date(at); return at && !isNaN(d.getTime()) ? d.toLocaleString() : ''; };
   const syncName = (name) => esc(global.UI.visibleText(name || ''));
+  // The cloud storage a device uses, in words: the provider's own label where it is known ("Google Drive"), else "the cloud storage".
+  // The one rule for every sentence about signing in again: the same name in the status line, the indicator's tooltip, the toast and the
+  // connection's own message. (Other sentences, written for any provider, say "the cloud storage".)
+  function syncStorageName(s) {
+    try {
+      const S = global.Sync;
+      const a = S && typeof S.adapters === 'function' && s ? S.adapters().find((x) => x.id === s.adapterId) : null;
+      if (a && typeof a.label === 'string' && a.label.trim()) return a.label;
+    } catch (_) { /* no label: the general words */ }
+    return 'the cloud storage';
+  }
   // One sentence per state, for the card's status line. Plain text; escaped where it is drawn.
   function syncStateText(s) {
     const msg = s.error && s.error.message ? s.error.message : '';
@@ -1991,8 +2002,8 @@
       case 'synced': return 'Up to date.';
       case 'syncing': return 'Syncing…';
       case 'offline': return 'Offline. Changes stay on this device and are sent when the connection returns.';
-      case 'needs-sign-in': return 'Signed out of the cloud storage. Reconnect to keep syncing; nothing is lost meanwhile.';
-      case 'update-ready': return 'Changes from another device are ready. They are applied as soon as the open dialog is closed.';
+      case 'needs-sign-in': return 'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.';
+      case 'update-ready': return 'Changes from another device are ready. They are applied as soon as what you are doing now is finished.';
       case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
       case 'needs-app-update': {
         const who = s.error && s.error.deviceName ? global.UI.visibleText(s.error.deviceName) : 'Another device';
@@ -2149,7 +2160,7 @@
   // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up.
   function googleClientIdField() {
     const stored = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
-    const what = 'change the Google client ID';
+    const what = 'change the Google Client ID';
     return `
         <div class="field mb-8" id="sync-gdrive-client">
           <label for="sync-gdrive-client-id">Google Client ID</label>
@@ -2157,7 +2168,7 @@
             <input class="input grow" id="sync-gdrive-client-id" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="e.g. 123456789012-abc123.apps.googleusercontent.com" value="${esc(typeof stored === 'string' ? stored : '')}"${syncTabGate() || gateField(what)} />
             <button class="btn btn-secondary btn-sm" data-act="sync-gdrive-client-save"${syncTabGate() || gate(what)}>${ic('check')} Save</button>
           </div>
-          <div class="faint small mt-8" id="sync-gdrive-client-help">Google asks which app is signing in. Whoever looks after this app’s web address registers it once in Google Cloud Console and copies its client ID here: see <a href="docs/manual/device-sync.html" target="_blank" rel="noopener">Device Sync in the manual</a>.</div>
+          <div class="faint small mt-8" id="sync-gdrive-client-help">Google asks which app is signing in. Whoever looks after this app’s web address registers it once in Google Cloud Console and copies its Google Client ID here: see <a href="docs/manual/device-sync.html" target="_blank" rel="noopener">Device Sync in the manual</a>.</div>
         </div>`;
   }
 
@@ -2664,6 +2675,7 @@
     googleClientIdSaved,
     GOOGLE_CLIENT_ID_KEY,
     syncStateText,
+    syncStorageName,
     syncStatusArea,
     syncRoundTimeLeft,
     syncTimeLeftWords,

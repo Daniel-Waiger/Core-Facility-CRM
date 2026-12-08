@@ -41,7 +41,7 @@ const handlerOf = (act) => {
 };
 
 const GATED = {
-  'sync-gdrive-client-save': 'change the Google client ID',
+  'sync-gdrive-client-save': 'change the Google Client ID',
   'sync-setup': 'set up or join device sync',
   'sync-setup-save': 'set up or join device sync',
   'sync-join-save': 'set up or join device sync',

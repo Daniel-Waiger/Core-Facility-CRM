@@ -142,7 +142,7 @@
         <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, make sure that the Google Client ID is saved (see <a href="#client-id">Get a Google Client ID</a>).</li>
         <li>Click <strong>Set Up Device Sync</strong>. The sign-in window of Google opens.</li>
         <li>Sign in with your Google account. When Google asks, allow access to the app's own folder in your Google Drive. If the browser blocks the window, allow pop-ups for the site, then try again. If the app says <q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q>, click the button again.</li>
-        <li>The dialog <strong>Set Up Device Sync</strong> opens. It says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then set up each other device with Join, using the same passphrase.</q></li>
+        <li>The dialog <strong>Set Up Device Sync</strong> opens. It says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
         <li>In <strong>This Device’s Name</strong>, type a name, for example <strong>Office PC</strong> or <strong>Lab Tablet</strong>. The other devices show this name when they must tell you where a change came from.</li>
         <li>Type a <strong>Passphrase</strong> and type it again in <strong>Repeat Passphrase</strong>. To see what you type, click <strong>Show</strong>. See <a href="#passphrase">Choose a passphrase</a>.</li>
         <li>Click <strong>Set Up Device Sync</strong>. The app shows <q data-app-text>Device sync is set up on this device.</q></li>
@@ -195,13 +195,13 @@
           </tr>
           <tr>
             <td><strong>Reconnect to Sync</strong></td>
-            <td><q data-app-text>Signed out of the cloud storage. Reconnect to keep syncing; nothing is lost meanwhile.</q></td>
+            <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.</q> (On a device that uses another cloud storage, the name of that storage stands in place of Google Drive.)</td>
             <td>The sign-in to Google ended. Click the indicator, or click <strong>Reconnect</strong> on the card. See <a href="#reconnect">Reconnect to Sync</a>.</td>
           </tr>
           <tr>
             <td><strong>Update Ready</strong></td>
-            <td><q data-app-text>Changes from another device are ready. They are applied as soon as the open dialog is closed.</q></td>
-            <td>The device holds a newer copy and waits for a safe moment. Close the open dialog. See <a href="#update-waits">An update waits while a dialog is open</a>.</td>
+            <td><q data-app-text>Changes from another device are ready. They are applied as soon as what you are doing now is finished.</q></td>
+            <td>The device holds a newer copy and waits for a safe moment. Finish what you are doing, for example close the open dialog. See <a href="#update-waits">An update waits for a safe moment</a>.</td>
           </tr>
           <tr>
             <td><strong>Needs Attention</strong></td>
@@ -245,11 +245,11 @@
       <ol class="steps">
         <li>Click the indicator. The app shows the sign-in window of Google.</li>
         <li>Choose your Google account. You do not type a password, as long as the browser is still signed in to Google. The window can open for a moment and close.</li>
-        <li>The app shows <q data-app-text>Reconnected to the cloud storage.</q></li>
+        <li>The app shows <q data-app-text>Reconnected to Google Drive.</q></li>
       </ol>
       <p>This needs no Admin Mode. Nothing is lost while the device is signed out. The changes stay on the device. The device sends them after you reconnect.</p>
 
-      <h3 id="update-waits">An update waits while a dialog is open</h3>
+      <h3 id="update-waits">An update waits for a safe moment</h3>
       <p>A device applies a copy from another device only at a safe moment. The app waits while one of these is true:</p>
       <ul>
         <li>a dialog is open, for example an Edit dialog. An open Edit dialog would send the old data back when you click Save.</li>
@@ -258,7 +258,7 @@
         <li>an assistant request waits for your answer.</li>
         <li>Clear All Data or Restore from Backup runs.</li>
       </ul>
-      <p>While it waits, the indicator says <strong>Update Ready</strong>. When you close the dialog, the app applies the copy.</p>
+      <p>While it waits, the indicator says <strong>Update Ready</strong>. When what you are doing is finished, for example when you close the dialog, the app applies the copy.</p>
     </section>
 
     <section>
@@ -451,7 +451,7 @@
             <td>Click <strong>Set Up Device Sync</strong> again. The app opens the dialog <strong>Join Device Sync</strong>. If two devices set up at the same moment, one of them may need <strong>Reset Cloud Copy</strong>.</td>
           </tr>
           <tr>
-            <td><q data-app-text>This cloud folder holds synced copies but no key for them. Reset the cloud copy to start again.</q></td>
+            <td><q data-app-text>This cloud folder holds synced copies but no key for them. On a device where Device Sync is already set up, use Reset Cloud Copy in Settings. If no device is set up, delete this app's hidden data from the Google account and set up again.</q></td>
             <td>The folder holds copies, but the file with the keys is missing. Nobody can open the copies.</td>
             <td>On a device that is still set up, click <strong>Reset Cloud Copy</strong>. If no device is set up, remove the access of the app (see <a href="#remove-access">Remove the app from your Google account</a>), then set up again.</td>
           </tr>
@@ -589,9 +589,9 @@
             <td>Update the browser.</td>
           </tr>
           <tr>
-            <td>A sentence that says that the browser cannot do the scrambling (it names a secure page, https or localhost).</td>
+            <td><q data-app-text>This browser cannot scramble the data safely here. Open the app from its web address (https) in a current browser.</q></td>
             <td>The page is not opened from a secure web address, or the browser lacks the scrambling that the app needs.</td>
-            <td>Open the app from its https address, or from localhost. Update the browser.</td>
+            <td>Open the app from its https address (or from localhost). Update the browser.</td>
           </tr>
           <tr>
             <td><q data-app-text>Nothing was cleared: device sync could not be turned off on this device first.</q> and the reason</td>
@@ -652,7 +652,7 @@
         <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
         <tbody>
           <tr>
-            <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing.</q></td>
+            <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.</q></td>
             <td>Google ended the sign-in.</td>
             <td>Click the indicator. See <a href="#reconnect">Reconnect to Sync</a>.</td>
           </tr>
@@ -702,14 +702,14 @@
             <td>Wait for the next check. If the app asks which data to keep, choose a side.</td>
           </tr>
           <tr>
-            <td><q data-app-text>Google Drive refused the request.</q> followed by a status number and <q data-app-text>Google said:</q> and a sentence of Google</td>
+            <td><q data-app-text>Google Drive refused the request.</q> followed by <q data-app-text>Google's message:</q> and a sentence of Google</td>
             <td>Google refused a request. Possible causes are a Google Client ID or an address that does not match, or a Google Drive API that you did not turn on.</td>
             <td>Check steps 3 to 8 in <a href="#client-id">Get a Google Client ID</a>. If it stays, report the whole message.</td>
           </tr>
           <tr>
-            <td>A message that says that a file for Google Drive needs a name, or that there was nothing to send, or that the file could not be packed for Google Drive.</td>
+            <td><q data-app-text>Something went wrong inside the app while it was talking to Google Drive, so nothing was changed. Sync tries again at the next check.</q></td>
             <td>A fault inside the app.</td>
-            <td>Report it. Your data is safe on the device.</td>
+            <td>Wait for the next check. If it repeats, report it. Your data is safe on the device.</td>
           </tr>
         </tbody>
       </table>

@@ -440,11 +440,11 @@
 
   const subtle = () => (global.crypto && global.crypto.subtle) || null;
   function needRandom() {
-    if (!global.crypto || typeof global.crypto.getRandomValues !== 'function') throw syncError('unsupported', 'This browser cannot make random numbers safely.');
+    if (!global.crypto || typeof global.crypto.getRandomValues !== 'function') throw syncError('unsupported', 'This browser cannot scramble the data safely here. Open the app from its web address (https) in a current browser.');
   }
   function needCrypto() {
     needRandom();
-    if (!subtle()) throw syncError('unsupported', 'This browser does not offer Web Crypto here (it needs a secure page: https or localhost).');
+    if (!subtle()) throw syncError('unsupported', 'This browser cannot scramble the data safely here. Open the app from its web address (https) in a current browser.');
   }
   const cryptoAvailable = () => !!(global.crypto && typeof global.crypto.getRandomValues === 'function' && subtle());
   const randomBytes = (n) => global.crypto.getRandomValues(new Uint8Array(n));
@@ -1126,7 +1126,7 @@
   // The sentences for the refusals the engine words itself. Plain text; the screen escapes it.
   const SAYS = {
     'vault-exists': 'This cloud folder already holds a synced copy. Join it with its passphrase.',
-    'folder-not-empty': 'This cloud folder holds synced copies but no key for them. Reset the cloud copy to start again.',
+    'folder-not-empty': 'This cloud folder holds synced copies but no key for them. On a device where Device Sync is already set up, use Reset Cloud Copy in Settings. If no device is set up, delete this app\'s hidden data from the Google account and set up again.',
     'no-vault': 'This cloud folder holds no synced copy yet. Set up sync on this device first.',
     'not-set-up': 'Sync is not set up on this device.',
     'read-only': 'Another tab of the app is the one that saves. Use that tab.',

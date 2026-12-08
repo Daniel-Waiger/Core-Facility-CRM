@@ -84,6 +84,15 @@ describe('the chapter quotes what the indicator and the card say', () => {
     assert.ok(body.includes('uses a newer version of the app'));
     assert.ok(chapterText.includes('uses a newer version of the app'));
     assert.ok(chapterText.includes('Reload to update this one and keep syncing.'));
+    // The sign-in again is worded once: the provider's own label where it is known, and the connection's own message says the same.
+    assert.ok(body.includes("'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.'"));
+    assert.ok(says('Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.'));
+    assert.equal(objectLiteral(gdrive, 'const SAYS =')['signed-out'], 'Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.');
+    assert.ok(app.includes("'Signed out of ' + Views.syncStorageName(s) + '. Click to reconnect.'"));
+    assert.ok(app.includes("UI.toast('Reconnected to ' + Views.syncStorageName(Sync.status()) + '.')"));
+    assert.ok(says('Reconnected to Google Drive.'));
+    assert.ok(says('Changes from another device are ready. They are applied as soon as what you are doing now is finished.'));
+    assert.ok(body.includes('applied as soon as what you are doing now is finished.'));
     for (const state of ['synced', 'syncing', 'offline', 'needs-sign-in', 'update-ready', 'conflict', 'needs-app-update', 'needs-rejoin', 'error']) {
       assert.ok(body.includes("'" + state + "'"), 'syncStateText has no case for ' + state);
     }
@@ -198,7 +207,7 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
   test('the passphrase dialogs, the reset, the turn off and the toasts are quoted', () => {
     for (const sentence of [
       'The passphrase cannot be recovered: without it nobody, not even this app, can open the copy in the cloud storage. If it is forgotten, sync has to be set up again from one device. Each device keeps its own data whatever happens to the cloud copy.',
-      'Your cloud storage holds no synced copy yet, so this device starts one with its data. Then set up each other device with Join, using the same passphrase.',
+      'Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.',
       'Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.',
       'A few unrelated words are easy to remember and hard to guess.',
       'Every device that already syncs carries on without typing it again. A device that joins later needs the new passphrase; the old one stops working.',
@@ -210,7 +219,6 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
       'This device has joined device sync.',
       'The passphrase is changed.',
       'Device sync is turned off on this device.',
-      'Reconnected to the cloud storage.',
       'Could not reconnect. Try again.',
       'Could not reach the cloud storage.',
       'Device sync could not be turned off.',
