@@ -53,7 +53,7 @@ describe('the extension file', () => {
   test('exists, and is a readable zip with manifest.json at its top level', () => {
     assert.ok(bundle, 'connector/dist/core-facility-connector.mcpb is missing — run: node connector/build-bundle.js');
     assert.ok(bundle['manifest.json'], 'manifest.json must be at the root of the archive');
-    assert.deepEqual(Object.keys(bundle).sort(), ['README.md', 'icon.png', 'manifest.json', 'server/server.js', 'server/tools.json']);
+    assert.deepEqual(Object.keys(bundle).sort(), ['README.md', 'icon.png', 'manifest.json', 'server/server.js', 'server/start.js', 'server/tools.json']);
   });
 
   test('is read without complaint by the system’s own zip tools, where there are any', (t) => {
@@ -68,6 +68,7 @@ describe('the extension file', () => {
   test('carries the CONTENT of its sources: a change to the helper, the tool list, the manifest or the icon without a rebuild fails here', () => {
     assert.ok(bundle);
     const sources = {
+      'server/start.js': file('connector/start.js'),
       'server/server.js': file('connector/server.js'),
       'server/tools.json': file('connector/tools.json'),
       'icon.png': file('icons/icon-512.png'),
@@ -190,5 +191,30 @@ describe('the unpacked bundle runs', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/* 1.17.1: Claude Desktop's built-in Node.js loads the entry file through a launcher of its own, so `require.main` is not the entry
+   file. server.js starts itself only when run directly, and stayed silent: Claude Desktop waited for `initialize` and gave up after two
+   minutes (Windows, 1.17.0). The extension's entry point is start.js, which starts the helper however it is loaded. */
+describe('the extension starts however its entry file is loaded', () => {
+  const ask = (args) => new Promise((resolve) => {
+    const p = spawn(process.execPath, args, { env: Object.assign({}, process.env, { CFT_PAIRING_CODE: 'abcdefghijklmnopqrstuvwx', CFT_PORT: '47898' }) });
+    let out = '';
+    p.stdout.on('data', (d) => { out += d; if (out.includes('\n')) { p.kill(); } });
+    p.on('exit', () => resolve(out));
+    p.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } }) + '\n');
+    setTimeout(() => p.kill(), 4000);
+  });
+  const entry = path.join(__dirname, '..', '..', 'connector', 'start.js');
+  test('run directly, start.js answers initialize', async () => {
+    assert.match(await ask([entry]), /"id":0,"result"/);
+  });
+  test('loaded through a launcher (require), start.js still answers initialize', async () => {
+    assert.match(await ask(['-e', 'require(process.argv[1])', entry]), /"id":0,"result"/);
+  });
+  test('the manifest points the extension at start.js', () => {
+    const m = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '..', 'connector', 'manifest.json'), 'utf8'));
+    assert.equal(m.server.entry_point, 'server/start.js');
   });
 });

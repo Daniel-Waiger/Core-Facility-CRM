@@ -131,7 +131,7 @@ the same way. Rebuild after any change to `server.js`, `tools.json`, `manifest.j
 `HELPER_VERSION` and `APP_VERSION` are one number).
 
 `manifest.json` follows manifest version 0.3 (`github.com/anthropics/mcpb`, MANIFEST.md): a `node`
-server whose `mcp_config` runs `node ${__dirname}/server/server.js`, and two `user_config` settings
+server whose `mcp_config` runs `node ${__dirname}/server/start.js` (an entry file that always starts the helper, however Claude Desktop loads it; `server.js` itself starts only when run directly), and two `user_config` settings
 the person fills in when installing: **Pairing Code** (a required, sensitive string, passed as
 `CFT_PAIRING_CODE`; the helper says so in every answer if it has fewer than 20 characters) and **Port** (an optional number defaulting
 to 47821, passed as `CFT_PORT`). The app's Settings card has Generate Code and Copy (both need Admin Mode) so the person
