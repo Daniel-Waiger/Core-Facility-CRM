@@ -509,6 +509,8 @@
     }).catch((e) => console.error(e));
   }
 
+  let changing = 0;              // changes being handled now (see Bridge.busy)
+  const idleListeners = [];
   async function execute(state, name, rawInput, dryRun) {
     const Commands = global.Commands;
     if (!Commands) return failure(name, 'internal-error', 'The command layer is not loaded.');
@@ -527,6 +529,18 @@
       return countHidden(state, looked, name, input) ? suspend(state, name) : looked;
     }
 
+    // From here the request is a change, and Bridge.busy() says so until its answer is ready: through the approval dialog, the dry run
+    // after Allow and the real run. Device sync reads it (the app's sync gate) so a copy received from another device never replaces the
+    // database between the moment the person allowed a change and the moment it runs. Reading only: no rule depends on it here.
+    changing += 1;
+    try { return await executeChange(state, name, input, def, Commands); }
+    finally {
+      changing -= 1;
+      if (changing === 0) for (const fn of idleListeners.slice()) { try { fn(); } catch (e) { console.error(e); } }
+    }
+  }
+
+  async function executeChange(state, name, input, def, Commands) {
     // A change. First what it WOULD do; a refusal or a question for the assistant needs no yes. (A change that needs Admin
     // Mode is refused here, with no dialog, unless the person has allowed admin requests and Admin Mode is on: ruling A2.)
     const first = await Commands.runExternal(name, input, { dryRun: true }, trustedNow());
@@ -1991,6 +2005,9 @@
   const api = {
     start, stop, setEnabled, saveSettings,
     status: () => status,
+    // True while a change the assistant asked for is being handled (see execute); onIdle(fn) is called each time that ends.
+    busy: () => changing > 0,
+    onIdle(fn) { if (typeof fn === 'function') idleListeners.push(fn); },
     enabled, port, code,
     contactsAllowed, setContactsAllowed, adminRequestsAllowed, setAdminRequestsAllowed, isSettingKey,
     suspended, clearSuspension, flaggedCount, flagLimit: FLAG_LIMIT,

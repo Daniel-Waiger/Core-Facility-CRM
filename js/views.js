@@ -1994,9 +1994,15 @@
       case 'needs-sign-in': return 'Signed out of the cloud storage. Reconnect to keep syncing; nothing is lost meanwhile.';
       case 'update-ready': return 'Changes from another device are ready. They are applied as soon as the open dialog is closed.';
       case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
-      case 'needs-app-update': return 'Another device uses a newer version of the app. Reload to update this one and keep syncing.';
+      case 'needs-app-update': {
+        const who = s.error && s.error.deviceName ? global.UI.visibleText(s.error.deviceName) : 'Another device';
+        const app = s.error && s.error.app ? ` (version ${global.UI.visibleText(s.error.app)})` : '';
+        return `${who} uses a newer version of the app${app}. Reload to update this one and keep syncing.`;
+      }
       case 'needs-rejoin': return msg || 'This device must join the synced copy again.';
-      case 'error': return 'Sync stopped: ' + (msg || 'something went wrong.') + ' It is tried again at the next check.';
+      case 'error':
+        if (s.error && s.error.code === 'cannot-save') return 'This device cannot save its changes right now, so nothing is sent or received. Sync tries again by itself.';
+        return 'Sync stopped: ' + (msg || 'something went wrong.') + ' It is tried again at the next check.';
       default: return '';
     }
   }
