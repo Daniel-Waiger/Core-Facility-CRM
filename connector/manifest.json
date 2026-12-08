@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "core-facility-tracker-connector",
   "display_name": "Core Facility Tracker Connector",
-  "version": "1.16.2",
+  "version": "1.16.3",
   "description": "Lets Claude look up and change your Core Facility Tracker records, with your approval in the app for every change.",
   "long_description": "Core Facility Tracker is a project and booking tracker for microscopy and bioimaging core facilities that runs in your web browser. This extension is a small helper that runs on this computer and lets Claude look things up in the app and ask for changes. Every change Claude asks for waits for you to press Allow in the app. Claude can ask for changes that need Admin Mode only if you switch on \"Let the Assistant Request Admin Changes\" in the app's Settings and Admin Mode is on; each of those also waits for your Allow. The extension holds no records of its own and talks only to the app open in your browser on this computer and to Claude Desktop. Whatever Claude reads from your records to answer you becomes part of your conversation, and goes to the company that runs Claude. For that reason people's email, mobile number, Work ID, ORCID iD and Other ID are hidden from Claude unless you allow them in the app's Settings. Set a Pairing Code here (the app's Settings page can make one for you), type the same code into Settings, Assistant Connection in the app, and turn the connection on.",
   "author": {

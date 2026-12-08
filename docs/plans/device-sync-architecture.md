@@ -426,3 +426,75 @@ its report.
   receive may replace the database now); `Sync.onApplied(fn)` (called after a receive replaced it).
 - `status().available` is false, and the Settings card and indicator are not drawn, when no adapter
   is registered. No adapter ships before phase 5, so phases 1 to 4 change nothing a person sees.
+
+## 15. What was built, and what an independent review changed
+
+Added 2026-12-08. Phases 1 to 4 are built on branch `ccr-cdc0153c-a0prsp`. Where this section and
+an earlier one differ, this one wins. No cloud adapter exists yet (phase 5), so none of it is visible
+or runs in production.
+
+### 15.1 Corrections to earlier sections
+
+- **Section 5, "a device whose base has vanished … can receive safely"** is true only when cleanup
+  can explain the missing copy: the newest copy is more than 20 steps ahead and nothing older than
+  the base is still listed. Otherwise the device is asked (`base-missing` or `rolled-back`), and
+  only after a second listing ten seconds later agrees, because a provider's listing may lag.
+- **Section 5, "the side not chosen is first downloaded as a backup file"** holds only for "use the
+  other device's data". When this device's data is kept, the other copy stays in the cloud history
+  (20 copies) and the app has no screen to bring it back. A "restore an earlier cloud copy" screen
+  is not built.
+- **Section 5, conflict with more than two devices:** every newest copy this device does not hold
+  is listed, each with its own choice. A device that holds nothing those copies lack is not offered
+  "keep this device's data".
+- **Section 7, changing the passphrase** does not lock out someone who knew the old passphrase and
+  kept an old copy of the cloud folder: the keys stay the same. Only Reset Cloud Copy does. A new
+  passphrase needs 12 characters.
+- **Section 8, what an adapter must guarantee:** `list` returns every file (all pages) with its
+  size; `put` never leaves a cut-short file under the final name, or else the listed size differs.
+  The engine tolerates a listing that lags behind a recent upload.
+- **Section 9, "receives only when it is safe"** is now checked at the instant the database is
+  swapped, not before; the gate also covers a file import, an assistant request in progress and
+  Clear All Data / Restore Backup.
+- **Section 14.3:** the counter is a field of the `core.db` record, not a separate key; a record
+  an older version saved without one reads as a fresh number, never 0. `snapshot().uploads` is the
+  attachments the data refers to. `replaceDatabase` also takes `allow`, `onSwap`, `onRevert`.
+- **Section 14.4:** stored state also holds `keyName`, `owed`, `resetLeft`, and `pending` is
+  `{ id, seq, rev, name, size }`. `status().conflict` is `{ reason, mine | null, others: [...] }`
+  with reasons `both-changed`, `fork`, `unrelated`, `rolled-back`, `base-missing`, `unreadable`,
+  `would-empty`. `Sync.onApplying` exists; action functions resolve `{ ok, … }` and never reject.
+
+### 15.2 Decisions made while building (the owner can reverse each)
+
+- **Clear All Data turns Device Sync off on that device first**, so a clear does not reach the
+  other devices. It also signs that device out of the cloud provider.
+- **Restore Backup does reach the other devices**; its confirmation says so.
+- **A copy that would leave a device holding data with none is never applied silently**; the
+  device is asked.
+- **Answering a conflict needs Admin Mode**, like Restore Backup.
+
+### 15.3 Known limits, not fixed
+
+- If the provider loses a copy and more than 20 newer copies are sent before a device returns, the
+  loss looks exactly like cleanup from the file names, and that device receives without being
+  asked. Closing this needs the history carried inside each copy.
+- A cut-short ATTACHMENT upload is believed to be in the folder; the receiving device lacks that
+  one file. Nothing is deleted.
+- A listing that hides the key file sends the device to "join again" without a second look.
+- A provider (or anyone who can write to the folder) can add file NAMES that make devices stop and
+  ask, or stop sending. It cannot make a device apply wrong data: every copy is opened with the
+  key first.
+- Deleted records and attachments stay in the cloud, encrypted, in the 20 older copies; v1 never
+  deletes an attachment from the folder. The provider sees file counts, sizes, times and which
+  copy was made from which.
+- Two first set-ups at the same moment can leave one device needing Reset Cloud Copy.
+- A tab demoted to read-only during the attachment step of a receive can reload its data outside
+  the turn-taking of whole-database operations. Reported by the database fix; not assessed further.
+- One unit test failed once on 2026-12-07 during a full run with other test runs on the same
+  machine, and never again; which test was not captured.
+
+### 15.4 What phase 5 still needs
+
+One adapter (`js/sync-<provider>.js`) meeting the guarantees above, the provider's client id as a
+Settings field, the `sw.js` early return for other origins, attachment cleanup in the folder, a
+measurement of the real database size, the manual chapter and README section, and a test with a
+real account on a real PC and tablet.

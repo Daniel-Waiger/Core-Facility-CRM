@@ -74,7 +74,7 @@ that are stay true.
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
 `db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
-commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `views.js` (`Views`) → `reports.js`
+commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `sync.js` (`Sync`, Device Sync, see its section) → `views.js` (`Views`) → `reports.js`
 (`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
 use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
 what another has stops and moves the shared piece into `commands.js` (see "The command layer").
@@ -1004,6 +1004,55 @@ published format; one version; the unpacked bundle answers MCP), `commands-admin
 command is classed admin or open), `assistant-docs.test.js` (the manual chapter quotes the app's own
 status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
 Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
+
+### Device Sync (1.16.3 groundwork): the whole database as one encrypted file, never record by record
+
+Built, tested, and **inert until a cloud adapter exists** (phase 5): no adapter is registered in production, so
+`Sync.status().available` is false and no card, indicator or request appears. It never runs in the demo sandbox, in
+the in-memory session or in a read-only tab. The design and its limits are `docs/plans/device-sync-architecture.md`
+(section 15 lists what an independent review changed and what is still open). The rules to keep:
+
+- **The unit of sync is the whole database.** A device sends one encrypted copy of `core.db` to a folder where no
+  file is ever overwritten, and a pure function, `Sync.decide(names, state)`, reads the list of file names and
+  answers idle / push / pull / adopt / conflict. Two devices' changes are never merged: if both changed, a person
+  picks a side. Do not add record-level merging here; several people editing at once is the server track.
+- **Where things live.** `js/sync.js`: above the marker "The engine (phase 3)" the pure part (names, `decide`,
+  `prunable`, crypto), which `sync-names.test.js` scans for clocks, timers, random numbers, network and `DB.`;
+  below it the engine. The whole file touches no page and no storage: page events, the gate and the dialogs are
+  in `js/app.js`, the card in `js/views.js`. An adapter (sign in, `list`, `get`, `put`, `remove`) holds no rule.
+- **`js/db.js` is the only way the engine reaches the data**: `localRev()` (a counter stored in the `core.db`
+  record, moved once per save that holds a person's change and never by `migrate()` or other upgrade writes, which
+  run inside `asUpgrade`), `hasUnsavedChanges()`, `snapshot()`, `replaceDatabase(bytes, { uploadNames, addUploads,
+  alsoSet, expectRev, allow, onSwap, onRevert })`, `onPersisted`, `syncStore` (keys starting `sync:`),
+  `referencedUploadNames()`, `listUploadNames()`. `restoreBackup` and `replaceDatabase` share one body
+  (`swapInDatabaseNow`), and every whole-database operation (replace, restore, clear, seed, snapshot) takes a turn
+  through `wholeDatabaseTurn`. **A new code path that replaces or empties the database goes through that turn,
+  and marks the database changed in its first synchronous step**, before any `await` (Clear All Data did not, and
+  a receive could land in the gap).
+- **The four checks made at the instant of the swap**, in one synchronous block with no `await`: the tab may
+  write, the counter still equals `expectRev` (nothing was saved meanwhile), `allow()` returns true (the app's
+  gate: no dialog, no tour, no command, no file import, no assistant request, no whole-database action), and only
+  then the swap. A check made before an `await` proves nothing about the moment of the swap.
+- **A stored record with no counter never reads as 0.** An older version of the app saves without one; it reads
+  as a fresh number above `core.rev-reserved`, so sync sees "changed". 0 means only "an installation nobody has
+  touched", which is also part of what "empty" means for a device that joins.
+- **Attachments are listed by what the data refers to**, not by what is stored on the sending device, and a
+  receiver deletes only files the received data does not refer to. A device that merely lacks a file must never
+  cause another device to delete it. What is missing is worked out from truth at every check, not from a note.
+- **Never silently:** a base copy missing from the folder is taken for cleanup only when cleanup can explain it
+  (`Sync.KEEP_COPIES`), and is asked about only after a second listing agrees (a provider's listing may lag); an
+  interrupted upload is adopted only at its full size; a copy that would leave a device holding data with none is
+  a question (`would-empty`); a copy from a newer app version is not applied.
+- **The screen.** Setting up, joining, changing the passphrase, resetting and answering a conflict need Admin Mode
+  (`ADMIN_ACTS`, `requireAdmin`, `gate`); Sync Now, Reconnect, Reload and turning off are open. **Clear All Data
+  turns Device Sync off on that device first** (a default the owner can reverse), so a clear does not travel;
+  Restore Backup travels and its confirmation says so. From `Sync.onApplying` until `Sync.onApplied` the page
+  takes no action. A passphrase is never logged, toasted, stored or put in an attribute; a new one needs 12
+  characters, a rule held in the engine. Device names and messages come from other devices and are escaped.
+- **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
+  auto-backup folder.
+- **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`
+  (`registerSyncTestAdapter` in `js/app.js`, the one caller of `Sync.registerAdapter`).
 
 ### The database is relational, but display strings are denormalized alongside it
 

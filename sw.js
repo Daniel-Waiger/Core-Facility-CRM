@@ -4,7 +4,7 @@
 
 // Bump this on any deploy that changes cached files, so clients pick up the new version
 // instead of serving a stale cache forever. Kept in step with the app version.
-const CACHE_VERSION = '1.16.2';
+const CACHE_VERSION = '1.16.3';
 const CACHE_NAME = 'core-facility-tracker-' + CACHE_VERSION;
 
 // Precache the app shell. Paths are relative to this file's own scope, so this works
@@ -22,24 +22,24 @@ const PRECACHE_URLS = [
   './icons/icon-180.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './css/app.css?v=1.16.2',
-  './js/consts.js?v=1.16.2',
-  './js/db.js?v=1.16.2',
-  './js/ui.js?v=1.16.2',
-  './js/commands.js?v=1.16.2',
-  './js/commands-people.js?v=1.16.2',
-  './js/commands-bookings.js?v=1.16.2',
-  './js/commands-projects.js?v=1.16.2',
-  './js/commands-instruments.js?v=1.16.2',
-  './js/commands-grants.js?v=1.16.2',
-  './js/commands-outputs.js?v=1.16.2',
-  './js/commands-queries.js?v=1.16.2',
-  './js/bridge.js?v=1.16.2',
-  './js/sync.js?v=1.16.2',
-  './js/views.js?v=1.16.2',
-  './js/reports.js?v=1.16.2',
-  './js/exports.js?v=1.16.2',
-  './js/app.js?v=1.16.2',
+  './css/app.css?v=1.16.3',
+  './js/consts.js?v=1.16.3',
+  './js/db.js?v=1.16.3',
+  './js/ui.js?v=1.16.3',
+  './js/commands.js?v=1.16.3',
+  './js/commands-people.js?v=1.16.3',
+  './js/commands-bookings.js?v=1.16.3',
+  './js/commands-projects.js?v=1.16.3',
+  './js/commands-instruments.js?v=1.16.3',
+  './js/commands-grants.js?v=1.16.3',
+  './js/commands-outputs.js?v=1.16.3',
+  './js/commands-queries.js?v=1.16.3',
+  './js/bridge.js?v=1.16.3',
+  './js/sync.js?v=1.16.3',
+  './js/views.js?v=1.16.3',
+  './js/reports.js?v=1.16.3',
+  './js/exports.js?v=1.16.3',
+  './js/app.js?v=1.16.3',
   './libs/sql-asm.js',
   './libs/fonts/OpenSans-Regular.ttf',
   './libs/xlsx.full.min.js',

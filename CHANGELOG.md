@@ -3,6 +3,18 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.16.3] — 2026-12-08
+
+### Added
+- **The groundwork for Device Sync, with nothing new on the screen yet.** This release holds the parts that will keep one facility's data the same on a PC and a tablet through the owner's own cloud storage: the rules that decide when a device sends its data, receives another device's, or asks; the encryption; and the Settings card, the top-bar indicator and the dialog that asks which data to keep. None of it is shown or runs until a cloud storage connection is added in a later release, and it never runs in the demo sandbox. The plan is `docs/plans/device-sync-architecture.md`.
+
+### Changed
+- **Saving keeps a count of a person's changes beside the database.** Device Sync will use it to tell "changed since the last sync" from "unchanged". The app's own upgrade steps do not move it. Nothing a person sees changes.
+- **Restore Backup, Clear All Data and the demo sandbox reset now take turns** when two of them are started at once, so one can never run in the middle of another.
+
+### Fixed
+- **Clear All Data counts as a change from its first step.** Before, the database read as unchanged until the attached files had been deleted; a tab closed in that gap could keep the old data.
+
 ## [1.16.2] — 2026-12-07
 
 ### Changed
