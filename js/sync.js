@@ -856,10 +856,11 @@
    * WHAT GOES IN (plain numbers the engine measures while files move):
    *   bytesTotal      how big everything in this transfer is, added up
    *   bytesDone       how much of it has arrived (or gone up) so far
-   *   secondsElapsed  how many seconds ago the transfer started
+   *   secondsElapsed  how many seconds the speed has been measured for: since the transfer started, or
+   *                   since its list of files last grew (see "WHY IT STARTS AGAIN" below)
    *   previousSpeed   the speed this function answered last time, in bytes per second (null the first time)
-   *   bytesSince      how many bytes moved since that last time
-   *   secondsSince    how many seconds passed since that last time
+   *   bytesSince      how many bytes moved since that last time (the first time: since the measuring started)
+   *   secondsSince    how many seconds passed since that last time (the first time: since the measuring started)
    *
    * WHAT COMES OUT: { speed, secondsLeft }. The engine keeps `speed` and hands it back in next time as
    * previousSpeed. `secondsLeft` is what the screen turns into words ("About 2 minutes left"), or null.
@@ -867,9 +868,10 @@
    * STEP BY STEP
    *   1. The speed of the stretch just past: bytesSince divided by secondsSince.
    *      Example: 3 MB in 2 seconds is 1.5 MB a second.
-   *   2. Smoothing. The first time bytes have moved there is nothing to smooth with, so the speed is
-   *      simply everything moved so far divided by every second so far. From then on the speed is moved
-   *      30 percent of the way from the old speed towards the speed of the stretch just past:
+   *   2. Smoothing. The first time there is nothing to smooth with, so the speed is simply the speed of
+   *      that first stretch (everything moved since the measuring started, divided by the seconds since).
+   *      From then on the speed is moved 30 percent of the way from the old speed towards the speed of
+   *      the stretch just past:
    *          new speed = old speed + 0.3 × (stretch's speed − old speed)
    *      Example: the old speed is 1.5 MB a second and the last stretch ran at 0.5 MB a second, so the
    *      new speed is 1.5 + 0.3 × (0.5 − 1.5) = 1.2 MB a second.
@@ -882,11 +884,18 @@
    *      Example: 300 MB still to go at 1.2 MB a second is 250 seconds.
    *
    * WHEN IT SAYS NOTHING (secondsLeft is null)
-   *   • Less than 2 seconds have passed, or nothing has moved yet. The first moments of a transfer
-   *     (the first file just starting) say almost nothing about its speed; a guess from them would be wild.
+   *   • Less than 2 seconds of measuring, or nothing has moved yet. The first moments (a file just
+   *     starting) say almost nothing about the speed; a guess from them would be wild.
    *   • The speed is zero or not a real number (the connection has stalled). Dividing by it gives no answer.
    *   • The answer is more than 6 hours. A number that large means the connection has all but stopped,
    *     and it would not be believed anyway.
+   *
+   * WHY IT STARTS AGAIN (done by the engine, not here): a receive first fetches the copy of the database,
+   * which is small, and only then learns which attachments it needs, which can be large. A small file is
+   * slow for its size (each file costs a moment to ask for, whatever its size), so a speed measured on it
+   * alone would make the attachments look like hours of work. So when the list of files grows after bytes
+   * have moved, the measuring starts again from that moment, and for 2 seconds nothing is said.
+   *
    * It is a pure function: the same numbers in always give the same answer out, and it reads no clock.
    */
   function estimateTimeLeft(input) {
@@ -895,10 +904,10 @@
     const total = num(o.bytesTotal); const done = num(o.bytesDone); const elapsed = num(o.secondsElapsed);
     const prev = num(o.previousSpeed); const since = num(o.bytesSince); const secs = num(o.secondsSince);
     let speed = prev >= 0 ? prev : null;
-    if (speed === null) {
-      if (done > 0 && elapsed > 0) speed = done / elapsed;                       // step 2, the first time
-    } else if (secs > 0 && since >= 0) {
-      speed += SPEED_WEIGHT * (since / secs - speed);                            // steps 1 and 2
+    if (secs > 0 && since >= 0) {
+      const stretch = since / secs;                                              // step 1
+      if (speed !== null) speed += SPEED_WEIGHT * (stretch - speed);             // step 2
+      else if (since > 0) speed = stretch;                                       // step 2, the first time
     }
     if (speed !== null && !(Number.isFinite(speed) && speed >= 0)) speed = null;
     let secondsLeft = null;
@@ -1274,7 +1283,7 @@
        (an attachment's size as stored here, the copy's size once it is sealed, and until then the size of
        the copy this device last sent), for a receive the size the folder listing gives. A receive learns
        which attachments it needs only once it has opened the copy, so its total grows once, after the
-       first file.
+       first file (and the measuring of its speed starts again then: see planned).
        What this holds is numbers only: no file name, no device name, no key. NOTHING THE ENGINE DECIDES
        READS IT. The functions below are called beside the steps that move files and change nothing else;
        every one of them ignores a file that is not part of the transfer now shown (a late call from an
@@ -1304,7 +1313,7 @@
     function transferOf(direction) {
       let t = moving[direction];
       if (!t) {
-        t = { direction, files: [], startedAt: clock(), sampleAt: null, sampleBytes: 0, speed: null, secondsLeft: null, database: null };
+        t = { direction, files: [], startedAt: clock(), sampleAt: null, sampleBytes: 0, speed: null, secondsLeft: null, database: null, known: 0 };
         moving[direction] = t;
       }
       if (!movingNow || !moving[movingNow]) movingNow = direction;
@@ -1341,7 +1350,7 @@
       if (v <= f.done) return;
       f.done = v;
       movingNow = f.t.direction;
-      sample(f.t, false);
+      sample(f.t);
       progressMoved();
     }
 
@@ -1353,7 +1362,7 @@
       f.done = f.size;
       f.finished = true;
       movingNow = f.t.direction;
-      sample(f.t, false);
+      sample(f.t);
       progressMoved();
     }
 
@@ -1377,25 +1386,34 @@
     function endTransfers() { endTransfer('sending'); endTransfer('receiving'); }
 
     // Measures the speed again (at most every SPEED_SAMPLE_MS) and works out the time left from it
-    // (estimateTimeLeft, above). `again`: only the total changed (files were planned): the time left is
-    // worked out again from the speed already measured, and no new speed is measured.
-    function sample(t, again) {
+    // (estimateTimeLeft, above). `t.startedAt` and `t.sampleBytes` say where the measuring started.
+    function sample(t) {
       const now = clock();
-      if (!again && t.sampleAt !== null && now - t.sampleAt < SPEED_SAMPLE_MS) return;
+      if (t.sampleAt !== null && now - t.sampleAt < SPEED_SAMPLE_MS) return;
       const { bytesDone, bytesTotal } = totals(t);
       const r = estimateTimeLeft({
         bytesTotal, bytesDone, secondsElapsed: (now - t.startedAt) / 1000, previousSpeed: t.speed,
-        bytesSince: again ? 0 : bytesDone - t.sampleBytes, secondsSince: again ? 0 : (now - (t.sampleAt === null ? t.startedAt : t.sampleAt)) / 1000,
+        bytesSince: bytesDone - t.sampleBytes, secondsSince: (now - (t.sampleAt === null ? t.startedAt : t.sampleAt)) / 1000,
       });
       t.speed = r.speed;
       t.secondsLeft = r.secondsLeft;
-      if (!again) { t.sampleAt = now; t.sampleBytes = bytesDone; }
+      t.sampleAt = now;
+      t.sampleBytes = bytesDone;
     }
 
-    // A batch of files was planned: the time left is worked out again for the new total, and the screen told.
+    // A batch of files was planned. When bytes have already moved in this transfer (a receive that has
+    // just opened its copy and now knows its attachments), the measuring starts again from here: a speed
+    // measured on a small first file says little about large ones (see "WHY IT STARTS AGAIN" at
+    // estimateTimeLeft), so nothing is said about time for the next 2 seconds. Then the screen is told.
     function planned(direction) {
       const t = moving[direction];
-      if (t && t.speed !== null) sample(t, true);
+      if (t) {
+        const { bytesDone } = totals(t);
+        if (t.files.length > t.known && bytesDone > 0) {
+          t.startedAt = clock(); t.sampleAt = null; t.sampleBytes = bytesDone; t.speed = null; t.secondsLeft = null;
+        }
+        t.known = t.files.length;
+      }
       progressMoved();
     }
 

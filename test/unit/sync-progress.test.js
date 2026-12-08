@@ -177,9 +177,14 @@ describe('what a send and a receive report', () => {
     assert.deepEqual(ends.map((p) => [p.filesDone, p.filesTotal]), [[0, 1], [1, 4], [2, 4], [3, 4]]);
     assert.deepEqual([ends[3].bytesDone, ends[3].bytesTotal], [inFolder, inFolder]);
     sane(ends);
-    // No estimate in the first two seconds; one after them.
-    for (const x of atChunks) if (x.t < 2000) assert.equal(x.p.secondsLeft, null, `no estimate at ${x.t} ms`);
-    assert.ok(atChunks.some((x) => x.t > 2000 && Number.isInteger(x.p.secondsLeft)), 'an estimate once 2 seconds have passed');
+    // The copy took 1.2 s (4 reports, 300 ms apart). Its attachments joined then, and the measuring started again: no estimate
+    // for the 2 seconds after that (a small copy's speed says little about large attachments); one once they have passed.
+    for (const x of atChunks) if (x.t < 1200 + 2000) assert.equal(x.p.secondsLeft, null, `no estimate at ${x.t} ms`);
+    const first = atChunks.find((x) => Number.isInteger(x.p.secondsLeft));
+    assert.ok(first && first.t <= 1200 + 2000 + 600, 'an estimate once 2 seconds of the attachments have passed');
+    // Every attachment takes 1.2 s here: the estimate, at that point, is close to the time the rest really took.
+    const really = (atChunks[atChunks.length - 1].t - first.t) / 1000;
+    assert.ok(Math.abs(first.p.secondsLeft - really) <= 1.5, `said ${first.p.secondsLeft} s, took ${really} s`);
     assert.equal(log[log.length - 1].p, null);
     assert.equal(clock.waiting(), 0);
   });
@@ -449,8 +454,10 @@ describe('the estimate (estimateTimeLeft in js/sync.js)', () => {
       { bytesTotal: 1e12, bytesDone: MB, secondsElapsed: 10, previousSpeed: null, bytesSince: MB, secondsSince: 10 }, 1e5, null],
     ['says nothing for a total that is not a number',
       { bytesTotal: NaN, bytesDone: MB, secondsElapsed: 10, previousSpeed: MB, bytesSince: 0, secondsSince: 0 }, MB, null],
-    ['an infinite speed is no speed',
-      { bytesTotal: 10 * MB, bytesDone: MB, secondsElapsed: 10, previousSpeed: Infinity, bytesSince: 0, secondsSince: 0 }, 0.1 * MB, 90],
+    ['the first stretch after the measuring started again (bytesDone counts what moved before it)',
+      { bytesTotal: 100 * MB, bytesDone: 20 * MB, secondsElapsed: 4, previousSpeed: null, bytesSince: 8 * MB, secondsSince: 4 }, 2 * MB, 40],
+    ['an infinite speed is no speed, and with no stretch to measure nothing is said',
+      { bytesTotal: 10 * MB, bytesDone: MB, secondsElapsed: 10, previousSpeed: Infinity, bytesSince: 0, secondsSince: 0 }, null, null],
   ];
   for (const [what, input, speed, secondsLeft] of rows) {
     test(what, () => {

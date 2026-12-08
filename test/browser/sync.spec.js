@@ -28,9 +28,12 @@ const hint = (what) => `Turn on Admin Mode (the switch in the top bar) to ${what
 const HOSTILE = '<img src=x onerror="window.__pwned=1">‮evil';
 
 /* The stand-in cloud folder: files by reference, every call written down with the tab that made it. A device can be made to look
-   signed out (its next sign-in that is not interactive fails with an "auth" error) or to hang (a listing never answers). */
+   signed out (its next sign-in that is not interactive fails with an "auth" error) or to hang (a listing never answers), or slow
+   (each file it downloads or uploads takes `ms`, or its size at `bytesPerSecond` and at least `minMs`, reported to the engine in `steps`
+   as a real provider may: see pageAdapter). */
 function createCloud() {
   const files = new Map();
+  const slow = new Map();        // device -> { ms, steps }
   let next = 1;
   const calls = [];
   const signedOut = new Set();
@@ -63,6 +66,7 @@ function createCloud() {
         return { value: ref };
       }
       case 'remove': files.delete(a); return { value: null };
+      case 'slowness': return { value: slow.get(device) || null };
       default: return fail('other', 'Unknown operation ' + op);
     }
   }
@@ -82,6 +86,7 @@ function createCloud() {
       return f.name;
     },
     hang: (device) => hanging.add(device),
+    slow: (device, settings) => { if (settings) slow.set(device, settings); else slow.delete(device); },
   };
 }
 
@@ -96,14 +101,23 @@ function pageAdapter(device) {
     if (r && r.error) { const e = new Error(r.error.message); e.kind = r.error.kind; throw e; }
     return r ? r.value : undefined;
   };
+  // A slow cloud: the file takes its time, and the engine is told how far along it is (the optional onProgress of plan section 8).
+  const drip = async (size, opts) => {
+    const s = await call('slowness');
+    if (!s) return;
+    for (let k = 1; k <= s.steps; k++) {
+      await new Promise((r) => setTimeout(r, (s.ms !== undefined ? s.ms : Math.max(s.minMs || 0, (size / s.bytesPerSecond) * 1000)) / s.steps));
+      if (opts && typeof opts.onProgress === 'function') opts.onProgress(Math.floor((size * k) / s.steps));
+    }
+  };
   window.__CFT_SYNC_TEST_ADAPTER__ = {
     id: 'standin', label: 'Stand-In Cloud',
     signIn: (o) => call('signIn', !!(o && o.interactive)),
     signOut: () => call('signOut'),
     account: () => call('account'),
     list: (prefix) => call('list', prefix || ''),
-    get: async (ref) => unb64(await call('get', ref)).buffer,
-    put: (name, bytes) => call('put', name, b64(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))),
+    get: async (ref, opts) => { const u = unb64(await call('get', ref)); await drip(u.length, opts); return u.buffer; },
+    put: async (name, bytes, opts) => { const u = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); await drip(u.length, opts); return call('put', name, b64(u)); },
     remove: (ref) => call('remove', ref),
   };
 }
@@ -881,6 +895,200 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     const tab = await tabOf(B);
     await B.waitForTimeout(500);
     assert.deepEqual(cloud.callsBy(tab), []);
+    assert.deepEqual(errors, []);
+  });
+});
+
+/* Progress while files move (the owner: "let the user know the sync is in process, with ETA"). A cloud of its own, so the tests
+   above are untouched: P sets sync up with several attachments, Q joins over a slow connection. The stand-in cloud then takes its
+   time over each file and reports how far along it is, as a real provider may. */
+describe('device sync: progress and the time left while files move', { skip }, () => {
+  let browser; let srv; let cloud;
+  const errors = [];
+  const pages = {};
+  const SHOT = 'docs/plans/device-sync-shots/device-sync-progress.png';
+
+  async function device(label, { adapter = true, url = '/index.html', scale = 1 } = {}) {
+    const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem', deviceScaleFactor: scale, viewport: { width: 1280, height: 900 } });
+    await ctx.addInitScript(QUIET_FIRST_RUN);
+    if (adapter) {
+      await ctx.exposeFunction('__syncCloud', (tab, dev, op, a, b) => cloud.handle(tab, dev, op, a, b));
+      await ctx.addInitScript(pageAdapter, label);
+    }
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.base + url);
+    await waitForAppReady(page);
+    pages[label] = { ctx, page };
+    return page;
+  }
+  const admin = (page, on) => page.evaluate((v) => { UI.storage.setItem('admin-mode', v ? '1' : '0'); App.refresh(); }, on);
+  const indicator = (page) => page.evaluate(() => { const el = document.getElementById('sync-indicator'); return el ? el.querySelector('.txt').textContent : null; });
+  const waitState = (page, state) => page.waitForFunction((s) => Sync.status().state === s && !Sync.status().progress, state, { timeout: 60000 });
+  // Attachments made in the page, stored the way Add File stores them (a file record, then the file).
+  const attach = (page, list) => page.evaluate(async (files) => {
+    let pid = DB.row("SELECT id FROM projects WHERE code = 'PRG'");
+    if (!pid) { DB.run("INSERT INTO projects (code, title, status) VALUES ('PRG', 'Progress', 'Active')"); pid = DB.row("SELECT id FROM projects WHERE code = 'PRG'"); }
+    for (const [name, size] of files) {
+      const bytes = new Uint8Array(size);
+      for (let i = 0; i < size; i += 65536) crypto.getRandomValues(bytes.subarray(i, Math.min(size, i + 65536)));
+      const key = `${pid.id}_${Date.now()}_${name}`;
+      DB.run('INSERT INTO files (project_id, name, kind, path) VALUES (?,?,?,?)', [pid.id, name, 'upload', key]);
+      await DB.saveUpload(key, new Blob([bytes], { type: 'application/pdf' }));
+    }
+  }, list);
+  // Writes down, in the page, every label the indicator shows, every sentence of the card's status line and whether a bar was drawn.
+  const record = (page) => page.evaluate(() => {
+    window.__seen = { labels: [], texts: [], bars: 0 };
+    const look = () => {
+      const ind = document.getElementById('sync-indicator');
+      const label = ind ? ind.querySelector('.txt').textContent : null;
+      if (label && window.__seen.labels[window.__seen.labels.length - 1] !== label) window.__seen.labels.push(label);
+      const st = document.querySelector('#sync-state .sync-state-text');
+      const text = st ? st.textContent : null;
+      if (text && window.__seen.texts[window.__seen.texts.length - 1] !== text) window.__seen.texts.push(text);
+      if (document.getElementById('sync-progress')) window.__seen.bars += 1;
+    };
+    new MutationObserver(look).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+    look();
+  });
+  const seen = (page) => page.evaluate(() => window.__seen);
+
+  before(async () => {
+    srv = await startServer();
+    browser = await playwright.chromium.launch(chromiumLaunchOptions());
+    cloud = createCloud();
+  });
+  after(async () => {
+    if (browser) await browser.close();
+    if (srv) await srv.close();
+  });
+
+  test('a device joining a folder with several attachments shows "Receiving … of …", a bar, then the time left, then "Synced"', async () => {
+    const P = await device('P');
+    await attach(P, [['scan-1.pdf', 300000], ['scan-2.pdf', 500000], ['scan-3.pdf', 200000], ['scan-4.pdf', 400000]]);
+    const set = await P.evaluate(async (pass) => { await Sync.connect(); return Sync.setUp({ passphrase: pass, deviceName: 'PC' }); }, PASS);
+    assert.equal(set.ok, true);
+    assert.equal(cloud.names().filter((n) => n.startsWith('file-')).length, 4);
+
+    const Q = await device('Q', { scale: 2 });
+    await Q.evaluate(() => App.route('settings'));
+    await record(Q);
+    cloud.slow('Q', { bytesPerSecond: 60000, minMs: 400, steps: 20 });
+    // Joined from the page with no dialog open, so the card is in view (the dialog's own path is the first describe's).
+    await Q.evaluate((pass) => { window.__joined = Sync.connect().then(() => Sync.join({ passphrase: pass, deviceName: 'Tablet' })); }, PASS);
+    await Q.waitForFunction(() => /^Receiving \d+ of \d+/.test((document.querySelector('#sync-indicator .txt') || {}).textContent || ''));
+    await Q.waitForSelector('#device-sync-card #sync-progress');
+    const bar = await Q.evaluate(() => { const b = document.getElementById('sync-progress'); return { max: Number(b.max), value: Number(b.value), label: b.getAttribute('aria-label') }; });
+    assert.equal(bar.label, 'Receiving from the Cloud Storage');
+    assert.ok(bar.max > 0 && bar.value >= 0 && bar.value <= bar.max);
+    assert.match(await Q.textContent('#sync-state .sync-state-text'), /^Receiving from the cloud storage: /);
+
+    // Once the cloud has been slow for over 2 seconds, the time left is said, on the card and on the indicator.
+    // (Waited for among the attachments: the copy alone can already carry an estimate once it took over 2 seconds.)
+    await Q.waitForFunction(() => /of 5 files .*(About \d+ \w+|A few seconds) left\.$/.test((document.querySelector('#sync-state .sync-state-text') || {}).textContent || '')
+      && / of 5 · (About|A Few)/.test((document.querySelector('#sync-indicator .txt') || {}).textContent || ''), null, { timeout: 30000 });
+    const now = await Q.evaluate(() => ({ text: document.querySelector('#sync-state .sync-state-text').textContent, label: document.querySelector('#sync-indicator .txt').textContent }));
+    assert.match(now.text, /^Receiving from the cloud storage: \d of 5 files \(\d+(\.\d)? of \d+(\.\d)? (KB|MB)\)\. (About|A few)/);
+    assert.match(now.label, /^Receiving \d of 5 · (About \d+ (sec|min)|A Few Seconds) Left$/);
+    if (process.env.CFT_SYNC_SHOTS === '1') {
+      await Q.evaluate(() => document.getElementById('device-sync-card').scrollIntoView({ block: 'center' }));
+      await Q.locator('#device-sync-card').screenshot({ path: SHOT });
+    }
+
+    await Q.evaluate(() => window.__joined);
+    await waitState(Q, 'synced');
+    await Q.waitForFunction(() => (document.querySelector('#sync-indicator .txt') || {}).textContent === 'Synced');
+    assert.equal(await Q.locator('#sync-progress').count(), 0, 'the bar is gone');
+    assert.equal(await Q.evaluate(() => DB.listUploadNames().then((l) => l.length)), 4);
+    const s = await seen(Q);
+    assert.ok(s.bars > 0);
+    assert.ok(s.texts.some((t) => t.endsWith('Working out how long this will take…')), 'no estimate in the first moments');
+    assert.ok(s.labels.includes('Receiving 1 of 1'), 'the copy first, on its own');
+    assert.ok(s.labels.some((l) => /^Receiving [2-5] of 5/.test(l)), 'then its attachments');
+    assert.equal(s.labels[s.labels.length - 1], 'Synced');
+    cloud.slow('Q', null);
+    assert.deepEqual(errors, []);
+  });
+
+  test('typing on the Settings screen during progress keeps the text and the focus; only the status area is drawn again', async () => {
+    const Q = pages.Q.page;
+    await admin(Q, true);
+    await Q.evaluate(() => App.route('settings'));
+    await attach(Q, [['notes-1.pdf', 400000], ['notes-2.pdf', 400000]]);
+    const sel = await Q.evaluate(() => {
+      const el = [...document.querySelectorAll('.main input')].find((i) => !i.disabled && ['text', 'number', 'search', ''].includes(i.getAttribute('type') || '') && !i.closest('#device-sync-card') && i.offsetParent);
+      el.setAttribute('data-typing', '1');
+      el.__mark = 'same element';
+      return '[data-typing="1"]';
+    });
+    await Q.evaluate(() => { document.querySelector('#device-sync-card [data-act="sync-now"]').__mark = 'same button'; });
+    await record(Q);
+    cloud.slow('Q', { ms: 2000, steps: 10 });
+    await Q.evaluate(() => { window.__sent = Sync.syncNow(); });
+    await Q.waitForSelector('#sync-progress');
+    await Q.click(sel);
+    await Q.fill(sel, '');
+    const typed = '1234567';
+    await Q.keyboard.type(typed, { delay: 350 });
+    const during = await seen(Q);
+    assert.ok(during.labels.some((l) => /^Sending \d of 3/.test(l)), `progress was shown while typing (${during.labels.join(' | ')})`);
+    assert.ok(during.texts.filter((t) => t.startsWith('Sending to the cloud storage')).length >= 2, 'the status line was drawn again as it moved');
+    const kept = await Q.evaluate((s) => { const el = document.querySelector(s); return { value: el.value, focused: document.activeElement === el, same: el.__mark === 'same element' }; }, sel);
+    assert.deepEqual(kept, { value: typed, focused: true, same: true });
+    assert.equal(await Q.evaluate(() => document.querySelector('#device-sync-card [data-act="sync-now"]').__mark), 'same button', 'the card\'s buttons were not drawn again');
+    await Q.evaluate(() => window.__sent);
+    await waitState(Q, 'synced');
+    cloud.slow('Q', null);
+    assert.deepEqual(errors, []);
+  });
+
+  test('when the boot wait ends while a receive is still running, the first screen shows its progress', async () => {
+    const P = pages.P.page;
+    await P.evaluate(() => Sync.syncNow());
+    await attach(P, [['late-1.pdf', 300000], ['late-2.pdf', 300000], ['late-3.pdf', 300000]]);
+    assert.equal((await P.evaluate(() => Sync.syncNow())).state, 'synced');
+    const Q = pages.Q.page;
+    cloud.slow('Q', { ms: 2500, steps: 10 });
+    await Q.reload();
+    await waitForAppReady(Q);
+    await Q.waitForFunction(() => !!document.getElementById('sync-indicator'), null, { timeout: 5000 });
+    assert.match(await indicator(Q), /^Receiving \d of \d/, 'the first screen says what is still arriving');
+    await waitState(Q, 'synced');
+    await Q.waitForFunction(() => (document.querySelector('#sync-indicator .txt') || {}).textContent === 'Synced');
+    cloud.slow('Q', null);
+    assert.deepEqual(errors, []);
+  });
+
+  test('no progress is drawn in the demo, without a cloud storage, or in a read-only tab', async () => {
+    const demo = await device('demo', { url: '/index.html?demo=1' });
+    const plain = await device('plain', { adapter: false });
+    for (const p of [demo, plain]) {
+      await p.evaluate(() => UI.stopTour && UI.stopTour());
+      await p.evaluate(() => Sync.syncNow());
+      await p.evaluate(() => App.route('settings'));
+      assert.equal(await p.locator('#sync-progress, [data-progress], #sync-indicator').count(), 0);
+      assert.equal(await p.evaluate(() => Sync.status().progress), null);
+    }
+    // A second tab of Q while Q receives over a slow connection: the read-only tab draws nothing of it.
+    const P = pages.P.page;
+    await attach(P, [['ro-1.pdf', 200000], ['ro-2.pdf', 200000]]);
+    await P.evaluate(() => Sync.syncNow());
+    const Q = pages.Q.page;
+    cloud.slow('Q', { ms: 1500, steps: 5 });
+    const Q2 = await pages.Q.ctx.newPage();
+    Q2.on('pageerror', (e) => errors.push(e.message));
+    await Q2.goto(srv.base + '/index.html');
+    await waitForAppReady(Q2);
+    await Q2.waitForFunction(() => DB.isReadOnly === true);
+    await Q2.evaluate(() => App.route('settings'));
+    await Q.evaluate(() => { window.__got = Sync.syncNow(); });
+    await Q.waitForSelector('#sync-indicator[data-progress]');
+    assert.equal(await Q2.locator('#sync-progress, [data-progress], #sync-indicator').count(), 0);
+    await Q.evaluate(() => window.__got);
+    cloud.slow('Q', null);
+    await Q2.close();
     assert.deepEqual(errors, []);
   });
 });

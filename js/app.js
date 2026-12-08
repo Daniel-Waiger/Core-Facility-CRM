@@ -5253,7 +5253,18 @@
     el.dataset.state = s.state;
     if (moving) el.dataset.progress = s.progress.direction === 'sending' ? 'sending' : 'receiving'; else delete el.dataset.progress;
     const txt = el.querySelector('.txt');
-    if (txt.textContent !== label) txt.textContent = label;
+    if (txt.textContent !== label) {
+      // The time left in a span of its own, which a phone's narrow top bar leaves out (css: .sync-left).
+      const left = moving ? Views.syncTimeLeftLabel(s.progress.secondsLeft) : '';
+      const tail = left ? ' · ' + left : '';
+      txt.textContent = tail && label.endsWith(tail) ? label.slice(0, -tail.length) : label;
+      if (tail && label.endsWith(tail)) {
+        const span = document.createElement('span');
+        span.className = 'sync-left';
+        span.textContent = tail;
+        txt.appendChild(span);
+      }
+    }
     el.title = s.state === 'needs-sign-in' ? 'Signed out of the cloud storage. Click to reconnect.'
       : (moving ? Views.syncProgressText(s.progress) : (Views.syncStateText(s) || 'Device sync')) + ' Click for Device Sync in Settings.';
   }

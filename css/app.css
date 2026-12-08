@@ -242,6 +242,8 @@ body {
 /* While files move (Sync.status().progress): the dot pulses, the indicator's figures keep their width, and a bar sits under the card's status line. */
 .sync-indicator[data-progress] .dot, .sync-status[data-progress] .ast-dot { background: var(--primary); animation: pulse 1s infinite; }
 .sync-indicator[data-progress] .txt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* On a phone the time left gives way (it is in the indicator's tooltip and on the card): "Receiving 3 of 12". */
+@media (max-width: 640px) { .sync-indicator .sync-left { display: none; } }
 .sync-progress { display: block; width: calc(100% - 16px); max-width: 440px; height: 8px; margin: -2px 0 12px 16px; -webkit-appearance: none; appearance: none; border: 0; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .sync-progress::-webkit-progress-bar { background: var(--surface-2); border-radius: 999px; }
 .sync-progress::-webkit-progress-value { background: var(--primary); border-radius: 999px; }
