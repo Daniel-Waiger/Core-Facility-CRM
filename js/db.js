@@ -1380,9 +1380,10 @@
       promoteFailStreak = 0;
       hasBeenPromoted = true;
       persistedWhilePromoted = false; // fresh promotion spell — nothing written under it yet
-      // Stamped only now, as the tab that writes: a tab that stayed read-only above wrote nothing.
-      if (unnumbered) markDirty();
       if (global.App && global.App.onMultiTabState) global.App.onMultiTabState(false, { promoted: true });
+      // Stamped only now, as the tab that writes (a tab that stayed read-only above wrote nothing), and
+      // after the screen was told, so its saved indicator shows the stamp's save as pending.
+      if (unnumbered) markDirty();
     }
 
     // Shared by recompute() (before starting/skipping a promotion) and reloadFromDiskAndPromote()'s
