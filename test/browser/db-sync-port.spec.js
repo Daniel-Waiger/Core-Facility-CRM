@@ -343,6 +343,55 @@ describe('device sync port: the save counter, replaceDatabase and syncStore in a
     await ctx.close();
   });
 
+  test('a database last saved by an older version (no counter) reads as a fresh number, is stamped by the tab that writes, never by a read-only one', async () => {
+    const BLOCK = 1048576; // REV_BLOCK in js/db.js
+    // What a version from before device sync stores: { k, v }, here with one more project in the bytes when `code` is given.
+    const anOlderVersionSaves = (page, code) => page.evaluate(async (c) => {
+      const SQL = await initSqlJs();
+      const idb = await new Promise((res, rej) => { const r = indexedDB.open('core-facility', 1); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const read = await new Promise((res, rej) => { const t = idb.transaction('kv', 'readonly'); const q = t.objectStore('kv').get('core.db'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+      let bytes = read.v;
+      if (c) { const d = new SQL.Database(bytes); d.run('INSERT INTO projects (title, code, status) VALUES (?,?,?)', [c, c, 'Active']); bytes = d.export(); d.close(); }
+      await new Promise((res, rej) => { const t = idb.transaction('kv', 'readwrite'); t.objectStore('kv').put({ k: 'core.db', v: bytes }); t.oncomplete = res; t.onerror = () => rej(t.error); });
+      idb.close();
+    }, code || null);
+
+    const ctx = await freshContext();
+    const tab1 = await openApp(ctx);
+    await tab1.waitForTimeout(300);
+    await addProject(tab1, 'OLD-1');
+    await waitForRev(tab1, 1);
+    await anOlderVersionSaves(tab1);
+    assert.equal((await rawStore(tab1)).rev, undefined, '(the record now has no counter, as 1.16.2 left it)');
+
+    await tab1.reload();
+    await waitForAppReady(tab1);
+    await waitForRev(tab1, BLOCK + 2);
+    let raw = await rawStore(tab1, { key: 'core.rev-reserved' });
+    assert.equal(raw.rev, BLOCK + 2, 'read as the reserve plus one, then stamped with a save that moved it once more');
+    assert.equal(raw.value, 2 * BLOCK + 2, 'the reserve was raised past it, durably');
+
+    // The "older tab" saves again without a counter; then a second tab opens on that record, and is read-only.
+    await anOlderVersionSaves(tab1, 'OLD-2');
+    const tab2 = await openApp(ctx);
+    await tab2.waitForFunction(() => DB.isReadOnly === true, null, { timeout: 5000 });
+    assert.equal(await tab2.evaluate(() => DB.localRev()), 2 * BLOCK + 3, 'it reads the fresh number (the new reserve plus one)');
+    assert.equal(await tab2.evaluate(() => DB.hasUnsavedChanges()), true, 'its stamp is waiting');
+    await tab2.waitForTimeout(1000); // well past the autosave delay
+    raw = await rawStore(tab2);
+    assert.equal(raw.rev, undefined, 'the read-only tab wrote nothing: no stamp');
+
+    await tab1.close();
+    await tab2.waitForFunction(() => window.DB && DB.isReadOnly === false, null, { timeout: 8000 });
+    assert.deepEqual(await liveCodes(tab2), ['OLD-1', 'OLD-2'], 'the tab that takes over reads the older tab\'s save');
+    await waitForRev(tab2, 2 * BLOCK + 4);
+    raw = await rawStore(tab2, { key: 'core.rev-reserved' });
+    assert.equal(raw.rev, 2 * BLOCK + 4, 'a number above the first stamp, never the first stamp again, and now stored');
+    assert.equal(raw.value, 3 * BLOCK + 4);
+    assert.deepEqual(tab2.pageErrors, []);
+    await ctx.close();
+  });
+
   test('a CryptoKey kept in syncStore survives a reload, still works, and still cannot be read out', async () => {
     const ctx = await freshContext();
     const page = await openApp(ctx);
