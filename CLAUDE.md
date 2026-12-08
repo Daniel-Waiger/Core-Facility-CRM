@@ -1005,10 +1005,11 @@ command is classed admin or open), `assistant-docs.test.js` (the manual chapter 
 status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
 Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
-### Device Sync (1.16.3 groundwork): the whole database as one encrypted file, never record by record
+### Device Sync (1.17.0): the whole database as one encrypted file, never record by record
 
-Built, tested, and **inert until a cloud adapter exists** (phase 5): no adapter is registered in production, so
-`Sync.status().available` is false and no card, indicator or request appears. It never runs in the demo sandbox, in
+One cloud adapter exists, Google Drive (`js/sync-gdrive.js`, below), **proven only against a stand-in of Google written
+from its documentation; no real account has been used yet**. The card is drawn in production, set-up needs a Google
+Client ID saved on it, and nothing contacts Google before a person starts set-up. It never runs in the demo sandbox, in
 the in-memory session or in a read-only tab. The design and its limits are `docs/plans/device-sync-architecture.md`
 (section 15 lists what an independent review changed and what is still open). The rules to keep:
 
@@ -1056,6 +1057,17 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   at zero speed or above 6 hours), and the wording is ONE pure function, `Views.syncRoundTimeLeft`; each carries its
   explanation in plain words. An adapter may call `onProgress(bytesSoFar)` inside `get` / `put`; without it progress
   moves file by file. A progress change repaints only the indicator and `#sync-status-area`.
+- **The Google Drive adapter (`js/sync-gdrive.js`) holds no rule.** It registers one adapter (nothing in the demo, and
+  nothing when a test handed over a stand-in), and loading the file touches no network, page or storage. Google's sign-in
+  script is loaded from Google only on a person's click (it may not be self-hosted) and is never in `PRECACHE_URLS`;
+  `sw.js` returns early for every other origin. Sign-in without a window succeeds only with a token held in memory or
+  this tab's `sessionStorage` (never `localStorage`, a log, a toast or `status()`); otherwise the device shows
+  "Reconnect to Sync". Turning off never revokes (that would sign out the other devices). The client ID
+  (`UI.storage` `sync-gdrive-client-id`, per browser) is checked by ONE function, `Views.googleClientIdProblem`; saving
+  it is `sync-gdrive-client-save` (Admin Mode). `list` reads every page and treats an incomplete page as an error, never
+  a shorter list; `put` is multipart up to 5,000,000 bytes and resumable above, and fails `cannot-resume` rather than
+  leave a partial file. Text from Google is capped and escaped. Tests: `sync-gdrive.test.js`, `sync-gdrive.spec.js`
+  (a strict in-test Google). What only a real account can show is listed in the plan, section 16.
 - **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
   auto-backup folder.
 - **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`

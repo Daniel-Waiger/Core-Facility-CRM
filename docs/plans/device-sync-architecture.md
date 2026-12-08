@@ -498,3 +498,29 @@ One adapter (`js/sync-<provider>.js`) meeting the guarantees above, the provider
 Settings field, the `sw.js` early return for other origins, attachment cleanup in the folder, a
 measurement of the real database size, the manual chapter and README section, and a test with a
 real account on a real PC and tablet.
+
+## 16. Phase 5, Google Drive: built against the documentation, not yet tried with a real account
+
+Added 2026-12-08, app 1.17.0. `js/sync-gdrive.js` was written from Google's documentation (13 pages
+read that day) and proven against a strict stand-in of Google in the tests. No Google account was
+available, so the first real test is the owner's.
+
+**What that first test will confirm or break**
+
+- Google's sign-in window opens on the first click (and how the "click again" path feels on a tablet).
+- The browser can read the two response headers a large upload depends on. If not, every file over
+  5 MB fails, clearly and with no partial file, with "Google Drive did not let this browser carry
+  on with a large upload…".
+- The account's email can be read with the narrow permission (the card shows it, or shows none).
+- A delete answers as expected, an empty folder's listing is understood, and Google's error answers
+  can be read by the browser (otherwise an error looks like "offline").
+- How long a sign-in really lasts.
+
+**Decisions the documentation left open**
+
+- No silent renewal: a new tab, or a sign-in past its lifetime, shows "Reconnect to Sync" (one click).
+- Turning sync off forgets the sign-in on that device and does not withdraw the app's access at
+  Google, because that would sign out every other device.
+- The Google Client ID is saved per browser and is not synced.
+
+**Steps for the owner**: the manual chapter "Device Sync".
