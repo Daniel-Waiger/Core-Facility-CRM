@@ -5,7 +5,8 @@
  *   - Admin Mode is held in the three places CLAUDE.md names: every gated act is in ADMIN_ACTS, its handler calls requireAdmin before
  *     it calls the engine, and the card draws its control through gate(); the open acts (Sync Now, Reconnect, Reload, turning off,
  *     the indicator, Show) are NOT in ADMIN_ACTS;
- *   - an adapter is registered only through the test hook, and only when window.__CFT_TEST_HOOKS__ is exactly true;
+ *   - an adapter is registered in two places only: Google Drive's own file (js/sync-gdrive.js, phase 5) and the test hook, which
+ *     registers only when window.__CFT_TEST_HOOKS__ is exactly true;
  *   - a passphrase is never handed to a toast, the console, storage or an attribute;
  *   - the boot waits for sync before the first screen, never for longer than the 3 seconds the plan allows.
  */
@@ -40,6 +41,7 @@ const handlerOf = (act) => {
 };
 
 const GATED = {
+  'sync-gdrive-client-save': 'change the Google client ID',
   'sync-setup': 'set up or join device sync',
   'sync-setup-save': 'set up or join device sync',
   'sync-join-save': 'set up or join device sync',
@@ -75,7 +77,8 @@ describe('device sync: Admin Mode is held in the three places', () => {
     const card = bodyOf(views, 'deviceSyncCard');
     for (const [act, what] of Object.entries(GATED)) {
       if (!card.includes(`data-act="${act}"`)) continue;
-      const re = new RegExp(`data-act="${act}"\\$\\{syncTabGate\\(\\) \\|\\| gate\\('${what}'\\)\\}`);
+      // Set Up may also be held back for a reason that is not Admin Mode (no Google Client ID yet), after the Admin Mode gate.
+      const re = new RegExp(`data-act="${act}"\\$\\{syncTabGate\\(\\) \\|\\| gate\\('${what}'\\)( \\|\\| syncSetupBlock\\(s\\))?\\}`);
       assert.match(card, re, `${act} is drawn disabled without Admin Mode`);
     }
     for (const act of ['sync-now', 'sync-reconnect', 'sync-off']) {
@@ -91,10 +94,15 @@ describe('device sync: Admin Mode is held in the three places', () => {
 });
 
 describe('device sync: the test hook and the passphrase', () => {
-  test('an adapter is registered only from the test hook, and only when __CFT_TEST_HOOKS__ is exactly true', () => {
+  test('an adapter is registered only by Google Drive\'s own file and by the test hook (only when __CFT_TEST_HOOKS__ is exactly true)', () => {
     const all = fs.readdirSync(JS_DIR).filter((f) => f.endsWith('.js')).map((f) => [f, readSource(f)]);
-    const callers = all.filter(([f, src]) => f !== 'sync.js' && /registerAdapter\(/.test(src)).map(([f]) => f);
-    assert.deepEqual(callers, ['app.js']);
+    const callers = all.filter(([f, src]) => f !== 'sync.js' && /registerAdapter\(/.test(src)).map(([f]) => f).sort();
+    // Phase 5 changed this deliberately: js/sync-gdrive.js registers the one cloud storage the app ships, and nothing else does.
+    assert.deepEqual(callers, ['app.js', 'sync-gdrive.js']);
+    const gdrive = readSource('sync-gdrive');
+    assert.equal((gdrive.match(/registerAdapter\(/g) || []).length, 1, 'once');
+    assert.match(gdrive, /if \(global\.IS_DEMO\) return;\s*if \(HOOKS && global\.__CFT_SYNC_TEST_ADAPTER__\) return;\s*if \(!global\.Sync[^\n]*\n\s*global\.Sync\.registerAdapter\(adapter\);\s*\}\)\(window\);\s*$/,
+      'last thing in the file, never in the demo sandbox, never beside a stand-in cloud a test handed over');
     assert.equal((app.match(/Sync\.registerAdapter\(/g) || []).length, 1);
     assert.match(bodyOf(app, 'registerSyncTestAdapter'), /Sync\.registerAdapter\(SYNC_TEST_ADAPTER\)/);
     assert.match(app, /const SYNC_TEST_ADAPTER = \(global\.__CFT_TEST_HOOKS__ === true && global\.__CFT_SYNC_TEST_ADAPTER__/);

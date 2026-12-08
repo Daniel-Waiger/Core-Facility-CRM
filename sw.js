@@ -36,6 +36,7 @@ const PRECACHE_URLS = [
   './js/commands-queries.js?v=1.16.3',
   './js/bridge.js?v=1.16.3',
   './js/sync.js?v=1.16.3',
+  './js/sync-gdrive.js?v=1.16.3',
   './js/views.js?v=1.16.3',
   './js/reports.js?v=1.16.3',
   './js/exports.js?v=1.16.3',
@@ -104,6 +105,10 @@ function isShellRequest(request) {
 }
 
 self.addEventListener('fetch', (event) => {
+  // A request to another origin (Google's sign-in script and Google Drive, for Device Sync) is never handled here: the browser
+  // sends it as if there were no service worker. This worker caches only the app's own files, and a cloud answer must never be
+  // served from a cache or kept in one.
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   if (event.request.method !== 'GET') return;
 
   if (isShellRequest(event.request)) {

@@ -1467,6 +1467,7 @@
     // Device Sync (a Settings card like the others): setting up or joining, changing the passphrase, resetting the cloud copy and choosing
     // which data to keep after a difference need Admin Mode, both the control that opens each dialog and the dialog's own button. Sync Now,
     // Reconnect, Reload and turning sync off are open to everyone (sync-now, sync-reconnect, sync-reload, sync-off).
+    'sync-gdrive-client-save': 'change the Google client ID',
     'sync-setup': 'set up or join device sync',
     'sync-setup-save': 'set up or join device sync',
     'sync-join-save': 'set up or join device sync',
@@ -1628,6 +1629,7 @@
       case 'assistant-contacts-off': return hideAssistantContacts();
       case 'assistant-admin-on': return allowAssistantAdmin(el);
       case 'assistant-admin-off': return stopAssistantAdmin();
+      case 'sync-gdrive-client-save': return saveGoogleClientId();
       case 'sync-setup': return startSyncSetup();
       case 'sync-setup-save': return syncSetUpSave();
       case 'sync-join-save': return syncJoinSave();
@@ -5044,8 +5046,9 @@
      The engine (js/sync.js) holds every rule: when to check, what to send, what to receive, when to ask. This is the screen's half: it
      starts the engine in the one tab that may write, tells it when replacing the database is safe (the gate), draws the card, the
      indicator and the dialogs, and redraws the screen after a copy from another device was applied. Nothing here is visible, and
-     nothing runs, unless a cloud storage is built in (Sync.status().available); none is before phase 5 of the plan
-     (docs/plans/device-sync-architecture.md), so today this changes nothing a person sees.
+     nothing runs, unless a cloud storage is built in (Sync.status().available). Google Drive is (js/sync-gdrive.js, phase 5 of the
+     plan docs/plans/device-sync-architecture.md), so the card is drawn in Settings; nothing talks to Google until a person with
+     Admin Mode saves a Google Client ID and clicks Set Up Device Sync (sign-in always starts from that click, or from Reconnect).
      Every text the engine hands over (a device name, the account, a message) came from another device, the provider or an error,
      and is escaped wherever it is drawn; a device name also has its hidden characters made visible (UI.visibleText).
      A passphrase is read from its box and handed to the engine, and is never logged, shown in a toast, stored or echoed. */
@@ -5276,9 +5279,9 @@
     if (card && card.scrollIntoView) card.scrollIntoView({ block: 'center' });
   }
 
-  // The card drawn again from the engine's status (it holds no box a person types in). When only its status area differs (progress
-  // moving, up to four times a second), only that area is drawn again: the buttons stay the same elements, so one that has the focus
-  // keeps it, and nothing else on the screen is touched.
+  // The card drawn again from the engine's status. When only its status area differs (progress moving, up to four times a second),
+  // only that area is drawn again: the buttons stay the same elements, so one that has the focus keeps it, and nothing else on the
+  // screen is touched. The one box a person types in (the Google Client ID, while sync is not set up) keeps what was typed and its focus.
   function repaintSyncCard() {
     const card = document.getElementById('device-sync-card');
     if (!card) return;
@@ -5293,7 +5296,30 @@
       const rest = (el) => { const c = el.cloneNode(true); c.querySelector('#sync-status-area').innerHTML = ''; return c; };
       if (rest(card).isEqualNode(rest(next))) { area.innerHTML = nextArea.innerHTML; return; }
     }
+    if (card.isEqualNode(next)) return;
+    const typed = card.querySelector('#sync-gdrive-client-id');
+    const nextBox = next.querySelector('#sync-gdrive-client-id');
+    const focused = !!typed && document.activeElement === typed;
+    if (typed && nextBox && !nextBox.disabled) nextBox.value = typed.value;
     card.replaceWith(next);
+    if (focused && nextBox) nextBox.focus();
+  }
+
+  /* The Google Client ID (Settings, Device Sync card, while sync is not set up). Facility configuration, so saving it needs Admin
+     Mode (here as well as in the dispatcher: a Save switched back on from the page must do nothing). The text is checked by the one
+     rule, Views.googleClientIdProblem, which the Google Drive connection also applies to what it reads back. Saved in this browser's
+     storage (UI.storage, namespaced like every key); it is not synced: each device saves its own. */
+  function saveGoogleClientId() {
+    if (syncReadOnly()) return;
+    if (!requireAdmin('change the Google client ID')) return;
+    const el = document.getElementById('sync-gdrive-client-id');
+    if (!el) return;
+    const problem = Views.googleClientIdProblem(el.value);
+    if (problem) { el.classList.add('is-invalid'); UI.toast(problem, 'error'); return; }
+    el.classList.remove('is-invalid');
+    UI.storage.setItem(Views.GOOGLE_CLIENT_ID_KEY, el.value.trim());
+    UI.toast('Google Client ID saved. Set Up Device Sync can now sign in to Google.');
+    refresh();
   }
 
   // A read-only tab does not sync: every action says so (its controls are drawn disabled; this is for one switched back on).

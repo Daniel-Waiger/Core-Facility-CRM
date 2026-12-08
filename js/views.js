@@ -2106,6 +2106,61 @@
             <span class="sync-state-text">${esc(text)}</span>
           </div>${bar}`;
   }
+  /* Google Drive (js/sync-gdrive.js) signs in with a Google Client ID: a public name for this app that Google ties to the web
+     address it is opened from. Whoever looks after that address registers one in Google Cloud Console and saves it here. It is
+     facility configuration, not a secret, and saving it needs Admin Mode. */
+  const GOOGLE_CLIENT_ID_KEY = 'sync-gdrive-client-id';
+  const GOOGLE_CLIENT_ID_SUFFIX = '.apps.googleusercontent.com';
+  /* googleClientIdProblem: whether a text can be a Google Client ID. The ONE rule: the card's Save refuses with it, and the Google
+     Drive connection (js/sync-gdrive.js) treats a stored value that fails it as no client ID at all.
+     WHAT GOES IN: the text as typed (or as stored). WHAT COMES OUT: null when it will do, or the sentence that says why not.
+     A Google Client ID of a web app looks like "123456789012-abc123def456.apps.googleusercontent.com". Only its shape is checked,
+     loosely (Google checks the rest when someone signs in): not empty; no spaces; at most 200 characters; it ends with
+     ".apps.googleusercontent.com"; and what comes before that is letters, digits, "-" and "_" only (so nothing else can travel
+     to Google's sign-in page inside it). Spaces at either end, as a copy and paste brings them, are not counted. */
+  function googleClientIdProblem(text) {
+    const v = typeof text === 'string' ? text.trim() : '';
+    if (!v) return 'Type the Google Client ID.';
+    if (/\s/.test(v)) return 'A Google Client ID has no spaces in it.';
+    if (v.length > 200) return 'That is too long to be a Google Client ID.';
+    if (!v.endsWith(GOOGLE_CLIENT_ID_SUFFIX) || v.length === GOOGLE_CLIENT_ID_SUFFIX.length) return 'A Google Client ID ends with .apps.googleusercontent.com — copy the whole of it from Google Cloud Console.';
+    if (!/^[A-Za-z0-9_-]+$/.test(v.slice(0, -GOOGLE_CLIENT_ID_SUFFIX.length))) return 'A Google Client ID is made of letters, digits and dashes before .apps.googleusercontent.com.';
+    return null;
+  }
+  // The client ID saved on this browser, when it passes the rule; '' otherwise. (js/sync-gdrive.js also has a built-in default,
+  // DEFAULT_CLIENT_ID, empty for now; when it is given a value this must count it too. test/unit/sync-gdrive.test.js holds the two together.)
+  function googleClientIdSaved() {
+    const v = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
+    return typeof v === 'string' && !googleClientIdProblem(v) ? v.trim() : '';
+  }
+  // Why Set Up cannot start with Google Drive yet (Admin Mode aside), or ''.
+  function googleSetupBlocked() {
+    if (global.location && global.location.protocol === 'file:') return 'Google sign-in needs the app opened from its web address, not from a file on this computer.';
+    if (!googleClientIdSaved()) return 'Save a Google Client ID above first.';
+    return '';
+  }
+  // The attributes that hold Set Up back for that reason. Kept apart from the Admin Mode gate (data-admin-gate): with Admin Mode on,
+  // nothing is disabled for Admin Mode's sake.
+  function syncSetupBlock(s) {
+    if (!s || s.adapterId !== 'gdrive') return '';
+    const why = googleSetupBlocked();
+    return why ? ` disabled data-sync-setup-blocked title="${esc(why)}"` : '';
+  }
+  // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up.
+  function googleClientIdField() {
+    const stored = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
+    const what = 'change the Google client ID';
+    return `
+        <div class="field mb-8" id="sync-gdrive-client">
+          <label for="sync-gdrive-client-id">Google Client ID</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input class="input grow" id="sync-gdrive-client-id" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="e.g. 123456789012-abc123.apps.googleusercontent.com" value="${esc(typeof stored === 'string' ? stored : '')}"${syncTabGate() || gateField(what)} />
+            <button class="btn btn-secondary btn-sm" data-act="sync-gdrive-client-save"${syncTabGate() || gate(what)}>${ic('check')} Save</button>
+          </div>
+          <div class="faint small mt-8" id="sync-gdrive-client-help">Google asks which app is signing in. Whoever looks after this app’s web address registers it once in Google Cloud Console and copies its client ID here: see <a href="docs/manual/device-sync.html" target="_blank" rel="noopener">Device Sync in the manual</a>.</div>
+        </div>`;
+  }
+
   function deviceSyncCard() {
     const S = global.Sync;
     if (!S || global.IS_DEMO) return '';
@@ -2113,7 +2168,10 @@
     const readOnly = !!global.DB.isReadOnly;
     if (!s.available && !(readOnly && syncOffered())) return '';
     const head = `<div class="card-title">${ic('layers')} Device Sync</div>`;
-    const intro = '<div class="faint small mb-8">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
+    const google = s.adapterId === 'gdrive';
+    const intro = google
+      ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own Google Drive. Setting up, joining and reconnecting open Google’s sign-in page, loaded from Google. The data is kept in a hidden folder of your Google Drive that only this app uses, scrambled with a passphrase only you know: Google stores it but cannot read it. Each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
+      : '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
     if (!s.available) {
       return `
     <div class="card mb-16" id="device-sync-card">
@@ -2133,7 +2191,8 @@
       <div class="card-body">
         ${intro}
         ${note}
-        <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync')}>${ic('layers')} Set Up Device Sync</button>
+        ${google ? googleClientIdField() : ''}
+        <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Set Up Device Sync</button>
       </div>
     </div>`;
     }
@@ -2150,7 +2209,7 @@
     else if (s.state === 'conflict') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-resolve"${syncTabGate() || gate('choose which synced data to keep')}>${ic('alert')} Resolve</button>`;
     else if (s.state === 'needs-app-update') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reload">${ic('compass')} Reload</button>`;
     else if (s.state === 'needs-rejoin') {
-      stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync')}>${ic('layers')} ${s.error && s.error.code === 'no-vault' ? 'Set Up' : 'Join Again'}</button>`;
+      stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} ${s.error && s.error.code === 'no-vault' ? 'Set Up' : 'Join Again'}</button>`;
     }
     return `
     <div class="card mb-16" id="device-sync-card" data-sync-state="${esc(s.state)}">
@@ -2601,6 +2660,9 @@
     adminNote,
     assistantCard,
     deviceSyncCard,
+    googleClientIdProblem,
+    googleClientIdSaved,
+    GOOGLE_CLIENT_ID_KEY,
     syncStateText,
     syncStatusArea,
     syncRoundTimeLeft,
