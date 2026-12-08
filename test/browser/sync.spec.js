@@ -14,6 +14,7 @@ const { test: nodeTest, describe, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
+const { CODE, fakeHelper } = require('./helpers/assistant-helper');
 
 const playwright = tryRequirePlaywright();
 const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
@@ -22,6 +23,7 @@ const test = (name, fn) => nodeTest(name, { timeout: 90000 }, fn);
 const PASS = 'correct horse battery staple';
 const READ_ONLY = 'This tab is read-only because the database is open in another tab. Device sync runs in that tab.';
 const REACH = 'This change will also reach the other devices that sync with this one.';
+const CLEAR = 'Device Sync will be turned off on this device first, so this is not sent to your other devices: they and the cloud copy keep their data.';
 const hint = (what) => `Turn on Admin Mode (the switch in the top bar) to ${what}.`;
 const HOSTILE = '<img src=x onerror="window.__pwned=1">‮evil';
 
@@ -33,6 +35,7 @@ function createCloud() {
   const calls = [];
   const signedOut = new Set();
   const hanging = new Set();
+  const frozen = new Map();      // device -> the refs its listing still shows (a listing that lags behind the folder)
   async function handle(tab, device, op, a, b) {
     calls.push({ tab, device, op });
     const fail = (kind, message) => ({ error: { kind, message } });
@@ -45,7 +48,7 @@ function createCloud() {
       case 'list':
         if (hanging.has(device)) return new Promise(() => {});
         if (signedOut.has(device)) return fail('auth', 'Signed out.');
-        return { value: Array.from(files, ([ref, f]) => ({ name: f.name, ref, size: f.bytes.length })) };
+        return { value: Array.from(files, ([ref, f]) => ({ name: f.name, ref, size: f.bytes.length })).filter((e) => !frozen.has(device) || frozen.get(device).has(e.ref)) };
       case 'get': {
         if (signedOut.has(device)) return fail('auth', 'Signed out.');
         const f = files.get(a);
@@ -56,6 +59,7 @@ function createCloud() {
         if (signedOut.has(device)) return fail('auth', 'Signed out.');
         const ref = 'ref-' + (next++);
         files.set(ref, { name: a, bytes: Buffer.from(b, 'base64') });
+        if (frozen.has(device)) frozen.get(device).add(ref);
         return { value: ref };
       }
       case 'remove': files.delete(a); return { value: null };
@@ -67,6 +71,16 @@ function createCloud() {
     names: () => Array.from(files.values(), (f) => f.name).sort(),
     callsBy: (tab) => calls.filter((c) => c.tab === tab),
     signOut: (device) => signedOut.add(device),
+    freeze: (device) => frozen.set(device, new Set(files.keys())),
+    unfreeze: (device) => frozen.delete(device),
+    // Damages the newest copy (the snapshot with the highest counter): it can no longer be opened.
+    damageNewest: () => {
+      const snaps = Array.from(files.values()).filter((f) => f.name.startsWith('snap-')).sort((x, y) => (x.name < y.name ? 1 : -1));
+      const f = snaps[0];
+      f.bytes = Buffer.from(f.bytes);
+      for (let i = 40; i < 60 && i < f.bytes.length; i++) f.bytes[i] ^= 0xff;
+      return f.name;
+    },
     hang: (device) => hanging.add(device),
   };
 }
@@ -99,8 +113,8 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
   const devices = {};
   const errors = [];
 
-  async function device(label, { adapter = true, url = '/index.html' } = {}) {
-    const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem', acceptDownloads: true });
+  async function device(label, { adapter = true, url = '/index.html', viewport = null } = {}) {
+    const ctx = await browser.newContext(Object.assign({ timezoneId: 'Asia/Jerusalem', acceptDownloads: true }, viewport ? { viewport } : {}));
     await ctx.addInitScript(QUIET_FIRST_RUN);
     if (adapter) {
       await ctx.exposeFunction('__syncCloud', (tab, dev, op, a, b) => cloud.handle(tab, dev, op, a, b));
@@ -138,6 +152,19 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     people: DB.rows('SELECT name FROM people ORDER BY name'),
   }));
   const tabOf = (page) => page.evaluate(() => window.__tabId);
+  // Every device checks in turn until all hold the same data and are in step; a question is a failure here.
+  async function settleAll(pages) {
+    for (let round = 0; round < 6; round++) {
+      for (const p of pages) {
+        const st = await syncNow(p);
+        assert.notEqual(st.state, 'conflict', 'no device is asked anything while the others catch up');
+      }
+      const dumps = await Promise.all(pages.map(dump));
+      const states = await Promise.all(pages.map(async (p) => (await status(p)).state));
+      if (dumps.every((d) => d === dumps[0]) && states.every((x) => x === 'synced')) return dumps[0];
+    }
+    assert.fail('the devices did not end up the same');
+  }
   const waitState = (page, state) => page.waitForFunction((s) => Sync.status().state === s, state, { timeout: 20000 });
   // Switches a disabled control on again from the page (what a person with the developer tools can do) and clicks it.
   const force = (page, sel) => page.evaluate((s) => { const el = document.querySelector(s); el.disabled = false; el.click(); }, sel);
@@ -434,7 +461,7 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
 
   test('a hostile device name is shown as text, its hidden characters made visible, in the toast and in the conflict dialog', async () => {
     const A = devices.A.page; const B = devices.B.page;
-    const C = (await device('C')).page;
+    const C = (await device('C', { viewport: { width: 768, height: 1024 } })).page;
     await settings(C);
     await admin(C, true);
     await C.click('#device-sync-card [data-act="sync-setup"]');
@@ -472,7 +499,6 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     await syncNow(C); await syncNow(A);
     assert.equal(await dump(A), await dump(B));
     assert.equal(await dump(C), await dump(B));
-    await devices.C.ctx.close();
     assert.deepEqual(errors, []);
   });
 
@@ -533,7 +559,7 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     assert.equal(await indicator(B), 'Synced');
   });
 
-  test('Clear All Data and Restore Backup say the change reaches the other devices, only while sync is on', async () => {
+  test('Restore Backup says the change reaches the other devices, and Clear All Data that sync is turned off first, only while sync is on', async () => {
     const A = devices.A.page; const plain = devices.plain.page;
     const backupJson = await A.evaluate(async () => JSON.stringify(await DB.buildBackup()));
     for (const [p, on] of [[A, true], [plain, false]]) {
@@ -542,7 +568,8 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
       await p.click('[data-act="clear-data"]');
       await p.waitForSelector('.modal [data-act="no"]');
       const body = await p.textContent('.modal .body');
-      assert.equal(body.includes(REACH), on, `Clear All Data, sync ${on ? 'on' : 'off'}`);
+      assert.equal(body.includes(CLEAR), on, `Clear All Data, sync ${on ? 'on' : 'off'}`);
+      assert.ok(!body.includes(REACH), 'a clear never travels');
       await p.click('.modal [data-act="no"]');
       const chooser = p.waitForEvent('filechooser');
       await p.click('[data-act="restore"]');
@@ -554,24 +581,287 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
       await p.click('.modal [data-act="no"]');
       await admin(p, false);
     }
+    assert.equal((await status(A)).enabled, true, 'cancelling changed nothing');
+  });
+
+  /* Three devices that clash: A and B send from the same copy at the same moment (B's listing lags, so it does not see A's copy), then C
+     checks. Every other device is listed with its own button; each choice ends with all three identical. */
+  async function threeWayClash(tag, cEdits) {
+    const A = devices.A.page; const B = devices.B.page; const C = devices.C.page;
+    await settleAll([A, B, C]);
+    cloud.freeze('B');
+    await addProject(A, tag + 'A', tag + ' from PC');
+    await syncNow(A);
+    await addProject(B, tag + 'B', tag + ' from Tablet');
+    await syncNow(B);
+    cloud.unfreeze('B');
+    if (cEdits) await addProject(C, tag + 'C', tag + ' from C');
+    const s = await syncNow(C);
+    assert.equal(s.state, 'conflict');
+    assert.equal(s.conflict.reason, 'fork');
+    assert.equal(s.conflict.others.length, 2);
+    assert.equal(s.conflict.mine === null, !cEdits, 'this device\'s side is offered only when it holds something new');
+    await admin(C, true);
+    await settings(C);
+    await C.click('#device-sync-card [data-act="sync-resolve"]');
+    await C.waitForSelector('#sync-conflict');
+    return s.conflict;
+  }
+  async function bothOthersListed(C, conflict) {
+    const sides = await C.evaluate(() => [...document.querySelectorAll('.sync-side-other')].map((el) => ({
+      id: el.dataset.syncCopy, text: el.innerText, button: (el.querySelector('[data-act="sync-use-theirs"]') || {}).textContent,
+    })));
+    assert.deepEqual(sides.map((x) => x.id), conflict.others.map((o) => o.id), 'every other copy is a side of its own, newest first');
+    const names = sides.map((x) => (/PC/.test(x.text) ? 'PC' : /Tablet/.test(x.text) ? 'Tablet' : '?')).sort();
+    assert.deepEqual(names, ['PC', 'Tablet']);
+    for (const x of sides) assert.match(x.button, /^Use the Data of (PC|Tablet)$/);
+    assert.equal(await C.locator('.modal .foot [data-act="sync-use-theirs"]').count(), 0, 'with several, the buttons are on the sides');
+    assert.equal(await C.evaluate(() => document.querySelector('.modal .foot [data-act="close"]').classList.contains('btn-danger')), true);
+  }
+
+  test('three devices clash: every other device is listed; keeping this device\'s data ends with all three identical', async () => {
+    const C = devices.C.page;
+    const conflict = await threeWayClash('K1', true);
+    await bothOthersListed(C, conflict);
+    // At tablet width the three sides stand side by side inside the dialog.
+    const boxes = await C.evaluate(() => {
+      const m = document.querySelector('.modal').getBoundingClientRect();
+      return { modal: { left: m.left, right: m.right }, sides: [...document.querySelectorAll('.sync-side')].map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: Math.round(r.top) }; }) };
+    });
+    assert.equal(boxes.sides.length, 3);
+    assert.equal(new Set(boxes.sides.map((b) => b.top)).size, 1, 'one row of three');
+    for (const b of boxes.sides) assert.ok(b.left >= boxes.modal.left && b.right <= boxes.modal.right + 0.5, 'inside the dialog');
+    await C.click('.modal [data-act="sync-keep-mine"]');
+    await C.waitForSelector('#sync-conflict', { state: 'detached' });
+    await waitState(C, 'synced');
+    const all = await settleAll([devices.A.page, devices.B.page, C]);
+    assert.match(all, /K1 from C/);
+    assert.doesNotMatch(all, /K1 from PC|K1 from Tablet/);
+  });
+
+  test('three devices clash: using one other device\'s data (a backup first) ends with all three identical', async () => {
+    const C = devices.C.page;
+    const conflict = await threeWayClash('K2', true);
+    await bothOthersListed(C, conflict);
+    const second = conflict.others[1];
+    const download = C.waitForEvent('download');
+    await C.click(`.modal [data-act="sync-use-theirs"][data-id="${second.id}"]`);
+    const file = await download;
+    assert.ok(Buffer.from(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).db).includes('K2 from C'), 'the backup holds this device\'s data');
+    await waitState(C, 'synced');
+    const all = await settleAll([devices.A.page, devices.B.page, C]);
+    const chosen = second.deviceName === 'PC' ? 'K2 from PC' : 'K2 from Tablet';
+    assert.ok(all.includes(chosen), 'the chosen copy is everyone\'s');
+    assert.doesNotMatch(all, /K2 from C/);
+  });
+
+  test('three devices clash and this device holds nothing new: no "Keep", one sentence why, and using a copy ends with all three identical', async () => {
+    const C = devices.C.page;
+    const conflict = await threeWayClash('K3', false);
+    await bothOthersListed(C, conflict);
+    assert.equal(await C.locator('.modal [data-act="sync-keep-mine"]').count(), 0);
+    assert.equal(await C.locator('#sync-side-mine').count(), 0);
+    assert.match(await C.textContent('#sync-mine-none'), /holds nothing that the newest copies lack/);
+    const first = conflict.others[0];
+    const download = C.waitForEvent('download');
+    await C.click(`.modal [data-act="sync-use-theirs"][data-id="${first.id}"]`);
+    await download;
+    await waitState(C, 'synced');
+    await settleAll([devices.A.page, devices.B.page, C]);
+  });
+
+  test('a copy that would empty this device is a question, never applied: keeping this device\'s data brings the other back', async () => {
+    const A = devices.A.page; const B = devices.B.page; const C = devices.C.page;
+    await settleAll([A, B, C]);
+    // The PC empties itself by hand (not through Clear All Data, which turns sync off first) and sends that.
+    await A.evaluate(() => { for (const t of ['meetings', 'milestones', 'files', 'project_people', 'projects', 'people', 'instruments', 'grants']) DB.run('DELETE FROM ' + t); });
+    await syncNow(A);
+    const before = await dump(B);
+    const s = await syncNow(B);
+    assert.equal(s.state, 'conflict');
+    assert.equal(s.conflict.reason, 'would-empty');
+    assert.equal(await dump(B), before, 'nothing was replaced');
+    await admin(B, true);
+    await settings(B);
+    await B.click('#device-sync-card [data-act="sync-resolve"]');
+    await B.waitForSelector('#sync-conflict');
+    assert.equal(await B.textContent('#sync-conflict-reason'), 'The other device’s data was cleared. Using it would clear this device too. Nothing is changed until you choose.');
+    await B.click('.modal [data-act="sync-keep-mine"]');
+    await waitState(B, 'synced');
+    assert.equal(await settleAll([A, B, C]), before);
+  });
+
+  test('the newest copy cannot be read: it cannot be chosen, and keeping this device\'s data replaces it', async () => {
+    const A = devices.A.page; const B = devices.B.page; const C = devices.C.page;
+    const before = await dump(B);
+    await addProject(A, 'BROKEN', 'Sent, then damaged');
+    await syncNow(A);
+    cloud.damageNewest();
+    const s = await syncNow(B);
+    assert.equal(s.state, 'conflict');
+    assert.equal(s.conflict.reason, 'unreadable');
+    assert.ok(s.conflict.mine, 'keeping this device\'s data is the way out');
+    await settings(B);
+    await B.click('#device-sync-card [data-act="sync-resolve"]');
+    await B.waitForSelector('#sync-conflict');
+    assert.match(await B.textContent('#sync-conflict-reason'), /^The newest copy in the cloud storage cannot be read on this device\. Keeping this device’s data replaces it\./);
+    const use = await B.evaluate(() => { const b = document.querySelector('.modal [data-act="sync-use-theirs"]'); return { disabled: b.disabled, title: b.title }; });
+    assert.deepEqual(use, { disabled: true, title: 'This copy cannot be opened on this device.' });
+    assert.equal(await B.textContent('[data-sync-blocked-note]'), 'This copy cannot be opened on this device.');
+    await B.click('.modal [data-act="sync-keep-mine"]');
+    await waitState(B, 'synced');
+    assert.equal(await settleAll([A, B, C]), before);
+  });
+
+  test('while a received copy is swapped in, the page takes no action; once it is stored the screen is redrawn and says so', async () => {
+    const A = devices.A.page; const B = devices.B.page;
+    await settleAll([A, B, devices.C.page]);
+    await B.evaluate(() => App.route('dashboard'));
+    await B.evaluate(() => {
+      window.__probe = null;
+      Sync.onApplying(() => {
+        const theme = document.documentElement.getAttribute('data-theme');
+        const btn = document.querySelector('[data-act="theme-toggle"]');
+        btn.click();
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        window.__probe = { overlay: !!document.getElementById('sync-applying'), themeKept: document.documentElement.getAttribute('data-theme') === theme };
+      });
+    });
+    await addProject(A, 'SWAP', 'Swapped in');
+    await syncNow(A);
+    await clearToasts(B);
+    await syncNow(B);
+    assert.deepEqual(await B.evaluate(() => window.__probe), { overlay: true, themeKept: true });
+    assert.equal(await B.locator('#sync-applying').count(), 0, 'the overlay is gone once the copy is stored');
+    assert.equal(await titleOf(B, 'SWAP'), 'Swapped in');
+    assert.ok((await toasts(B)).includes('Updated with changes from PC.'));
+    // And the page acts again.
+    const theme = await B.evaluate(() => document.documentElement.getAttribute('data-theme'));
+    await B.click('[data-act="theme-toggle"]');
+    assert.notEqual(await B.evaluate(() => document.documentElement.getAttribute('data-theme')), theme);
+    await B.click('[data-act="theme-toggle"]');
+  });
+
+  test('a received copy that cannot be stored is put back: the screen says nothing was changed, and the next check applies it', async () => {
+    const A = devices.A.page; const B = devices.B.page;
+    await B.evaluate(() => {
+      // The database's own write fails once, right after the swap: it puts the old database back (onRevert).
+      window.__failDbPut = false;
+      Sync.onApplying(() => { window.__failDbPut = window.__failNext === true; window.__failNext = false; });
+      const put = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function (value, key) {
+        if (window.__failDbPut && value && value.k === 'core.db') { window.__failDbPut = false; throw new DOMException('The disk is full.', 'QuotaExceededError'); }
+        return put.call(this, value, key);
+      };
+      window.__failNext = true;
+    });
+    const before = await dump(B);
+    await addProject(A, 'REVERT', 'Put back once');
+    await syncNow(A);
+    await clearToasts(B);
+    await syncNow(B);
+    await B.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('nothing was changed here')));
+    assert.equal(await dump(B), before, 'the data is what it was');
+    assert.equal(await B.locator('#sync-applying').count(), 0);
+    assert.ok(!(await toasts(B)).some((t) => t.startsWith('Updated with changes')));
+    await settleAll([A, B]);
+    assert.equal(await titleOf(B, 'REVERT'), 'Put back once');
+    assert.deepEqual(errors, []);
+  });
+
+  test('a change the assistant asked for: no copy is applied between the person\'s Allow and the change running', async () => {
+    const A = devices.A.page; const B = devices.B.page;
+    await settleAll([A, B, devices.C.page]);
+    const f = await fakeHelper({});
+    try {
+      await B.evaluate(({ port, code }) => { Bridge.setTiming({ allowDelayMs: 0, denyCooldownMs: 0 }); Bridge.saveSettings({ port, code }); Bridge.setEnabled(true); }, { port: f.port, code: CODE });
+      await B.waitForFunction(() => Bridge.status() === 'connected', null, { timeout: 15000 });
+      const id = await B.evaluate(() => DB.row("SELECT id FROM projects WHERE code = 'GAMMA'").id);
+      // The real run waits for the test, so "between Allow and the run" lasts as long as the test needs.
+      await B.evaluate(() => {
+        window.__release = null;
+        window.__held = new Promise((r) => { window.__release = r; });
+        const run = Commands.runExternal;
+        Commands.runExternal = async function (name, input, ctx, trusted) {
+          if (name === 'projects.update' && !(ctx && ctx.dryRun)) { window.__atRun = { busy: Bridge.busy() }; await window.__held; window.__atRun.alpha = DB.row("SELECT title FROM projects WHERE code = 'ALPHA'").title; }
+          return run.call(this, name, input, ctx, trusted);
+        };
+      });
+      f.send({ id: 'q1', name: 'projects.update', input: { id, title: 'Renamed by the assistant' }, dryRun: false });
+      await B.waitForSelector('.modal [data-act="yes"]');
+      // A copy arrives while the approval dialog is open: it waits.
+      const alphaBefore = await titleOf(B, 'ALPHA');
+      await setTitle(A, 'ALPHA', 'Alpha from PC, during the request');
+      await syncNow(A);
+      assert.equal((await syncNow(B)).state, 'update-ready');
+      await B.click('.modal [data-act="yes"]');
+      await B.waitForFunction(() => window.__atRun && window.__atRun.busy === true);
+      assert.equal(await modalCount(B), 0, 'the dialog is closed, the change has not run yet');
+      await B.evaluate(() => Sync.poke());
+      await syncNow(B);
+      await B.waitForTimeout(400);
+      assert.equal(await titleOf(B, 'ALPHA'), alphaBefore, 'the waiting copy was not applied between Allow and the run');
+      assert.equal((await status(B)).state, 'update-ready');
+      await B.evaluate(() => window.__release());
+      await B.waitForFunction(() => !Bridge.busy());
+      const t0 = Date.now();
+      while (!f.resultFor('q1') && Date.now() - t0 < 10000) await new Promise((r) => setTimeout(r, 50));
+      assert.equal(f.resultFor('q1').result.ok, true);
+      assert.equal((await B.evaluate(() => window.__atRun)).alpha, alphaBefore, 'the change ran on the data the person saw');
+      assert.equal(await titleOf(B, 'GAMMA'), 'Renamed by the assistant');
+      // Both changed now: the person is asked, nothing is lost.
+      await waitState(B, 'conflict');
+      await settings(B);
+      await B.click('#device-sync-card [data-act="sync-resolve"]');
+      await B.waitForSelector('#sync-conflict');
+      await B.click('.modal [data-act="sync-keep-mine"]');
+      await waitState(B, 'synced');
+      await settleAll([A, B, devices.C.page]);
+    } finally {
+      await B.evaluate(() => Bridge.setEnabled(false));
+      await f.close();
+    }
+  });
+
+  test('Clear All Data on B turns sync off there first: A keeps its data and is never asked, and B shows sync off', async () => {
+    const A = devices.A.page; const B = devices.B.page;
+    await settleAll([A, B, devices.C.page]);
+    const aBefore = await dump(A);
+    const names = cloud.names();
+    await admin(B, true);
+    await settings(B);
+    await B.click('[data-act="clear-data"]');
+    await B.waitForSelector('.modal [data-act="yes"]');
+    await B.click('.modal [data-act="yes"]');
+    await B.waitForFunction(() => [...document.querySelectorAll('#toasts .toast')].some((t) => t.textContent.includes('All facility data cleared.')));
+    assert.equal(await B.evaluate(() => DB.row('SELECT COUNT(*) AS c FROM projects').c), 0);
+    assert.equal((await status(B)).enabled, false);
+    await B.waitForSelector('#device-sync-card[data-sync-state="off"]');
+    assert.equal(await B.locator('#sync-indicator').count(), 0);
+    await B.waitForTimeout(3500);       // longer than the wait after a save before sending
+    assert.deepEqual(cloud.names(), names, 'nothing was sent');
+    const s = await syncNow(A);
+    assert.equal(s.state, 'synced', 'A is not asked anything');
+    assert.equal(await dump(A), aBefore);
+    await admin(B, false);
   });
 
   test('turning sync off says what stays, keeps the data and the cloud copy, and needs no Admin Mode', async () => {
-    const B = devices.B.page;
-    await admin(B, false);
-    await settings(B);
-    const before = await dump(B);
+    const C = devices.C.page;
+    await admin(C, false);
+    await settings(C);
+    const before = await dump(C);
     const names = cloud.names();
-    await B.click('#device-sync-card [data-act="sync-off"]');
-    await B.waitForSelector('.modal [data-act="yes"]');
-    const body = await B.textContent('.modal .body');
+    await C.click('#device-sync-card [data-act="sync-off"]');
+    await C.waitForSelector('.modal [data-act="yes"]');
+    const body = await C.textContent('.modal .body');
     assert.match(body, /The data on this device stays as it is, and so does the copy in the cloud storage/);
-    await B.click('.modal [data-act="yes"]');
-    await B.waitForSelector('#device-sync-card[data-sync-state="off"]');
-    assert.equal((await status(B)).enabled, false);
-    assert.equal(await dump(B), before);
+    await C.click('.modal [data-act="yes"]');
+    await C.waitForSelector('#device-sync-card[data-sync-state="off"]');
+    assert.equal((await status(C)).enabled, false);
+    assert.equal(await dump(C), before);
     assert.deepEqual(cloud.names(), names);
-    assert.equal(await B.locator('#sync-indicator').count(), 0);
+    assert.equal(await C.locator('#sync-indicator').count(), 0);
   });
 
   test('the first screen waits for the cloud at most 3 seconds, and not at all while sync is off', async () => {
