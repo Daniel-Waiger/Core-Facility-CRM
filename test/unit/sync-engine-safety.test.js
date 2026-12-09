@@ -72,7 +72,7 @@ describe('a base missing from the folder is never taken for "cleaned up" unless 
     assert.ok(s.conflict.mine, 'the PC\'s data can be kept');
     assert.equal(s.conflict.others[0].deviceName, 'Tablet');
     // Keeping it sends a copy naming the tablet's as its parent; the tablet then receives the PC's data without a question.
-    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal((await b.syncLater()).state, 'synced');
     assert.deepEqual(b.records(), ['a0', 'a1']);
     assert.ok(w.converged());
@@ -289,7 +289,7 @@ describe('no note about attachments can be lost: what is missing is worked out f
     await b.engine.connect();
     assert.equal((await b.join()).state, 'conflict');
     assert.deepEqual(b.fake.uploadNames(), []);
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     await a.sync();
     assert.deepEqual(a.fake.uploadNames(), [SCAN], 'the copy the tablet sent refers to the file: nobody deletes it');
     await b.sync();
@@ -303,7 +303,7 @@ describe('no note about attachments can be lost: what is missing is worked out f
     a.db.removeUpload(SCAN); await a.sync();            // the PC removes it again; the tablet keeps it and changes something
     b.edit('b1');
     assert.equal((await b.sync()).conflict.reason, 'both-changed');
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });   // the tablet's data, which refers to the file, wins
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });   // the tablet's data, which refers to the file, wins
     a.db.storeUpload(SCAN, PNG, 'image/png');          // the PC's file is stored after all (its import finished late)
     assert.equal((await a.sync()).state, 'synced');     // the PC receives the tablet's data, which refers to the file it holds
     assert.deepEqual(a.db.files(), [SCAN]);
@@ -452,7 +452,7 @@ describe('a copy that would empty this device is never applied silently (review 
     assert.deepEqual(a.records(), ['a0', 'a1']);
     assert.deepEqual(a.fake.uploadNames(), [SCAN]);
     assert.equal(a.fake.replaces.length, 0);
-    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal((await b.sync()).state, 'synced', 'a device with no data receives without a question');
     assert.deepEqual(b.records(), ['a0', 'a1']);
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
@@ -497,7 +497,7 @@ describe('a copy that would empty this device is never applied silently (review 
     c.db.clearAll(); await c.sync();
     const sa = await a.sync(); const sb = await b.sync();
     assert.equal(sa.conflict.reason, 'would-empty'); assert.equal(sb.conflict.reason, 'would-empty');
-    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     for (const d of [b, c]) {
       assert.equal((await d.sync()).state, 'synced', `${d.name} is not asked again`);
       assert.deepEqual(d.records(), ['a0']);
@@ -513,7 +513,9 @@ describe('a copy that would empty this device is never applied silently (review 
     await a.engine.resolveConflict('mine');
     a.reopen();
     assert.deepEqual(a.stored().owed.length, 1, 'the answer is on record');
-    assert.equal((await a.sync()).state, 'synced');
+    // The settling copy was noted and is not listed: looked for again 10 seconds later, then sent (review 2, item 9).
+    await a.sync();
+    assert.equal((await a.syncLater()).state, 'synced');
     assert.deepEqual((await w.readCopy(w.tips()[0])).records, ['a0']);
     await b.sync();
     assert.deepEqual(b.records(), ['a0']);
@@ -532,7 +534,7 @@ describe('every stuck state has a way out a person can reach (review, item 10)',
     assert.equal(s.conflict.others[0].deviceName, '', 'nothing in a file that does not open is believed');
     assert.ok(s.conflict.mine);
     assert.equal((await b.engine.resolveConflict('theirs')).code, 'cannot-use-theirs');
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal(cloud.removals.length, 0, 'the damaged copy is not deleted');
     // The PC, whose change went into the damaged copy, keeps it: it sees "both changed"? No: the tablet's copy was made from the
     // damaged one (it names it), so the PC simply receives the tablet's data, which is what the person at the tablet chose.

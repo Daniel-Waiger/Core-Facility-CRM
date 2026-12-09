@@ -317,7 +317,8 @@ describe('progress ends with the transfer, however it ends', () => {
       assert.ok(told(log).length > 0, 'it was moving');
       assert.equal(b.status().progress, null);
       assert.equal(log[log.length - 1].p, null);
-      assert.equal(clock.waiting(), 0);
+      // Nothing waits but, after a failure of kind 'other', the retry of the one file that failed (review 2).
+      assert.equal(clock.waiting(), kind === 'other' ? 1 : 0);
     });
 
     test(`a send that fails (${kind}) part-way: progress is null afterwards`, async () => {
@@ -330,7 +331,8 @@ describe('progress ends with the transfer, however it ends', () => {
       assert.ok(told(log).length > 0);
       assert.equal(a.status().progress, null);
       assert.equal(log[log.length - 1].p, null);
-      assert.equal(clock.waiting(), 0);
+      // Nothing waits but, after a failure of kind 'other', the retry of the one file that failed (review 2).
+      assert.equal(clock.waiting(), kind === 'other' ? 1 : 0);
     });
   }
 

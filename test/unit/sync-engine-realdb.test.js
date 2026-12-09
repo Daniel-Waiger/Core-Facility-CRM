@@ -126,7 +126,7 @@ describe('the engine over the real database', () => {
     addProject(B, 'P-B3');
     s = await eb.syncNow();
     assert.equal(s.state, 'conflict');
-    assert.deepEqual(await eb.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await eb.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal((await ea.syncNow()).state, 'synced', 'the PC is not asked');
     assert.deepEqual(codes(A), ['P-A1', 'P-A2', 'P-B1', 'P-B3']);
     assert.deepEqual(codes(B), ['P-A1', 'P-A2', 'P-B1', 'P-B3']);
@@ -331,7 +331,7 @@ describe('the engine over the real database: the review\'s findings', () => {
     assert.deepEqual(codes(A), ['P-A1']);
     assert.deepEqual(await A.listUploadNames(), [X]);
     // Keeping it brings the data back to the tablet, which holds nothing and so is not asked.
-    assert.deepEqual(await ea.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await ea.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal((await eb.syncNow()).state, 'synced');
     assert.deepEqual(codes(B), ['P-A1']);
     assert.deepEqual(await B.listUploadNames(), [X]);

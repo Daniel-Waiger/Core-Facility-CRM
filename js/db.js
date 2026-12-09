@@ -1004,33 +1004,46 @@
   // also called resolve() it would win the race and the promise would settle before tx.oncomplete
   // ever fires, making the tx handlers below dead code (this is exactly the bug being fixed).
   // req.onerror is still surfaced via tx.onerror/tx.onabort, which fire for the same failure.
-  async function idbSet(key, val) {
+  // `deadlineMs` (optional): give up on a write that has not finished in that time. The transaction is
+  // ABORTED first, so a write that was given up on cannot land later behind the caller's back (a store
+  // that is stuck, not merely slow: see ATTACHMENT_OP_MS). The promise then rejects with `dbSaveTimedOut`.
+  function abortAfter(tx, ms, reject, what) {
+    if (!(ms > 0)) return () => {};
+    const timer = setTimeout(() => {
+      try { tx.abort(); } catch (_) { /* already finished: then oncomplete or onabort has settled the promise */ }
+      reject(Object.assign(new Error('The browser’s storage did not finish ' + what + ' in time.'), { dbSaveTimedOut: true }));
+    }, ms);
+    return () => clearTimeout(timer);
+  }
+  async function idbSet(key, val, deadlineMs) {
     if (memoryMode) { memoryStore.set(key, val); return; }
     const s = await idbOpen();
     return new Promise((resolve, reject) => {
       const tx = s.transaction('kv', 'readwrite');
       tx.objectStore('kv').put({ k: key, v: val });
-      tx.oncomplete = () => resolve();
+      const stop = abortAfter(tx, deadlineMs, reject, 'storing a file');
+      tx.oncomplete = () => { stop(); resolve(); };
       // Item 4 follow-up (found while browser-testing item 4's fix): tx.error can be null/undefined
       // for a transaction that failed WITHOUT an underlying request error (e.g. an explicit
       // transaction.abort() call, as a real IndexedDB failure can look like) — rejecting with that
       // bare null used to reach a caller's `catch (e) { ...e.message... }` and throw a SECOND,
       // unrelated TypeError ("Cannot read properties of null") instead of the failure the caller
       // was trying to report. Fall back to a real Error the same way onabort already does below.
-      tx.onerror = () => reject(tx.error || new Error('idbSet transaction failed'));
-      tx.onabort = () => reject(tx.error || new Error('idbSet transaction aborted'));
+      tx.onerror = () => { stop(); reject(tx.error || new Error('idbSet transaction failed')); };
+      tx.onabort = () => { stop(); reject(tx.error || new Error('idbSet transaction aborted')); };
     });
   }
-  async function idbDelete(key) {
+  async function idbDelete(key, deadlineMs) {
     if (memoryMode) { memoryStore.delete(key); return; }
     const s = await idbOpen();
     return new Promise((resolve, reject) => {
       const tx = s.transaction('kv', 'readwrite');
       tx.objectStore('kv').delete(key);
-      tx.oncomplete = () => resolve();
+      const stop = abortAfter(tx, deadlineMs, reject, 'removing a file');
+      tx.oncomplete = () => { stop(); resolve(); };
       // Same null-error fallback as idbSet's tx.onerror above.
-      tx.onerror = () => reject(tx.error || new Error('idbDelete transaction failed'));
-      tx.onabort = () => reject(tx.error || new Error('idbDelete transaction aborted'));
+      tx.onerror = () => { stop(); reject(tx.error || new Error('idbDelete transaction failed')); };
+      tx.onabort = () => { stop(); reject(tx.error || new Error('idbDelete transaction aborted')); };
     });
   }
   // A stored counter is a whole number from 0 up (and a safe one); anything else is not a counter.
@@ -1704,6 +1717,16 @@
   // (settleStaleGeneration) that rewrites the restored bytes moments later. A tab closed inside
   // that brief window could lose the restore; that needs storage that hangs and then recovers.
   const SAVE_IDLE_TIMEOUT_MS = 5000;
+  /* Two more bounds, for the operations that replace or clear the whole database (see wholeDatabaseTurn):
+       turnWaitMs      how long such an operation (or DB.snapshot) waits for the one running before it. After
+                       that it gives up with code 'busy' (`wholeBusy: true`) and touches nothing: the person, or
+                       device sync, is told and can try again. It never takes the turn from the one running.
+       attachmentOpMs  how long one read, write or removal of an attached file may take inside such an
+                       operation. A write that has not finished by then is aborted (so it cannot land later)
+                       and the operation fails and puts everything back, so the turn is always given back.
+     A test page (window.__CFT_TEST_HOOKS__) may shorten them with window.__CFT_DB_TIMING__. */
+  const WHOLE_TIMING = Object.assign({ turnWaitMs: 6000, attachmentOpMs: 15000 },
+    (global.__CFT_TEST_HOOKS__ === true && global.__CFT_DB_TIMING__ && typeof global.__CFT_DB_TIMING__ === 'object') ? global.__CFT_DB_TIMING__ : {});
   function waitForSaveIdle() {
     if (!saving) return Promise.resolve();
     const startedAt = Date.now();
@@ -2246,10 +2269,36 @@
      second one waits until the first has completely finished, its attachment pass and any rollback
      included. With nothing running, `fn` starts at once, in the caller's own synchronous step (Clear
      All Data empties the tables before its first await, as it always has). A failure in `fn` releases
-     the turn like a success does, so nothing can be left waiting for ever. */
+     the turn like a success does.
+     NOTHING WAITS FOR EVER: a second operation waits at most WHOLE_TIMING.turnWaitMs (6 seconds) and then
+     gives up with code 'busy' and `wholeBusy: true`, having touched nothing. It never takes the turn from
+     the one still running (two of them at once is exactly what the turn prevents), so "stuck" is answered
+     on the running one's side: every step of it that waits for the browser's storage has a deadline of
+     its own (the database write, each attached file, the save that puts things back), it fails and puts
+     everything back when one runs out, and only then gives the turn back. */
   let wholeTurn = null; // settles (never rejects) when the operation that holds the turn has ended
+  function wholeTurnBusy() {
+    return Object.assign(new Error('Another change to the whole database (a restore, a clear, or changes from another device) is still running on this device. Wait a moment and try again; if it does not finish, reload the app.'),
+      { code: 'busy', wholeBusy: true });
+  }
+  // Resolves true when `promise` settles within `ms`, false when it has not by then.
+  function settlesWithin(promise, ms) {
+    let timer;
+    return Promise.race([
+      promise.then(() => true, () => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
+    ]).finally(() => clearTimeout(timer));
+  }
   async function wholeDatabaseTurn(fn) {
-    while (wholeTurn) await wholeTurn;
+    if (wholeTurn) {
+      const giveUpAt = Date.now() + WHOLE_TIMING.turnWaitMs;
+      while (wholeTurn) {
+        const left = giveUpAt - Date.now();
+        if (left <= 0) throw wholeTurnBusy();
+        const ended = await settlesWithin(wholeTurn, left);
+        if (!ended && wholeTurn) throw wholeTurnBusy();
+      }
+    }
     let release;
     wholeTurn = new Promise((resolve) => { release = resolve; });
     try {
@@ -2281,8 +2330,9 @@
                   Asked again in the synchronous block: a tab that lost its place to another tab while
                   this one was preparing must not swap.
      Whole replaces take turns (wholeDatabaseTurn): a second one, or a Clear All Data, waits until the
-     first has completely finished, attachments and any rollback included, and only then checks its
-     own expectRev and asks its own allow.
+     first has completely finished, attachments and any rollback included (for at most
+     WHOLE_TIMING.turnWaitMs: then it gives up, touching nothing), and only then checks its own
+     expectRev and asks its own allow.
      Resolves to the save counter the new database was stored under: always the old one plus one,
      so anything that compares counters sees that this device's data is no longer what it was.
      On ANY failure the live database, the counter, the keys makeSets named and the attachments are
@@ -2311,10 +2361,12 @@
     // new counter, which is only certain there), and nothing may be read in that block, so every
     // `sync:` key is read here, with the rest of the async prep. There are a handful of them.
     const keyBackup = new Map();
+    // Reads of the store, each with a deadline: a store that does not answer fails this replace (nothing is touched yet).
+    const readSoon = (p) => withDeadline(p, SAVE_IDLE_TIMEOUT_MS, Object.assign(new Error('The browser’s storage did not answer in time.'), { dbSaveTimedOut: true }));
     try {
       if (makeSets) {
-        for (const key of await idbKeysWithPrefix(SYNC_PREFIX)) {
-          const value = await idbGet(key);
+        for (const key of await readSoon(idbKeysWithPrefix(SYNC_PREFIX))) {
+          const value = await readSoon(idbGet(key));
           if (value !== undefined) keyBackup.set(key, { has: true, value });
         }
       }
@@ -2465,9 +2517,15 @@
     // this device lacks as `writes`: one that is wanted and already stored is neither read nor
     // rewritten. With no list and nothing to write there is nothing to do, and nothing is read.
     if (wanted || writes.size) {
+      // Every step below that waits for the browser's storage has a deadline (WHOLE_TIMING.attachmentOpMs):
+      // a store that is stuck, not merely slow, makes this replace fail and put everything back, instead of
+      // holding the whole-database turn (and with it every later snapshot, restore and clear) for ever. A write
+      // or removal that runs out of time is aborted, so it cannot land after the put-back.
+      const opMs = WHOLE_TIMING.attachmentOpMs;
+      const readFile = (p) => withDeadline(p, opMs, Object.assign(new Error('The browser’s storage did not answer in time while reading attached files.'), { dbSaveTimedOut: true }));
       try {
-        const existingUploads = await idbGetAllWithPrefix(UPLOAD_KEY + ':');
-        const existingNames = new Set();
+        // Names from the keys alone; a file's content is read only for the ones this phase deletes or overwrites.
+        const existingNames = new Set((await readFile(idbKeysWithPrefix(UPLOAD_KEY + ':'))).map((key) => key.slice((UPLOAD_KEY + ':').length)));
         const goes = (name) => !!wanted && !wanted.has(name);
         // C4-followups #2: the database rollback below (on a failure IN THIS BLOCK) only ever put
         // `db` back — it never undid whatever upload deletes/writes had already landed by the time
@@ -2476,33 +2534,38 @@
         // phase is about to delete or overwrite BEFORE touching any of them, so a failure partway
         // through can put the upload set back exactly as it was, not just the SQL database.
         const heldBlobs = new Map(); // name -> original blob, for every name this phase deletes or overwrites
-        for (const { key } of existingUploads) {
-          const name = key.slice((UPLOAD_KEY + ':').length);
-          existingNames.add(name);
-          if (goes(name) || writes.has(name)) heldBlobs.set(name, await idbGet(key));
+        for (const name of existingNames) {
+          if (goes(name) || writes.has(name)) heldBlobs.set(name, await readFile(idbGet(UPLOAD_KEY + ':' + name)));
         }
         const writtenSoFar = []; // names this phase has successfully idbSet, in order
         try {
           for (const name of existingNames) {
-            if (goes(name)) await idbDelete(UPLOAD_KEY + ':' + name);
+            if (goes(name)) await idbDelete(UPLOAD_KEY + ':' + name, opMs);
           }
           for (const [name, blob] of writes) {
-            await idbSet(UPLOAD_KEY + ':' + name, blob);
+            await idbSet(UPLOAD_KEY + ':' + name, blob, opMs);
             writtenSoFar.push(name);
           }
         } catch (uploadErr) {
           // Put back every blob this phase touched (whether deleted or overwritten) — best effort,
           // same reasoning as the db re-persist below: the ORIGINAL error is what the caller sees
           // either way, so a failure restoring one held blob must not stop the rest from being tried.
+          // Each put-back has the same deadline; once a put-back itself runs out of time the store has
+          // stopped answering and is not asked again (every later write would only queue behind the stuck
+          // one), so the turn is still given back. What could not be put back is logged.
+          let stuck = false;
           for (const [name, blob] of heldBlobs) {
-            try { await idbSet(UPLOAD_KEY + ':' + name, blob); } catch (_) {}
+            if (stuck) break;
+            try { await idbSet(UPLOAD_KEY + ':' + name, blob, opMs); } catch (e) { if (e && e.dbSaveTimedOut) stuck = true; }
           }
           // A name that did NOT exist before this restore but got written before the failure (a
           // brand-new upload the backup introduced) has no "old" blob to restore — delete it instead
           // so the upload set ends up with exactly its pre-restore membership.
           for (const name of writtenSoFar) {
-            if (!existingNames.has(name)) { try { await idbDelete(UPLOAD_KEY + ':' + name); } catch (_) {} }
+            if (stuck) break;
+            if (!existingNames.has(name)) { try { await idbDelete(UPLOAD_KEY + ':' + name, opMs); } catch (e) { if (e && e.dbSaveTimedOut) stuck = true; } }
           }
+          if (stuck) console.error('DB: the browser’s storage stopped answering while attached files were being put back; some may not be as they were.');
           throw uploadErr;
         }
       } catch (e) {
@@ -2611,7 +2674,9 @@
      that it cannot read (getUpload gives undefined), and must not take it for one to delete.
      Rejects instead of waiting for ever: code 'save-failed' when the store refuses the save,
      'save-timeout' when it does not answer, 'busy' when changes keep arriving faster than they can
-     be saved; and in a read-only tab, whose copy may be out of date. */
+     be saved, and 'busy' with `wholeBusy: true` when another whole-database operation still holds the
+     turn after WHOLE_TIMING.turnWaitMs (6 seconds; see wholeDatabaseTurn); and in a read-only tab,
+     whose copy may be out of date. */
   function snapshot() {
     // Takes its turn with the whole-database operations (wholeDatabaseTurn): a copy of a database that
     // is in the middle of being replaced or cleared is neither the old one nor the new one.
@@ -2673,7 +2738,8 @@
      counter, the alsoSet keys and the attachments are put back as they were and the error is
      rethrown (see swapInDatabase). Whole replaces take turns (a second waits until the first, its
      attachments and any rollback included, has finished; its expectRev and allow are then answered
-     afresh), and they take turns with Clear All Data and DB.snapshot too.
+     afresh), and they take turns with Clear All Data and DB.snapshot too. A replace that cannot have
+     its turn within 6 seconds rejects with code 'busy' (`wholeBusy: true`) and touches nothing.
      Refuses in a read-only tab, as restoreBackup does, but SILENTLY (an error with dbReadOnly: true,
      no toast, as syncStore.set does): also when the tab became read-only while the replace waited. */
   async function replaceDatabase(bytes, options) {
@@ -2759,9 +2825,14 @@
   // anyway, so clearAllData() (which awaits this) reported "cleared" while blobs were still
   // sitting in IndexedDB. Let a rejection propagate — callers now decide how to report it rather
   // than being lied to about the outcome.
+  // Each step has a deadline (WHOLE_TIMING.attachmentOpMs): Clear All Data holds the whole-database turn while it
+  // runs, so a stuck store must end it with an error the person is shown, not hold the turn for ever. Only the
+  // keys are read: no attached file is loaded to be deleted.
   async function deleteAllUploads() {
-    const entries = await idbGetAllWithPrefix(UPLOAD_KEY + ':');
-    for (const { key } of entries) await idbDelete(key);
+    const ms = WHOLE_TIMING.attachmentOpMs;
+    const keys = await withDeadline(idbKeysWithPrefix(UPLOAD_KEY + ':'), ms,
+      Object.assign(new Error('The browser’s storage did not answer in time.'), { dbSaveTimedOut: true }));
+    for (const key of keys) await idbDelete(key, ms);
   }
 
   /* ---------------- Silent auto-backup folder handle (IndexedDB) ---------------- */

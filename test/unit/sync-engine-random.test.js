@@ -72,8 +72,14 @@ async function simulate(seed, { steps = 45, loseFiles = true } = {}) {
   for (const d of devices) {
     d.resolving = false;
     d.fake.onReplace = (info) => {
+      // A conflict answer discards this device's unsent changes as they were when the person chose, by design; but only with
+      // the "unless something changed since the choice" condition (review 2: never what was saved after the choice).
+      if (d.resolving) {
+        if (info.expectRev === null) violations.push(`${d.name} answered a conflict by replacing its database with no "unless something changed since the choice" condition`);
+        return;
+      }
       if (info.expectRev === null) {
-        if (!d.resolving) violations.push(`${d.name} replaced its database with no "unless something changed" condition, outside a conflict answer`);
+        violations.push(`${d.name} replaced its database with no "unless something changed" condition, outside a conflict answer`);
         return;
       }
       const st = info.state;
