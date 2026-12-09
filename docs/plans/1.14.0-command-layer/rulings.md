@@ -955,7 +955,9 @@ S5 (OWNER, issue #72, 2026-12-09): service entries bill staff time like a bookin
       every service-entry command needs Admin Mode (A1), so the opt-out does too. S3 now locks the opt-out with the quantity and the rate.
       DEFAULTS (the owner may reverse each):
       - "Unit hour" is the term `hour` compared with `foldLoose` (any capitals; a hidden character ignored), and a BLANK unit, which the list
-        documents as hour. A custom term ("hours", "hr", "staff hour") is NOT hour: such entries keep quantity x rate.
+        documents as hour. That loose match only matters for a unit ALREADY STORED (by an older version, or a stored term the list keeps):
+        a create or an edit that sends a unit is first checked against the Service Entry Unit list, so `HOUR` or `Hour` sent there is refused
+        `invalid-value`, and a blank unit sent on a create is stored as `hour`. A custom term ("hours", "hr", "staff hour") is NOT hour: such entries keep quantity x rate.
       - "Has a staff member" is a person on record: an entry that still holds the id of someone since deleted is billed as having none.
       - The opt-out is named `exactHours` in the command input (boolean, default false; left out on an edit = keep what is stored).
       - Removing the staff member from an entry bills it again as quantity x rate (the rule no longer applies), and adding one bills it by the

@@ -632,7 +632,7 @@
     // DB.buildTierLabelMap) — a per-project export is usually small, but there's no reason to pay
     // even that per row when the same one-time query answers every row.
     const tierMap = DB.buildTierLabelMap();
-    const mtRows = [['Meeting Title', 'Grant', 'Tier', 'Category', 'Tags', 'Status', 'Date', 'Start', 'End', 'Attendees', 'Notes', 'Action Items', 'Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount']];
+    const mtRows = [['Meeting Title', 'Grant', 'Tier', 'Category', 'Tags', 'Status', 'Date', 'Start', 'End', 'Attendees', 'Notes', 'Action Items', 'Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount (before Overhead and Tax)']];
     d.mtgs.forEach((m) => {
       // A cancelled booking stays in the report — it is part of the record — with its status and
       // whether its charge still counts, so a total can be reconciled against the rows.
@@ -642,7 +642,7 @@
         m.category_discount_pct == null ? '' : round2(m.category_discount_pct), categoryDiscountOf(m)]);
     });
     const ws5 = XLSX.utils.aoa_to_sheet(mtRows);
-    ws5['!cols'] = [{ wch: 25 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 30 }, { wch: 40 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
+    ws5['!cols'] = [{ wch: 25 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 30 }, { wch: 40 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 22 }];
     XLSX.utils.book_append_sheet(wb, ws5, 'Meetings');
 
     // Sheet 5b: Service Entries (roadmap 2.3) — standalone billable work outside any booking.
@@ -681,6 +681,22 @@
     const ws7 = XLSX.utils.aoa_to_sheet(outRows);
     ws7['!cols'] = [{ wch: 16 }, { wch: 40 }, { wch: 24 }, { wch: 40 }, { wch: 20 }, { wch: 30 }, { wch: 18 }, { wch: 24 }, { wch: 30 }, { wch: 40 }];
     XLSX.utils.book_append_sheet(wb, ws7, 'Research Outputs');
+
+    // Final sheet: Notes, in the style of the facility-wide export's Notes sheet (one column of plain explanation),
+    // appended LAST so no data sheet above changes its position. Issue #71 review (ruling D-i): the Meetings sheet keeps
+    // its figures as priced, and this says how they relate to Project Costs and the Reports screen.
+    const projNotes = [
+      ['PROJECT REPORT — NOTES'],
+      [''],
+      ['Cancelled bookings and service entries'],
+      ['The Status column marks a cancellation as either "Cancelled (charged)" (the charge was retained) or "Cancelled (waived)" (the charge was dropped). A waived row\'s Total Cost (on the Meetings and Service Entries sheets) is 0, while its other figures (Subtotal and Before Tax on Meetings; Qty, Rate and Billed Hours on Service Entries) are what it was priced at: Total Cost shows what was actually billed, not what it would have cost had it gone ahead.'],
+      [''],
+      ['Category discount (Meetings sheet, Category Disc % and Category Discount columns)'],
+      ['The category discount a booking was priced with (a free consult is 100%); the amount is the value of the line charges given free, before overhead and tax. Like Subtotal and Before Tax, these two columns are what the booking was priced at and are NOT zeroed for a "Cancelled (waived)" row, while the "given free" figure on the project\'s Project Costs card and the Reports screen\'s Given Free count a waived row as 0. So to reconcile this column\'s sum with those figures, leave out the rows whose Status is "Cancelled (waived)". A blank Category Disc % means the booking was saved before the category discount existed (it had none).']
+    ];
+    const wsProjNotes = XLSX.utils.aoa_to_sheet(projNotes);
+    wsProjNotes['!cols'] = [{ wch: 100 }];
+    XLSX.utils.book_append_sheet(wb, wsProjNotes, 'Notes');
 
     const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
     blobDownload(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${idv(d.p.code)}_${d.p.title.replace(/[^a-z0-9_-]/gi, '_')}.xlsx`);
@@ -1455,7 +1471,7 @@
       ["Gross Value is the bookings' line charges before any discount, overhead or tax (the stored subtotal; a service entry's is its total). Given Free is the category discount the bookings were saved with (a free consult's value), also before overhead and tax. Total Cost is after discounts, overhead and tax, so Gross Value minus Given Free is not Total Cost. Both follow the money rule above: a waived cancellation counts 0."],
       [''],
       ['"Line Charges" columns (Instrument Utilisation / Facility Staff Time sheets)'],
-      ['Line Charges is the sum of each booking\'s raw instrument- or staff-time line, BEFORE that booking\'s group/manual discount, overhead, or tax is applied (those are computed once per whole booking, not per line). It will not match a project\'s Total Cost on the Projects & Groups sheet, which is after all three — the two numbers are answering different questions ("what did this line cost before anything was applied to it" vs. "what did the facility actually bill for the booking").'],
+      ['Line Charges is the sum of each booking\'s raw instrument- or staff-time line, BEFORE that booking\'s group/manual discount, category discount (a free consult\'s staff time is here at its full value), overhead, or tax is applied (those are computed once per whole booking, not per line). It will not match a project\'s Total Cost on the Projects & Groups sheet, which is after all of them — the two numbers are answering different questions ("what did this line cost before anything was applied to it" vs. "what did the facility actually bill for the booking").'],
       [''],
       ['Staff x Instrument attribution'],
       ['Instrument hours need no split (two instruments running in parallel were each genuinely occupied for the full time). A staff member’s time on a multi-instrument booking is ambiguous, so Sessions is an unsplit count of bookings (answers "which instruments do I spend my time on"), while Attributed Hours divides that booking’s staff hours evenly across every instrument on it, so the column sums back to the person’s true raw-hours total. A booking with no instrument line at all (a pure consult/sync) still has real staff hours, so those are grouped under a "No Instrument" row rather than dropped from this sheet.'],

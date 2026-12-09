@@ -174,7 +174,7 @@ describe('exports (issue #71): a free consult shows its gross value and its cate
     global.docx = stubDocx();
     Exports.exportXlsx(liveProject);
     const mtRows = sheetRows(app.captured[app.captured.length - 1], 'Meetings');
-    assert.deepEqual(mtRows[0].slice(12), ['Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount']);
+    assert.deepEqual(mtRows[0].slice(12), ['Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount (before Overhead and Tax)']);
     const row = mtRows.find((r) => r[0] === 'Free consult');
     assert.deepEqual(row.slice(12), [100, 0, 0, 100, 100]);
 
@@ -223,6 +223,40 @@ describe('exports (issue #71 review): a waived cancellation on Bookings & Costs 
     assert.deepEqual(lab.slice(4), [0, 0, 0], 'Reports: a waived cancellation counts 0 gross and 0 given free');
     const repNotes = sheetRows(wbRep, 'Notes').map((r) => (r[0] || '')).join('\n');
     assert.match(repNotes, /Gross Value minus Given Free is not Total Cost/);
+  });
+});
+
+describe('exports (issue #71 review): the per-project workbook keeps a waived booking\'s category discount as priced and its Notes say so', () => {
+  test('Meetings: 17 columns, 17 widths, the amount heading says before overhead and tax, a waived row keeps its figures with Total Cost 0; Notes is last; DOCX agrees', async () => {
+    const app = await freshApp();
+    XLSX = app.XLSX;
+    const { DB, UI, Exports } = app;
+    const { liveProject } = seedFixture(DB);
+    DB.run(`INSERT INTO meetings (project_id, title, date, start_time, end_time, group_org, category, subtotal, total_before_tax, total_cost,
+              category_discount_pct, category_discount_amt) VALUES (?, 'Waived consult', '2026-04-07', '09:00', '09:20', 'Waive Lab', 'consult', 90, 0, 0, 100, 90)`, [liveProject]);
+    DB.setBookingCancelled(DB.row('SELECT last_insert_rowid() AS id').id, true, false);
+
+    Exports.exportXlsx(liveProject);
+    const wb = app.captured[app.captured.length - 1];
+    const mtRows = sheetRows(wb, 'Meetings');
+    assert.equal(mtRows[0].length, 17);
+    assert.equal(wb.Sheets.Meetings['!cols'].length, mtRows[0].length, 'one width per column');
+    assert.equal(mtRows[0][16], 'Category Discount (before Overhead and Tax)');
+    const row = mtRows.find((r) => r[0] === 'Waived consult');
+    // Status, Subtotal, Before Tax, Total Cost, Category Disc %, Category Discount: as priced, only Total Cost zeroed (ruling D-i).
+    assert.deepEqual([row[5], ...row.slice(12)], ['Cancelled (waived)', 90, 0, 0, 100, 90]);
+    assert.equal(wb.SheetNames[wb.SheetNames.length - 1], 'Notes', 'Notes is appended last, so no data sheet moves');
+    const notes = sheetRows(wb, 'Notes').map((r) => (r[0] || '')).join('\n');
+    assert.match(notes, /Category Discount[\s\S]*before overhead and tax[\s\S]*NOT zeroed for a "Cancelled \(waived\)" row[\s\S]*leave out the rows whose Status is "Cancelled \(waived\)"/);
+
+    // DOCX: the same row is marked waived in its heading, keeps its priced figures and totals 0.
+    global.docx = stubDocx();
+    const paragraphsText = [];
+    global.docx.Paragraph = function (opts) { paragraphsText.push(typeof opts.text === 'string' ? opts.text : ''); return { opts }; };
+    Exports.exportDocx(liveProject);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    assert.ok(paragraphsText.some((t) => t.includes('Waived consult') && t.includes('[CANCELLED — charge waived]')));
+    assert.ok(paragraphsText.includes(`Cost: Subtotal ${UI.fmtMoney(90)}, Category Discount -${UI.fmtMoney(90)} (100%), Before Tax ${UI.fmtMoney(0)}, Total ${UI.fmtMoney(0)}`));
   });
 });
 

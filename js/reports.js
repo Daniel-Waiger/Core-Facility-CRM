@@ -1382,13 +1382,13 @@
     instrument: {
       label: 'Instrument Utilization',
       // R1 disclosure: "Line Charges" is a sum of raw meeting_instruments.line_cost snapshots —
-      // priced BEFORE the booking's group/manual discount, overhead, and tax are applied (those
+      // priced BEFORE the booking's group/manual discount, category discount, overhead, and tax are applied (those
       // are a whole-booking calculation, not a per-line one — see computeBookingBOM in ui.js). It
-      // will not match a project's Total Cost, which is post-discount/overhead/tax. Renamed from
+      // will not match a project's Total Cost, which is post-discounts/overhead/tax. Renamed from
       // "Billed Revenue" (which implied the opposite) rather than leaving the old name with just a
       // footnote, since a column a reader copies straight into their own spreadsheet carries no
       // footnote with it — the name itself needs to say what it is.
-      notes: ['"Line Charges" is each instrument\'s raw booking line-cost total, before any group/manual discount, overhead, or tax is applied at the whole-booking level — it will not match a project\'s Total Cost (see Projects & Groups), which is after all three.'],
+      notes: ['"Line Charges" is each instrument\'s raw booking line-cost total, before any group/manual discount, category discount, overhead, or tax is applied at the whole-booking level — it will not match a project\'s Total Cost (see Projects & Groups), which is after all of them.'],
       buildRows: (from, to, facts) => computeInstrumentRows(from, to, facts).rows,
       columns: [
         ccol('name', 'Instrument', 'text', (r) => UI.retiredName(r.name, r.retired)),
@@ -1401,9 +1401,9 @@
     staff: {
       label: 'Staff Time',
       // Same disclosure as the instrument entity above, for meeting_staff.line_cost — staff lines
-      // are never discounted, but a booking's overhead/tax is still applied to the whole booking
-      // total, not reflected in this per-line figure.
-      notes: ['"Line Charges" is each staff member\'s raw booking line-cost total, before the booking\'s overhead or tax is applied at the whole-booking level — it will not match a project\'s Total Cost (see Projects & Groups).'],
+      // get no group/manual discount, but a booking's category discount (issue #71), overhead and tax
+      // are applied to the whole booking, not reflected in this per-line figure.
+      notes: ['"Line Charges" is each staff member\'s raw booking line-cost total, before the booking\'s category discount, overhead or tax is applied at the whole-booking level (a free consult\'s staff time is here at its full value) — it will not match a project\'s Total Cost (see Projects & Groups).'],
       buildRows: (from, to, facts) => computeStaffRows(from, to, facts).rows,
       columns: [
         ccol('name', 'Staff Member', 'text', (r) => UI.retiredName(r.name, r.retired)),
@@ -1695,7 +1695,7 @@
           </tbody>
         </table>
       </div>`}
-      <div class="faint small mt-8">Bookings and hours exclude cancelled bookings entirely (a cancelled booking releases its slot). Line Charges follows the same cancellation rule used everywhere else in the app: a cancelled booking's charge still counts only if it was retained rather than waived. It's the raw instrument-charge line for each booking, though — before that booking's group/manual discount, overhead, and tax are applied — so it will not match a project's Total Cost on the Projects &amp; Groups card, which is after all three.</div>
+      <div class="faint small mt-8">Bookings and hours exclude cancelled bookings entirely (a cancelled booking releases its slot). Line Charges follows the same cancellation rule used everywhere else in the app: a cancelled booking's charge still counts only if it was retained rather than waived. It's the raw instrument-charge line for each booking, though — before that booking's group/manual discount, category discount, overhead, and tax are applied — so it will not match a project's Total Cost on the Projects &amp; Groups card, which is after all of them.</div>
     </div>
 
     <div class="card mb-16">
@@ -1716,7 +1716,7 @@
           </tbody>
         </table>
       </div>`}
-      <div class="faint small mt-8">Raw hours are the actual time booked (a blank per-staff window on a booking means "the whole booking window", not zero). Billed hours apply the same 1-hour floor / round-up-to-the-hour rule as the booking cost calculator, which is why they can be higher than raw hours. Line Charges is the raw staff-time line for each booking, before that booking's overhead or tax is applied — it will not match a project's Total Cost on the Projects &amp; Groups card.</div>
+      <div class="faint small mt-8">Raw hours are the actual time booked (a blank per-staff window on a booking means "the whole booking window", not zero). Billed hours apply the same 1-hour floor / round-up-to-the-hour rule as the booking cost calculator, which is why they can be higher than raw hours. Line Charges is the raw staff-time line for each booking, before that booking's category discount, overhead or tax is applied (a free consult's staff time is here at its full value) — it will not match a project's Total Cost on the Projects &amp; Groups card.</div>
     </div>
 
     <div class="card mb-16">

@@ -14,7 +14,8 @@ This project uses [Semantic Versioning](https://semver.org/).
   - A default discount covers instrument time as well as staff time, and anyone can choose a booking's category (an open question for the owner).
   - In Admin Mode the booking dialog can revoke a category discount on one booking (write the reason in the notes) or apply it again.
   - New assistant commands `categories.get` and `categories.update`; the second needs Admin Mode.
-  - The Reports screen (Projects & Groups: Gross Value and Given Free per project and per lab), the XLSX, DOCX and PDF exports and the Project Costs card show the gross value and the value given free. Both are before overhead and tax. A service entry's gross value is its total (its billed hours times its rate for staff time in hours).
+  - The Reports screen's Projects & Groups card adds a Given Free column per project and per lab. Gross Value and Given Free, per project and per lab, are in the Reports XLSX (Projects & Groups sheet) and in the Custom Report builder. The project and facility-wide XLSX exports carry each booking's Category Disc % and Category Discount, the DOCX and PDF project reports name the category discount in a booking's cost line, and the Project Costs card shows the value given free. Gross value and given free are before overhead and tax, and "Line Charges" on Reports is before the category discount too. A service entry's gross value is its total (its billed hours times its rate for staff time in hours).
+  - The project XLSX export gets a Notes sheet: a cancelled-and-waived booking keeps its category discount as priced on the Meetings sheet (like its Subtotal), while Project Costs and Reports count it as 0.
 
 ### Changed
 - **An existing service entry keeps its saved total** until its quantity, rate, staff member (added or removed), unit (to or from hour) or Bill Exact Hours changes. Saved bookings keep their totals too.

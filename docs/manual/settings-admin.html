@@ -156,10 +156,10 @@
       <p>The <strong>training</strong> row has the check box <strong>Same as assisted session</strong>. A new database has this box selected. The <strong>Staff %</strong> field of <strong>training</strong> is then gray. While the box is selected, the app bills training at the percent that <strong>assisted session</strong> has now. It does not keep a separate number for training.</p>
 
       <figure class="shot">
-        <img src="../screenshots/63-category-billing.png" alt="Settings Category Billing rows, one per booking category, each with a staff percent field and a requires-staff checkbox" loading="lazy"
+        <img src="../screenshots/63-category-billing.png" alt="Settings Category Billing rows, one per booking category, each with a Staff % field, a Default Discount % field and a Requires facility staff check box; consult has a default discount of 100" loading="lazy"
              onerror="this.closest('.shot').classList.add('pending')">
         <div class="ph">Snapshot pending — ../screenshots/63-category-billing.png</div>
-        <figcaption>The Category Billing card. Each category has a row with its staff percent and the check box for staff. The training row also has the check box Same as assisted session.</figcaption>
+        <figcaption>The Category Billing card in the demo sandbox. Each category has a row with its Staff %, its Default Discount % and the check box for staff. Here consult has a default discount of 100%, so a consult is free. The training row also has the check box Same as assisted session. The other categories (here sync and workshop) also have a button to rename them.</figcaption>
       </figure>
 
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way — no more duplicate zero-rate people.</strong> Before this existed, the only way to have a facility staff member help on a booking without charging for their time was to add a second copy of that person to the People directory with their rate set to zero, just for that kind of session. That splits one real staff member's history across two records — half their sessions under their real record, half under a fake zero-rate stand-in. Category Billing lets the <em>category</em> decide the percentage instead of the person, so a Consult can bill 0% staff time while the actual staff member who ran it stays properly recorded on that session, and their one record shows their whole history — Consults, Training, everything — in one place.</p></div>

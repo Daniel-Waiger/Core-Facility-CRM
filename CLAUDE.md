@@ -140,7 +140,7 @@ service entries, custom fields and research outputs, lives in a command** in
 `js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
 is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
 tiers, the two cancellation rules, group discounts, the Assistant Connection card's own settings; the Category Billing card saves through
-`categories.update` since issue #71), including
+`categories.updateAll` since issue #71, an internal command that runs `categories.update` as one step per changed row), including
 `DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
 and the Lab / Group and Department "Add New" saves (`listAddSave`, which still call `DB.addVocab`; the managed lists' "+ Add New" and the Settings Lists card go through `lists.add` since 1.18.0, and a list term can still not be removed or renamed from anywhere); and a project's files (`fSave`, `deleteFile`
@@ -182,7 +182,7 @@ level the app will use when users are managed later. It is held in three places,
    `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
    approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
    ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
-   `serviceEntries.*`, `lists.add`, `categories.update` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `serviceEntries.*`, `lists.add`, `categories.update`, `categories.updateAll` (internal: not offered to the assistant) and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
    **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
@@ -1260,7 +1260,9 @@ always drops and after-start always keeps; that was only the factory default.)
   service-entry command needs Admin Mode, which is why lowering a live entry's charge (S4) and
   waiving one have no separate check of their own and the no-Admin-Mode wording is gone.
 - **Staff time on a service entry is billed like a booking's staff line (ruling S5, issue #72).** An entry with a staff member
-  (a person on record) and the unit `hour` (any capitals, or blank) is billed `UI.billableStaffHours(qty) x rate`; `qty` stays the
+  (a person on record) and the unit `hour` is billed (a create or an edit that SENDS a unit must name a term on the Service Entry Unit list, so
+  `HOUR` is refused `invalid-value` there and a blank unit sent on a create is stored as `hour`; the rule's own match, `isHourUnit`, ignores capitals and
+  hidden characters and counts a blank as hour, which matters only for a unit already stored that way by an older version) `UI.billableStaffHours(qty) x rate`; `qty` stays the
   hours worked and `service_entries.billed_hours` holds the hours billed (NULL for every other entry, and for an entry saved before
   the rule). `exactHours: true` (`exact_hours`, "Bill Exact Hours") bills the hours as worked. The rule is `hourMode` /
   `checkAmounts` / `settle` in `js/commands-grants.js`, one copy for `serviceEntries.create`, `update` and the read-only
