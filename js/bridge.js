@@ -912,6 +912,7 @@
     'projects.addMember': { role: (input, value) => readRole(input, value) },
     'bookings.cancel': { billing: (input, value) => readCharge('bookings.cancel', input, value) },
     'serviceEntries.cancel': { billing: (input, value) => readCharge('serviceEntries.cancel', input, value) },
+    'lists.add': { value: (input, value) => readListTerm(input, value) },
     'bookings.create': {
       repeatWeeks: (input, value, result) => readRepeat('repeatWeeks', input, value, result),
       repeatUntil: (input, value, result) => readRepeat('repeatUntil', input, value, result)
@@ -922,7 +923,9 @@
   const IDENTITY = {
     '*': ['id'],
     'projects.addMember': ['projectId', 'personId'], 'projects.removeMember': ['projectId', 'personId'],
-    'projects.addInstrument': ['projectId', 'instrumentId'], 'projects.removeInstrument': ['projectId', 'instrumentId']
+    'projects.addInstrument': ['projectId', 'instrumentId'], 'projects.removeInstrument': ['projectId', 'instrumentId'],
+    // `lists.add` `name` says which list the term goes on; the command cannot change what it says.
+    'lists.add': ['name']
   };
   const isIdentity = (name, key) => IDENTITY['*'].includes(key) || (IDENTITY[name] || []).includes(key);
   // How a field of a command is shown: 'read' (a reader), 'identity' or 'none' (nothing: the guard test fails).
@@ -1020,6 +1023,18 @@
     const r = global.DB.row('SELECT role FROM project_people WHERE project_id = ? AND person_id = ?', [input.projectId, input.personId]);
     const v = r ? storedView(r.role, { type: 'text', kind: null }, 'role') : { text: '(not on the team)', meta: '' };
     return { text: v.text, meta: v.meta, sig: sigOf(v.text, v.meta), differs: !r || !typedEquals(sent, r.role, { type: 'text' }) };
+  }
+
+  // The term a `lists.add` request adds, read from the list as it stands: on the list now (or not), and, in the dry run, as the command left it. A term
+  // the list already holds under another capital or accent is shown as the list spells it (the command refuses that one, so this is only the "Now").
+  function readListTerm(input, sent) {
+    const C = global.Commands;
+    const list = C && C.addableLists ? C.addableLists().find((l) => l.name === input.name) : null;
+    if (!list || typeof sent !== 'string') return null;
+    const wanted = C.foldLoose(sent);
+    const on = global.DB.vocabList(list.category).filter((t) => t !== 'Other').find((t) => C.foldLoose(t) === wanted);
+    const v = on === undefined ? { text: '(not on the ' + list.label + ' list)', meta: '' } : view(on, 'value', null, null);
+    return { text: v.text, meta: v.meta, sig: sigOf(v.text, v.meta), differs: on === undefined || on !== sent.trim() };
   }
 
   // What a cancellation leaves of the charge: kept, no longer counted, or (an empty booking) deleted with nothing to keep.
@@ -1603,6 +1618,14 @@
       if (domain === 'instruments' && Array.isArray(input.tierRates)) {
         const tiers = input.tierRates.map((t) => (t && typeof t === 'object' ? Number(t.tierId) : NaN));
         rules.push({ table: 'instrument_tier_rates', kinds: ALL_KINDS, test: (r) => ids.includes(r.instrument_id) && tiers.includes(Number(r.tier_id)), cols: null, by: 'tierRates' });
+      }
+    }
+    if (def.name === 'lists.add') {
+      // The term joins the list's rows (or a hidden built-in is shown again by emptying its entry of the hidden list): both are what the `value` row says.
+      const list = global.Commands.addableLists().find((l) => l.name === input.name);
+      if (list) {
+        rules.push({ table: 'vocab', kinds: ['added'], test: (r) => r.category === list.category, cols: null, by: 'value' });
+        rules.push({ table: 'app_config', kinds: ALL_KINDS, test: (r) => r.key === 'hidden_vocab_' + list.category, cols: null, by: 'value' });
       }
     }
     if (PRIMARY_LINK[def.name]) {

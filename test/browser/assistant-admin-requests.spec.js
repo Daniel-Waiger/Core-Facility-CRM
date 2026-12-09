@@ -290,6 +290,44 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.equal((await rowOf('SELECT cost FROM instruments WHERE id=1')).cost, 150);
     });
 
+    test('lists.add: the dialog names the list and the exact term (hidden characters marked), Now says it is not on the list, Deny adds nothing and Allow adds it', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      let id = send(f, 'lists.add', { name: 'modality', value: 'Cryo\u200F-EM' });
+      await dialog();
+      let d = await view();
+      assert.equal(d.adminLine, 'This change needs Admin Mode.');
+      assert.equal(d.rows.name, 'modality', 'which list');
+      assert.deepEqual(d.pairs.value.map((p) => p[0]), ['Typed', 'Will Be', 'Now']);
+      assert.match(box(d, 'value', 'Typed'), /^Cryo\[RLM\]-EM/, 'what was sent, with its hidden character marked');
+      assert.match(box(d, 'value', 'Will Be'), /^Cryo_-EM/, 'the term as the list will hold it: the hidden character the assistant sent is replaced by an underscore');
+      assert.match(d.text, /This request contains hidden characters\. They will be stored as _\./);
+      assert.equal(box(d, 'value', 'Now'), '(not on the Modality / Technique list)');
+      assert.equal(await page.evaluate(() => DB.rows("SELECT * FROM vocab WHERE category='MODALITY'").length), 0, 'nothing is written before Allow');
+      await no();
+      assert.equal((await answer(f, id)).errors[0].code, 'declined');
+      assert.equal(await page.evaluate(() => DB.rows("SELECT * FROM vocab WHERE category='MODALITY'").length), 0);
+      id = send(f, 'lists.add', { name: 'modality', value: 'Cryo-EM' });
+      await dialog();
+      d = await view();
+      assert.deepEqual(d.pairs.value.map((p) => p[0]), ['Will Be', 'Now']);
+      assert.equal(box(d, 'value', 'Will Be'), 'Cryo-EM');
+      await yes();
+      const res = await answer(f, id);
+      assert.equal(res.ok, true, JSON.stringify(res));
+      assert.deepEqual(res.data, { list: 'modality', outcome: 'added' });
+      assert.deepEqual((await page.evaluate(() => DB.rows("SELECT value FROM vocab WHERE category='MODALITY'"))).map((r) => r.value), ['Cryo-EM']);
+      // A duplicate is refused with no dialog; without admin requests it is refused as needing Admin Mode.
+      const dup = await ask(f, 'lists.add', { name: 'modality', value: 'micro-ct' });
+      assert.equal(dup.errors[0].code, 'already-on-list');
+      assert.equal(await modalCount(), 0);
+      await allowAdminRequests(false);
+      assert.equal((await ask(f, 'lists.add', { name: 'modality', value: 'Another' })).errors[0].code, 'admin-required');
+      assert.equal(await modalCount(), 0);
+    });
+
     /* Review of 1.16.0, finding 2: a change of money shows what is stored beside what would be, for every field that carries money or decides
        who pays. */
     const TIERS = "INSERT INTO pricing_tiers (id,name,is_retired) VALUES (1,'Academic',0),(2,'Industry',0); INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (1,1,80);";
@@ -1460,6 +1498,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
         if (k === 'newPi') t.add('people');
       });
       if (domain === 'bookings') { t.add('meeting_instruments'); t.add('meeting_staff'); }   // the totals are the lines' sum
+      if (name === 'lists.add') { t.add('vocab'); t.add('app_config'); }   // the term is the `value` row; a hidden built-in coming back is the setting
       if (name === 'projects.addMember' || name === 'projects.removeMember') t.add('project_people');
       if (name === 'projects.addInstrument' || name === 'projects.removeInstrument') t.add('project_instruments');
       return t;
@@ -1852,14 +1891,14 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
   /* ---------------------------------------------------------------- what stays closed, and what does not change */
 
   describe('what stays closed, and what turning it on does not weaken', () => {
-    test('only commands are reachable: no Settings, backup, clear-data, list-term or rename command exists, and the security flags are unknown by name', async () => {
+    test('only commands are reachable: no Settings, backup, clear-data, list-rename or lab-rename command exists (a list term can only be ADDED, by lists.add), and the security flags are unknown by name', async () => {
       const f = await make({});
       await connect(f);
       await grant();
       const domains = [...new Set(CHANGES.map((n) => n.split('.')[0]))].sort();
-      assert.deepEqual(domains, ['bookings', 'customFields', 'grants', 'instruments', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
+      assert.deepEqual(domains, ['bookings', 'customFields', 'grants', 'instruments', 'lists', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
       assert.deepEqual(TOOLS.filter((t) => !CHANGES.includes(t.name)).every((t) => t.readOnly), true);
-      for (const name of ['settings.save', 'backup.restore', 'data.clear', 'lists.add', 'organizations.rename', 'security.flags', 'files.delete']) {
+      for (const name of ['settings.save', 'backup.restore', 'data.clear', 'lists.remove', 'lists.rename', 'organizations.rename', 'security.flags', 'files.delete']) {
         const res = await ask(f, name, {});
         assert.equal(res.ok, false, name);
         assert.equal(res.errors[0].code, 'unknown-command', name);

@@ -1311,9 +1311,47 @@
     }
   },
   {
+    "name": "lists.add",
+    "title": "Add List Term",
+    "description": "Add a new term to one of the facility's managed lists, so it can then be chosen or sent (a new modality such as \"Micro-CT\", a funding source, a sample type, a booking category, and so on). Send the list's name as lists.get knows it and the term. The term is trimmed and line breaks are removed. It is refused if the list already has it (a different capital letter, an accented letter in another case, or a hidden character does not make it new), if it is empty, or if it is \"Other\" (the form's add-a-term button, never a term). A built-in term the facility had hidden is shown again instead of being added twice; the result says data.outcome \"added\" or \"restored\". Fixed lists (priority, flags, instrument, milestone and training statuses), labs, pricing tiers and booking tags cannot be added to here. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "enum": [
+            "project-status",
+            "funding",
+            "project-role",
+            "modality",
+            "sample-type",
+            "person-position",
+            "cost-unit",
+            "booking-category",
+            "service-unit",
+            "output-type"
+          ],
+          "description": "Which list, by the name lists.get uses."
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "The new term. Required. Line breaks are removed. \"Other\" is not allowed."
+        }
+      },
+      "required": [
+        "name",
+        "value"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "lists.get",
     "title": "Get Allowed Values",
-    "description": "The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its \"about\" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).",
+    "description": "The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its \"about\" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text). A term missing from a managed list can be added with lists.add (it needs Admin Mode and a person's Allow).",
     "readOnly": true,
     "destructive": false,
     "inputSchema": {

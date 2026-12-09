@@ -218,15 +218,23 @@
     });
   }
 
-  function vocabSave(category, targetId) {
+  // "+ Add New" in a form (1.18.0): the term is added by the `lists.add` command (the rule, the Admin Mode check and the change history are
+  // its), then put in the still-open form's select. A term the list already has is not an error here: the person wanted it chosen, so it is
+  // chosen (the toast still says it was there).
+  async function vocabSave(category, targetId) {
     if (!requireAdmin('add a new list term')) return;
     const dims = document.querySelectorAll('.modal-dim');
     const topDim = dims[dims.length - 1];
     if (!topDim) return;
-    const value = topDim.querySelector('#vocab-new-value').value.trim();
-    if (!value) { UI.toast('A value is required', 'error'); return; }
-
-    DB.addVocab(category, value);
+    const typed = topDim.querySelector('#vocab-new-value').value.trim();
+    if (!typed) { UI.toast('A value is required', 'error'); return; }
+    const list = Commands.addableLists().find((l) => l.category === category);
+    if (!list) { UI.toast('A term cannot be added to that list here', 'error'); return; }
+    let exists = false;
+    const res = await runCommand('lists.add', { name: list.name, value: typed }, { onError: (e) => { exists = e.code === 'already-on-list'; } });
+    if (!res && !exists) return;
+    // The term as the list spells it now (the command trims it and, for a hidden built-in, brings the built-in's own spelling back).
+    const value = DB.vocabList(category).find((t) => t !== 'Other' && Commands.foldLoose(t) === Commands.foldLoose(typed)) || typed;
     UI.closeDim(topDim);
 
     const parentDims = document.querySelectorAll('.modal-dim');
@@ -258,7 +266,20 @@
       // immediately (the modal itself is a separate overlay and is unaffected by this).
       refresh();
     }
-    UI.toast(`Added "${value}"`);
+    if (res) UI.toast(`Added "${value}"`);
+  }
+
+  // The Lists card's Add Term button (Settings): the same command, the term typed in that list's own box.
+  async function addListTerm(name) {
+    if (!requireAdmin('add a term to a list')) return;
+    const input = document.getElementById('lists-input-' + name);
+    if (!input) return;
+    const typed = input.value.trim();
+    if (!typed) { input.classList.add('is-invalid'); UI.toast('A value is required', 'error'); return; }
+    const res = await runCommand('lists.add', { name, value: typed }, { onError: () => input.classList.add('is-invalid') });
+    if (!res) return;
+    UI.toast(res.message);
+    refresh();
   }
 
   /* ---------------- Shell ---------------- */
@@ -1438,7 +1459,7 @@
     'rename-org': 'rename or merge a lab', 'save-grant-display': 'change how grants are displayed',
     'add-tier': 'add a pricing tier', 'edit-tier': 'edit a pricing tier',
     'retire-tier': 'retire or delete a pricing tier', 'restore-tier': 'restore a pricing tier',
-    'vocab-add': 'add a new list term', 'list-add': 'add a new list term',
+    'vocab-add': 'add a new list term', 'list-add': 'add a new list term', 'lists-add': 'add a term to a list',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
     'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
     // Turning a switch OFF (assistant-off, assistant-contacts-off, assistant-admin-off) is open to everyone; only turning it on is gated.
@@ -1631,6 +1652,7 @@
       // Editable vocabulary dropdowns
       case 'vocab-add': return openAddVocab(el.dataset.cat, el.dataset.target, el.dataset.label);
       case 'vocab-save': return vocabSave(el.dataset.cat, el.dataset.target);
+      case 'lists-add': return addListTerm(el.dataset.list);
 
       // Free-list dropdowns (Lab / Group, Department) — "+ Add New"
       case 'list-add': return openAddListValue(el.dataset.target, el.dataset.title, el.dataset.cat);

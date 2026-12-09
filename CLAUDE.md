@@ -89,7 +89,7 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   bookings, projects, milestones, instruments, training, grants, service entries, custom fields
   and research outputs. `commands-people`, `-bookings`, `-projects` (projects and milestones),
   `-instruments` (instruments and training), `-grants` (grants and service entries), `-outputs`
-  (custom fields and research outputs), and `-queries` (read-only lookups). They touch no page.
+  (custom fields and research outputs), `-lists` (adding a term to a managed list: `lists.add`, 1.18.0) and `-queries` (read-only lookups). They touch no page.
 - `js/app.js` — routing, the central action dispatcher, and the dialogs: each reads its fields,
   calls a command through `runCommand`, and shows what comes back (by far the largest file;
   organized into commented sections per entity — Projects, Milestones, People, Instruments,
@@ -138,10 +138,10 @@ that carries it out, for people, bookings, projects, milestones, instruments, tr
 service entries, custom fields and research outputs, lives in a command** in
 `js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
 is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
-tiers, category billing, the two cancellation rules, group discounts, vocabulary lists, the Assistant Connection card's own settings), including
+tiers, category billing, the two cancellation rules, group discounts, the Assistant Connection card's own settings), including
 `DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
-and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
+and the Lab / Group and Department "Add New" saves (`listAddSave`, which still call `DB.addVocab`; the managed lists' "+ Add New" and the Settings Lists card go through `lists.add` since 1.18.0, and a list term can still not be removed or renamed from anywhere); and a project's files (`fSave`, `deleteFile`
 and `importOutputFile` in `app.js`). A connector would have to leave those alone or give them
 commands first. The reason is the assistant connector (1.15.0, see "Assistant connector"), whose
 only way in is `Commands.runExternal`: it has to make the same changes under the same rules as the
@@ -180,7 +180,7 @@ level the app will use when users are managed later. It is held in three places,
    `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
    approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
    ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
-   `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `serviceEntries.*`, `lists.add` and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
    **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
@@ -345,6 +345,23 @@ TO THAT BOOKING is decided about, so an edit that sends the stored tags back cha
 no booking uses is removed (`DB.pruneOneOffTags`, after every save and delete); Settings' Booking Tags card
 lists them under "One-Off Tags" and `keep-tag` (Admin Mode) promotes one. No other command adds a term to a
 managed list, and `commands-one-off-tags.test.js` fails if one starts to.
+
+**B18 addendum (1.18.0, owner's request 2026-12-09): the other managed lists are extended by `lists.add`, Admin Mode only; booking tags keep B18.**
+`lists.add { name, value }` (`js/commands-lists.js`, `h.admin` first) takes exactly the lists that had "+ Add New" in a form: `Commands.addableLists()`
+in `js/commands.js` is the ONE table (name as `lists.get` knows it, vocabulary category, Title Case label): project-status, funding, project-role,
+modality, sample-type, person-position, cost-unit, booking-category, service-unit and output-type. Never a fixed list, the labs, the pricing tiers,
+departments (free text; its "Add New" is `listAddSave`) or booking tags. The rules are the old button's, now in the command: `h.line`, empty is `required`,
+"Other" is `invalid-value` (the escape, never storable, on every list), a term the list shows is `already-on-list` (compared with `foldLoose`, which
+is accent-aware: only capitals, including those of accented letters, and hidden characters are ignored), and a built-in the facility hid
+(`hidden_vocab_<CATEGORY>` in `app_config`) is un-hidden (`data.outcome` `restored`, the built-in's own spelling) instead of inserted
+(`added`). The command file is the only one besides `commands-bookings.js` that writes the `vocab` table, never for BOOKING_TAG or a one-off tag
+(`commands-one-off-tags.test.js` allows exactly those two files). The Settings "Lists" card (`listsCard` in `views.js`, `lists-add` in `ADMIN_ACTS`, `addListTerm`
+in `app.js`) and the dialogs' `vocab-add` (`vocabSave`: a refusal leaves the add dialog open; `already-on-list` selects the existing term) call it through
+`runCommand`; a new list that gains an "Add New" must be added to `addableLists` (the unit test compares each with `lists.get`). The approval dialog reads
+`value` with `readListTerm` (Now: is it on the list; Will Be: the term as the list holds it), `name` is IDENTITY, and the changed `vocab` / `hidden_vocab_` rows are
+covered by `coverageRules`. For D1 the assistant's copy is `{ list, outcome }` (`assistantFixed` names the list words; `outcome` `added` is a fixed word).
+`DB.vocabList` leaves a custom MODALITY term out when it is `foldLoose`-equal to a shown built-in (the five modalities added in 1.18.0), and only there:
+ruling P1 and others read the other lists as the facility wrote them.
 
 **The contract** (the header of `js/commands.js` is the full text). `Commands.run(name, input,
 ctx)` returns exactly one of:

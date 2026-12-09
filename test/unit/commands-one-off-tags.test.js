@@ -228,14 +228,16 @@ describe('Keep in List (the Settings action\'s database half)', () => {
 });
 
 describe('the other open commands: nothing else adds a term to a managed list', () => {
-  test('no command file but the bookings one writes to the vocab table or calls DB.addVocab', () => {
+  test('no command file but the bookings one and the lists one write to the vocab table or call DB.addVocab', () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const { JS_DIR } = require('./helpers/load-module');
     for (const f of fs.readdirSync(JS_DIR).filter((n) => /^commands-.+\.js$/.test(n))) {
       const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
       const writes = /addVocab|INTO vocab|UPDATE vocab|addOneOffTag/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, ''));
-      assert.equal(writes, f === 'commands-bookings.js', `${f} ${writes ? 'adds a term to a list' : 'does not'}`);
+      // commands-lists.js (1.18.0, the B18 addendum) adds terms to every managed list but the booking tags, and never a one-off tag.
+      assert.equal(writes, f === 'commands-bookings.js' || f === 'commands-lists.js', `${f} ${writes ? 'adds a term to a list' : 'does not'}`);
+      if (f === 'commands-lists.js') assert.ok(!/BOOKING_TAG|addOneOffTag|one_off/.test(src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')), 'lists.add never touches the booking tags or a one-off tag');
     }
   });
 

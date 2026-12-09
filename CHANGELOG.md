@@ -3,6 +3,19 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.18.0] — 2026-12-09
+
+### Added
+- **`lists.add`: a term can be added to a managed list from one place.** The command `lists.add { name, value }` (new file `js/commands-lists.js`) adds a term to a list that had an **Add New** button in a form: project status, funding source, role on project, modality, sample type, position, billed per (cost unit), booking category, service unit and research output type. It needs Admin Mode (`h.admin` is its first statement), so the assistant can use it only with both switches on, and every use waits for an Allow like any change. It refuses an empty term, the word *Other* (the form's escape, never a term) and a term the list already has (compared with `foldLoose`: another capital letter or a hidden character is the same term; an accent is part of the name). A built-in term the facility had hidden (renaming or removing a booking category does that) is shown again instead of being added twice. It never takes a fixed list, the labs, the pricing tiers or the booking tags (ruling B18 is unchanged; addendum in `docs/plans/1.14.0-command-layer/rulings.md`). The result says `data.outcome` `"added"` or `"restored"`; a new refusal code `already-on-list` has its fixed sentence for the assistant.
+- **A Lists card in Settings.** It shows each of those lists with its terms and a box with **Add Term**; the button calls the command. Gated like every Settings card: the controls are drawn disabled with the usual hint without Admin Mode, and `lists-add` is in `ADMIN_ACTS`.
+- **The approval dialog says what a list term request does.** The list is shown by name, the term as the list will hold it (read from the state the command leaves, with hidden characters marked), and "Now" says whether it is on the list. The `vocab` row and the `hidden_vocab_` setting a restore changes are accounted for. `lists.get` and each list's `about` text tell an assistant that `lists.add` exists and needs Admin Mode.
+- **Five more built-in modalities:** 3D printing – FDM, 3D printing – Resin, Image analysis, Micro-CT and Sample prep. A term a facility had added itself that is the same apart from capitals or a hidden character is not shown twice on the modality list (the stored row stays).
+
+### Changed
+- **The forms' "+ Add New" calls `lists.add`** instead of writing the list directly, so it is checked by the same rule and written to the change history. A term the list already has is chosen in the form, as before; the word *Other* and an empty term are refused with a message. The Lab / Group and Department "Add New" (not managed lists) is unchanged.
+- `test/unit/commands-one-off-tags.test.js` now allows `js/commands-lists.js` to write the list table, and checks that it never touches the booking tags.
+- The echo walk (`test/unit/helpers/differential.js`) treats a total worked out from a number the caller sent as that number's own, as it already did for the number itself.
+
 ## [1.17.1] — 2026-12-08
 
 ### Fixed

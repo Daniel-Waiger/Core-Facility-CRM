@@ -2081,6 +2081,7 @@
     'already-cancelled': 'That is already cancelled.',
     'already-linked': 'That is already assigned.',
     'already-member': 'That person is already on the team.',
+    'already-on-list': 'That term is already on the list.',
     'already-retired': 'That is already retired.',
     'approval-unavailable': 'This change needs a person to confirm it in the app, and nobody can be asked right now.',
     'cancelled-locked': 'That is cancelled, so its money, times and lab cannot change until it is reinstated.',
@@ -2161,7 +2162,7 @@
   const SAFE_CODE = /^[a-z][a-z0-9-]{0,59}$/;
   const safeCode = (c) => (typeof c === 'string' && SAFE_CODE.test(c) ? c : 'error');
   const askKey = (code) => (/^choice-/.test(code) ? 'choice' : code);
-  const FIXED_WORDS = { outcome: new Set(['deleted', 'retired', 'archived', 'cancelled', 'reinstated', 'restored']) };
+  const FIXED_WORDS = { outcome: new Set(['deleted', 'retired', 'archived', 'cancelled', 'reinstated', 'restored', 'added']) };
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
   /* A field name the caller can be told: the longest part of the path that is the command's own, by its schema. A key the
@@ -3156,6 +3157,18 @@
     return out;
   }
 
+  /* The managed lists a term can be added to (`lists.add`, the Settings "Lists" card and the dialogs' "+ Add New"): the name `lists.get` knows the
+     list by, the vocabulary category behind it, and the label a person sees. ONE table, so the command, the card and the dialogs cannot differ.
+     Never here: the fixed lists (priority, flags, statuses of an instrument or milestone, training levels), labs, pricing tiers and booking tags
+     (ruling B18). `departments` is free text on a person and is left out: its "Add New" is a different picker. */
+  const ADDABLE_LISTS = Object.freeze([
+    ['project-status', 'STATUS', 'Project Status'], ['funding', 'FUNDING', 'Funding Source'], ['project-role', 'ROLE', 'Role on Project'],
+    ['modality', 'MODALITY', 'Modality / Technique'], ['sample-type', 'SAMPLE', 'Sample Type'], ['person-position', 'PERSON_TYPES', 'Position / Role'],
+    ['cost-unit', 'UNIT', 'Billed Per'], ['booking-category', 'BOOKING_CATEGORY', 'Booking Category'], ['service-unit', 'SERVICE_UNIT', 'Service Unit'],
+    ['output-type', 'OUTPUT_TYPE', 'Research Output Type']
+  ].map(([name, category, label]) => Object.freeze({ name, category, label })));
+  const addableLists = () => ADDABLE_LISTS;
+
   // `ASSISTANT_SAYS`: the fixed sentences an assistant whose contacts are hidden is told (a test reads them to see that every code has one).
-  global.Commands = { define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, identifierField, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
+  global.Commands = { addableLists, define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, identifierField, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
 })(window);
