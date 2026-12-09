@@ -988,3 +988,64 @@ Left as they are, by decision (release 1.16.1; do NOT "fix" these without the ow
 - A save that changes nothing else still trims stray spaces and line breaks from the single-line fields it sends.
 - The policy questions the owner has not ruled on stay at their DEFAULT: who sends the text (H1 above), and which of the fields the assistant
   still reads (names, labs, departments, positions, notes, projects, bookings, costs, staff rates, grants) should also be hidden from it.
+
+## 7. Category default discount (issue #71, owner's request 2026-12-09)
+
+C1 (OWNER) A booking category may carry a DEFAULT DISCOUNT (`category_policies.default_discount_pct`, 0-100, beside `staff_pct`), edited on the
+     Settings Category Billing card. A booking of that category gets it as its own line, "Category discount", separate from the lab's and the
+     manual discount, on its staff AND instrument lines; overhead and tax are worked out on what remains, so a consult discounted 100 percent
+     totals 0 and still shows what the time was worth. The percent and the amount are stored on the booking (`meetings.category_discount_pct`,
+     `category_discount_amt`) like every other priced input (B12): a later change of the category's default never moves a saved booking.
+C2 (OWNER) `bookings.create` / `bookings.update` take `categoryDiscount: "apply" | "revoke"`, Admin Mode only (`h.admin`, the same pattern as
+     `groupDiscount`). A revoked booking bills normally; why is written in the booking's note (the dialog's toast says so; the command does not
+     require it). The dialog offers Revoke / Apply in Admin Mode.
+C3 (OWNER) `categories.get` (open, read-only: every category's policy, or one) and `categories.update` (Admin Mode, `h.admin` first) are commands,
+     so the assistant reads and requests the same change as the Settings card, which now saves through `categories.update`.
+C4 (OWNER) The Reports screen, the exports and the project's Project Costs card show the gross value and the category discount, so the value of
+     facility time given free can be reported per lab and per project.
+
+DEFAULT (the owner may reverse each):
+  D-a Order: the category discount comes AFTER the lab's and the manual discount and is a percent of what they leave (subtotal - lab/manual
+      discount), on every line (staff, time-billed and per-unit instruments). With no lab or manual discount the order makes no difference.
+  D-b Seeding: only a database CREATED by this version (the app opened for the first time, the demo sandbox's first visit) starts with
+      consult at 100 percent. Every other database gets 0 for every category: an existing installation, an older backup restored, and a
+      database so old that it had no Category Billing table at all (that table is then created by the upgrade without the new column, and
+      the column is added afterwards with 0). Clear All Data does not reset Category Billing (it never resets the policy tables: it empties
+      the records and keeps the facility's settings), so a cleared database keeps whatever default discounts it had. To turn it on for an
+      upgraded installation: Admin Mode on, Settings -> Category Billing -> Default Discount % of consult = 100 -> Save Category Billing; only
+      bookings created, or moved into the consult category, from then on get it.
+  D-c A booking saved before this release has no category discount (its columns are empty and read as 0). An edit that re-prices it (times,
+      staff, instruments, lab, a discount) keeps 0; only a change of its category, or Apply in Admin Mode, gives it the category's default.
+      So an old consult is never made free by an unrelated edit.
+  D-d The percent is taken from the category when the booking is created or its category changes (a new category brings ITS default, like a
+      new lab brings its discount, without Admin Mode); otherwise the booking keeps the percent it was saved with when it is re-priced. B17 still
+      applies: lowering the total of a started booking (a change to a category with a discount included) needs Admin Mode.
+  D-e B11: a cancelled booking's category discount is locked with the rest of its money (Revoke / Apply is `cancelled-locked`).
+  D-f "Same as assisted session" (`follow_assisted`, training only) links the staff percent and not the default discount.
+  D-g `categories.update` checks a percent's range (0-100) only when it changes, so a policy stored by an older version stays editable; it
+      refuses `followAssisted: true` for any category but training. The Settings card saves every changed row in ONE command,
+      `categories.updateAll` (Admin Mode; every row checked by the same rules first, then each saved as a `categories.update` step, in one
+      transaction), so a refused row means nothing is saved. It is `internal`: the assistant changes one category at a time with
+      `categories.update`, through the approval dialog.
+  D-h "Given free" in the reports is the sum of the stored category discount amounts (before overhead and tax) of the bookings that count under
+      the Project Costs rule (a waived cancellation counts 0). "Gross value" is the stored subtotal (the line charges before any discount) under
+      the same rule; a service entry's gross is its total. A booking saved before this release counts 0 given free. Both are measured BEFORE
+      overhead and tax while Total Cost is after both, so Gross Value - Given Free is not Total Cost; every heading and hint says so.
+  D-i The "Bookings & Costs" sheet (the invoice view) shows a booking's Category Disc % and Category Discount as it was priced, like its
+      Subtotal, Before Tax and discount columns, and does NOT zero them for a "Cancelled (waived)" row; only Charged Total is zeroed (the
+      sheet's convention). The Notes sheet says so and how to reconcile the column with the Reports figure (leave out the waived rows).
+  D-j The approval dialog reads a discount's "apply" / "revoke" (the lab's and the category's alike) as an instruction: Typed is the
+      instruction, Will Be the percent it leaves, and when that percent is what the booking already holds the row says the instruction changes
+      nothing (instead of "What is stored is not what was typed").
+
+OPEN QUESTION FOR THE OWNER (Q1, money; the behaviour below is AS BUILT and pinned by a test that says so):
+  Without Admin Mode, anyone may pick the category of a booking: when creating it, or by changing the category before the booking starts
+  (B17 guards a booking that has started). The category's default discount covers instrument time too, as the issue asked ("apply to staff
+  lines and instrument lines"). So a person without Admin Mode can book an instrument for 8 hours at 180 an hour as a "consult" and its total
+  is 0, while a manual discount of any size needs Admin Mode. Alternatives:
+    (a) as built: the category is a free choice and its default covers every line;
+    (b) without Admin Mode the category default covers staff lines only (instrument lines need Admin Mode to be discounted), or a booking in
+        a discounted category that has a charged instrument line needs Admin Mode.
+  Pinned by "OPEN QUESTION FOR THE OWNER (rulings.md section 7, Q1)" in test/unit/commands-category-discount.test.js; the manual's
+  Category Billing section tells a facility manager that a default discount covers instrument time and that anyone can pick the category.
+

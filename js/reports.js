@@ -124,6 +124,7 @@
     return memo(facts, 'meetings', () => DB.rows(`
       SELECT mt.id, mt.project_id, mt.title, mt.date, mt.start_time, mt.end_time, mt.group_org,
              mt.total_cost, mt.is_cancelled, mt.billing_retained, mt.category, mt.tags,
+             mt.subtotal, mt.category_discount_amt,
              p.code AS project_code, p.title AS project_title
       FROM meetings mt LEFT JOIN projects p ON p.id = mt.project_id
       WHERE ${RANGE_SQL}
@@ -459,7 +460,7 @@
       const pKey = projectId == null ? 'facility' : String(projectId);
       let prow = byProject.get(pKey);
       if (!prow) {
-        prow = { key: pKey, label: projectId == null ? 'Facility-wide' : (projectCode ? projectCode + ' — ' + projectTitle : projectTitle), bookings: 0, hours: 0, cost: 0 };
+        prow = { key: pKey, label: projectId == null ? 'Facility-wide' : (projectCode ? projectCode + ' — ' + projectTitle : projectTitle), bookings: 0, hours: 0, cost: 0, gross: 0, givenFree: 0 };
         byProject.set(pKey, prow);
       }
       return prow;
@@ -471,15 +472,20 @@
 
       const prow = projectRow(m.project_id, m.project_code, m.project_title);
       if (occupancyCounts) { prow.bookings += 1; prow.hours += bookingHours; }
-      if (moneyCounts) prow.cost += (m.total_cost || 0);
+      // Issue #71: "value of facility time given free". gross = the booking's line charges before any
+      // discount (the stored subtotal); givenFree = the category discount it was saved with (a free
+      // consult's whole value). Both follow the money rule (rule 2), like cost.
+      const gross = Number(m.subtotal) || 0;
+      const givenFree = Number(m.category_discount_amt) || 0;
+      if (moneyCounts) { prow.cost += (m.total_cost || 0); prow.gross += gross; prow.givenFree += givenFree; }
 
       const gLabel = (m.group_org || '').trim();
       if (gLabel) { // bookings with no lab/group recorded are omitted from the groups table — nothing to attribute them to
         const gKey = gLabel;
         let grow = byGroup.get(gKey);
-        if (!grow) { grow = { key: gKey, label: gLabel, bookings: 0, hours: 0, cost: 0 }; byGroup.set(gKey, grow); }
+        if (!grow) { grow = { key: gKey, label: gLabel, bookings: 0, hours: 0, cost: 0, gross: 0, givenFree: 0 }; byGroup.set(gKey, grow); }
         if (occupancyCounts) { grow.bookings += 1; grow.hours += bookingHours; }
-        if (moneyCounts) grow.cost += (m.total_cost || 0);
+        if (moneyCounts) { grow.cost += (m.total_cost || 0); grow.gross += gross; grow.givenFree += givenFree; }
       }
     });
 
@@ -491,6 +497,9 @@
       if (!moneyCounts) return;
       const prow = projectRow(e.project_id, e.project_code, e.project_title);
       prow.cost += (e.total_cost || 0);
+      // A service entry has no discount: its gross is its total. For staff time in hours that total is the billed hours
+      // (issue #72, any part of an hour a whole hour) times the rate, as a booking's subtotal holds its billed staff hours.
+      prow.gross += (e.total_cost || 0);
     });
 
     const projects = Array.from(byProject.values()).sort((a, b) => b.hours - a.hours);
@@ -1326,7 +1335,11 @@
         hours: mm.occupancyCounts ? mm.bookingHours : 0,        // rule 1
         staffHours: mm.occupancyCounts ? staffEntry.hours : 0,  // rule 1
         status,
-        cost: mm.moneyCounts ? (m.total_cost || 0) : 0          // rule 2
+        cost: mm.moneyCounts ? (m.total_cost || 0) : 0,         // rule 2
+        // Issue #71: the line charges before any discount and the category discount (value given
+        // free), under the same money rule as cost.
+        gross: mm.moneyCounts ? (Number(m.subtotal) || 0) : 0,
+        categoryDiscount: mm.moneyCounts ? (Number(m.category_discount_amt) || 0) : 0
       };
     });
 
@@ -1406,8 +1419,8 @@
       buildRows: (from, to, facts) => {
         const p = computeProjectRows(from, to, facts);
         const rows = [];
-        p.projects.forEach((r) => rows.push({ scope: 'Project', label: r.label, bookings: r.bookings, hours: r.hours, cost: r.cost }));
-        p.groups.forEach((r) => rows.push({ scope: 'Lab / Group', label: r.label, bookings: r.bookings, hours: r.hours, cost: r.cost }));
+        p.projects.forEach((r) => rows.push({ scope: 'Project', label: r.label, bookings: r.bookings, hours: r.hours, cost: r.cost, gross: r.gross, givenFree: r.givenFree }));
+        p.groups.forEach((r) => rows.push({ scope: 'Lab / Group', label: r.label, bookings: r.bookings, hours: r.hours, cost: r.cost, gross: r.gross, givenFree: r.givenFree }));
         return rows;
       },
       columns: [
@@ -1415,7 +1428,9 @@
         ccol('label', 'Name', 'text', (r) => r.label),
         ccol('bookings', 'Bookings', 'number', (r) => r.bookings),
         ccol('hours', 'Hours', 'hours', (r) => r.hours),
-        ccol('cost', 'Total Cost', 'money', (r) => r.cost)
+        ccol('cost', 'Total Cost', 'money', (r) => r.cost),
+        ccol('gross', 'Gross Value (before Overhead and Tax)', 'money', (r) => r.gross),
+        ccol('givenFree', 'Given Free (before Overhead and Tax)', 'money', (r) => r.givenFree)
       ]
     },
     consults: {
@@ -1543,7 +1558,9 @@
         ccol('hours', 'Hours', 'hours', (r) => r.hours),
         ccol('staffHours', 'Staff Hours', 'hours', (r) => r.staffHours),
         ccol('status', 'Status', 'text', (r) => r.status),
-        ccol('cost', 'Cost', 'money', (r) => r.cost)
+        ccol('cost', 'Cost', 'money', (r) => r.cost),
+        ccol('gross', 'Gross Value (before Overhead and Tax)', 'money', (r) => r.gross),
+        ccol('categoryDiscount', 'Category Discount (before Overhead and Tax)', 'money', (r) => r.categoryDiscount)
       ]
     },
     bookingtags: {
@@ -1732,8 +1749,8 @@
           ${!proj.projects.length ? global.Views.emptyState('folder', 'No bookings in this range', '') : `
           <div class="tbl-wrap">
             <table class="tbl">
-              <colgroup><col style="width:46%"><col style="width:18%"><col style="width:14%"><col style="width:22%"></colgroup>
-              <thead><tr><th>Project</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th></tr></thead>
+              <colgroup><col style="width:36%"><col style="width:14%"><col style="width:12%"><col style="width:19%"><col style="width:19%"></colgroup>
+              <thead><tr><th>Project</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free, before overhead and tax (Total Cost is after both, so the two do not add up).">Given Free</th></tr></thead>
               <tbody>
                 ${proj.projects.map((r) => `
                   <tr>
@@ -1741,6 +1758,7 @@
                     <td class="mono small">${r.bookings}</td>
                     <td class="mono small">${fmtHours(r.hours)}</td>
                     <td class="mono small">${fmtMoney(r.cost)}</td>
+                    <td class="mono small">${r.givenFree ? fmtMoney(r.givenFree) : '—'}</td>
                   </tr>`).join('')}
               </tbody>
             </table>
@@ -1751,8 +1769,8 @@
           ${!proj.groups.length ? global.Views.emptyState('users', 'No lab/group recorded', 'Bookings without a lab/group on file are omitted here.') : `
           <div class="tbl-wrap">
             <table class="tbl">
-              <colgroup><col style="width:46%"><col style="width:18%"><col style="width:14%"><col style="width:22%"></colgroup>
-              <thead><tr><th>Lab / Group</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th></tr></thead>
+              <colgroup><col style="width:36%"><col style="width:14%"><col style="width:12%"><col style="width:19%"><col style="width:19%"></colgroup>
+              <thead><tr><th>Lab / Group</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free, before overhead and tax (Total Cost is after both, so the two do not add up).">Given Free</th></tr></thead>
               <tbody>
                 ${proj.groups.map((r) => `
                   <tr>
@@ -1760,13 +1778,14 @@
                     <td class="mono small">${r.bookings}</td>
                     <td class="mono small">${fmtHours(r.hours)}</td>
                     <td class="mono small">${fmtMoney(r.cost)}</td>
+                    <td class="mono small">${r.givenFree ? fmtMoney(r.givenFree) : '—'}</td>
                   </tr>`).join('')}
               </tbody>
             </table>
           </div>`}
         </div>
       </div>
-      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
+      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. Given Free is the category discount the bookings were saved with (a free consult's whole value), counted under the same rule; it is measured before overhead and tax, while Total Cost is after both, so Total Cost plus Given Free is not a booking's undiscounted price. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
     </div>
 
     <div class="card mb-16">

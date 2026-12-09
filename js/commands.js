@@ -250,8 +250,8 @@
       description: def.description,
       readOnly: !!def.readOnly,
       destructive: !!def.destructive,
-      // `internal`: a lookup only a person at the app can use (it needs Admin Mode). It is a real command, but the assistant is
-      // not offered it, and runExternal answers it as an unknown command whatever Admin Mode the caller is granted (ruling A2).
+      // `internal`: a command only a person at the app can use (security.flags, a lookup that needs Admin Mode; categories.updateAll,
+      // the Settings card's all-or-nothing save, issue #71). It is a real command, but the assistant is not offered it, and runExternal answers it as an unknown command whatever Admin Mode the caller is granted (ruling A2).
       internal: !!def.internal,
       // `fromRequest`: a lookup that works its answer out from what it was sent (a price, a clash check) instead of
       // reading records. Its answer is built like a change's for an assistant whose contacts are hidden (see

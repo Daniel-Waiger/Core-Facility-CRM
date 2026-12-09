@@ -785,6 +785,15 @@
        4. Discounts — a standing per-lab percent plus a manual admin override, added together —
           apply ONLY to the time-billed instrument cost, never to staff time or to per-unit/
           per-weight instrument costs.
+       4b. The booking category's discount (owner's issue #71: a consult is free but shows what the
+          facility's time is worth) comes AFTER the lab and manual discounts and applies to every
+          line: staff time, time-billed and per-unit instruments alike. It is a percent of what is
+          left once the lab and manual discounts are taken off:
+            categoryDiscountAmt = (subtotal - lab and manual discount) x categoryPct / 100
+          so at 100 percent nothing is left, and the overhead and the tax below are worked out on
+          nothing, which makes the whole booking 0. At 0 percent (every booking before this
+          existed, every category without a default discount, and a booking where an admin
+          revoked it) it takes nothing off and every figure is exactly what it was.
        5. What's left after the discount then has ONE overhead percentage added on top of it — the
           lab/group's assigned pricing tier when it has one, or (no tier assigned) the legacy
           Internal+External overhead sum, resolved by the CALLER via DB.resolveOverheadForOrg
@@ -832,7 +841,7 @@
   // 100 to get this factor, but computeBookingBOM must never trust its inputs.
   function clampFactor(n) { return Math.min(1, Math.max(0, Number(n) || 0)); }
 
-  function computeBookingBOM({ start, end, instruments, staff, groupPct, manualPct, rates, staffPctFactor }) {
+  function computeBookingBOM({ start, end, instruments, staff, groupPct, manualPct, rates, staffPctFactor, categoryPct }) {
     const bookingHours = hoursBetween(start, end);
     // Item 8 (second review): overheadPct was floored at 0 but never capped — a corrupted/mistyped
     // overhead rate above 100% silently inflated every "before tax" figure with no ceiling. Capped
@@ -842,6 +851,8 @@
     const pctFactor = staffPctFactor == null ? 1 : clampFactor(staffPctFactor);
     const safeGroupPct = clampPct(groupPct);
     const safeManualPct = clampPct(manualPct);
+    // The category discount percent (0-100; omitted = 0, so every caller that predates it is unaffected).
+    const safeCategoryPct = clampPct(categoryPct);
 
     // Each line is rounded to 2 decimal places (round2) below because that rounded figure is what
     // actually gets stored per-line and shown to the user — instrTime/instrAmount/staffTotal MUST
@@ -872,7 +883,9 @@
     const subtotal = instrTime + instrAmount + staffTotal;
     const discPct = Math.min(100, safeGroupPct + safeManualPct);
     const discountAmt = instrTime * (discPct / 100);
-    const afterDiscount = subtotal - discountAmt;
+    // 4b above: the category discount, on everything the lab and manual discounts left.
+    const categoryDiscountAmt = (subtotal - discountAmt) * (safeCategoryPct / 100);
+    const afterDiscount = subtotal - discountAmt - categoryDiscountAmt;
     const overheadAmt = afterDiscount * (overheadPct / 100);
     const beforeTax = afterDiscount + overheadAmt;
     const taxAmt = beforeTax * (taxPct / 100);
@@ -881,7 +894,8 @@
     return {
       bookingHours, instrumentLines, staffLines,
       instrTime: round2(instrTime), instrAmount: round2(instrAmount), staffTotal: round2(staffTotal), subtotal: round2(subtotal),
-      groupPct: safeGroupPct, manualPct: safeManualPct, discPct, discountAmt: round2(discountAmt), afterDiscount: round2(afterDiscount),
+      groupPct: safeGroupPct, manualPct: safeManualPct, discPct, discountAmt: round2(discountAmt),
+      categoryPct: safeCategoryPct, categoryDiscountAmt: round2(categoryDiscountAmt), afterDiscount: round2(afterDiscount),
       overheadPct, overheadAmt: round2(overheadAmt), beforeTax: round2(beforeTax), taxPct, taxAmt: round2(taxAmt), total: round2(total), staffPctFactor: pctFactor
     };
   }
@@ -890,7 +904,7 @@
      stays put unless a PRICED input actually changed). Pure and DOM-free on purpose — the real
      bookingEditSave in app.js reads its two DOM-bound snapshots and hands them here, so this exact
      decision is what test/unit exercises without needing a modal. `before`/`after` are plain
-     {start, end, manualPct, groupPct, category, groupOrg, instruments:[{id,amount}], staff:[{id,start,end}]}
+     {start, end, manualPct, groupPct, categoryPct, category, groupOrg, instruments:[{id,amount}], staff:[{id,start,end}]}
      objects; instrument/staff order never matters (both signatures sort by id first). */
   function instrumentsPriceSig(list) {
     return (list || []).slice().sort((a, b) => a.id - b.id)
@@ -906,6 +920,7 @@
     if ((before.end || '') !== (after.end || '')) return true;
     if (round2(before.manualPct) !== round2(after.manualPct)) return true;
     if (round2(before.groupPct) !== round2(after.groupPct)) return true;
+    if (round2(before.categoryPct) !== round2(after.categoryPct)) return true;
     if ((before.category || '') !== (after.category || '')) return true;
     if ((before.groupOrg || '') !== (after.groupOrg || '')) return true;
     if (instrumentsPriceSig(before.instruments) !== instrumentsPriceSig(after.instruments)) return true;

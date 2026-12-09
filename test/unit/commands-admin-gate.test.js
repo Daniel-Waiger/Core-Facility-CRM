@@ -80,7 +80,9 @@ const GATED = {
   'projects.archive':       { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.liveProject }) },
   'projects.restore':       { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.archivedProject }) },
   'projects.duplicate':     { invalid: () => ({ id: 999 }), valid: () => ({ id: ids.liveProject }) },
-  'lists.add':              { invalid: () => ({ name: 'modality', value: '' }), valid: () => ({ name: 'modality', value: 'Cryo-EM' }) }
+  'lists.add':              { invalid: () => ({ name: 'modality', value: '' }), valid: () => ({ name: 'modality', value: 'Cryo-EM' }) },
+  'categories.update':      { invalid: () => ({ category: 'no such category' }), valid: () => ({ category: 'consult', defaultDiscountPct: 100 }) },
+  'categories.updateAll':   { invalid: () => ({ categories: [{ category: 'no such category' }] }), valid: () => ({ categories: [{ category: 'consult', defaultDiscountPct: 100 }] }) }
 };
 
 // What a grant, a training record and a service entry need to exist, so `valid` inputs are real.

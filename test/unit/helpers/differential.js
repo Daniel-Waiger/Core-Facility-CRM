@@ -412,6 +412,8 @@ const STEERED_REQUESTS = [
   ['lists.get', {}],
   ['lists.get', { name: 'labs' }],
   ['lists.get', { name: 'booking-category' }],
+  ['categories.get', {}],
+  ['categories.get', { category: 'consult' }],
   ['facility.now', {}]
 ];
 

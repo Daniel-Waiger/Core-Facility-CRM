@@ -3,6 +3,25 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.20.0] — 2026-12-09
+
+### Added
+- **Service entries bill staff time like a booking's staff line (issue #72).** An entry with a staff member and the unit "hour" is billed per hour or any part of an hour (0.4 h bills 1 h, 1.1 h bills 2 h), rounded per entry. The hours worked and the hours billed are both kept and shown ("worked 0.4 h · billed 1 h") in the service entry dialog, on the Project Costs card and on the Reports screen. Every spreadsheet of service entries gets a Billed Hours column, and the DOCX and PDF reports show the hours beside the quantity.
+  - **Bill Exact Hours** on a service entry (Admin Mode, like every service entry change) bills that entry's hours exactly as worked.
+  - The assistant can ask `serviceEntries.price` for an entry's figures, and `serviceEntries.create`, `update` and `list` return the hours worked and the hours billed.
+- **Booking categories can have a default discount (issue #71)**, set on the Category Billing card in Settings. A brand-new database gives consult 100%: a consult is free, and its bill still shows the full value of the facility's time, with the discount on its own "Category discount" line after the lab and manual discounts. Overhead and tax are worked out on what remains.
+  - **An existing installation starts with no default discount.** To make consults free, turn on Admin Mode, open Settings → Category Billing, type 100 in Default Discount % on the consult row and click Save Category Billing. Only bookings created, or moved into consult, afterwards are free.
+  - A default discount covers instrument time as well as staff time, and anyone can choose a booking's category (an open question for the owner).
+  - In Admin Mode the booking dialog can revoke a category discount on one booking (write the reason in the notes) or apply it again.
+  - New assistant commands `categories.get` and `categories.update`; the second needs Admin Mode.
+  - The Reports screen (Projects & Groups: Gross Value and Given Free per project and per lab), the XLSX, DOCX and PDF exports and the Project Costs card show the gross value and the value given free. Both are before overhead and tax. A service entry's gross value is its total (its billed hours times its rate for staff time in hours).
+
+### Changed
+- **An existing service entry keeps its saved total** until its quantity, rate, staff member (added or removed), unit (to or from hour) or Bill Exact Hours changes. Saved bookings keep their totals too.
+- A cancelled service entry also locks Bill Exact Hours and any edit that would switch the hour rule (a staff member added or removed, the unit changed to or from hour), along with its quantity and rate.
+- The Category Billing card now saves all its rows together: if one row is refused, nothing is saved. Its changes are recorded in the change history. Clear All Data still leaves the Category Billing settings alone.
+- The assistant's approval dialog shows a service entry's billed hours beside its total, and a booking's or a category's discount like its other priced values.
+
 ## [1.19.1] — 2026-12-09
 
 ### Fixed

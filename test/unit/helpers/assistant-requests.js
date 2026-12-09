@@ -47,6 +47,7 @@ const REQUEST = {
   'bookings.create': { title: 'New Run', date: '2027-03-05' },
   'bookings.reinstate': { id: 2 },
   'bookings.update': { id: 1, title: 'Future Run Edited' },
+  'categories.update': { category: 'consult', defaultDiscountPct: 50 },
   'customFields.create': { projectId: 1, key: 'Stain', value: 'DAPI' },
   'customFields.delete': { id: 1 },
   'customFields.update': { id: 1, value: 'C-flat' },
@@ -183,7 +184,10 @@ const SIDE_EFFECTS = [
   ['milestones.delete', { id: 1 }],
   ['training.create', { personId: 4, instrumentId: 3 }],
   ['lists.add', { name: 'modality', value: 'Cryo-EM' }],           // a new row on the list
-  ['lists.add', { name: 'service-unit', value: 'DAY' }]            // a built-in the facility hid is shown again, not added twice
+  ['lists.add', { name: 'service-unit', value: 'DAY' }],           // a built-in the facility hid is shown again, not added twice
+  ['categories.update', { category: 'consult', defaultDiscountPct: 100, staffPct: 40 }],   // issue #71: a category's billing policy
+  ['bookings.update', { id: 1, categoryDiscount: 'revoke' }],      // issue #71: the category discount taken off one booking
+  ['bookings.update', { id: 1, categoryDiscount: 'apply' }]
 ];
 
 module.exports = { SEED, REQUEST, EXTRAS, TABLE, SIDE_SETUP, SIDE_EFFECTS, DAY };

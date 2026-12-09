@@ -45,18 +45,22 @@ describe('connector/tools.json', () => {
     const all = Commands.list().map((c) => c.name);
     const offered = Commands.list({ assistant: true }).map((c) => c.name);
     const internal = all.filter((n) => !offered.includes(n));
-    assert.deepEqual(internal, ['security.flags']);
+    // security.flags (a lookup only Admin Mode reads) and categories.updateAll (the Settings card's all-or-nothing save, issue #71).
+    assert.deepEqual(internal, ['categories.updateAll', 'security.flags']);
     const snapshot = JSON.parse(fs.readFileSync(OUT, 'utf8')).map((c) => c.name);
-    assert.ok(!snapshot.includes('security.flags'), 'tools.json must not carry it');
-    assert.ok(!loadTools().tools.some((t) => t.name === mcpName('security.flags')), 'the helper must not serve it');
-    // ...and it does not exist for an outside caller even if the helper were asked for it by name, with or without Admin Mode, with or
-    // without contact details, and with a person to ask: nothing is read, nobody is asked.
     let asked = 0;
-    for (const trusted of [{ admin: false }, { admin: true }, { admin: true, contacts: true }, { admin: true, approve: async () => { asked++; return true; } }]) {
-      const res = await Commands.runExternal('security.flags', {}, {}, trusted);
-      assert.equal(res.ok, false);
-      assert.equal(res.errors[0].code, 'unknown-command', JSON.stringify(trusted));
-      assert.equal(res.data, undefined);
+    for (const name of internal) {
+      assert.ok(!snapshot.includes(name), `tools.json must not carry ${name}`);
+      assert.ok(!loadTools().tools.some((t) => t.name === mcpName(name)), `the helper must not serve ${name}`);
+      // ...and it does not exist for an outside caller even if the helper were asked for it by name, with or without Admin Mode, with or
+      // without contact details, and with a person to ask: nothing is read, nothing is written, nobody is asked.
+      const input = name === 'categories.updateAll' ? { categories: [{ category: 'consult', defaultDiscountPct: 0 }] } : {};
+      for (const trusted of [{ admin: false }, { admin: true }, { admin: true, contacts: true }, { admin: true, approve: async () => { asked++; return true; } }]) {
+        const res = await Commands.runExternal(name, input, {}, trusted);
+        assert.equal(res.ok, false);
+        assert.equal(res.errors[0].code, 'unknown-command', name + ' ' + JSON.stringify(trusted));
+        assert.equal(res.data, undefined);
+      }
     }
     assert.equal(asked, 0);
   });

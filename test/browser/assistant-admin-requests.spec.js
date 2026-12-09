@@ -132,8 +132,16 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       assert.deepEqual(CHANGES.filter((n) => !REQUEST[n]), [], 'these changes have no row in REQUEST: add what a good request looks like');
       assert.deepEqual(Object.keys(REQUEST).filter((n) => !CHANGES.includes(n)), [], 'REQUEST names a command that does not exist');
       assert.ok(CHANGES.length >= 38);
-      // The ruling's own list of what needs Admin Mode is the unit tests' one.
-      ADMIN_COMMANDS.forEach((n) => assert.ok(CHANGES.includes(n), n));
+      // The ruling's own list of what needs Admin Mode is the unit tests' one. The one it holds that is not offered is internal
+      // (categories.updateAll, the Settings card's save, issue #71): it is unknown to the assistant, by name too.
+      const offered = ADMIN_COMMANDS.filter((n) => CHANGES.includes(n));
+      assert.deepEqual(ADMIN_COMMANDS.filter((n) => !offered.includes(n)), ['categories.updateAll']);
+      const f = await make({});
+      await connect(f);
+      await grant();
+      const res = await ask(f, 'categories.updateAll', { categories: [{ category: 'consult', defaultDiscountPct: 0 }] });
+      assert.equal(res.errors[0].code, 'unknown-command');
+      assert.equal(await modalCount(), 0);
     });
 
     test('a dry run of every change writes nothing and shows no dialog', async () => {
@@ -377,6 +385,42 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       // The percent the command leaves is read from the saved booking: "revoke" is what was typed, 0 is what is stored.
       assert.deepEqual(d.pairs.groupDiscount, [['Typed', 'revoke'], ['Will Be', '0 percent group discount, as saved with this booking'], ['Now', '10 percent group discount, as saved with this booking']]);
       assert.ok(!/Current value not shown/.test(d.text));
+      await no();
+      await answer(f, id);
+    });
+
+    test('bookings.update with categoryDiscount (issue #71): an instruction, read as one; revoking a discount the booking does not have says nothing changes', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      // Meeting 1 was saved before the category discount existed: it holds none.
+      let id = send(f, 'bookings.update', { id: 1, categoryDiscount: 'revoke' });
+      await dialog();
+      let d = await view();
+      assert.deepEqual(d.pairs.categoryDiscount, [['Typed', 'revoke'], ['Will Be', '0 percent category discount, as saved with this booking'], ['Now', '0 percent category discount, as saved with this booking']]);
+      assert.ok(d.text.includes('The booking already has this percent, so this instruction changes nothing.'), d.text);
+      assert.ok(!d.text.includes('What is stored is not what was typed'), d.text);
+      assert.ok(d.text.includes('Nothing will change.'), d.text);
+      await no();
+      await answer(f, id);
+
+      // The same reading for a lab's discount revoked on a booking that has none.
+      id = send(f, 'bookings.update', { id: 1, groupDiscount: 'revoke' });
+      await dialog();
+      d = await view();
+      assert.ok(d.text.includes('The booking already has this percent, so this instruction changes nothing.'), d.text);
+      assert.ok(!d.text.includes('What is stored is not what was typed'), d.text);
+      await no();
+      await answer(f, id);
+
+      // A real change reads as an instruction with the percent it leaves.
+      await seedMore("UPDATE category_policies SET default_discount_pct=100 WHERE category='consult'");
+      id = send(f, 'bookings.update', { id: 1, categoryDiscount: 'apply' });
+      await dialog();
+      d = await view();
+      assert.deepEqual(d.pairs.categoryDiscount, [['Typed', 'apply'], ['Will Be', '100 percent category discount, as saved with this booking'], ['Now', '0 percent category discount, as saved with this booking']]);
+      assert.ok(d.text.includes('Typed is an instruction; Will Be is the percent it leaves on this booking.'), d.text);
       await no();
       await answer(f, id);
     });
@@ -1515,7 +1559,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
     /* ---- the property: every table the request changed is in the dialog */
 
     // Which tables the request's own fields (read back, in "What Was Asked") already cover: the test's own short list, not the app's.
-    const PRIMARY = { bookings: 'meetings', projects: 'projects', people: 'people', instruments: 'instruments', grants: 'grants', milestones: 'milestones', serviceEntries: 'service_entries', training: 'person_instrument_training', outputs: 'project_outputs', customFields: 'kv' };
+    const PRIMARY = { bookings: 'meetings', projects: 'projects', people: 'people', instruments: 'instruments', grants: 'grants', milestones: 'milestones', serviceEntries: 'service_entries', training: 'person_instrument_training', outputs: 'project_outputs', customFields: 'kv', categories: 'category_policies' };
     const LISTS = { attendeeIds: 'meeting_people', staff: 'meeting_staff', supervisorIds: 'instrument_staff', userIds: 'grant_users', ownerIds: 'milestone_owners', tierRates: 'instrument_tier_rates' };
     const shownByFields = (name, input) => {
       const domain = name.split('.')[0];
@@ -1925,7 +1969,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await connect(f);
       await grant();
       const domains = [...new Set(CHANGES.map((n) => n.split('.')[0]))].sort();
-      assert.deepEqual(domains, ['bookings', 'customFields', 'grants', 'instruments', 'lists', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
+      // categories (issue #71): categories.update needs Admin Mode (h.admin first, commands-admin-gate.test.js); categories.get is an open lookup.
+      assert.deepEqual(domains, ['bookings', 'categories', 'customFields', 'grants', 'instruments', 'lists', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
       assert.deepEqual(TOOLS.filter((t) => !CHANGES.includes(t.name)).every((t) => t.readOnly), true);
       for (const name of ['settings.save', 'backup.restore', 'data.clear', 'lists.remove', 'lists.rename', 'organizations.rename', 'security.flags', 'files.delete']) {
         const res = await ask(f, name, {});

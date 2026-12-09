@@ -464,7 +464,9 @@ describe('the Bookings commands on their own', () => {
         id: 1, project_id: ids.live, grant_id: ids.grant, title: 'Live imaging', date: FUTURE, start_time: '09:00', end_time: '11:30',
         attendees: 'Alice, Eve', link: '', category: 'consult', tags: 'live, Confocal', note: 'Bring samples on ice', actions: 'Send data',
         discount_pct: 0, group_org: 'Bio Lab', group_discount_pct: 10, subtotal: 675, total_before_tax: m.total_before_tax, total_cost: m.total_cost,
-        is_cancelled: 0, cancelled_at: '', billing_retained: 0, tier_id: ids.tier, tier_overhead_pct: 15, category_staff_pct: 50
+        is_cancelled: 0, cancelled_at: '', billing_retained: 0, tier_id: ids.tier, tier_overhead_pct: 15, category_staff_pct: 50,
+        // Issue #71: the category discount is snapshotted too (this file's consult policy has none).
+        category_discount_pct: 0, category_discount_amt: 0
       });
       // (675 − 10% of 450) × 1.15 = 724.5; × 1.08 = 782.46
       assert.deepEqual([m.total_before_tax, m.total_cost], [724.5, 782.46]);
@@ -473,7 +475,7 @@ describe('the Bookings commands on their own', () => {
         inst: [{ instrument_id: ids.scope, amount: 0, line_cost: 450 }, { instrument_id: ids.prep, amount: 4, line_cost: 60 }],
         staff: [{ person_id: ids.sam, start_time: '', end_time: '', line_cost: 135 }, { person_id: ids.dana, start_time: '09:30', end_time: '10:30', line_cost: 30 }]
       });
-      assert.deepEqual(res.data, { ids: [1], dates: [FUTURE], subtotal: 675, totalBeforeTax: 724.5, total: 782.46, groupOrg: 'Bio Lab', groupPct: 10 });
+      assert.deepEqual(res.data, { ids: [1], dates: [FUTURE], subtotal: 675, totalBeforeTax: 724.5, total: 782.46, groupOrg: 'Bio Lab', groupPct: 10, categoryPct: 0 });
       assert.deepEqual(DB.vocabList('BOOKING_TAG'), ['Confocal', 'live']);
     });
 

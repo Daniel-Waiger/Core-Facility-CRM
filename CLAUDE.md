@@ -89,7 +89,8 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   bookings, projects, milestones, instruments, training, grants, service entries, custom fields
   and research outputs. `commands-people`, `-bookings`, `-projects` (projects and milestones),
   `-instruments` (instruments and training), `-grants` (grants and service entries), `-outputs`
-  (custom fields and research outputs), `-lists` (adding a term to a managed list: `lists.add`, 1.18.0) and `-queries` (read-only lookups). They touch no page.
+  (custom fields and research outputs), `-lists` (adding a term to a managed list: `lists.add`, 1.18.0), `-categories` (a booking category's billing policy: `categories.get`,
+  `categories.update`, issue #71) and `-queries` (read-only lookups). They touch no page.
 - `js/app.js` — routing, the central action dispatcher, and the dialogs: each reads its fields,
   calls a command through `runCommand`, and shows what comes back (by far the largest file;
   organized into commented sections per entity — Projects, Milestones, People, Instruments,
@@ -138,7 +139,8 @@ that carries it out, for people, bookings, projects, milestones, instruments, tr
 service entries, custom fields and research outputs, lives in a command** in
 `js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
 is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
-tiers, category billing, the two cancellation rules, group discounts, the Assistant Connection card's own settings), including
+tiers, the two cancellation rules, group discounts, the Assistant Connection card's own settings; the Category Billing card saves through
+`categories.update` since issue #71), including
 `DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
 and the Lab / Group and Department "Add New" saves (`listAddSave`, which still call `DB.addVocab`; the managed lists' "+ Add New" and the Settings Lists card go through `lists.add` since 1.18.0, and a list term can still not be removed or renamed from anywhere); and a project's files (`fSave`, `deleteFile`
@@ -180,7 +182,7 @@ level the app will use when users are managed later. It is held in three places,
    `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
    approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
    ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
-   `serviceEntries.*`, `lists.add` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `serviceEntries.*`, `lists.add`, `categories.update` and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
    **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
@@ -190,7 +192,8 @@ level the app will use when users are managed later. It is held in three places,
    read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test and is
    defined `internal: true`: `Commands.list({ assistant: true })`, and with it `connector/tools.json`,
    leaves it out, and `runExternal` answers it as an unknown command, by name too, whatever Admin Mode
-   the assistant is granted (ruling A2 keeps it closed).
+   the assistant is granted (ruling A2 keeps it closed). The one other `internal` command is `categories.updateAll` (the Settings
+   Category Billing card's all-or-nothing save, Admin Mode; the assistant uses `categories.update` one category at a time).
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
    list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
@@ -819,8 +822,8 @@ are a courtesy to it.
   command is refused `admin-required` at the first dry run, with no dialog, in one fixed sentence that says how a
   person allows it (`SAYS['admin-required']`).
 - **What it can then request**: every command in `Commands.list({ assistant: true })`. The gated ones (`people.*`,
-  `instruments.*`, `training.*`, `grants.*`, `serviceEntries.*`, `projects.create|archive|restore|duplicate`) and
-  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount,
+  `instruments.*`, `training.*`, `grants.*`, `serviceEntries.*`, `categories.update`, `projects.create|archive|restore|duplicate`) and
+  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount or a category's (`categoryDiscount`),
   waiving a started booking's charge through `billing`, B17 moves, lowering a started booking's total). What
   stays closed is everything that is not a command (Settings, Restore Backup, Clear All Data, list terms,
   renames, files) and `security.flags`, which `runExternal` answers as an unknown command even by name.
@@ -1270,6 +1273,24 @@ always drops and after-start always keeps; that was only the factory default.)
   (an older shape stays editable). `serviceEntries.price` resolves the unit with `editedUnit` / `entryUnit`, as Save does, and the
   dialog shows a refusal in its hours line with the field marked. `serviceEntries.list` returns `billedHours` and `exactHours`.
   The approval dialog shows Billed Hours beside the total (`TOTALS` in `bridge.js`, an `'hours'` row). The DEFAULTS are listed under S5 in `rulings.md`.
+
+### The category default discount (issue #71): a free consult that still shows its cost
+
+`category_policies.default_discount_pct` (0-100, Settings Category Billing card, which saves every changed row in ONE command, `categories.updateAll` (internal, Admin Mode,
+all or nothing, each row a `categories.update` step); the assistant uses `categories.update`. Only a database this version CREATES seeds consult
+at 100: an upgraded one, an old backup and a database without the table get 0, and Clear All Data does not touch the policies) is applied by `UI.computeBookingBOM` as its own step AFTER the lab and manual discount: `categoryDiscountAmt =
+(subtotal - lab/manual discount) * categoryPct / 100`, on every line (staff, time and per-unit instruments), then overhead and tax on what is
+left, so a 100 percent consult totals 0. The booking stores the percent and the amount (`meetings.category_discount_pct`,
+`category_discount_amt`; NULL on a booking saved before, read as 0) and keeps them like its other priced inputs (B12): `derivePercents` in
+`js/commands-bookings.js` takes the category's default on create and when the category changes, 0 for `categoryDiscount: 'revoke'`, the
+default for `'apply'` (both `h.admin`, the `groupDiscount` pattern; B11 locks them on a cancelled booking), and the stored percent otherwise,
+so an unrelated re-price never makes an old consult free. `bookings.price` returns `categoryPct`, `categoryDiscountAmt` and
+`standingCategoryPct`; the dialog draws the "Category discount" line and Revoke / Apply (`bom-category-revoke` / `bom-category-apply`, shown in
+Admin Mode only). Reports (`computeProjectRows`: `gross`, `givenFree`; `computeBookingRows`: `gross`, `categoryDiscount`), the exports and
+Project Costs show the gross value and what was given free (stored amounts, under the money rule). Gross and given free are BEFORE overhead and tax (the headings say so).
+Open question Q1 for the owner (section 7 of `rulings.md`, pinned as built by a test): without Admin Mode anyone can pick a discounted category
+for an instrument booking and its instrument time is discounted too. The rulings and their DEFAULTs are section 7
+of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20).
 
 ### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)
 

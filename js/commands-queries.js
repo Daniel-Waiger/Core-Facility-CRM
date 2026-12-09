@@ -760,7 +760,7 @@
   const ENTITIES = {
     people: 'people', instruments: 'instruments', training: 'person_instrument_training', projects: 'projects',
     milestones: 'milestones', bookings: 'meetings', grants: 'grants', serviceEntries: 'service_entries',
-    customFields: 'kv', outputs: 'project_outputs'
+    customFields: 'kv', outputs: 'project_outputs', categories: 'category_policies'
   };
   const ENTITY_WORDS = Object.keys(ENTITIES).reduce((map, word) => { map[ENTITIES[word]] = word; return map; }, {});
 
@@ -770,7 +770,7 @@
     // Who made a change, by which command, to which kind of record: words the code writes (the change history holds them, but they are not a record's text).
     // Only the words themselves: a row whose actor, command or entity is anything else (a restored backup can hold any text there) is stored text.
     assistantFixed: { actor: ['ui', 'ai'], command: () => Commands.list().map((c) => c.name), entity: () => Object.keys(ENTITIES).concat(Object.values(ENTITIES), ['']) },
-    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
+    description: 'The most recent changes made to the facility\'s records, newest first: when, who made it (actor "ui" = a person in the app, "ai" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer "what changed", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility\'s local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as "people.create"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs, categories) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people\'s emails, phone numbers and IDs in them read "[hidden]" unless the person has allowed the assistant to see contact details in the app\'s Settings.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',

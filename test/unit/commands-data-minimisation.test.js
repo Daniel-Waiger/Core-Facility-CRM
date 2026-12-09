@@ -100,6 +100,7 @@ const SAMPLES = {
   'bookings.conflicts': { date: '2026-06-10', start: '09:00', end: '10:00' },
   'bookings.get': { id: 1 },
   'bookings.list': { from: '2026-06-01', to: '2026-06-30', includeCancelled: true },
+  'categories.get': {},
   'bookings.price': { title: 'Price check', date: '2026-06-10', start: '09:00', end: '10:00', note: 'write to alice.levi@lab-example.org' },
   'changes.list': { includeInput: true },
   'facility.now': {},
@@ -123,7 +124,8 @@ const MORE = [
   ['people.get', { id: 2 }], ['people.get', { id: 3 }], ['people.get', { id: 4 }],
   ['projects.get', { id: 1, from: '2026-01-01', to: '2026-12-31' }],
   ['changes.list', {}], ['changes.list', { actor: 'ui', includeInput: true }],
-  ['lists.get', { name: 'person-position' }], ['lists.get', {}]
+  ['lists.get', { name: 'person-position' }], ['lists.get', {}],
+  ['categories.get', { category: 'consult' }]
 ];
 
 /* ================================================================ every lookup */

@@ -107,7 +107,7 @@
   {
     "name": "bookings.create",
     "title": "New Booking",
-    "description": "Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility's current rates and saved with the booking; the lab's standing group discount applies automatically. Refuses a slot that clashes with another booking or breaks an instrument's booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking's id; data.ids lists every booking created.",
+    "description": "Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility's current rates and saved with the booking; the lab's standing group discount and the category's default discount (for example a free consult) apply automatically. Refuses a slot that clashes with another booking or breaks an instrument's booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking's id; data.ids lists every booking created.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -249,6 +249,14 @@
           ],
           "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
         },
+        "categoryDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the booking category's default discount from this booking, so it bills normally (say why in the note); \"apply\" puts the category's current default discount back. Omit to keep the usual rule: a new booking gets its category's default discount (categories.get), an edit keeps the category discount it was saved with unless the category changes. The category discount comes after the lab's and the manual discount and applies to every line, staff time included; overhead and tax follow it, so a booking discounted 100 percent totals 0."
+        },
         "repeatWeeks": {
           "type": "integer",
           "description": "Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil."
@@ -348,7 +356,7 @@
   {
     "name": "bookings.price",
     "title": "Price Booking",
-    "description": "Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab's group discount and any manual discount, overhead (from the lab's pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking's saved total unchanged (nothing that affects price changed) or re-price it at today's rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today's rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member's billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.",
+    "description": "Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal (the gross value of the session), the lab's group discount and any manual discount, the booking category's discount (`categoryPct`, `categoryDiscountAmt`), overhead (from the lab's pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking's saved total unchanged (nothing that affects price changed) or re-price it at today's rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today's rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member's billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.",
     "readOnly": true,
     "destructive": false,
     "inputSchema": {
@@ -494,6 +502,14 @@
           ],
           "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
         },
+        "categoryDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the booking category's default discount from this booking, so it bills normally (say why in the note); \"apply\" puts the category's current default discount back. Omit to keep the usual rule: a new booking gets its category's default discount (categories.get), an edit keeps the category discount it was saved with unless the category changes. The category discount comes after the lab's and the manual discount and applies to every line, staff time included; overhead and tax follow it, so a booking discounted 100 percent totals 0."
+        },
         "repeatWeeks": {
           "type": "integer",
           "description": "Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil."
@@ -533,7 +549,7 @@
   {
     "name": "bookings.update",
     "title": "Edit Booking",
-    "description": "Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking's whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today's rates. Changing the lab applies the new lab's standing discount. A re-price keeps the booking's saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount), and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change. A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is refused with `stored-time-invalid`, which names the time to type.",
+    "description": "Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking's whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, any discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today's rates. Changing the lab applies the new lab's standing discount, and changing the category applies the new category's default discount. A re-price keeps the booking's saved discount percents (unless the lab, the category or the discount itself is changed); a booking saved before category discounts existed has none, and keeps none when re-priced, unless the category changes or Admin Mode applies it. A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts (the category discount included) cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount), and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change. A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is refused with `stored-time-invalid`, which names the time to type.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
@@ -678,6 +694,14 @@
             "revoke"
           ],
           "description": "Admin Mode only. \"revoke\" removes the lab's group discount from this booking; \"apply\" puts the lab's current standing discount back. Omit to keep the usual rule: a new booking gets the lab's standing discount, an edit keeps the discount it was saved with unless the lab changes."
+        },
+        "categoryDiscount": {
+          "type": "string",
+          "enum": [
+            "apply",
+            "revoke"
+          ],
+          "description": "Admin Mode only. \"revoke\" removes the booking category's default discount from this booking, so it bills normally (say why in the note); \"apply\" puts the category's current default discount back. Omit to keep the usual rule: a new booking gets its category's default discount (categories.get), an edit keeps the category discount it was saved with unless the category changes. The category discount comes after the lab's and the manual discount and applies to every line, staff time included; overhead and tax follow it, so a booking discounted 100 percent totals 0."
         }
       },
       "required": [
@@ -687,9 +711,63 @@
     }
   },
   {
+    "name": "categories.get",
+    "title": "Get Category Billing",
+    "description": "The billing policy of every booking category (the categories of lists.get \"booking-category\"), or of one when `category` is sent: `staffPct`, the percent of a facility staff member's hourly rate the category bills (`billedStaffPct` is the percent actually billed: training can follow the assisted session's percent, `followAssisted`); `requiresStaff`, whether a booking in it needs a facility staff member; and `defaultDiscountPct`, the category's default discount, which a new booking in that category gets on every line (staff time and instruments, after the lab's and the manual discount; overhead and tax follow it, so 100 means the booking is free while still showing what it is worth). A booking keeps the discount it was saved with; an admin can revoke it on one booking (bookings.update `categoryDiscount`). Change a policy with categories.update.",
+    "readOnly": true,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "One category, exactly as lists.get \"booking-category\" gives it. Leave out for every category."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "categories.update",
+    "title": "Edit Category Billing",
+    "description": "Change one booking category's billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member's hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session's staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time and instruments alike; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.",
+    "readOnly": false,
+    "destructive": false,
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "category": {
+          "type": "string",
+          "description": "The category, exactly as lists.get \"booking-category\" gives it."
+        },
+        "staffPct": {
+          "type": "number",
+          "description": "Percent of a facility staff member's hourly rate this category bills, 0-100."
+        },
+        "requiresStaff": {
+          "type": "boolean",
+          "description": "True when a booking in this category needs a facility staff member."
+        },
+        "followAssisted": {
+          "type": "boolean",
+          "description": "Training only: true to bill staff time at the assisted session's percent instead of its own."
+        },
+        "defaultDiscountPct": {
+          "type": "number",
+          "description": "The category's default discount percent, 0-100, taken off every line of a new booking in it (after the lab's and the manual discount)."
+        }
+      },
+      "required": [
+        "category"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "changes.list",
     "title": "Recent Changes",
-    "description": "The most recent changes made to the facility's records, newest first: when, who made it (actor \"ui\" = a person in the app, \"ai\" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer \"what changed\", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility's local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as \"people.create\"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people's emails, phone numbers and IDs in them read \"[hidden]\" unless the person has allowed the assistant to see contact details in the app's Settings. The result says total (how many match), truncated (true when more remain after this page) and offset.",
+    "description": "The most recent changes made to the facility's records, newest first: when, who made it (actor \"ui\" = a person in the app, \"ai\" = the assistant), which command, which kind of record (entity) and its id (entityId), and a one-line summary. Use it to answer \"what changed\", to check that something you did was recorded, or to find the id of a record just created. Each change also gives localDay and localTime (when it was made, in the facility's local time zone); since and until (days included) filter on that local day. Filter by actor, by command (a real command name such as \"people.create\"), by entity (people, instruments, training, projects, milestones, bookings, grants, serviceEntries, customFields, outputs, categories) or by entityId. The details that were sent with each change can include emails, phone numbers and note text, so they are left out unless includeInput is true; people's emails, phone numbers and IDs in them read \"[hidden]\" unless the person has allowed the assistant to see contact details in the app's Settings. The result says total (how many match), truncated (true when more remain after this page) and offset.",
     "readOnly": true,
     "destructive": false,
     "inputSchema": {
@@ -731,7 +809,8 @@
             "grants",
             "serviceEntries",
             "customFields",
-            "outputs"
+            "outputs",
+            "categories"
           ],
           "description": "Only changes to this kind of record."
         },
