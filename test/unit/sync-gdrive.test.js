@@ -768,18 +768,20 @@ describe('a large upload carries on where it stopped (review 2, finding 2)', () 
 
   test('after signing in to ANOTHER Google account an upload is begun again, never carried on into the first account\'s folder', async () => {
     const tokens = new Map([['tok-a', Date.now() + 3600 * 1000], ['tok-b', Date.now() + 3600 * 1000]]);
-    const g = fakeGoogle({ tokens, accounts: (t) => ({ permissionId: t === 'tok-b' ? 'PID-B' : 'PID-A' }) });
-    g.fail('piece', { network: true }, 1);
-    g.fail('status', { network: true }, 1000);
+    // Two pieces arrive under account A, then the connection drops (Google is known to hold bytes: carrying on would be possible).
+    let drop = true;
+    const g = fakeGoogle({ tokens, accounts: (t) => ({ permissionId: t === 'tok-b' ? 'PID-B' : 'PID-A' }), onPiece: ({ s }) => (drop && s && s.got >= 2 * PIECE ? { network: true } : null) });
     const { a, session, G } = rigGoogle(g, { token: 'tok-a' });
     await assert.rejects(a.put('file-big', BIG()));
     assert.equal(G.remembered(), 1);
-    g.failures.length = 0;
+    drop = false;
     g.fail('list', { status: 401, reason: 'authError' });
     await assert.rejects(a.list(''), (e) => e.kind === 'auth');   // the sign-in ran out; Reconnect picks the other account
     putToken(session, 'tok-b');
+    const before = g.requests.length;
     assert.ok(await a.put('file-big', BIG()));
     assert.equal(g.starts, 2, 'begun again under the other account');
+    assert.ok(!g.requests.slice(before).some((r) => r.op === 'status'), 'the first account\'s session was not even asked');
   });
 
   test('signing out forgets every remembered upload', async () => {
@@ -918,6 +920,14 @@ describe('every request ends (review 2, finding 3)', () => {
     const { a } = rigGoogle(g, { timing: { requestTimeoutMs: 50 } });
     await assert.rejects(a.list(''), (e) => e.kind === 'offline' && e.code === 'timeout');
     assert.equal((await a.list('')).length, 2);
+  });
+
+  test('a body that ignores the abort is still given up at the time limit (the read is raced against it)', async () => {
+    const fetch = async () => ({ status: 200, headers: { get: () => null }, json: () => new Promise(() => {}), body: null });
+    const { a } = rigGoogle({ fetch, XHR: null }, { timing: { requestTimeoutMs: 50 } });
+    const p = a.list('');
+    assert.equal(await settles(p, 1500), 'rejected');
+    await assert.rejects(p, (e) => e.kind === 'offline' && e.code === 'timeout');
   });
 
   test('account() ends (null) when the answer\'s text never arrives', async () => {
