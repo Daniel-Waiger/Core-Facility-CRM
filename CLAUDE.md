@@ -1085,8 +1085,16 @@ answer carries a CORS header, so no web page can use it; **only a command in the
 change); the holder makes the answer text and scrubs the pairing code and remote key from it (`createScrub`), and the passing copy scrubs again; **a call is
 never sent twice**: while nothing was sent (`unsent`: the holder is gone or foreign) the copy may take the port and serve the call itself or pass it to the
 new holder once, but once it has left, a broken connection is `lost` (the `LOST` sentence), because the tab may have made the change; a withdrawn call
-destroys the request and the holder withdraws it at the tab. **A copy without the port tries it again every 2 s** (`REBIND_MS`), so another copy takes over
-when the holder exits and the tab reconnects on its usual backoff (2 s up to 30 s). When sharing is impossible the answer is one plain sentence
+destroys the request and the holder withdraws it at the tab, and a withdrawn call is answered `cancelled` at once even mid-`hello` (the id is free
+again). **No deadline on a passed-on call, a keep-alive instead:** the holder answers `/peer/call` 200 at once (after its 400/403/413 checks) and writes
+one space every `PEER_KEEPALIVE_MS` (15 s) while the call waits; the copy gives up only after `3 * PEER_KEEPALIVE_MS` of silence (`lost`), so a call
+queued behind others waits as with one copy. **`hello` and `/peer/status` have a whole-exchange deadline** (`deadlineMs: PEER_PROBE_MS`, 3 s), not
+an idle timeout, so a program that drips bytes cannot hang a call or `connector_status`. **A 401 straight after a fresh proof is asked once more** (hello
+and POST again: the holder may have changed in between; a 401 comes before the body is read, so nothing ran); only a second 401 is `older`, a 404 is
+`older` at once, and nothing is re-sent after a 200 or a broken connection. Tests a to f of the block guard these (the dripping holder, the reused id,
+the queued call and the leading spaces, the silent holder, the 401 retry, one log line each). **A copy without the port tries it again every 2 s**
+(`REBIND_MS`, also after a `listen` that threw at once), so another copy takes over when the holder exits and the tab reconnects on its usual backoff
+(2 s up to 30 s). When sharing is impossible the answer is one plain sentence
 (`portForeign`, `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
 `connector_status` from a passing copy says `helperListening: true` (now "a helper holds the port and this copy can use it") and `viaAnotherCopy: true`.
 **Remote mode still refuses to start when the tab port is taken** (`onBusy`: it would be a public address in front of a connection it does not hold); a

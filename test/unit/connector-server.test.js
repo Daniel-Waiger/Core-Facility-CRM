@@ -896,7 +896,8 @@ function hold(server, port) {
 
 // A stand-in for a helper that holds a port: it answers /hello as the real one does, with a proof made from
 // `code`, and everything else with `status` and nothing more, unless `respond(path, bodyText)` gives
-// { status, json } for it. It keeps what it was sent.
+// { status, json } for it (no json: an empty answer), or { status, hang: true } to send the head of the answer and then
+// nothing, never ending it. It keeps what it was sent.
 async function standInHelper({ code = CODE, status = 401, respond } = {}) {
   const port = await freePort();
   const seen = [];
@@ -919,11 +920,23 @@ async function standInHelper({ code = CODE, status = 401, respond } = {}) {
       const own = respond ? respond(url.pathname, entry.body) : null;
       if (!own) { res.writeHead(status); res.end(''); return; }
       res.writeHead(own.status, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(JSON.stringify(own.json));
+      if (own.hang) { res.flushHeaders(); return; }
+      res.end(own.json === undefined ? '' : JSON.stringify(own.json));
     });
   });
   const close = await hold(server, port);
   return { port, seen, close };
+}
+
+// A program that answers /hello with 200 and the start of a body, then sends one byte now and then and never ends it.
+function dripping() {
+  return http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.write('{');
+    const drip = setInterval(() => { try { res.write(' '); } catch (_) { /* gone */ } }, 100);
+    res.on('close', () => clearInterval(drip));
+  });
 }
 
 // What another copy sends: the handshake's first two steps, then a token under the peer label, good once.
@@ -1816,5 +1829,142 @@ describe('several copies, one port', () => {
       assert.equal(holder.seen.filter((x) => x.path === '/peer/call').length, 1, 'the call was sent once, not again');
       assert.equal(h.proc.exitCode, null);
     }
+  });
+
+  test('the port held by a program that answers /hello with 200 and then sends a byte now and then, never ending: a tool call and connector_status still answer within about the probe limit with the in-use-by-another-program sentence, and the copy keeps running', async () => {
+    const port = await freePort();
+    await hold(dripping(), port);
+    const h = await startHelper({ port, env: { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '300' } });
+    assert.match(h.stderr, /in use by another program/);
+    let started = Date.now();
+    const r = await h.callTool('projects_get', { id: 1 });
+    assert.ok(Date.now() - started < 2500, 'the tool call answered in ' + (Date.now() - started) + ' ms');
+    assert.equal(r.result.isError, true);
+    assert.equal(toolText(r), portForeign(port));
+    started = Date.now();
+    const s = await statusOf(h);
+    assert.ok(Date.now() - started < 2500, 'connector_status answered in ' + (Date.now() - started) + ' ms');
+    assert.equal(s.status.helperListening, false);
+    assert.equal(s.status.message, portForeign(port));
+    assert.deepEqual((await h.send('ping')).result, {});
+    assert.equal(h.proc.exitCode, null);
+  });
+
+  test('a call withdrawn while the copy is still asking the port’s holder who it is frees its request id at once: the same id used again straight away is not dropped and gets its answer', async () => {
+    const port = await freePort();
+    await hold(dripping(), port);
+    const h = await startHelper({ port, env: { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '1500' } });
+    const write = (obj) => h.proc.stdin.write(JSON.stringify(obj) + '\n');
+    const call = { jsonrpc: '2.0', id: 'again', method: 'tools/call', params: { name: 'projects_get', arguments: { id: 1 } } };
+    write(call);
+    write({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 'again' } });
+    await sleep(100);                                    // well inside the 1.5 s the holder gets to say who it is
+    write(call);
+    const answers = () => h.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.id === 'again');
+    const [answer] = await until(() => (answers().length ? answers() : null), 8000, 'an answer to the reused id');
+    assert.equal(answer.result.isError, true);
+    assert.equal(toolText(answer), portForeign(port));
+    await sleep(300);
+    assert.equal(answers().length, 1, 'the withdrawn call got no answer, the new one exactly one');
+    assert.ok(!/request id is already in use/.test(h.stderr), 'the reused id was not dropped: ' + h.stderr);
+  });
+
+  test('through the second copy: a call queued behind another client’s for longer than three keep-alive periods is not reported lost; it reaches the tab when the first is answered, and a direct /peer/call answers 200 at once with spaces before the JSON', async () => {
+    const env = { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '2000', CFT_PEER_KEEPALIVE_MS: '50', CFT_CALL_TIMEOUT_MS: '15000' };
+    const h1 = await startHelper({ env });
+    const h2 = await startHelper({ env, port: h1.port });
+    const tab = await openTab(h1);
+    const first = h1.callTool('people_find', { query: 'one' });
+    const c1 = await tab.next();
+    const second = h2.callTool('people_find', { query: 'two' });     // waits at the holder, behind the first
+    await sleep(600);                                    // twelve keep-alive periods, four times the silence that means lost
+    await tab.none('message', 10);
+    await tab.post({ ok: true, command: 'people.find', message: 'one' }, c1.id);
+    assert.equal(JSON.parse(toolText(await first)).message, 'one');
+    const c2 = await tab.next();
+    assert.equal(c2.input.query, 'two');
+    await tab.post({ ok: true, command: 'people.find', message: 'two' }, c2.id);
+    const r2 = await second;
+    assert.equal(r2.result.isError, false);
+    assert.notEqual(toolText(r2), LOST);
+    assert.equal(JSON.parse(toolText(r2)).message, 'two');
+
+    // Spoken to directly: the answer is 200, and while the call waits it is spaces, then the JSON.
+    const busy = h1.callTool('people_find', { query: 'busy' });
+    const cb = await tab.next();
+    const { authorization } = await peerAuth(h1);
+    const direct = peerPost(h1, '/peer/call', { command: 'people.find', input: { query: 'direct' }, dryRun: false }, { authorization });
+    await sleep(300);
+    await tab.post({ ok: true, command: 'people.find', message: 'busy' }, cb.id);
+    await busy;
+    const cd = await tab.next();
+    assert.equal(cd.input.query, 'direct');
+    await tab.post({ ok: true, command: 'people.find', message: 'direct' }, cd.id);
+    const r = await direct;
+    assert.equal(r.status, 200);
+    assert.match(r.headers['content-type'], /^application\/json/);
+    assert.match(r.text, /^ +\{/, 'spaces came before the JSON');
+    const body = JSON.parse(r.text);
+    assert.equal(body.kind, 'result');
+    assert.equal(JSON.parse(body.text).message, 'direct');
+    assert.equal(r.headers['access-control-allow-origin'], undefined);
+  });
+
+  test('a holder that takes a passed-on call, sends the head of its answer and then nothing: the tool call is the lost-connection sentence after about three keep-alive periods, and it is not sent again', async () => {
+    const holder = await standInHelper({
+      respond: (p) => (p === '/peer/status' ? { status: 200, json: { connected: true, version: '9.9.9' } } : { status: 200, hang: true })
+    });
+    const h = await startHelper({ port: holder.port, env: Object.assign({ CFT_PEER_KEEPALIVE_MS: '100' }, SHARE) });
+    const started = Date.now();
+    const r = await h.callTool('people_create', { name: 'Zed' });
+    const took = Date.now() - started;
+    assert.equal(r.result.isError, true);
+    assert.equal(toolText(r), LOST);
+    assert.ok(took >= 250 && took < 3000, 'answered after ' + took + ' ms');
+    await sleep(300);
+    assert.equal(holder.seen.filter((x) => x.path === '/peer/call').length, 1, 'the call was sent once, not again');
+    assert.equal(h.proc.exitCode, null);
+  });
+
+  test('a 401 to a passed-on call right after a fresh proof is asked once more from the start (the holder may have changed in between); only a second 401 is the older-version sentence', async () => {
+    const answer = { ok: true, command: 'people.find', message: 'found' };
+    let calls = 0;
+    const holder = await standInHelper({
+      respond: (p) => {
+        if (p === '/peer/status') return { status: 200, json: { connected: true, version: '9.9.9' } };
+        calls += 1;
+        return calls === 1 ? { status: 401 } : { status: 200, json: { kind: 'result', text: JSON.stringify(answer), isError: false } };
+      }
+    });
+    const h = await startHelper({ port: holder.port, env: SHARE });
+    let from = holder.seen.length;
+    const r = await h.callTool('people_find', { query: 'x' });
+    assert.equal(r.result.isError, false);
+    assert.deepEqual(JSON.parse(toolText(r)), answer);
+    let seen = holder.seen.slice(from);
+    assert.equal(seen.filter((x) => x.method === 'GET' && x.path === '/hello').length, 2, 'asked who holds the port twice');
+    assert.equal(seen.filter((x) => x.path === '/peer/call').length, 2, 'sent the call twice: once refused unread, once run');
+    assert.equal(seen.length, 4);
+
+    const older = await standInHelper({ status: 401 });
+    const h2 = await startHelper({ port: older.port, env: SHARE });
+    from = older.seen.length;
+    const r2 = await h2.callTool('people_create', { name: 'Zed' });
+    assert.equal(r2.result.isError, true);
+    assert.equal(toolText(r2), portOlder(older.port));
+    seen = older.seen.slice(from);
+    assert.equal(seen.filter((x) => x.path === '/peer/call').length, 2, 'exactly two attempts before it is called older');
+    assert.equal(seen.filter((x) => x.method === 'GET' && x.path === '/hello').length, 2);
+  });
+
+  test('the log says its case once: a second copy left alone for many retries of the port logs one "asking whether its holder" line and one "requests are passed on" line', async () => {
+    const env = { CFT_REBIND_MS: '50', CFT_PEER_PROBE_MS: '2000' };
+    const h1 = await startHelper({ env });
+    const h2 = await startHelper({ env, port: h1.port });
+    await sleep(700);                                    // fourteen retry periods
+    const count = (re) => h2.stderr.split('\n').filter((l) => re.test(l)).length;
+    assert.equal(count(/asking whether its holder/), 1, h2.stderr);
+    assert.equal(count(/requests are passed on/), 1, h2.stderr);
+    assert.ok(!listens(h2));
   });
 });

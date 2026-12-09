@@ -92,9 +92,18 @@ keeps running and does two things:
    and a one-use challenge C. Only when the proof matches does the copy send anything derived from the code:
    `POST /peer/call` (or `POST /peer/status`) with `Authorization: Bearer C.P`, where `P = HMAC(code, "cft-peer-v1|<port>|C")`.
    The holder checks P in constant time and spends C, so each token is good for one request. The body of `/peer/call` is
-   `{ command, input, dryRun }`; the holder puts the call in the same queue as its own (one request on screen at a time, as before)
-   and answers `{ kind: "result", text, isError }`, or `not-connected`, `timeout` or `lost`. So every copy reaches the one tab that is
-   paired, and the app is paired once.
+   `{ command, input, dryRun }`: the command must be one in the holder's own `tools.json` and the input must be an object, and
+   `dryRun` counts only when it is exactly `true` and the command is not a lookup. The holder puts the call in the same queue as its
+   own (one request on screen at a time, as before) and answers `{ kind: "result", text, isError }`, or `not-connected`, `timeout` or
+   `lost`. So every copy reaches the one tab that is paired, and the app is paired once.
+
+   The holder answers `200` at once and, while the call waits, sends a space every 15 seconds (`PEER_KEEPALIVE_MS`); the JSON comes
+   after them. A holder that stays silent for 45 seconds is treated as gone and the call gets the "connection lost" sentence, but a call
+   that waits in the queue, however long, waits exactly as it would with one copy. Asking the holder who it is (`/hello` and
+   `/peer/status`) must be finished within 3 seconds (`PEER_PROBE_MS`), so a program that answers a byte at a time cannot hold a call
+   up, and a call the client withdraws meanwhile is answered at once. A `401` to `/peer/call` straight after a good proof is asked once
+   more from the start, because the holder may have exited in between and another copy, which never issued that challenge, taken the
+   port; only a second `401` means an older helper. A `401` is given before the request is read, so asking again cannot run a call twice.
 2. **It tries the port again every 2 seconds** (`REBIND_MS`, `CFT_REBIND_MS` for tests). When the holder exits, one of the other
    copies takes the port, and the tab connects to it on its own: it retries as it always did, 2 seconds after it lost the stream and
    then with longer waits up to 30 seconds. Nobody has to press anything in the app.
@@ -139,7 +148,8 @@ connected, the message "Core Facility Tracker is open and connected, through ano
   good token (a browser puts that header on such a request; another copy of the helper never does), and no answer from those
   two paths carries a CORS header. The `Host` check and the bare `401` for a missing or wrong token apply as to every other path.
 - **Only the helper's own tools.** `/peer/call` accepts a command only if it is in the holder's own `tools.json` (otherwise `400`),
-  with the same shape of arguments its MCP face accepts, and `dryRun` only for a change, as there.
+  and only with an input that is an object (otherwise `400`); `dryRun` counts only when it is exactly `true` and the command is not
+  a lookup.
 - **The holder makes the answer text** and takes the pairing code (and, in remote mode, the key) out of it, replacing it with
   `[removed]`; the copy that passes it to its client cleans it once more.
 - **Nothing else moved.** `Commands.runExternal` and `js/bridge.js` are unchanged. Every change still waits for Allow in the app,

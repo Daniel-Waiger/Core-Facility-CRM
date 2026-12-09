@@ -93,7 +93,10 @@ const HEARTBEAT_MS = positive('CFT_HEARTBEAT_MS', 20 * 1000);
 const PROGRESS_MS = positive('CFT_PROGRESS_MS', 15 * 1000);
 const CHALLENGE_TTL_MS = positive('CFT_CHALLENGE_TTL_MS', 60 * 1000);
 const REBIND_MS = positive('CFT_REBIND_MS', 2000);          // a copy that found the port taken tries it again this often
-const PEER_PROBE_MS = positive('CFT_PEER_PROBE_MS', 3000);  // how long the port's holder gets to say who it is
+const PEER_PROBE_MS = positive('CFT_PEER_PROBE_MS', 3000);  // how long the port's holder gets to say who it is, start to finish
+// While a passed-on call waits at the holder, the holder sends a space this often, so the copy that passed it on can tell
+// a call still waiting in the queue from a holder that has stopped (three periods of silence).
+const PEER_KEEPALIVE_MS = positive('CFT_PEER_KEEPALIVE_MS', 15 * 1000);
 const MAX_PEER_ANSWER = 8 * 1024 * 1024;
 
 function log(...args) { process.stderr.write('[connector] ' + args.join(' ') + '\n'); }
@@ -422,20 +425,32 @@ function createHttp({ relay, getCode, getPort, commands, scrub }) {
         let msg;
         try { msg = JSON.parse(text); } catch (_) { send(res, 400, {}, { error: 'not json' }); return; }
         const def = msg && typeof msg === 'object' && typeof msg.command === 'string' ? commands.get(msg.command) : undefined;
-        // Only a command this helper offers itself, with the same shape of arguments its own MCP face accepts.
+        // Only a command in this helper's own tools.json, with an input that is an object; dryRun counts only
+        // when it is exactly true and the command is not a lookup.
         if (!def) { send(res, 400, {}, { error: 'unknown command' }); return; }
         if (!msg.input || typeof msg.input !== 'object' || Array.isArray(msg.input)) { send(res, 400, {}, { error: 'expected { command, input, dryRun }' }); return; }
         const pending = relay.call(def.name, msg.input, !def.readOnly && msg.dryRun === true);
         let answered = false;
+        // The answer starts at once, and while the call waits (in the queue or on screen) a space is sent now and
+        // then. Spaces before a JSON text do not change it. The other copy reads a long silence as a holder that
+        // has stopped, so without them a call queued behind others would be reported lost while it still waits.
+        try {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.flushHeaders();
+        } catch (_) { /* gone */ }
+        const keepalive = setInterval(() => { try { res.write(' '); } catch (_) { /* gone */ } }, PEER_KEEPALIVE_MS);
         // The other copy went away, or its client withdrew the request: withdraw the call, and the tab is told.
-        res.on('close', () => { if (!answered) pending.cancel(); });
+        res.on('close', () => { clearInterval(keepalive); if (!answered) pending.cancel(); });
         pending.promise.then((outcome) => {
+          clearInterval(keepalive);
           if (outcome.kind === 'cancelled') return;
           answered = true;
-          if (outcome.kind !== 'result') { send(res, 200, {}, { kind: outcome.kind }); return; }
           // The text is made (and the secrets taken out of it) here, so the other copy never has to trust
           // that a text it re-reads is still the one the tab sent.
-          send(res, 200, {}, { kind: 'result', text: scrub(JSON.stringify(outcome.result)), isError: outcome.result.ok === false });
+          const body = outcome.kind !== 'result'
+            ? { kind: outcome.kind }
+            : { kind: 'result', text: scrub(JSON.stringify(outcome.result)), isError: outcome.result.ok === false };
+          try { res.end(JSON.stringify(body)); } catch (_) { /* gone */ }
         });
       });
       return;
@@ -474,8 +489,13 @@ function createHttp({ relay, getCode, getPort, commands, scrub }) {
 function createPeerClient({ code, port }) {
   // One HTTP exchange. Resolves { status, body } (body: the JSON answer, or null); rejects when nothing
   // answered. `hold(req)` hands the request out, so a waiting call can be withdrawn by destroying it.
-  function exchange(method, urlPath, { headers = {}, body, timeoutMs, hold } = {}) {
-    return new Promise((resolve, reject) => {
+  // `timeoutMs` gives up after that long with nothing heard; `deadlineMs` gives up when the whole exchange has
+  // not finished by then, so a program that answers a byte at a time cannot keep it open for ever.
+  function exchange(method, urlPath, { headers = {}, body, timeoutMs, deadlineMs, hold } = {}) {
+    return new Promise((resolveNow, rejectNow) => {
+      let deadline = null;
+      const resolve = (v) => { clearTimeout(deadline); resolveNow(v); };
+      const reject = (e) => { clearTimeout(deadline); rejectNow(e); };
       const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
       const all = Object.assign({}, headers, payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {});
       const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers: all, agent: false }, (res) => {
@@ -498,6 +518,7 @@ function createPeerClient({ code, port }) {
       });
       req.on('error', reject);
       if (timeoutMs) req.setTimeout(timeoutMs, () => req.destroy(new Error('no answer in time')));
+      if (deadlineMs) deadline = setTimeout(() => req.destroy(new Error('no complete answer in time')), deadlineMs);
       if (hold) hold(req);
       req.end(payload || undefined);
     });
@@ -506,10 +527,11 @@ function createPeerClient({ code, port }) {
   // Who holds the port? Resolves { ok: true, bearer, version } for this helper with this pairing code (the
   // bearer is good for one request), otherwise { ok: false, why }: 'gone' (nothing answered), 'foreign'
   // (something else answered) or 'other-code' (it says it is this helper but did not prove it knows the code).
-  async function hello() {
+  // `hold` is handed the request, as for a call, so a withdrawn call can stop this question too.
+  async function hello(hold) {
     const nonce = crypto.randomBytes(32).toString('hex');
     let r;
-    try { r = await exchange('GET', '/hello?nonce=' + nonce, { timeoutMs: PEER_PROBE_MS }); } catch (e) {
+    try { r = await exchange('GET', '/hello?nonce=' + nonce, { deadlineMs: PEER_PROBE_MS, hold }); } catch (e) {
       return { ok: false, why: e && e.code === 'ECONNREFUSED' ? 'gone' : 'foreign' };
     }
     const b = r.body;
@@ -519,14 +541,19 @@ function createPeerClient({ code, port }) {
   }
 
   // A proven helper that answers 401 or 404 here is a version from before copies could share the port.
+  // (A 401 is asked once more first: see `call`.)
   const refusal = (status) => (status === 401 || status === 404 ? 'older' : status === 413 ? 'too-large' : 'refused');
 
   // Resolves { ok: true, connected } or { ok: false, why }.
-  async function status() {
-    const who = await hello();
-    if (!who.ok) return who;
+  async function status(hold) {
+    let who;
     let r;
-    try { r = await exchange('POST', '/peer/status', { headers: { Authorization: who.bearer }, timeoutMs: PEER_PROBE_MS }); } catch (_) { return { ok: false, why: 'gone' }; }
+    for (let attempt = 0; attempt < 2; attempt++) {
+      who = await hello(hold);
+      if (!who.ok) return who;
+      try { r = await exchange('POST', '/peer/status', { headers: { Authorization: who.bearer }, deadlineMs: PEER_PROBE_MS, hold }); } catch (_) { return { ok: false, why: 'gone' }; }
+      if (r.status !== 401) break;     // a 401 straight after a proof: ask once more, as `call` does
+    }
     if (r.status !== 200 || !r.body) return { ok: false, why: refusal(r.status) };
     return { ok: true, connected: r.body.connected === true, version: who.version };
   }
@@ -539,12 +566,21 @@ function createPeerClient({ code, port }) {
     // The holder refuses a body over its limit and may cut the connection while this copy is still writing,
     // which would read as "lost". Said here instead, before anything is sent.
     if (Buffer.byteLength(JSON.stringify({ command, input, dryRun }), 'utf8') > MAX_BODY) return { kind: 'unsent', why: 'too-large' };
-    const who = await hello();
-    if (!who.ok) return { kind: 'unsent', why: who.why };
     let r;
-    try {
-      r = await exchange('POST', '/peer/call', { headers: { Authorization: who.bearer }, body: { command, input, dryRun }, timeoutMs: CALL_TIMEOUT_MS + 15000, hold });
-    } catch (_) { return { kind: 'lost' }; }
+    // A 401 right after a fresh proof can also mean the holder exited between the two steps and another copy, which
+    // never issued that challenge, took the port. So a 401 is asked once more, from the start; only a second 401 means
+    // an older helper. A 401 is given before the request is read, so nothing was run and asking again cannot run the
+    // call twice. Nothing is ever sent again after a 200 or after the connection broke.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const who = await hello(hold);
+      if (!who.ok) return { kind: 'unsent', why: who.why };
+      try {
+        // No limit on the whole wait: a call waits at the holder as long as it would with one copy. The holder sends
+        // a space every PEER_KEEPALIVE_MS while it waits, so three periods of silence mean it has stopped.
+        r = await exchange('POST', '/peer/call', { headers: { Authorization: who.bearer }, body: { command, input, dryRun }, timeoutMs: 3 * PEER_KEEPALIVE_MS, hold });
+      } catch (_) { return { kind: 'lost' }; }
+      if (r.status !== 401) break;
+    }
     if (r.status !== 200 || !r.body) return { kind: 'unsent', why: refusal(r.status) };
     const b = r.body;
     if (b.kind === 'result' && typeof b.text === 'string') return { kind: 'result', text: b.text, isError: b.isError === true };
@@ -575,7 +611,13 @@ function createPortShare({ server, relay, peer, port, source, onListening, onBus
       waiters.push(resolve);
       if (binding) return;
       binding = true;
-      try { server.listen(port, '127.0.0.1'); } catch (e) { listenError = `The helper could not listen on port ${port}: ${e.message}`; settle(); }
+      try { server.listen(port, '127.0.0.1'); } catch (e) {
+        listenError = `The helper could not listen on port ${port}: ${e.message}`;
+        settle();
+        // An attempt that failed at once must not end the retries: they are what lets this copy take over later.
+        clearTimeout(retry);
+        retry = setTimeout(bind, REBIND_MS);
+      }
     });
   }
 
@@ -624,13 +666,17 @@ function createPortShare({ server, relay, peer, port, source, onListening, onBus
     if (holding) return relay.call(command, input, dryRun);
     let cancelled = false;
     let local = null;     // the call in this copy's own relay, once it holds the port
-    let sent = null;      // the request to the copy that holds it
+    let sent = null;      // the request to the copy that holds it now in flight (asking who it is, or the call)
+    let stop = null;      // settles the answer at once when the call is withdrawn
+    const stopped = new Promise((resolve) => { stop = resolve; });
     const mine = () => {
       local = relay.call(command, input, dryRun);
       if (cancelled) local.cancel();
       return local.promise;
     };
-    const promise = (async () => {
+    // The work below carries on for a moment after a withdrawal, but checks `cancelled` after every wait, so it
+    // never starts a call here or sends one on after that; `hold` destroys any request it makes once withdrawn.
+    const work = (async () => {
       if (binding) await bind();                       // the first attempt has not ended yet
       if (cancelled) return { kind: 'cancelled' };
       if (holding) return mine();
@@ -646,8 +692,12 @@ function createPortShare({ server, relay, peer, port, source, onListening, onBus
       }
       return { kind: 'error', text: describe(out.why) };
     })();
+    // A withdrawn call is answered 'cancelled' straight away, even while the holder is still being asked who it is,
+    // so the client's request id is free again at once.
+    const promise = Promise.race([work, stopped]);
     const cancel = () => {
       cancelled = true;
+      stop({ kind: 'cancelled' });
       if (local) local.cancel();
       if (sent) sent.destroy();
     };
