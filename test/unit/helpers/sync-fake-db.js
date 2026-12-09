@@ -23,7 +23,16 @@
  *     back at once; storage is put back by a save, which normally follows immediately but can itself be held up. Until that save
  *     lands, syncStore.get still returns the state of the replace that failed, while localRev() and the live data are the old
  *     ones and hasUnsavedChanges() is true.
- *   • A read-only tab refuses snapshot, replaceDatabase and every syncStore write with an error carrying dbReadOnly: true.
+ *   • A read-only tab refuses snapshot, replaceDatabase and every syncStore write with an error carrying dbReadOnly: true. The
+ *     replace asks again in the synchronous step of the swap, as the real one does: a tab that lost its place while the replace
+ *     was preparing does not swap.
+ *   • snapshot and replaceDatabase take TURNS, as the real ones do (wholeDatabaseTurn in js/db.js): one waits until the other has
+ *     completely finished, its attachments and any put-back included, and with nothing running it starts in the caller's own step.
+ *     A waiter gives up after `turnWaitMs` (option; 6000 like the real one) with code 'busy' and wholeBusy: true, touching nothing.
+ *     `fake.turnsOverlapped` counts any moment two of them ran at once (it must stay 0).
+ *   • liveSummary() gives the five counts the restore preview shows (projects = records; the others 0), and row() answers the one
+ *     question the engine asks of a real database, the number of grants (`grants`, option or addGrant(): a record the five counts
+ *     do not see).
  *   • syncStore copies what it is given (as IndexedDB does), so an engine that changes an object after storing it is caught.
  *   • onPersisted listeners are told of every save that moved the counter, the engine's own replace included.
  *
@@ -88,7 +97,7 @@ function summarize(content) {
 
 function createFakeDb(options = {}) {
   const stored = {
-    bytes: encode({ kind: KIND, schema: 1, records: (options.records || []).slice(), files: [], newest: options.newest || '' }),
+    bytes: encode({ kind: KIND, schema: 1, records: (options.records || []).slice(), files: [], newest: options.newest || '', grants: options.grants || 0 }),
     rev: 0,
     uploads: new Map(),     // storage key → Blob
     sync: new Map(),        // 'sync:…' → value
@@ -98,6 +107,8 @@ function createFakeDb(options = {}) {
     problems: [],
     replaces: [],           // one entry per replace whose first step (the data) went through
     memoryOnly: !!options.memoryOnly,
+    turnWaitMs: Number.isFinite(options.turnWaitMs) ? options.turnWaitMs : 6000,
+    turnsOverlapped: 0,
     // Called synchronously at the instant of every replace, before anything is swapped:
     // { expectRev, rev, state, before, after } (the counter and the sync state as stored at that instant).
     onReplace: null,
@@ -119,6 +130,26 @@ function createFakeDb(options = {}) {
     const faults = [];       // { op, error, left }
     const tick = (text) => { if (tab) tab.tick(text); };
     const dead = () => !!(tab && tab.dead);
+
+    // The whole-database turn (see the top of this file). `held` is true while one runs.
+    let turn = null; let held = false;
+    async function withTurn(fn) {
+      if (turn) {
+        const giveUpAt = Date.now() + fake.turnWaitMs;
+        while (turn) {
+          const left = giveUpAt - Date.now();
+          let timer;
+          const ended = left > 0 && await Promise.race([turn.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), left); })]);
+          clearTimeout(timer);
+          if (!ended && turn) { const e = coded('busy', 'Another change to the whole database is still running.'); e.wholeBusy = true; throw e; }
+        }
+      }
+      if (held) fake.turnsOverlapped += 1;
+      let release;
+      turn = new Promise((r) => { release = r; });
+      held = true;
+      try { return await fn(); } finally { held = false; turn = null; release(); }
+    }
 
     function takeFault(op) {
       for (let i = 0; i < faults.length; i++) {
@@ -176,14 +207,16 @@ function createFakeDb(options = {}) {
       /* ------------------------------------------------ the port (plan section 14.3, plus what today's DB already has) */
       localRev: () => (putBack ? putBack.rev : stored.rev),
       hasUnsavedChanges: () => dirty || upgradeDirty || !!putBack,
-      snapshot: () => run('snapshot', () => {
+      snapshot: () => withTurn(() => run('snapshot', () => {
         if (ro) throw readOnlyError();
         flush();
         if (dirty || upgradeDirty || putBack) throw coded('save-failed', 'Could not save to this browser.');
         return { bytes: stored.bytes.slice(), rev: stored.rev, uploads: decode(stored.bytes).files.slice() };
-      }),
+      })),
 
-      async replaceDatabase(bytes, opts = {}) {
+      replaceDatabase(bytes, opts = {}) { return withTurn(() => session._replaceNow(bytes, opts)); },
+      // The replace itself; it takes its turn (replaceDatabase, above).
+      async _replaceNow(bytes, opts = {}) {
         tick('db.replaceDatabase:before');
         const f = takeFault('replaceDatabase');
         if (f) throw f.error;
@@ -202,6 +235,8 @@ function createFakeDb(options = {}) {
         if (dead()) tick('db.replaceDatabase');
 
         // ---- step one: the data, the counter and the sync keys, in one synchronous step ----
+        // The tab may have lost its place to another tab while the replace prepared: asked again here, in the step that swaps.
+        if (ro) throw readOnlyError();
         // "Only if the counter is this number and nothing is unsaved" (something can still be unsaved after the attempt
         // above when storage is refusing saves).
         if (conditional && (stored.rev !== expectRev || dirty || upgradeDirty || putBack)) throw coded('local-changed', 'The database changed since the copy was fetched.');
@@ -294,6 +329,11 @@ function createFakeDb(options = {}) {
       }),
       deleteUpload: (name) => run('deleteUpload', () => { stored.uploads.delete(name); }),
       liveSummary: () => summarize(mem),
+      // The one question the engine asks of a real database besides the summary (holdsData): the number of grants.
+      row(sql) {
+        if (/FROM grants/i.test(String(sql))) return { c: mem.grants || 0 };
+        throw new Error('The stand-in database answers only the grant count, not: ' + sql);
+      },
       referencedUploadNames: () => mem.files.slice(),
       get isReadOnly() { return ro; },
 
@@ -344,6 +384,8 @@ function createFakeDb(options = {}) {
         flush();
       },
       files: () => mem.files.slice(),
+      // A grant: a record the five counts of the summary do not see. A change like any other.
+      addGrant() { mem.grants = (mem.grants || 0) + 1; dirty = true; flush(); },
       setReadOnly(v) { ro = !!v; },
       // Storage refuses every save until this is switched off again (changes stay "unsaved").
       blockSaves(v) { savesBlocked = !!v; },
