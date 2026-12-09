@@ -329,6 +329,38 @@ describe('Skip and Edit in the approval dialog (1.19.0)', { skip }, () => {
     });
   });
 
+  describe('Review of 1.19.0', () => {
+    test('a request whose text held hidden characters is not offered Edit, also when they came as an HTML entity in a booking note', async () => {
+      for (const [cmd, input] of [['milestones.update', { id: 1, name: 'Abc\u202Edef' }], ['bookings.update', { id: 1, title: 'X', note: 'abc&rlm;def' }]]) {
+        const f = await make({}); await connect(f);
+        send(f, cmd, input);
+        await dialog();
+        const v = await view();
+        assert.ok(!button(v, 'edit-request'), cmd + ': no Edit when the request held hidden characters');
+        assert.ok(button(v, 'skip') && button(v, 'yes') && button(v, 'no'), cmd + ': Allow, Skip and Deny stay');
+        await clickDialog('no');
+        await page.waitForTimeout(3200);
+      }
+    });
+
+    test('a text with line breaks gets a multi-line box, so an untouched field keeps its breaks', async () => {
+      const f = await make({}); await connect(f);
+      await grant();
+      const id = send(f, 'outputs.update', { id: 1, title: 'T', authors: 'A One\nB Two' });
+      await dialog();
+      await clickDialog('edit-request');
+      assert.equal(await field('authors').evaluate((el) => el.tagName), 'TEXTAREA');
+      await field('title').fill('Edited Title');
+      await clickDialog('check-edit');
+      await page.waitForSelector('.modal [data-ar="edited"]');
+      await clickDialog('yes');
+      await answer(f, id);
+      const r = await row('SELECT title, authors FROM project_outputs WHERE id = 1');
+      assert.equal(r.title, 'Edited Title');
+      assert.equal(r.authors, 'A One\nB Two');
+    });
+  });
+
   describe('Edit and Admin Mode', () => {
     const PERSON = { id: 4, note: 'assistant note' };       // people.update needs Admin Mode
 

@@ -563,7 +563,7 @@
     // Edit and Skip (1.19.0). Skip answers like Deny, in its own fixed sentence. Edit turns the request's simple fields into boxes; Check Changes
     // makes a dry run of what was typed in them and redraws the whole dialog from it, and Allow then saves it as the PERSON's own change (see
     // runEdited): the dialog keeps `working` (the request, or the edited version of it) and `isEdited`.
-    const spec = editSpec(def, input);
+    let spec = editSpec(def, input);
     let working = input;
     let isEdited = false;
     // The dialog's text for a dry run (the person's copy of it), the same for the request and for an edited one.
@@ -578,7 +578,7 @@
       if (mine.choice) return 'This change needs a choice that only the app’s own dialog can ask. Change it back, or make the change in the app.';
       return NO_LONGER_CARRIED_OUT;
     };
-    const editor = spec ? {
+    let editor = spec ? {
       def, input, spec,
       // Check Changes: a dry run of what was typed, as the person. A refusal is the command's own, shown in the dialog.
       async check(values) {
@@ -604,6 +604,10 @@
         if (isEdited) { notifyIfAdminLost(dry); return editNotSaved(name); }
         return notice ? notifyIfAdminLost(dry) : dry;
       }
+      // A request whose own text held hidden characters (the core reports them, whatever form they were sent in, an HTML entity in a booking's
+      // note included) is never offered Edit: an edited request is saved as the person's change, under the person's gentler rule, so a hidden
+      // character the assistant sent would be stored instead of replaced (review of 1.19.0). Allow, Skip and Deny stay.
+      if (!isEdited && dry.hiddenCharacters) { spec = null; editor = null; }
       const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
       const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
       const danger = dialogIsDanger(def, working, mine, wouldAsk);
@@ -1972,7 +1976,7 @@
   const EDIT_ELSEWHERE = 'Change this in the app after saving.';
   const EDITED_BANNER = 'You edited this request. If you allow it, it is saved as your own change, and the assistant is told only that you saved it yourself.';
   const isIdKey = (key) => key === 'id' || /Ids?$/.test(key);
-  const TEXTAREA_KEYS = new Set(['note', 'notes', 'actions']);
+  const TEXTAREA_KEYS = new Set(['note', 'notes', 'actions', 'authors', 'description']);
   const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
   // The field of a command whose values `lists.get` knows by name ("domain.field" -> the list), so Edit offers a choice and not a free box.
   const LIST_FIELDS = {
@@ -2028,7 +2032,9 @@
         f.options = values;
       } else if (sch.format === 'date') f.kind = typeof value === 'string' && global.Commands.isCalendarDay(value) ? 'date' : (value === null ? 'date' : 'text');
       else if (sch.format === 'time') f.kind = typeof value === 'string' && TIME_RE.test(value) ? 'time' : (value === null ? 'time' : 'text');
-      else f.kind = TEXTAREA_KEYS.has(key) ? 'area' : 'text';
+      // A text that holds a line break gets a multi-line box, whatever its name: a one-line box would drop the breaks of a field the person never
+      // touched (an output's authors, review of 1.19.0).
+      else f.kind = TEXTAREA_KEYS.has(key) || /[\r\n\u2028\u2029]/.test(value || '') ? 'area' : 'text';
       fields.push(f);
     });
     if (!fields.length) return null;
