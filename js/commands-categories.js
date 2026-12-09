@@ -1,4 +1,5 @@
-/* commands-categories.js — A booking category's billing policy: `categories.get` (read) and `categories.update` (Admin Mode).
+/* commands-categories.js — A booking category's billing policy: `categories.get` (read), `categories.update` (Admin Mode) and
+ * `categories.updateAll` (Admin Mode, internal: the Settings card's all-or-nothing save of several rows).
  *
  * Part of the command layer; see js/commands.js for the contract every command follows.
  *
@@ -62,44 +63,51 @@
     }
   });
 
+  // The properties of one category's change: categories.update takes them at its top level, categories.updateAll once per row.
+  const POLICY_PROPERTIES = {
+    category: { type: 'string', description: 'The category, exactly as lists.get "booking-category" gives it.' },
+    staffPct: { type: 'number', description: 'Percent of a facility staff member\'s hourly rate this category bills, 0-100.' },
+    requiresStaff: { type: 'boolean', description: 'True when a booking in this category needs a facility staff member.' },
+    followAssisted: { type: 'boolean', description: 'Training only: true to bill staff time at the assisted session\'s percent instead of its own.' },
+    defaultDiscountPct: { type: 'number', description: 'The category\'s default discount percent, 0-100, taken off every line of a new booking in it (after the lab\'s and the manual discount).' }
+  };
+
+  // Every rule of one category's change, written once: checks the change and returns what would be stored, writing nothing. `prefix`
+  // puts a field's name inside the row it came from ("categories[2].staffPct") when categories.updateAll checks a set of rows.
+  function planPolicy(input, h, prefix) {
+    const p = prefix || '';
+    // A category on the booking-category list, exactly (the Settings card has one row per term of that list).
+    const category = h.vocab('BOOKING_CATEGORY', input.category, { field: p + 'category', label: 'Category' });
+    if (!category) h.fail('required', 'A category is required', p + 'category');
+    const stored = DB.getCategoryPolicyRaw(category);
+    const next = {
+      staff_pct: has(input, 'staffPct') ? input.staffPct : stored.staff_pct,
+      requires_staff: has(input, 'requiresStaff') ? input.requiresStaff : stored.requires_staff,
+      follow_assisted: has(input, 'followAssisted') ? input.followAssisted : stored.follow_assisted,
+      default_discount_pct: has(input, 'defaultDiscountPct') ? input.defaultDiscountPct : stored.default_discount_pct
+    };
+    // Sent versus changed: a percent is checked when it CHANGES, so a policy stored by an older version outside 0-100 stays editable
+    // in its other fields. The wording is the Settings card's own.
+    const range = (key, field, label) => {
+      if (next[key] === stored[key]) return;
+      if (next[key] < 0 || next[key] > 100) h.fail(next[key] < 0 ? 'too-small' : 'too-large', `"${category}" ${label} must be between 0 and 100`, p + field);
+    };
+    range('staff_pct', 'staffPct', 'staff %');
+    range('default_discount_pct', 'defaultDiscountPct', 'default discount %');
+    if (next.follow_assisted && !stored.follow_assisted && category !== FOLLOWS) {
+      h.fail('invalid-value', 'Only training can follow the assisted session\'s staff percent', p + 'followAssisted');
+    }
+    return { category, next };
+  }
+
   Commands.define({
     name: 'categories.update',
     title: 'Edit Category Billing',
-    description: 'Change one booking category\'s billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member\'s hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session\'s staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time included; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.',
-    input: {
-      type: 'object',
-      properties: {
-        category: { type: 'string', description: 'The category, exactly as lists.get "booking-category" gives it.' },
-        staffPct: { type: 'number', description: 'Percent of a facility staff member\'s hourly rate this category bills, 0-100.' },
-        requiresStaff: { type: 'boolean', description: 'True when a booking in this category needs a facility staff member.' },
-        followAssisted: { type: 'boolean', description: 'Training only: true to bill staff time at the assisted session\'s percent instead of its own.' },
-        defaultDiscountPct: { type: 'number', description: 'The category\'s default discount percent, 0-100, taken off every line of a new booking in it (after the lab\'s and the manual discount).' }
-      },
-      required: ['category']
-    },
+    description: 'Change one booking category\'s billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member\'s hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session\'s staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time and instruments alike; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.',
+    input: { type: 'object', properties: POLICY_PROPERTIES, required: ['category'] },
     run(input, h) {
       h.admin('Only Admin Mode can change category billing');
-      // A category on the booking-category list, exactly (the Settings card has one row per term of that list).
-      const category = h.vocab('BOOKING_CATEGORY', input.category, { field: 'category', label: 'Category' });
-      if (!category) h.fail('required', 'A category is required', 'category');
-      const stored = DB.getCategoryPolicyRaw(category);
-      const next = {
-        staff_pct: has(input, 'staffPct') ? input.staffPct : stored.staff_pct,
-        requires_staff: has(input, 'requiresStaff') ? input.requiresStaff : stored.requires_staff,
-        follow_assisted: has(input, 'followAssisted') ? input.followAssisted : stored.follow_assisted,
-        default_discount_pct: has(input, 'defaultDiscountPct') ? input.defaultDiscountPct : stored.default_discount_pct
-      };
-      // Sent versus changed: a percent is checked when it CHANGES, so a policy stored by an older version outside 0-100 stays editable
-      // in its other fields. The wording is the Settings card's own.
-      const range = (key, field, label) => {
-        if (next[key] === stored[key]) return;
-        if (next[key] < 0 || next[key] > 100) h.fail(next[key] < 0 ? 'too-small' : 'too-large', `"${category}" ${label} must be between 0 and 100`, field);
-      };
-      range('staff_pct', 'staffPct', 'staff %');
-      range('default_discount_pct', 'defaultDiscountPct', 'default discount %');
-      if (next.follow_assisted && !stored.follow_assisted && category !== FOLLOWS) {
-        h.fail('invalid-value', 'Only training can follow the assisted session\'s staff percent', 'followAssisted');
-      }
+      const { category, next } = planPolicy(input, h);
       DB.setCategoryPolicy(category, next);
       const row = DB.row('SELECT rowid AS id FROM category_policies WHERE category=?', [category]);
       return {
@@ -107,6 +115,41 @@
         entity: 'category_policies',
         message: `Category billing for "${category}" saved`,
         data: { policy: policyOf(category) }
+      };
+    }
+  });
+
+  /* The Settings Category Billing card's Save: every changed row in ONE command, so the card's save is all or nothing (one transaction,
+     like every command). Every row is checked first, by the same rules as categories.update (planPolicy), so a refusal of any row
+     writes nothing; then each row is saved as a step (h.call 'categories.update'), each logged on its own line under its category, the
+     set on one more line. `internal`: only the app's own card uses it; the assistant changes one category at a time with
+     categories.update, through the approval dialog, so the assistant's tool list and the dialog's readers are unchanged. */
+  Commands.define({
+    name: 'categories.updateAll',
+    title: 'Save Category Billing',
+    description: 'Change the billing policy of several booking categories at once, all or nothing: each entry is what categories.update takes. Needs Admin Mode.',
+    internal: true,
+    input: {
+      type: 'object',
+      properties: {
+        categories: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', properties: POLICY_PROPERTIES, required: ['category'] } }
+      },
+      required: ['categories']
+    },
+    run(input, h) {
+      h.admin('Only Admin Mode can change category billing');
+      const seen = new Set();
+      const plans = input.categories.map((row, i) => {
+        const plan = planPolicy(row, h, `categories[${i}].`);
+        if (seen.has(plan.category)) h.fail('invalid-value', `"${plan.category}" is listed twice`, `categories[${i}].category`);
+        seen.add(plan.category);
+        return plan;
+      });
+      const ids = input.categories.map((row) => h.call('categories.update', row).id);
+      return {
+        entity: 'category_policies',
+        message: 'Category billing policies saved',
+        data: { ids, policies: plans.map((p) => policyOf(p.category)) }
       };
     }
   });

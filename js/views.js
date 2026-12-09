@@ -572,7 +572,7 @@
         ${(() => {
           // Issue #71: the value of the facility's time given free by a category discount (a free consult), counted by the Project Costs rule.
           const free = mtgs.reduce((s, m) => s + ((m.is_cancelled && !m.billing_retained) ? 0 : (Number(m.category_discount_amt) || 0)), 0);
-          return free > 0 ? `<span class="small faint" id="project-given-free" title="The value of facility time given free by a category discount (before overhead and tax)">${esc(global.UI.fmtMoney(free))} given free</span>` : '';
+          return free > 0 ? `<span class="small faint" id="project-given-free" title="The value of facility time given free by a category discount, measured before overhead and tax (the total is after both)">${esc(global.UI.fmtMoney(free))} given free (before overhead and tax)</span>` : '';
         })()}
         <button class="btn btn-ghost btn-sm" data-act="add-service-entry" data-project-id="${p.id}"${gate('add a service entry', 'Log standalone billable work outside any booking')}>${ic('plus')} Service Entry</button>
       </div>
@@ -580,7 +580,7 @@
         ${mtgs.length ? `
         <div class="tbl-wrap">
           <table class="tbl">
-            <thead><tr><th>Booking</th><th>Grant</th><th>Tier</th><th>Date / Time</th><th style="text-align:right">Subtotal</th><th style="text-align:right">Category Discount</th><th style="text-align:right">Before Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Details</th></tr></thead>
+            <thead><tr><th>Booking</th><th>Grant</th><th>Tier</th><th>Date / Time</th><th style="text-align:right">Subtotal</th><th style="text-align:right" title="The category discount the booking was saved with, before overhead and tax">Category Discount</th><th style="text-align:right">Before Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Details</th></tr></thead>
             <tbody>
               ${mtgs.map((m) => {
                 const waived = m.is_cancelled && !m.billing_retained;

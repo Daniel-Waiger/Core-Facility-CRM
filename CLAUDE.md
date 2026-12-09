@@ -192,7 +192,8 @@ level the app will use when users are managed later. It is held in three places,
    read-only lookup that needs Admin Mode, `security.flags`, is on `ADMIN_LOOKUPS` in that test and is
    defined `internal: true`: `Commands.list({ assistant: true })`, and with it `connector/tools.json`,
    leaves it out, and `runExternal` answers it as an unknown command, by name too, whatever Admin Mode
-   the assistant is granted (ruling A2 keeps it closed).
+   the assistant is granted (ruling A2 keeps it closed). The one other `internal` command is `categories.updateAll` (the Settings
+   Category Billing card's all-or-nothing save, Admin Mode; the assistant uses `categories.update` one category at a time).
 2. **`requireAdmin(what)` in `js/app.js`** for what is not a command (the Settings saves, "Add New"
    list terms, renames, backup restore, clearing data, Clear Flags, Keep in List on a one-off tag). One helper, one toast
    ("Turn on Admin Mode (the switch in the top bar) to …"). Every `data-act` that starts something
@@ -1218,8 +1219,9 @@ always drops and after-start always keeps; that was only the factory default.)
 
 ### The category default discount (issue #71): a free consult that still shows its cost
 
-`category_policies.default_discount_pct` (0-100, Settings Category Billing card, `categories.update`; a NEW database seeds consult at 100,
-an upgraded one gets 0) is applied by `UI.computeBookingBOM` as its own step AFTER the lab and manual discount: `categoryDiscountAmt =
+`category_policies.default_discount_pct` (0-100, Settings Category Billing card, which saves every changed row in ONE command, `categories.updateAll` (internal, Admin Mode,
+all or nothing, each row a `categories.update` step); the assistant uses `categories.update`. Only a database this version CREATES seeds consult
+at 100: an upgraded one, an old backup and a database without the table get 0, and Clear All Data does not touch the policies) is applied by `UI.computeBookingBOM` as its own step AFTER the lab and manual discount: `categoryDiscountAmt =
 (subtotal - lab/manual discount) * categoryPct / 100`, on every line (staff, time and per-unit instruments), then overhead and tax on what is
 left, so a 100 percent consult totals 0. The booking stores the percent and the amount (`meetings.category_discount_pct`,
 `category_discount_amt`; NULL on a booking saved before, read as 0) and keeps them like its other priced inputs (B12): `derivePercents` in
@@ -1228,7 +1230,9 @@ default for `'apply'` (both `h.admin`, the `groupDiscount` pattern; B11 locks th
 so an unrelated re-price never makes an old consult free. `bookings.price` returns `categoryPct`, `categoryDiscountAmt` and
 `standingCategoryPct`; the dialog draws the "Category discount" line and Revoke / Apply (`bom-category-revoke` / `bom-category-apply`, shown in
 Admin Mode only). Reports (`computeProjectRows`: `gross`, `givenFree`; `computeBookingRows`: `gross`, `categoryDiscount`), the exports and
-Project Costs show the gross value and what was given free (stored amounts, under the money rule). The rulings and their DEFAULTs are section 7
+Project Costs show the gross value and what was given free (stored amounts, under the money rule). Gross and given free are BEFORE overhead and tax (the headings say so).
+Open question Q1 for the owner (section 7 of `rulings.md`, pinned as built by a test): without Admin Mode anyone can pick a discounted category
+for an instrument booking and its instrument time is discounted too. The rulings and their DEFAULTs are section 7
 of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20).
 
 ### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)

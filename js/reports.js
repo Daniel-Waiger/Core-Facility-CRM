@@ -1427,8 +1427,8 @@
         ccol('bookings', 'Bookings', 'number', (r) => r.bookings),
         ccol('hours', 'Hours', 'hours', (r) => r.hours),
         ccol('cost', 'Total Cost', 'money', (r) => r.cost),
-        ccol('gross', 'Gross Value', 'money', (r) => r.gross),
-        ccol('givenFree', 'Given Free (Category Discount)', 'money', (r) => r.givenFree)
+        ccol('gross', 'Gross Value (before Overhead and Tax)', 'money', (r) => r.gross),
+        ccol('givenFree', 'Given Free (before Overhead and Tax)', 'money', (r) => r.givenFree)
       ]
     },
     consults: {
@@ -1555,8 +1555,8 @@
         ccol('staffHours', 'Staff Hours', 'hours', (r) => r.staffHours),
         ccol('status', 'Status', 'text', (r) => r.status),
         ccol('cost', 'Cost', 'money', (r) => r.cost),
-        ccol('gross', 'Gross Value', 'money', (r) => r.gross),
-        ccol('categoryDiscount', 'Category Discount', 'money', (r) => r.categoryDiscount)
+        ccol('gross', 'Gross Value (before Overhead and Tax)', 'money', (r) => r.gross),
+        ccol('categoryDiscount', 'Category Discount (before Overhead and Tax)', 'money', (r) => r.categoryDiscount)
       ]
     },
     bookingtags: {
@@ -1746,7 +1746,7 @@
           <div class="tbl-wrap">
             <table class="tbl">
               <colgroup><col style="width:36%"><col style="width:14%"><col style="width:12%"><col style="width:19%"><col style="width:19%"></colgroup>
-              <thead><tr><th>Project</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free (before overhead and tax).">Given Free</th></tr></thead>
+              <thead><tr><th>Project</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free, before overhead and tax (Total Cost is after both, so the two do not add up).">Given Free</th></tr></thead>
               <tbody>
                 ${proj.projects.map((r) => `
                   <tr>
@@ -1766,7 +1766,7 @@
           <div class="tbl-wrap">
             <table class="tbl">
               <colgroup><col style="width:36%"><col style="width:14%"><col style="width:12%"><col style="width:19%"><col style="width:19%"></colgroup>
-              <thead><tr><th>Lab / Group</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free (before overhead and tax).">Given Free</th></tr></thead>
+              <thead><tr><th>Lab / Group</th><th style="white-space:nowrap">Bookings</th><th style="white-space:nowrap">Hours</th><th style="white-space:nowrap">Total Cost</th><th style="white-space:nowrap" title="The category discount these bookings were saved with: the value of facility time given free, before overhead and tax (Total Cost is after both, so the two do not add up).">Given Free</th></tr></thead>
               <tbody>
                 ${proj.groups.map((r) => `
                   <tr>
@@ -1781,7 +1781,7 @@
           </div>`}
         </div>
       </div>
-      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. Given Free is the category discount the bookings were saved with (a free consult's whole value, before overhead and tax), counted under the same rule. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
+      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. Given Free is the category discount the bookings were saved with (a free consult's whole value), counted under the same rule; it is measured before overhead and tax, while Total Cost is after both, so Total Cost plus Given Free is not a booking's undiscounted price. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
     </div>
 
     <div class="card mb-16">

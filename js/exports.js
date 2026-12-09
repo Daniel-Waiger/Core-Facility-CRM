@@ -1370,6 +1370,9 @@
       ['Cancelled bookings and service entries'],
       ['The Status column marks a cancellation as either "Cancelled (charged)" (the charge was retained) or "Cancelled (waived)" (the charge was dropped). A waived row\'s final money column (Charged Total on Bookings & Costs, Total Cost on Service Entries) is zeroed even though its stored Subtotal/Before Tax figures are not — so the columns can look inconsistent for that row on purpose: the money columns show what was actually billed, not what the booking would have cost if it had run.'],
       [''],
+      ['Category discount ("Bookings & Costs" Category Disc % and Category Discount columns)'],
+      ['The category discount a booking was priced with (a free consult is 100%), before overhead and tax. Like Subtotal and Before Tax, these two columns are what the booking was priced at and are NOT zeroed for a "Cancelled (waived)" row, while the Reports screen\'s Given Free and a project\'s Project Costs count a waived row as 0. So to reconcile this column\'s sum with those figures, leave out the rows whose Status is "Cancelled (waived)". A blank Category Disc % means the booking was saved before the category discount existed (it had none).'],
+      [''],
       ['"(Retired)" suffix'],
       ['A retired person or instrument, or a discontinued instrument shown elsewhere as "Retired", is never deleted or renamed — deleting it would erase real history (who attended, which instrument ran a session). This export marks it with a trailing "(Retired)" wherever its name appears, so historical rows stay attributed correctly without pretending the person or instrument is still active.']
     ];
@@ -1438,6 +1441,9 @@
       [''],
       ['Money rule (Revenue / Total Cost columns)'],
       ["A booking's charge still counts unless it was BOTH cancelled AND the charge was waived. So a cancelled-but-charged booking still contributes revenue even though it contributes zero occupied hours — the facility got paid for a slot nobody used."],
+      [''],
+      ['Gross Value and Given Free (Projects & Groups sheet)'],
+      ["Gross Value is the bookings' line charges before any discount, overhead or tax (the stored subtotal; a service entry's is its total). Given Free is the category discount the bookings were saved with (a free consult's value), also before overhead and tax. Total Cost is after discounts, overhead and tax, so Gross Value minus Given Free is not Total Cost. Both follow the money rule above: a waived cancellation counts 0."],
       [''],
       ['"Line Charges" columns (Instrument Utilisation / Facility Staff Time sheets)'],
       ['Line Charges is the sum of each booking\'s raw instrument- or staff-time line, BEFORE that booking\'s group/manual discount, overhead, or tax is applied (those are computed once per whole booking, not per line). It will not match a project\'s Total Cost on the Projects & Groups sheet, which is after all three — the two numbers are answering different questions ("what did this line cost before anything was applied to it" vs. "what did the facility actually bill for the booking").'],
@@ -1511,7 +1517,7 @@
 
     // Sheet 5: Projects & groups
     // Gross Value and Given Free (issue #71) come from the same computeProjectRows as the screen.
-    const pgRows = [['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value', 'Given Free (Category Discount)']];
+    const pgRows = [['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value (before Overhead and Tax)', 'Given Free (before Overhead and Tax)']];
     proj.projects.forEach((r) => pgRows.push(['Project', r.label, r.bookings, round2(r.hours), round2(r.cost), round2(r.gross), round2(r.givenFree)]));
     proj.groups.forEach((r) => pgRows.push(['Lab / Group', r.label, r.bookings, round2(r.hours), round2(r.cost), round2(r.gross), round2(r.givenFree)]));
     const wsPg = XLSX.utils.aoa_to_sheet(pgRows);

@@ -167,11 +167,24 @@ describe('a lookup only a person may use does not exist for an outside caller', 
 
 describe('owner\'s ruling A2, for every change the assistant is offered (a new command is covered with no edit)', () => {
   const changes = () => Commands.list({ assistant: true }).filter((c) => !c.readOnly);
+  // The commands that need Admin Mode AND are offered to the assistant. The only ones that are not are `internal` (categories.updateAll,
+  // the Settings card's all-or-nothing save, issue #71): the test below proves the assistant cannot reach them at all.
+  const offeredAdmin = () => ADMIN_COMMANDS.filter((n) => changes().some((c) => c.name === n));
 
-  test('there are changes to walk, and every command the assistant is offered that needs Admin Mode is one of them', () => {
+  test('there are changes to walk, and every command the assistant is offered that needs Admin Mode is one of them', async () => {
     const names = changes().map((c) => c.name);
     assert.ok(names.length >= 38, `${names.length}`);
-    ADMIN_COMMANDS.forEach((n) => assert.ok(names.includes(n), n));
+    const all = Commands.list().map((c) => c.name);
+    for (const n of ADMIN_COMMANDS) {
+      if (names.includes(n)) continue;
+      // Not offered: then it is a real command marked internal, and unknown to an outside caller by name, whatever it is granted.
+      assert.ok(all.includes(n), n);
+      for (const trusted of [{ admin: false }, { admin: true, approve: async () => true }]) {
+        const res = await ext(n, {}, {}, trusted);
+        assert.equal(res.errors[0].code, 'unknown-command', n);
+      }
+    }
+    assert.deepEqual(ADMIN_COMMANDS.filter((n) => !names.includes(n)), ['categories.updateAll']);
   });
 
   // A request that is valid for each command in the seeded fixture is not needed for this: a dry run, a refusal and a no all write
@@ -217,7 +230,7 @@ describe('owner\'s ruling A2, for every change the assistant is offered (a new c
   // change that needs Admin Mode asks, so with the grant a "no" and a missing approver both write nothing.
   test('a run the person turns down writes nothing, for every change that needs Admin Mode, with the grant', async () => {
     const before = dump();
-    for (const name of ADMIN_COMMANDS) {
+    for (const name of offeredAdmin()) {
       const def = changes().find((c) => c.name === name);
       for (const input of [sample(def.inputSchema), VALID[name]].filter(Boolean)) {
         const res = await ext(name, input, {}, { admin: true, approve: async () => false });
@@ -230,7 +243,7 @@ describe('owner\'s ruling A2, for every change the assistant is offered (a new c
   test('and with nobody to ask, no change that asks anything is made: it is refused approval-unavailable', async () => {
     const before = dump();
     // every change that needs Admin Mode asks the Admin Mode decision, so with the grant and no approver none can run
-    for (const name of ADMIN_COMMANDS) {
+    for (const name of offeredAdmin()) {
       const def = changes().find((c) => c.name === name);
       const res = await ext(name, VALID[name] || sample(def.inputSchema), {}, { admin: true });
       assert.equal(res.ok, false, `${name}: ${JSON.stringify(res)}`);
@@ -240,7 +253,7 @@ describe('owner\'s ruling A2, for every change the assistant is offered (a new c
   });
 
   test('every change that needs Admin Mode asks the Admin Mode decision first, and says so in its question', async () => {
-    for (const name of ADMIN_COMMANDS) {
+    for (const name of offeredAdmin()) {
       const input = VALID[name];
       if (!input) continue;
       const dry = await ext(name, input, { dryRun: true }, { admin: true });

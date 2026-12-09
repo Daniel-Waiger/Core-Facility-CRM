@@ -176,6 +176,20 @@ describe('Category default discount (issue #71) in the booking dialogs and the S
     assert.equal(await page.evaluate((s) => document.querySelector(s).classList.contains('is-invalid'), field), true);
     assert.equal(await page.evaluate(() => DB.categoryPolicy('consult').default_discount_pct), 100);
 
+    // All or nothing: a good change on one row and a refused one on a LATER row save nothing at all.
+    const lastCategory = await page.evaluate(() => { const rows = [...document.querySelectorAll('.cat-policy-row')]; return rows[rows.length - 1].dataset.category; });
+    assert.notEqual(lastCategory, 'consult');
+    const lastField = `.cat-policy-row[data-category="${lastCategory}"] .cat-default-discount`;
+    const before = await page.evaluate(() => JSON.stringify(DB.rows('SELECT * FROM category_policies ORDER BY category')));
+    await page.fill(field, '40');
+    await page.fill(lastField, '120');
+    await page.click('[data-act="save-category-policies"]');
+    await page.waitForTimeout(150);
+    assert.match(await lastToast(), /default discount % must be between 0 and 100/);
+    assert.equal(await page.evaluate((s) => document.querySelector(s).classList.contains('is-invalid'), lastField), true, 'the refused row is marked');
+    assert.equal(await page.evaluate(() => JSON.stringify(DB.rows('SELECT * FROM category_policies ORDER BY category'))), before, 'nothing was saved, not even the good row');
+    await page.fill(lastField, '0');
+
     await page.fill(field, '40');
     await page.click('[data-act="save-category-policies"]');
     await page.waitForTimeout(150);

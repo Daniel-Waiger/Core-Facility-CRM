@@ -1055,7 +1055,10 @@
   function readCol(column, key, stored, sent) {
     const v = storedView(stored, column, key);
     const sig = column.type === 'csv' ? 'set|' + splitCsv(stored).slice().sort().join('\u0000') : sigOf(v.text, v.meta);
-    return { text: v.text, meta: v.meta, sig, differs: !typedEquals(sent, stored, column) };
+    const reading = { text: v.text, meta: v.meta, sig, differs: !typedEquals(sent, stored, column) };
+    // "apply" / "revoke" (a lab's or a category's discount) is an instruction, never a value: the row says so instead of "not what was typed".
+    if (column.type === 'groupPct' || column.type === 'categoryPct') reading.instruction = true;
+    return reading;
   }
 
   function readList(list, key, sent, id) {
@@ -1218,6 +1221,10 @@
 
   const PREVIEW_FAILED = 'The stored result could not be previewed; the values below are as typed, and the other records this request changes could not be checked.';
   const NOTE_DIFFERS = 'What is stored is not what was typed. The stored value is the one that will be saved.';
+  // A discount's "apply" / "revoke" (issue #71 review): Typed is the instruction, Will Be the percent it leaves. When that is the percent the
+  // booking already holds (revoking a discount it does not have), the row says nothing changes rather than "not what was typed".
+  const NOTE_INSTRUCTION = 'Typed is an instruction; Will Be is the percent it leaves on this booking.';
+  const NOTE_ALREADY = 'The booking already has this percent, so this instruction changes nothing.';
   const NOTE_NO_READER = 'As typed: the app cannot read this back from the saved record.';
   const NOT_SHOWN = 'Current value not shown';
 
@@ -1267,7 +1274,8 @@
       // thing turning into another.
       const aftMeta = aft.meta || aft.willMeta || '';
       row.will = { text: aft.text, meta: aftMeta };
-      if (aft.differs) { row.typed = typed; row.note = NOTE_DIFFERS; }
+      if (aft.instruction) { row.typed = typed; row.note = was && was.sig === aft.sig ? NOTE_ALREADY : NOTE_INSTRUCTION; }
+      else if (aft.differs) { row.typed = typed; row.note = NOTE_DIFFERS; }
       rows.push(row);
     });
     return { rows, unchanged, create };

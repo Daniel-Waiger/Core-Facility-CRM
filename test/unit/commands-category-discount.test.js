@@ -275,3 +275,51 @@ describe('categories.get and categories.update', () => {
     assert.deepEqual([meeting(old).total_cost, meeting(fresh).total_cost], [0, 124.2]);
   });
 });
+
+describe('categories.updateAll (the Settings card\'s save): all or nothing', () => {
+  test('a set whose LAST row is refused writes nothing, not even the rows before it, and names the row', () => {
+    const before = DB.rows('SELECT * FROM category_policies ORDER BY category');
+    const logs = DB.row('SELECT COUNT(*) AS c FROM change_log').c;
+    const res = run('categories.updateAll', { categories: [
+      { category: 'consult', defaultDiscountPct: 40 },
+      { category: 'sync', staffPct: 50 },
+      { category: 'training', defaultDiscountPct: 150 }
+    ] }, ADMIN);
+    assert.equal(res.ok, false);
+    assert.deepEqual(res.errors, [{ code: 'too-large', message: '"training" default discount % must be between 0 and 100', field: 'categories[2].defaultDiscountPct' }]);
+    assert.deepEqual(DB.rows('SELECT * FROM category_policies ORDER BY category'), before);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM change_log').c, logs);
+  });
+
+  test('a good set saves every row in one go, each logged under its category, the set on a line of its own', () => {
+    const res = run('categories.updateAll', { categories: [{ category: 'consult', defaultDiscountPct: 40 }, { category: 'sync', staffPct: 50 }] }, ADMIN);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual([DB.categoryPolicy('consult').default_discount_pct, DB.getCategoryPolicyRaw('sync').staff_pct], [40, 50]);
+    assert.deepEqual(DB.rows('SELECT command FROM change_log ORDER BY id').map((r) => r.command), ['categories.update', 'categories.update', 'categories.updateAll']);
+  });
+
+  test('a category listed twice is refused; Admin Mode is asked first; the assistant is not offered it', () => {
+    assert.equal(run('categories.updateAll', { categories: [{ category: 'consult' }, { category: 'consult', staffPct: 10 }] }, ADMIN).errors[0].code, 'invalid-value');
+    assert.equal(run('categories.updateAll', { categories: [{ category: 'nope' }] }).errors[0].code, 'admin-required');
+    assert.ok(!Commands.list({ assistant: true }).some((c) => c.name === 'categories.updateAll'));
+  });
+});
+
+describe('OPEN QUESTION FOR THE OWNER (rulings.md section 7, Q1): the category discount covers instrument time, and the category is anyone\'s choice', () => {
+  test('as built: without Admin Mode, an 8-hour instrument booking made in a 100 percent category totals 0', () => {
+    // This pins the behaviour AS BUILT, which follows the issue's text ("apply to staff lines and instrument lines") and leaves the
+    // category a free choice. The owner may instead choose (b): without Admin Mode the default covers staff lines only, or a discounted
+    // category on a booking with a charged instrument needs Admin Mode. If so, this test changes with that ruling.
+    const res = run('bookings.create', { title: 'Long scope run', date: FUTURE, start: '08:00', end: '16:00', groupOrg: 'Plain Lab', category: 'consult', instruments: [{ id: ids.scope }] }, { admin: false });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const m = meeting(res.id);
+    assert.deepEqual([m.subtotal, m.category_discount_pct, m.category_discount_amt, m.total_cost], [1440, 100, 1440, 0]);
+    // The same booking in a category with no discount bills 8 h x 180 with overhead and tax.
+    const paid = run('bookings.create', { title: 'Long scope run 2', date: '2026-07-02', start: '08:00', end: '16:00', groupOrg: 'Plain Lab', category: 'sync', instruments: [{ id: ids.scope }] }, { admin: false });
+    assert.equal(meeting(paid.id).total_cost, 1788.48);
+    // And a booking that has not started can be moved INTO the category without Admin Mode (B17 guards only a started booking).
+    const moved = run('bookings.update', { id: paid.id, category: 'consult' }, { admin: false });
+    assert.equal(moved.ok, true, JSON.stringify(moved));
+    assert.equal(meeting(paid.id).total_cost, 0);
+  });
+});

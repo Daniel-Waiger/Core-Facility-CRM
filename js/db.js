@@ -818,6 +818,8 @@
     // default discount at 100 percent. An existing database reaches this only through migrate(), whose table has no
     // default_discount_pct column yet at this point (it is added at the end of migrate() with 0): the statement then fails
     // quietly and an upgraded installation's consults keep billing as they did (a DEFAULT the owner can reverse in Settings).
+    // That includes a database so old that it had no category_policies table: migrate() creates it without the column first.
+    // Clear All Data never reaches this (it keeps category_policies, like every other settings table).
     try { run("UPDATE category_policies SET default_discount_pct = 100 WHERE category = 'consult'"); } catch (_) {}
   }
 

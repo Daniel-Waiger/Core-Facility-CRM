@@ -71,7 +71,7 @@ const ADMIN_COMMANDS = [
   'serviceEntries.create', 'serviceEntries.update', 'serviceEntries.cancel', 'serviceEntries.reinstate',
   'projects.create', 'projects.archive', 'projects.restore', 'projects.duplicate',
   'lists.add',
-  'categories.update'
+  'categories.update', 'categories.updateAll'
 ];
 
 // ctx for `name`, with Admin Mode on when the command needs it and the test said nothing about it.

@@ -5146,11 +5146,10 @@
   }
 
   // Category Billing (Settings): one row per DB.vocabList('BOOKING_CATEGORY') entry. Each row that differs from what is stored is
-  // saved through categories.update (js/commands-categories.js, issue #71), the one place the rules are written: Admin Mode, 0-100
-  // for the staff percent and the default discount, "same as assisted session" for training only. A facility-SETTINGS write, same
-  // "applies to NEW bookings only" framing as the card's own copy; no saved booking's total is ever touched here.
-  // All or nothing, as the button always promised: every changed row is first checked by a dry run of the command, and nothing is
-  // written unless all of them pass; a refusal names its category and marks the box.
+  // saved through ONE command, categories.updateAll (js/commands-categories.js, issue #71), which checks every row by the rules of
+  // categories.update (Admin Mode, 0-100 for the staff percent and the default discount, "same as assisted session" for training only)
+  // and saves them in one transaction: all or nothing, as the button always promised. A refusal names its category and marks the box.
+  // A facility-SETTINGS write, same "applies to NEW bookings only" framing as the card's own copy; no saved booking's total is touched.
   async function saveCategoryPolicies() {
     if (!requireAdmin('change category billing')) return;
     const rowEls = [...document.querySelectorAll('.cat-policy-row')];
@@ -5177,24 +5176,18 @@
       if (Object.keys(input).length > 1) changes.push({ rowEl, input });
     });
     document.querySelectorAll('.cat-policy-row .is-invalid').forEach((el) => el.classList.remove('is-invalid'));
-    const markField = (rowEl, field) => {
-      const cls = { staffPct: '.cat-staff-pct', defaultDiscountPct: '.cat-default-discount', requiresStaff: '.cat-requires-staff', followAssisted: '.cat-follow-assisted' }[field];
-      const el = cls && rowEl.querySelector(cls);
+    if (!changes.length) { UI.toast('Category billing policies saved'); refresh(); return; }
+    // ONE command for every changed row (categories.updateAll): all or nothing. A refusal names its row as
+    // "categories[<index>].<field>", which marks that row's input.
+    const markField = (field) => {
+      const m = /^categories\[(\d+)\]\.(\w+)$/.exec(String(field || ''));
+      const c = m && changes[Number(m[1])];
+      const cls = m && { staffPct: '.cat-staff-pct', defaultDiscountPct: '.cat-default-discount', requiresStaff: '.cat-requires-staff', followAssisted: '.cat-follow-assisted' }[m[2]];
+      const el = c && cls && c.rowEl.querySelector(cls);
       if (el) el.classList.add('is-invalid');
     };
-    for (const c of changes) {
-      const dry = Commands.run('categories.update', c.input, { actor: 'ui', admin: isAdminMode(), dryRun: true });
-      if (!dry.ok) {
-        const error = dry.errors && dry.errors[0];
-        UI.toast(error ? (error.code === 'admin-required' ? `${error.message}. Turn on Admin Mode with the switch in the top bar.` : error.message) : 'Category billing could not be saved', 'error');
-        if (error) markField(c.rowEl, error.field);
-        return;
-      }
-    }
-    for (const c of changes) {
-      const res = await runCommand('categories.update', c.input, { onError: (error) => markField(c.rowEl, error.field) });
-      if (!res) { refresh(); return; }
-    }
+    const res = await runCommand('categories.updateAll', { categories: changes.map((c) => c.input) }, { onError: (error) => markField(error.field) });
+    if (!res) return;
     UI.toast('Category billing policies saved');
     refresh();
   }

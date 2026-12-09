@@ -193,9 +193,36 @@ describe('exports (issue #71): a free consult shows its gross value and its cate
 
     Exports.exportReportsXlsx('2026-04-01', '2026-04-30');
     const pg = sheetRows(app.captured[app.captured.length - 1], 'Projects & Groups');
-    assert.deepEqual(pg[0], ['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value', 'Given Free (Category Discount)']);
+    assert.deepEqual(pg[0], ['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value (before Overhead and Tax)', 'Given Free (before Overhead and Tax)']);
     const lab = pg.find((r) => r[0] === 'Lab / Group' && r[1] === 'Free Lab');
     assert.deepEqual(lab.slice(4), [0, 100, 100], 'the lab was billed 0 for 100 of facility time given free');
+  });
+});
+
+describe('exports (issue #71 review): a waived cancellation on Bookings & Costs keeps its category discount, like its Subtotal, and the Notes say so', () => {
+  test('the row keeps its priced-at figures while Reports counts it as 0, and Notes tells a reader how to reconcile the two', async () => {
+    const app = await freshApp();
+    XLSX = app.XLSX;
+    const { DB, Exports } = app;
+    const { liveProject } = seedFixture(DB);
+    DB.run(`INSERT INTO meetings (project_id, title, date, start_time, end_time, group_org, category, subtotal, total_before_tax, total_cost,
+              category_discount_pct, category_discount_amt) VALUES (?, 'Waived consult', '2026-04-07', '09:00', '09:20', 'Waive Lab', 'consult', 100, 0, 0, 100, 100)`, [liveProject]);
+    DB.setBookingCancelled(DB.row('SELECT last_insert_rowid() AS id').id, true, false);
+    Exports.buildAllXlsxBlob();
+    const wbAll = app.captured[app.captured.length - 1];
+    const bc = sheetRows(wbAll, 'Bookings & Costs').find((r) => r[2] === 'Waived consult');
+    // Subtotal, Category Disc % and Category Discount are what the booking was priced at (the sheet's convention for every column before
+    // Charged Total); only Charged Total is zeroed.
+    assert.deepEqual([bc[6], bc[12], bc[15], bc[16], bc[20]], ['Cancelled (waived)', 100, 100, 100, 0]);
+    const notes = sheetRows(wbAll, 'Notes').map((r) => (r[0] || '')).join('\n');
+    assert.match(notes, /Category Discount[\s\S]*NOT zeroed for a "Cancelled \(waived\)" row[\s\S]*leave out the rows whose Status is "Cancelled \(waived\)"/);
+
+    Exports.exportReportsXlsx('2026-04-01', '2026-04-30');
+    const wbRep = app.captured[app.captured.length - 1];
+    const lab = sheetRows(wbRep, 'Projects & Groups').find((r) => r[0] === 'Lab / Group' && r[1] === 'Waive Lab');
+    assert.deepEqual(lab.slice(4), [0, 0, 0], 'Reports: a waived cancellation counts 0 gross and 0 given free');
+    const repNotes = sheetRows(wbRep, 'Notes').map((r) => (r[0] || '')).join('\n');
+    assert.match(repNotes, /Gross Value minus Given Free is not Total Cost/);
   });
 });
 

@@ -731,7 +731,7 @@
   {
     "name": "categories.update",
     "title": "Edit Category Billing",
-    "description": "Change one booking category's billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member's hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session's staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time included; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.",
+    "description": "Change one booking category's billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member's hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session's staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time and instruments alike; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.",
     "readOnly": false,
     "destructive": false,
     "inputSchema": {
