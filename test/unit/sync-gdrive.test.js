@@ -794,6 +794,42 @@ describe('a large upload carries on where it stopped (review 2, finding 2)', () 
     assert.equal(session.size, 0);
   });
 
+  /* The engine seals an attachment again (a fresh nonce) every time it sends it, so the bytes of a second put differ while the
+     name and the size are the same. With resumeByName the upload carries on with the bytes it BEGAN with: the stored file is one
+     whole sealed copy, never the start of one and the end of another. */
+  test('resumeByName: other bytes of the same name and size carry on the upload with the bytes it began with', async () => {
+    let lose = true; let n = 0;
+    const g = fakeGoogle({ onPiece: () => (lose && ++n > 3 ? { network: true } : null) });   // three pieces arrive, then none
+    const { a } = rigGoogle(g);
+    const first = BIG(); first[0] = 1;
+    await assert.rejects(a.put('file-att', first, { resumeByName: true }), (e) => e.code === 'upload-keeps-failing');
+    lose = false;
+    const second = BIG(); second[0] = 2; second[3 * PIECE + 1] = 77;   // sealed again: other bytes, the same size
+    const before = g.requests.length;
+    const id = await a.put('file-att', second, { resumeByName: true });
+    assert.equal(g.starts, 1, 'carried on');
+    assert.equal(g.requests[before].op, 'status');
+    assert.ok(Buffer.from(first).equals(g.files.get(id).bytes), 'the stored file is the first copy, whole');
+  });
+  test('without resumeByName other bytes begin a new upload; with it, another size or another name does too', async () => {
+    const cases = [
+      [(b) => b, 'file-att', {}],                                                 // other bytes, no flag
+      [(b) => { const c = new Uint8Array(b.length + 1); c.set(b); return c; }, 'file-att', { resumeByName: true }],   // another size
+      [(b) => b, 'file-other', { resumeByName: true }],                           // another name
+    ];
+    for (const [shape, name, opts] of cases) {
+      let drop = true;
+      const g = fakeGoogle({ onPiece: ({ s }) => (drop && s && s.got >= PIECE ? { network: true } : null) });   // one piece arrives
+      const { a } = rigGoogle(g);
+      await assert.rejects(a.put('file-att', BIG(), { resumeByName: true }));
+      drop = false;
+      const other = BIG(); other[9] = 200;
+      const id = await a.put(name, shape(other), opts);
+      assert.equal(g.starts, 2, `${name} ${JSON.stringify(opts)}: a new session`);
+      assert.ok(Buffer.from(shape(other)).equals(g.files.get(id).bytes));
+    }
+  });
+
   test('without a way to fingerprint the bytes nothing is remembered, and the upload still works', async () => {
     const g = fakeGoogle();
     const { a, G } = rigGoogle(g, { extra: { crypto: { getRandomValues: (x) => globalThis.crypto.getRandomValues(x) } } });

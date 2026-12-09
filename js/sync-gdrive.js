@@ -18,8 +18,15 @@
  * Options the engine may pass (each optional; without them everything works as before):
  *   get(ref, { onProgress, expectedSize, signal })  expectedSize: the size the listing gave; a download of any other length is
  *                                                   refused (kind 'other', code 'short-download').
- *   put(name, bytes, { onProgress, signal })        signal: an AbortSignal; when it fires the upload stops at once (kind
+ *   put(name, bytes, { onProgress, signal, resumeByName })
+ *                                                   signal: an AbortSignal; when it fires the upload stops at once (kind
  *                                                   'other', code 'cancelled'). signOut() also stops every request on its way.
+ *                                                   resumeByName: true means "a file of this name and size holds the same thing
+ *                                                   whatever its exact bytes" (an attachment sealed again with a fresh nonce);
+ *                                                   a large upload of that name and size interrupted earlier in this tab then
+ *                                                   carries on WITH THE BYTES IT BEGAN WITH, so the stored file is always one
+ *                                                   whole sealed copy, never two mixed. Without it only the very same bytes
+ *                                                   carry on (see putResumable).
  *
  * EVERY REQUEST ENDS. Each has a time limit that also covers reading its answer; a request Google asks to repeat is repeated a
  * bounded number of times with bounded waits; a large upload has limits of its own (see uploadVerdict). An upload that stops
@@ -77,6 +84,7 @@
   const UPLOAD_FAILS_ALL = 20;          // attempts that moved nothing, in all
   const UPLOAD_EXTRA_REQUESTS = 40;     // requests beyond two per piece (a piece and a question where to carry on)
   const RESUME_KEEP = 16;               // unfinished uploads remembered in this tab, newest kept
+  const REMEMBER_BYTES_MAX = 256 * 1024 * 1024;   // bytes of unfinished uploads kept to carry on by name (resumeByName)
   // Hosts a download may come from: Google's API, and Google's own download host should the API ever hand a download over to it
   // (Google's documentation does not say it does; this is defensive). Anything else (a sign-in page of a hotel network) is refused.
   const DOWNLOAD_HOSTS = /^https:\/\/(www\.googleapis\.com|[a-z0-9-]+\.googleusercontent\.com)\//;
@@ -915,8 +923,9 @@
 
   /* WHAT THIS TAB REMEMBERS ABOUT AN UPLOAD THAT STOPPED PART-WAY (in memory only, never in storage; gone when the tab closes,
      forgotten on sign-out). Key: the file's name, its size and a fingerprint of its bytes (SHA-256), so only the very same bytes
-     carry on. Value: { location, offset, rangeSeen, serial, account }: the session's address, how many bytes Google said it holds,
-     whether Google's Range header could be read, the token it was begun with, and the account that token belonged to. */
+     carry on. Value: { name, size, location, offset, rangeSeen, serial, account, bytes }: the file's name and size, the session's
+     address, how many bytes Google said it holds, whether Google's Range header could be read, the token it was begun with, the
+     account that token belonged to, and (only for an upload put with resumeByName) the bytes it began with. */
   const resumes = new Map();
 
   async function uploadKey(name, bytes) {
@@ -927,11 +936,24 @@
       return `${name}\n${bytes.length}\n${Array.from(d, (b) => b.toString(16).padStart(2, '0')).join('')}`;
     } catch (_) { return null; }
   }
+  /* Keeps an unfinished upload for later: at most 16, the newest kept. An upload that may carry on by name (resumeByName, see
+     put) keeps the bytes it began with too; those are held for 256 MiB of uploads in all, newest first (an older one then keeps
+     only what the very same bytes need to carry on). */
   function remember(key, entry) {
     if (!key) return;
     resumes.delete(key);
     resumes.set(key, entry);
     while (resumes.size > RESUME_KEEP) resumes.delete(resumes.keys().next().value);
+    let kept = 0;
+    for (const e of Array.from(resumes.values()).reverse()) {
+      if (!e.bytes) continue;
+      if (kept + e.bytes.length > REMEMBER_BYTES_MAX) e.bytes = null; else kept += e.bytes.length;
+    }
+  }
+  // The newest remembered upload under the same name and of the same size that still holds the bytes it began with (or null).
+  function nameMatch(name, size) {
+    for (const [k, e] of Array.from(resumes).reverse()) if (e.name === name && e.size === size && e.bytes) return k;
+    return null;
   }
 
   /* Whether a remembered upload may be carried on with the token held now. With the same token: yes. After a new sign-in only
@@ -956,15 +978,21 @@
           "bytes", a star, a slash and the total) and carry on from there, within the limits of uploadVerdict.
      CARRYING ON AFTER A STOP: when the upload stops part-way for a reason that can pass (the sign-in ran out, the connection
        kept dropping, Google busy, the two-hour limit), this tab remembers the session (see `resumes`). The next put of the very
-       same bytes, under the same account, first asks Google how much it holds and carries on from there. So a file that takes
-       longer than one sign-in arrives after a Reconnect instead of starting from byte 0 every time. If Google says the session is
-       gone (404, 410; Google keeps one for about a week), a new one is begun, once. */
-  async function putResumable(name, bytes, onProgress, guard) {
+       same bytes (or, with resumeByName, of the same name and size: then the bytes first begun are the ones sent on), under the
+       same account, first asks Google how much it holds and carries on from there. So a file that takes longer than one sign-in
+       arrives after a Reconnect instead of starting from byte 0 every time. If Google says the session is gone (404, 410; Google
+       keeps one for about a week), a new one is begun, once, with the caller's bytes. */
+  async function putResumable(name, bytes, onProgress, guard, byName) {
     const total = bytes.length;
-    const key = await uploadKey(name, bytes);
+    let key = await uploadKey(name, bytes);
     guard.check();
     let entry = key ? resumes.get(key) || null : null;
-    if (entry && !(await sameAccount(entry))) { resumes.delete(key); entry = null; }
+    let sending = bytes;   // the bytes this upload sends: the caller's, or (carrying on by name) those it began with
+    if (!entry && byName) {
+      const k = nameMatch(name, total);
+      if (k) { key = k; entry = resumes.get(k); sending = entry.bytes; }
+    }
+    if (entry && !(await sameAccount(entry))) { resumes.delete(key); entry = null; sending = bytes; key = await uploadKey(name, bytes); }
     const budget = { started: Date.now(), failsAll: 0, waited: 0, requests: 0 };
     for (let round = 1; round <= 2; round++) {
       guard.check();
@@ -973,11 +1001,11 @@
         const location = await startSession(name, total, guard);
         const h = heldToken();
         const who = await aboutAccount();
-        entry = { location, offset: 0, rangeSeen: false, serial: h ? h.serial : -1, account: who && who.key ? who.key : null };
+        entry = { name, size: total, location, offset: 0, rangeSeen: false, serial: h ? h.serial : -1, account: who && who.key ? who.key : null, bytes: byName ? sending : null };
         remember(key, entry);
       }
       let r;
-      try { r = await sendPieces(entry, bytes, onProgress, guard, budget, resumed); }
+      try { r = await sendPieces(entry, sending, onProgress, guard, budget, resumed); }
       catch (e) {
         // Kept for the next check: what can pass. Forgotten: what will not (Google refused the upload, the session is unusable).
         const passes = e && (e.kind === 'auth' || e.kind === 'offline' || ['upload-keeps-failing', 'upload-too-long', 'rate-limited', 'server-error', 'cancelled'].includes(e.code));
@@ -986,10 +1014,13 @@
       }
       if (key) resumes.delete(key);
       if (r.done) return r.id;
-      entry = null;                     // the session is gone: begin a new one, once
+      entry = null;                     // the session is gone: begin a new one, once, with the caller's bytes
+      sending = bytes;
+      key = await uploadKey(name, bytes);
     }
     throw fail('other', 'cannot-resume');
   }
+
   async function startSession(name, total, guard) {
     return drive((t) => [`${UPLOAD}?uploadType=resumable&fields=id`, {
       method: 'POST',
@@ -1087,10 +1118,11 @@
     const bytes = raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : ArrayBuffer.isView(raw) ? new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength) : null;
     if (!bytes) throw failure('other', 'bad-bytes', SAYS.internal);
     const onProgress = opts && typeof opts.onProgress === 'function' ? opts.onProgress : null;
+    const byName = !!(opts && opts.resumeByName === true);
     const guard = guardFor(opts);
     guard.check();
     tokenOrThrow();
-    return bytes.length <= MULTIPART_MAX ? putMultipart(name, bytes, onProgress, guard) : putResumable(name, bytes, onProgress, guard);
+    return bytes.length <= MULTIPART_MAX ? putMultipart(name, bytes, onProgress, guard) : putResumable(name, bytes, onProgress, guard, byName);
   }
 
   /* ================================================================================================

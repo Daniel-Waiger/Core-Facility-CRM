@@ -15,6 +15,11 @@
  *                                            string; a bad token is a 401. Failures can be queued (403/429/5xx, no network), and the
  *                                            Location and Range headers can be hidden from the page (not exposed to it by CORS, which
  *                                            Chromium then really enforces).
+ *                                            It fails the way real networks do, on request: an answer lost AFTER Google did the work
+ *                                            (a piece stored, a file made), an answer that never comes, a download cut short, every
+ *                                            piece lost after the first. Each Google account has its own hidden app folder, as on
+ *                                            real Google (drive.appdata is per account); the sign-in window can be answered with
+ *                                            either of two accounts, twice, or too late.
  *
  * The tests run in order and build on each other, like a person's afternoon.
  */
@@ -76,14 +81,25 @@ function createGoogle() {
     scriptDelayMs: 0,
     scriptFails: 0,
     pieceDelayMs: 0,           // each piece of a resumable upload takes this long to be answered (a slow connection)
+    account: 'x',              // the Google account the person picks in the next sign-in window
+    tokenAccount: new Map(),   // token -> account; each account has its own hidden app folder
+    emails: { x: EMAIL, y: 'second.account@example.org', z: 'third.account@example.org' },
+    pieces: 0,                 // pieces of resumable uploads that reached Drive
+    expireAtPiece: undefined,  // when `pieces` reaches this number every token runs out (the sign-in's hour is over)
+    dropPiecesFrom: undefined, // a network that loses every piece once the session holds this many bytes (questions get through)
+    dropped: 0,
+    lateMs: 3000,              // how late the 'late' sign-in mode answers
   };
 
   g.ask = (device, req) => {
     if (req && req.revoke) { g.revokes += 1; return {}; }
     g.asks.push(Object.assign({ device }, req));
-    const token = () => { const t = 'ya29.test-' + crypto.randomBytes(12).toString('hex'); g.tokens.add(t); g.issued.push(t); return t; };
+    const token = () => { const t = 'ya29.test-' + crypto.randomBytes(12).toString('hex'); g.tokens.add(t); g.issued.push(t); g.tokenAccount.set(t, g.account); return t; };
     switch (g.mode) {
       case 'grant': return { response: { access_token: token(), expires_in: 3599, scope: SCOPE, token_type: 'Bearer' } };
+      // Google's script calling the page twice for one window, and once after the page stopped waiting.
+      case 'twice': return { responses: [{ access_token: token(), expires_in: 3599, scope: SCOPE, token_type: 'Bearer' }, { access_token: token(), expires_in: 3599, scope: SCOPE, token_type: 'Bearer' }] };
+      case 'late': return { response: { access_token: token(), expires_in: 3599, scope: SCOPE, token_type: 'Bearer' }, delayMs: g.lateMs };
       case 'short': return { response: { access_token: token(), expires_in: 20, scope: SCOPE, token_type: 'Bearer' } };
       case 'no-scope': return { response: { access_token: token(), expires_in: 3599, scope: 'openid email', token_type: 'Bearer' } };
       case 'deny': return { response: { error: 'access_denied', error_description: g.denyText } };
@@ -112,6 +128,8 @@ const GSI_SCRIPT = `(function () {
     window.__gsiAsk(ask).then(function (a) {
       if (!a || a.never) return;
       if (a.error_callback) { if (cfg.error_callback) cfg.error_callback(a.error_callback); return; }
+      if (a.responses) { a.responses.forEach(function (r) { cfg.callback(r); }); return; }
+      if (a.delayMs) { setTimeout(function () { cfg.callback(a.response); }, a.delayMs); return; }
       cfg.callback(a.response);
     });
   }
@@ -194,24 +212,36 @@ function driveHandler(g, device) {
     let op = opOf(method, url);
     if (op === 'resumable-put' && /^bytes \*\//.test(headers['content-range'] || '')) op = 'status';
     g.requests.push({ device, method, url: req.url(), op, contentRange: headers['content-range'] || null });
-    const f = g.failures.find((x) => x.op === op && x.times > 0);
-    if (f) {
-      f.times -= 1;
-      if (f.network) return route.abort('internetdisconnected');
-      return reply(f.status, errorBody(f.status, f.reason, f.message), Object.assign({ 'Content-Type': 'application/json' }, f.retryAfter ? { 'Retry-After': String(f.retryAfter) } : {}));
+    // A queued failure: { network } no answer; { status, reason } an error answer; { lostAnswer } the work is done, the answer is lost;
+    // { delayMs } the answer comes that late (after the page gave up, if it is longer than its time limit); { cut: n } a download
+    // of n bytes only. `skip` lets that many matching requests through first.
+    let f = g.failures.find((x) => x.op === op && x.times > 0);
+    if (f && f.skip > 0) { f.skip -= 1; f = null; }
+    if (f) f.times -= 1;
+    if (f && f.network) return route.abort('internetdisconnected');
+    if (f && f.status) return reply(f.status, errorBody(f.status, f.reason, f.message), Object.assign({ 'Content-Type': 'application/json' }, f.retryAfter ? { 'Retry-After': String(f.retryAfter) } : {}));
+    if (f && f.delayMs) {
+      await new Promise((r) => setTimeout(r, f.delayMs));
+      try { await route.abort('timedout'); } catch (_) { /* the page gave up first */ }
+      return undefined;
     }
+    if (op === 'resumable-put' && g.expireAtPiece !== undefined && g.pieces >= g.expireAtPiece) { g.expireAll(); g.expireAtPiece = undefined; }
     const m = /^Bearer (\S+)$/.exec(headers.authorization || '');
     if (!m || !g.tokens.has(m[1])) return json(401, JSON.parse(errorBody(401, 'authError', 'Invalid Credentials')));
+    const acct = g.tokenAccount.get(m[1]) || 'x';
+    const lost = !!(f && f.lostAnswer);
+    const answer = (fn) => (lost ? route.abort('connectionreset') : fn());
     const refuse = (why) => { g.refused.push({ op, why }); return json(400, JSON.parse(errorBody(400, 'badRequest', 'Bad Request: ' + why))); };
     const body = req.postDataBuffer() || Buffer.alloc(0);
-    const createFile = (meta, bytes) => { const id = 'f' + (g.next++) + 'X' + crypto.randomBytes(4).toString('hex'); g.files.set(id, { name: meta.name, parents: meta.parents, bytes: Buffer.from(bytes) }); return id; };
+    const createFile = (meta, bytes) => { const id = 'f' + (g.next++) + 'X' + crypto.randomBytes(4).toString('hex'); g.files.set(id, { name: meta.name, parents: meta.parents, bytes: Buffer.from(bytes), account: acct }); return id; };
+    const mine = (id) => { const x = g.files.get(id); return x && (x.account || 'x') === acct ? x : null; };
     switch (op) {
       case 'list': {
         if (url.searchParams.get('spaces') !== 'appDataFolder') return refuse('not the app folder');
         const fields = url.searchParams.get('fields') || '';
         if (!fields.includes('nextPageToken') || !fields.includes('files(id,name,size)')) return refuse('fields');
         const size = Math.min(Number(url.searchParams.get('pageSize')) || 100, g.pageSize);
-        const all = Array.from(g.files, ([id, f]) => ({ id, name: f.name, size: String(f.bytes.length) }));
+        const all = Array.from(g.files).filter(([, x]) => (x.account || 'x') === acct).map(([id, x]) => ({ id, name: x.name, size: String(x.bytes.length) }));
         const from = Number((url.searchParams.get('pageToken') || 'p0').slice(1));
         const page = all.slice(from, from + size);
         const out = { files: page };
@@ -221,18 +251,19 @@ function driveHandler(g, device) {
       }
       case 'about':
         if (g.aboutStatus !== 200) return json(g.aboutStatus, JSON.parse(errorBody(g.aboutStatus, 'insufficientPermissions', 'Insufficient Permission')));
-        return json(200, { user: { emailAddress: EMAIL, displayName: 'Facility Manager' } });
+        return json(200, { user: { permissionId: 'pid-' + acct, emailAddress: g.emails[acct], displayName: 'Facility Manager' } });
       case 'get': {
         if (url.searchParams.get('alt') !== 'media') return refuse('alt=media');
-        const f = g.files.get(decodeURIComponent(url.pathname.split('/').pop()));
-        if (!f) return json(404, JSON.parse(errorBody(404, 'notFound', 'File not found')));
-        return route.fulfill({ status: 200, headers: Object.assign({}, cors, { 'Content-Type': 'application/octet-stream' }), body: f.bytes });
+        const file = mine(decodeURIComponent(url.pathname.split('/').pop()));
+        if (!file) return json(404, JSON.parse(errorBody(404, 'notFound', 'File not found')));
+        const bytes = f && f.cut !== undefined ? file.bytes.subarray(0, f.cut) : file.bytes;
+        return answer(() => route.fulfill({ status: 200, headers: Object.assign({}, cors, { 'Content-Type': 'application/octet-stream' }), body: bytes }));
       }
       case 'delete': {
         const id = decodeURIComponent(url.pathname.split('/').pop());
-        if (!g.files.has(id)) return json(404, JSON.parse(errorBody(404, 'notFound', 'File not found')));
+        if (!mine(id)) return json(404, JSON.parse(errorBody(404, 'notFound', 'File not found')));
         g.files.delete(id);
-        return reply(204, '');
+        return answer(() => reply(204, ''));
       }
       case 'multipart': {
         const r = readMultipart(headers['content-type'], body);
@@ -240,7 +271,8 @@ function driveHandler(g, device) {
         const p = metaProblem(r.meta);
         if (p) return refuse(p);
         if (r.bytes.length > 5 * 1024 * 1024) return refuse('over 5 MB');
-        return json(200, { id: createFile(r.meta, r.bytes) });
+        const made = createFile(r.meta, r.bytes);
+        return answer(() => json(200, { id: made }));
       }
       case 'resumable-start': {
         let meta;
@@ -263,6 +295,7 @@ function driveHandler(g, device) {
           if (s.fileId) return json(200, { id: s.fileId });
           return reply(308, '', range(s.got));
         }
+        if (g.dropPiecesFrom !== undefined && s.got >= g.dropPiecesFrom) { g.dropped += 1; return route.abort('connectionreset'); }
         const cr = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(headers['content-range'] || '');
         if (!cr) return refuse('Content-Range');
         const [a, z, total] = [Number(cr[1]), Number(cr[2]), Number(cr[3])];
@@ -273,8 +306,9 @@ function driveHandler(g, device) {
         if (g.pieceDelayMs) await new Promise((r) => setTimeout(r, g.pieceDelayMs));
         s.chunks.push(Buffer.from(body));
         s.got += body.length;
-        if (s.got === s.total) { s.fileId = createFile(s.meta, Buffer.concat(s.chunks)); return json(200, { id: s.fileId }); }
-        return reply(308, '', range(s.got));
+        g.pieces += 1;
+        if (s.got === s.total) { s.fileId = createFile(s.meta, Buffer.concat(s.chunks)); return answer(() => json(200, { id: s.fileId })); }
+        return answer(() => reply(308, '', range(s.got)));
       }
       default:
         return refuse('unknown request ' + method + ' ' + url.pathname);
@@ -743,5 +777,332 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
       A.evaluate(() => fetch('https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)', { headers: { Authorization: 'Bearer ya29.sw-probe' } }).then((r) => r.status)),
     ]);
     assert.equal(res.fromServiceWorker(), false);
+  });
+});
+
+/* ------------------------------------------------------------------ when the network and Google fail */
+
+/* A second afternoon, with a fresh stand-in: two devices set up, then every way the connection can fail part-way. These were
+   written for review 2 of the Google Drive connection: before its fixes a large upload whose pieces were lost never ended, an
+   upload interrupted by the sign-in running out began again from byte 0 after every Reconnect, and a late sign-in answer was kept. */
+describe('device sync through Google Drive when the network and Google fail part-way', { skip }, () => {
+  let browser; let srv; let google;
+  const errors = [];
+  const pages = {};
+
+  async function device(label) {
+    const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
+    await ctx.addInitScript(QUIET_FIRST_RUN);
+    await ctx.addInitScript(() => { window.__CFT_TEST_HOOKS__ = true; });
+    await ctx.exposeFunction('__gsiAsk', (req) => google.ask(label, req));
+    await ctx.route('https://accounts.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'text/javascript' }, body: GSI_SCRIPT }));
+    await ctx.route('https://www.googleapis.com/**', driveHandler(google, label));
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(30000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(srv.base + '/index.html');
+    await waitForAppReady(page);
+    await page.evaluate((id) => { UI.storage.setItem('admin-mode', '1'); UI.storage.setItem('sync-gdrive-client-id', id); App.route('settings'); }, CLIENT_ID);
+    await fast(page);
+    pages[label] = page;
+    return page;
+  }
+  const fast = (page, more) => page.evaluate((m) => window.__CFT_SYNC_GDRIVE__.setTiming(Object.assign({ backoffBaseMs: 20, backoffJitterMs: 10, backoffMaxMs: 80, chunkBytes: 4 * 256 * 1024 }, m || {})), more || {});
+  const status = (page) => page.evaluate(() => Sync.status());
+  const syncNow = (page) => page.evaluate(() => Sync.syncNow());
+  const setTitle = (page, code, title) => page.evaluate(([c, t]) => DB.run('UPDATE projects SET title = ? WHERE code = ?', [t, c]), [code, title]);
+  const addProject = (page, code, title) => page.evaluate(([c, t]) => DB.run("INSERT INTO projects (code, title, status) VALUES (?, ?, 'Active')", [c, t]), [code, title]);
+  const titleOf = (page, code) => page.evaluate((c) => { const r = DB.row('SELECT title FROM projects WHERE code = ?', [c]); return r ? r.title : null; }, code);
+  const clearToasts = (page) => page.evaluate(() => { document.getElementById('toasts').innerHTML = ''; });
+  const toasts = (page) => page.evaluate(() => [...document.querySelectorAll('#toasts .toast span:last-child')].map((t) => t.textContent));
+  const token = (page) => page.evaluate(() => { const v = sessionStorage.getItem('cft-sync-gdrive-token'); return v ? JSON.parse(v).t : null; });
+  async function clickSetUp(page) {
+    await clearToasts(page);
+    await page.click('#device-sync-card [data-act="sync-setup"]');
+    await page.waitForFunction(() => document.querySelector('.modal') || document.querySelectorAll('#toasts .toast').length > 0, null, { timeout: 30000 });
+  }
+  // Clicks "Reconnect to Sync" as a person does and waits for the toast that answers it.
+  async function reconnect(page) {
+    await clearToasts(page);
+    await page.click('#sync-indicator');
+    await page.waitForFunction(() => document.querySelectorAll('#toasts .toast').length > 0, null, { timeout: 30000 });
+    return (await toasts(page)).pop();
+  }
+  const attach = (page, name, size) => page.evaluate(async ([n, sz]) => {
+    let pid = DB.row("SELECT id FROM projects WHERE code = 'ATT'");
+    if (!pid) { DB.run("INSERT INTO projects (code, title, status) VALUES ('ATT', 'Attachments', 'Active')"); pid = DB.row("SELECT id FROM projects WHERE code = 'ATT'"); }
+    const bytes = new Uint8Array(sz);
+    for (let i = 0; i < sz; i += 65536) crypto.getRandomValues(bytes.subarray(i, Math.min(sz, i + 65536)));
+    const key = `${pid.id}_${Date.now()}_${n}`;
+    DB.run('INSERT INTO files (project_id, name, kind, path) VALUES (?,?,?,?)', [pid.id, n, 'upload', key]);
+    await DB.saveUpload(key, new Blob([bytes], { type: 'image/tiff' }));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    return { key, sha: Array.from(digest, (b) => b.toString(16).padStart(2, '0')).join('') };
+  }, [name, size]);
+  const shaOf = (page, key) => page.evaluate(async (k) => {
+    const b = await DB.getUpload(k);
+    if (!b) return null;
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()));
+    return Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join('');
+  }, key);
+  // Every name in the folder that is held more than once, with the sizes of its copies.
+  const twins = () => {
+    const by = new Map();
+    for (const f of google.files.values()) { if (!by.has(f.name)) by.set(f.name, []); by.get(f.name).push(f.bytes.length); }
+    return Array.from(by).filter(([, sizes]) => sizes.length > 1);
+  };
+
+  before(async () => {
+    srv = await startServer();
+    browser = await playwright.chromium.launch(chromiumLaunchOptions());
+    google = createGoogle();
+  });
+  after(async () => {
+    if (browser) await browser.close();
+    if (srv) await srv.close();
+  });
+
+  test('two devices set up; Drive names the account behind the sign-in (accountKey)', async () => {
+    const P = await device('P');
+    await addProject(P, 'OMEGA', 'Omega');
+    await clickSetUp(P);
+    await P.waitForSelector('#sync-setup-form');
+    await P.fill('#sync-device-name', 'Office PC');
+    await P.fill('#sync-pass', PASS);
+    await P.fill('#sync-pass-again', PASS);
+    await P.click('[data-act="sync-setup-save"]');
+    await P.waitForFunction(() => Sync.status().enabled && Sync.status().state === 'synced' && !document.querySelector('.modal'));
+    const T = await device('T');
+    await clickSetUp(T);
+    await T.waitForSelector('#sync-join-form');
+    await T.fill('#sync-device-name', 'Lab Tablet');
+    await T.fill('#sync-join-pass', PASS);
+    await T.click('[data-act="sync-join-save"]');
+    await T.waitForFunction(() => Sync.status().enabled && Sync.status().state === 'synced' && !document.querySelector('.modal'));
+    assert.equal(await titleOf(T, 'OMEGA'), 'Omega');
+    assert.equal(await P.evaluate(() => window.__CFT_SYNC_GDRIVE__.adapter.accountKey()), 'pid:pid-x');
+    assert.equal(await P.evaluate(() => window.__CFT_SYNC_GDRIVE__.adapter.account()), EMAIL);
+    assert.deepEqual(errors, []);
+  });
+
+  test('a piece lost on the way, the question then answered 503 and 429: the upload carries on in its one session; T receives it whole', async () => {
+    const P = pages.P; const T = pages.T;
+    const big = await attach(P, 'scan-a.tif', 6000000);
+    google.fail('resumable-put', { network: true, skip: 2 }, 1);   // the third piece is lost
+    google.fail('status', { status: 503, reason: 'backendError' }, 1);
+    google.fail('status', { status: 429, reason: 'rateLimitExceeded' }, 1);
+    const before = google.requests.length;
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'synced');
+    const mine = google.requests.slice(before);
+    assert.equal(mine.filter((r) => r.op === 'resumable-start').length, 1, 'one session');
+    assert.equal(mine.filter((r) => r.op === 'status').length, 3, 'asked where to carry on until Google answered');
+    assert.equal(google.refused.length, 0, JSON.stringify(google.refused));
+    await syncNow(T);
+    assert.equal(await shaOf(T, big.key), big.sha);
+    assert.deepEqual(errors, []);
+  });
+
+  test('the last piece stored but its answer lost: the question finds the file; the folder holds it once', async () => {
+    const P = pages.P; const T = pages.T;
+    const big = await attach(P, 'scan-b.tif', 5500000);   // six pieces of 1 MiB
+    google.fail('resumable-put', { lostAnswer: true, skip: 5 }, 1);
+    const files = google.files.size;
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'synced');
+    assert.deepEqual(twins(), [], 'no name twice');
+    assert.ok(google.files.size >= files + 1);
+    await syncNow(T);
+    assert.equal(await shaOf(T, big.key), big.sha);
+  });
+
+  test('a small file stored but its answer lost: the check stops as offline; the next one takes the stored copy as sent, no second file', async () => {
+    const P = pages.P; const T = pages.T;
+    await setTitle(P, 'OMEGA', 'Omega, the answer was lost');
+    google.fail('multipart', { lostAnswer: true }, 1);
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'offline');
+    const sent = google.opCount('multipart');
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'synced');
+    // The engine wrote down the copy's name and size before sending it, finds it in the folder at exactly that size, and takes it
+    // as sent (an attachment would be re-sent and could then be held twice, at one size: the unit test shows the adapter's part).
+    assert.deepEqual(twins(), [], 'no name twice');
+    assert.equal(google.opCount('multipart'), sent, 'nothing sent again');
+    await syncNow(T);
+    assert.equal(await titleOf(T, 'OMEGA'), 'Omega, the answer was lost');
+    assert.equal((await status(T)).state, 'synced');
+    assert.deepEqual(errors, []);
+  });
+
+  test('Google busy on a download and a removal: repeated, and done; a removal whose answer was lost is done the next time', async () => {
+    const P = pages.P; const T = pages.T;
+    await setTitle(P, 'OMEGA', 'Omega, fetched after two refusals');
+    await syncNow(P);
+    google.fail('get', { status: 503, reason: 'backendError' }, 2);
+    await syncNow(T);
+    assert.equal((await status(T)).state, 'synced');
+    assert.equal(await titleOf(T, 'OMEGA'), 'Omega, fetched after two refusals');
+    const twin = 'twin' + crypto.randomBytes(4).toString('hex');
+    google.files.set(twin, { name: 'stray-copy', parents: ['appDataFolder'], bytes: Buffer.from('x'), account: 'x' });
+    google.fail('delete', { status: 500, reason: 'backendError' }, 1);
+    await P.evaluate((id) => window.__CFT_SYNC_GDRIVE__.adapter.remove(id), twin);
+    assert.equal(google.files.has(twin), false);
+    const twin2 = twin + 'b';
+    google.files.set(twin2, { name: 'stray-copy', parents: ['appDataFolder'], bytes: Buffer.from('x'), account: 'x' });
+    google.fail('delete', { lostAnswer: true }, 1);
+    const first = await P.evaluate((id) => window.__CFT_SYNC_GDRIVE__.adapter.remove(id).then(() => 'done', (e) => e.kind), twin2);
+    assert.equal(first, 'offline');
+    assert.equal(google.files.has(twin2), false, 'Google removed it; the answer was lost');
+    assert.equal(await P.evaluate((id) => window.__CFT_SYNC_GDRIVE__.adapter.remove(id).then(() => 'done'), twin2), 'done', 'gone already counts as removed');
+  });
+
+  test('a download cut short is refused when its size is known; one sent on nowhere else is used as it comes', async () => {
+    const P = pages.P;
+    const [id, f] = Array.from(google.files).find(([, x]) => x.name.startsWith('snap-'));
+    google.fail('get', { cut: 100 }, 1);
+    const r = await P.evaluate(([ref, size]) => window.__CFT_SYNC_GDRIVE__.adapter.get(ref, { expectedSize: size }).then((b) => b.byteLength, (e) => [e.kind, e.code, e.message]), [id, f.bytes.length]);
+    assert.deepEqual(r, ['other', 'short-download', 'A file from Google Drive arrived incomplete, so it was not used. Sync tries again at the next check.']);
+    assert.equal(await P.evaluate(([ref, size]) => window.__CFT_SYNC_GDRIVE__.adapter.get(ref, { expectedSize: size }).then((b) => b.byteLength), [id, f.bytes.length]), f.bytes.length);
+    google.fail('get', { lostAnswer: true }, 1);
+    assert.equal(await P.evaluate((ref) => window.__CFT_SYNC_GDRIVE__.adapter.get(ref).then(() => 'got', (e) => e.kind), id), 'offline');
+  });
+
+  test('a listing whose answer never comes ends as offline, and the next check is whole', async () => {
+    const P = pages.P;
+    await fast(P, { requestTimeoutMs: 1500 });
+    google.fail('list', { delayMs: 4000 }, 1);
+    const t0 = Date.now();
+    await syncNow(P);
+    assert.ok(Date.now() - t0 < 3900, 'it did not wait for the answer');
+    assert.equal((await status(P)).state, 'offline');
+    await fast(P, { requestTimeoutMs: 60000 });
+    await P.waitForTimeout(2600);   // the late answer is let go
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'synced');
+  });
+
+  // Bytes made the same way in the page and here: 7,000,000 of them (seven pieces of 1 MiB), `seed` telling two copies apart.
+  const made = (seed) => { const b = Buffer.alloc(7000000); for (let i = 0; i < b.length; i += 997) b[i] = (i * seed) & 255; return b; };
+  const makeIn = (page, slot, seed) => page.evaluate(([k, sd]) => { const b = new Uint8Array(7000000); for (let i = 0; i < b.length; i += 997) b[i] = (i * sd) & 255; window[k] = b; }, [slot, seed]);
+  const putIn = (page, slot, name, opts) => page.evaluate(([k, n, o]) => window.__CFT_SYNC_GDRIVE__.adapter.put(n, window[k], o).then((id) => ({ id }), (e) => ({ failed: e.kind + ':' + e.code })), [slot, name, opts || {}]);
+  const uploadOps = (from) => google.requests.slice(from).filter((r) => r.device === 'P' && ['resumable-start', 'resumable-put', 'status'].includes(r.op));
+
+  test('a large upload interrupted by the sign-in running out carries on after Reconnect, from where it stopped', async () => {
+    const P = pages.P;
+    await makeIn(P, '__big', 3);
+    google.expireAtPiece = google.pieces + 3;            // the hour is over after the third piece
+    let from = google.requests.length;
+    assert.deepEqual(await putIn(P, '__big', 'file-resume-a'), { failed: 'auth:signed-out' });
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'needs-sign-in');
+    assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
+    let r = await putIn(P, '__big', 'file-resume-a');
+    assert.ok(r.id, JSON.stringify(r));
+    let ops = uploadOps(from);
+    assert.equal(ops.filter((x) => x.op === 'resumable-start').length, 1, 'one session, carried on: ' + ops.map((x) => x.op + ' ' + (x.contentRange || '')).join(' | '));
+    const refused = ops.findIndex((x) => x.op === 'resumable-put' && /^bytes 3145728-/.test(x.contentRange));
+    assert.ok(refused > 0);
+    assert.equal(ops[refused + 1].op, 'status', 'after Reconnect it asks Google how much it holds');
+    assert.match(ops[refused + 2].contentRange, /^bytes 3145728-/, 'and carries on from the three pieces Google holds');
+    assert.equal(ops.filter((x) => x.op === 'resumable-put' && /^bytes 0-/.test(x.contentRange)).length, 1, 'the first piece was sent once');
+    assert.ok(made(3).equals(google.files.get(r.id).bytes), 'the very same bytes');
+
+    // The same with an attachment sealed again in between (other bytes, the same name and size) and resumeByName: carried on
+    // with the copy first begun, which is what is stored.
+    await makeIn(P, '__first', 5);
+    await makeIn(P, '__again', 7);
+    google.expireAtPiece = google.pieces + 2;
+    from = google.requests.length;
+    assert.deepEqual(await putIn(P, '__first', 'file-resume-b', { resumeByName: true }), { failed: 'auth:signed-out' });
+    await syncNow(P);
+    assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
+    r = await putIn(P, '__again', 'file-resume-b', { resumeByName: true });
+    assert.ok(r.id, JSON.stringify(r));
+    ops = uploadOps(from);
+    assert.equal(ops.filter((x) => x.op === 'resumable-start').length, 1);
+    assert.ok(made(5).equals(google.files.get(r.id).bytes), 'one whole copy: the first');
+    assert.equal(google.refused.length, 0, JSON.stringify(google.refused));
+    assert.deepEqual(errors, []);
+  });
+
+  /* WAITING for the engine (js/sync.js): it seals an attachment again every time it sends it, so its bytes differ from one check
+     to the next and the adapter can carry an interrupted upload on only when the engine says the name is what counts
+     (put(..., { resumeByName: true }) for an attachment). Until then this end-to-end case begins again from byte 0 after
+     Reconnect; the adapter's part is proven by the test above. */
+  nodeTest('WAITING FOR THE ENGINE: an attachment interrupted by the sign-in running out carries on after Reconnect', { timeout: 120000, todo: 'js/sync.js must pass resumeByName: true when it puts an attachment' }, async () => {
+    const P = pages.P; const T = pages.T;
+    const big = await attach(P, 'scan-c.tif', 7000000);
+    google.expireAtPiece = google.pieces + 3;
+    const from = google.requests.length;
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'needs-sign-in');
+    assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
+    assert.equal((await status(P)).state, 'synced');
+    const ops = uploadOps(from);
+    try {
+      assert.equal(ops.filter((x) => x.op === 'resumable-start').length, 1, 'one session, carried on: ' + ops.map((x) => x.op + ' ' + (x.contentRange || '')).join(' | '));
+    } finally {
+      await syncNow(T);
+      if ((await status(T)).state === 'needs-sign-in') await reconnect(T);
+      assert.equal(await shaOf(T, big.key), big.sha);
+    }
+  });
+
+  test('Google\'s sign-in script answering twice keeps the first token; an answer after the wait is over is thrown away', async () => {
+    const P = pages.P;
+    google.expireAll();
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'needs-sign-in');
+    google.mode = 'twice';
+    const n = google.issued.length;
+    assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
+    assert.equal(google.issued.length, n + 2, 'Google answered twice');
+    assert.equal(await token(P), google.issued[n], 'the first answer is the one kept');
+    assert.equal((await status(P)).state, 'synced');
+
+    google.expireAll();
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'needs-sign-in');
+    await fast(P, { signInTimeoutMs: 1500 });
+    google.mode = 'late';
+    google.lateMs = 3000;
+    assert.equal(await reconnect(P), SAYS.notFinished);
+    await P.waitForTimeout(2500);   // Google's answer arrives now, after the page stopped waiting
+    assert.equal(google.issued.length, n + 3);
+    assert.equal(await token(P), null, 'the late token is not kept');
+    await syncNow(P);
+    assert.equal((await status(P)).state, 'needs-sign-in');
+    google.mode = 'grant';
+    await fast(P, { signInTimeoutMs: 120000 });
+    assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
+    assert.equal((await status(P)).state, 'synced');
+    assert.deepEqual(errors, []);
+  });
+
+  /* Before review 2's fix: every piece after the first lost on the way, every question answered 308, and the upload never ended:
+     the check never ended, the same piece went up about once a second, and Turn Off (which waits for the running check) never
+     finished. Only a reload of the tab stopped it. */
+  test('a large upload that cannot get its pieces through ends, and Turn Off still works', async () => {
+    const P = pages.P;
+    google.dropPiecesFrom = 4 * 256 * 1024;   // the first piece arrives, every later one is lost
+    const files = google.files.size;
+    await attach(P, 'stack.tif', 9 * 1024 * 1024);
+    await P.evaluate(() => { window.__checkDone = false; Sync.syncNow().then(() => { window.__checkDone = true; }); });
+    await P.waitForTimeout(8000);
+    const lost = google.dropped;
+    const checkDone = await P.evaluate(() => window.__checkDone);
+    const s = await status(P);
+    const off = await P.evaluate(() => Promise.race([Sync.turnOff().then((r) => (r && r.ok ? 'turned off' : 'refused')), new Promise((r) => setTimeout(() => r('still waiting'), 5000))]));
+    google.dropPiecesFrom = undefined;
+    assert.ok(checkDone && off === 'turned off',
+      `after 8 s the check has ${checkDone ? '' : 'not '}ended, ${lost} pieces of 1 MiB were sent and lost, and Turn Off is ${off} after 5 s more`);
+    // Five tries at the place the upload reached, then it stopped; the engine may try the file twice in one check (it sends
+    // attachments before deciding, and again before sending its copy), each try ending the same way.
+    assert.ok(lost >= 5 && lost % 5 === 0 && lost <= 20, String(lost));
+    assert.equal(s.state, 'error');
+    assert.equal(s.error.message, 'The connection keeps dropping the upload of a large file to Google Drive, so it was stopped before anything was stored. Sync tries again at the next check.');
+    assert.equal(google.files.size, files, 'no file was made');
+    assert.deepEqual(errors, []);
   });
 });

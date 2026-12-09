@@ -1,9 +1,19 @@
-/* review2-gdrive-sync.spec.js — independent review of the Google Drive connection (js/sync-gdrive.js) end to end.
+/* review2-gdrive-sync.spec.js — WAITING TESTS. Two end-to-end tests from the independent review 2 of the Google Drive connection that
+ * need a change in the sync ENGINE (js/sync.js, with js/app.js / js/views.js), not in js/sync-gdrive.js. They are expected to FAIL
+ * until that change lands; then they move into test/browser/sync-gdrive.spec.js (whose stand-in of Google already carries this
+ * file's two extensions: each Google account its own hidden folder, and a network that loses pieces) and this file is deleted.
  *
- * Written by a reviewer, not the author. The stand-in of Google is copied from test/browser/sync-gdrive.spec.js (so it is as strict
- * as the author's) and extended in ONE way, marked REVIEW: each Google account has its own hidden app folder, as on real Google
- * (drive.appdata is per account), and the sign-in window can be answered with either of two accounts. Each test states a property
- * the app should have and is expected to FAIL against the code as reviewed.
+ *   1. "reconnecting with another Google account ..."  the engine must notice a different account at Reconnect; the adapter now
+ *      offers adapter.accountKey() (a stable opaque string per Google account, or null) for it to compare.
+ *   2. "one file that cannot be uploaded ..."          the engine must not let one attachment that keeps failing stop every other
+ *      change from leaving the device.
+ *
+ * The review's third test here ("a large upload that cannot get its pieces through ends, and Turn Off still works") was about the
+ * adapter; it passes now and lives in test/browser/sync-gdrive.spec.js.
+ *
+ * Written by a reviewer, not the author. The stand-in of Google is copied from test/browser/sync-gdrive.spec.js (as it stood at the
+ * review) and extended in ONE way, marked REVIEW: each Google account has its own hidden app folder, as on real Google (drive.appdata
+ * is per account), and the sign-in window can be answered with either of two accounts.
  */
 'use strict';
 
@@ -391,7 +401,7 @@ describe('review: Google Drive device sync', { skip }, () => {
 
   /* WHAT GOES WRONG: an attachment that the adapter cannot upload (here: over 8 MiB while the browser cannot read Google's Range
      header, the case the plan, section 16, says only "fails clearly"; equally a file that takes longer than one sign-in, see
-     test/unit/review2-gdrive-put.test.js) fails put() the same way at every check. The engine uploads attachments at the start of
+     test/unit/sync-gdrive.test.js, "a large upload carries on where it stopped") fails put() the same way at every check. The engine uploads attachments at the start of
      every check and before the database copy, so that one file stops EVERY other change on this device from leaving it, for good:
      the person keeps working, the other devices never see any of it, and the longer it lasts the bigger the eventual conflict.
      (The engine already tolerates a copy that refers to an attachment the folder lacks: "one that is in neither place blocks
@@ -416,27 +426,5 @@ describe('review: Google Drive device sync', { skip }, () => {
     assert.equal(await titleOf(B, 'BETA'), 'Beta, renamed on the PC',
       `A's rename never left A (A: ${sa.state}${sa.error ? ' — ' + sa.error.message : ''}); every check stops at the one file`);
     assert.deepEqual(errors, []);
-  });
-
-  /* WHAT GOES WRONG (end to end; the unit proof is test/unit/review2-gdrive-put.test.js): every piece after the first is lost on the
-     way, every status query gets through and answers 308. sendPieces resets its failure count on each 308, so the upload never
-     ends: the check never ends, the indicator says it is sending for good, the same piece goes up again about once a second, and
-     Turn Off (which waits for the running check) never finishes. Only a reload of the tab stops it. */
-  test('a large upload that cannot get its pieces through ends, and Turn Off still works', async () => {
-    google = createGoogle();
-    const A = await device('A3');
-    await addProject(A, 'GAMMA', 'Gamma');
-    await setUp(A, 'Office PC');
-    await A.evaluate(() => window.__CFT_SYNC_GDRIVE__.setTiming({ chunkBytes: 4 * 256 * 1024 }));
-    google.dropPiecesFrom = 4 * 256 * 1024;   // the first piece arrives, every later one is lost
-    await attach(A, 'stack.tif', 9 * 1024 * 1024);
-    await A.evaluate(() => { window.__checkDone = false; Sync.syncNow().then(() => { window.__checkDone = true; }); });
-    await A.waitForTimeout(8000);
-    const lost = google.dropped || 0;
-    const checkDone = await A.evaluate(() => window.__checkDone);
-    const off = await A.evaluate(() => Promise.race([Sync.turnOff().then((r) => (r && r.ok ? 'turned off' : 'refused')), new Promise((r) => setTimeout(() => r('still waiting'), 5000))]));
-    google.dropPiecesFrom = undefined;
-    assert.ok(checkDone && off === 'turned off',
-      `after 8 s the check has ${checkDone ? '' : 'not '}ended, ${lost} pieces of 1 MiB were sent and lost, and Turn Off is ${off} after 5 s more`);
   });
 });
