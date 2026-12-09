@@ -3,7 +3,8 @@
  * Written by a reviewer, not the author. The stand-in of Google is copied from test/browser/sync-gdrive.spec.js (so it is as strict
  * as the author's) and extended in ONE way, marked REVIEW: each Google account has its own hidden app folder, as on real Google
  * (drive.appdata is per account), and the sign-in window can be answered with either of two accounts. Each test states a property
- * the app should have and is expected to FAIL against the code as reviewed.
+ * the app should have and is expected to FAIL against the code as reviewed. (The two tests of this file about the engine, a
+ * reconnect to another Google account and one file that cannot be uploaded, were fixed and moved to sync-gdrive-accounts.spec.js.)
  */
 'use strict';
 
@@ -344,78 +345,6 @@ describe('review: Google Drive device sync', { skip }, () => {
   after(async () => {
     if (browser) await browser.close();
     if (srv) await srv.close();
-  });
-
-  /* WHAT GOES WRONG: on a device that is set up, the sign-in runs out (about an hour) and the person clicks Reconnect. Google's
-     account chooser opens (login_hint only pre-selects); the person picks their OTHER Google account (a personal one beside the
-     institution's, say). Nothing checks that the account is the one this device syncs through: its hidden folder is empty, so the
-     card says "The cloud folder no longer holds the synced copy this device was using. Join again, or set up sync again from the
-     device with the right data." and offers Set Up. Following that advice on this device (it does hold the right data) starts a
-     second, separate history in the other account. Both devices then say "Synced" and never exchange anything again; the only
-     trace is the e-mail address in the card's Account row. */
-  test('reconnecting with another Google account never leaves two devices both "Synced" on separate histories', async () => {
-    google = createGoogle();
-    const A = await device('A');
-    await addProject(A, 'ALPHA', 'Alpha');
-    await setUp(A, 'Office PC');
-    const B = await device('B');
-    await join(B, 'Lab Tablet');
-    assert.equal(await titleOf(B, 'ALPHA'), 'Alpha');
-
-    // A's sign-in runs out; Reconnect; the person picks the second account in Google's chooser.
-    const bTokens = google.issued.filter((t) => google.tokenAccount.get(t) === 'x');
-    google.expireAll();
-    await syncNow(A);
-    assert.equal((await status(A)).state, 'needs-sign-in');
-    google.account = 'y';
-    await A.evaluate(() => Sync.reconnect());
-    const afterReconnect = await status(A);
-    // Following the card's own advice: Set Up (the button the card offers in this state) on the device with the right data.
-    if (afterReconnect.state === 'needs-rejoin') {
-      await A.evaluate(() => App.route('settings'));
-      await setUp(A, 'Office PC');
-    }
-    // B keeps its own (account X) sign-in.
-    google.account = 'x';
-    for (const t of bTokens) google.tokens.add(t);
-
-    await setTitle(A, 'ALPHA', 'Alpha, changed on the PC after reconnecting');
-    await syncNow(A);
-    await syncNow(B);
-    const [sa, sb] = [await status(A), await status(B)];
-    const diverged = sa.state === 'synced' && sb.state === 'synced' && (await titleOf(B, 'ALPHA')) !== 'Alpha, changed on the PC after reconnecting';
-    assert.ok(!diverged, `both devices say "Synced" but B never gets A's change: A is in ${sa.account}, B in ${sb.account}; `
-      + `the reconnect as another account was accepted (state after it: ${afterReconnect.state}${afterReconnect.error ? ' — ' + afterReconnect.error.message : ''})`);
-    assert.deepEqual(errors, []);
-  });
-
-  /* WHAT GOES WRONG: an attachment that the adapter cannot upload (here: over 8 MiB while the browser cannot read Google's Range
-     header, the case the plan, section 16, says only "fails clearly"; equally a file that takes longer than one sign-in, see
-     test/unit/review2-gdrive-put.test.js) fails put() the same way at every check. The engine uploads attachments at the start of
-     every check and before the database copy, so that one file stops EVERY other change on this device from leaving it, for good:
-     the person keeps working, the other devices never see any of it, and the longer it lasts the bigger the eventual conflict.
-     (The engine already tolerates a copy that refers to an attachment the folder lacks: "one that is in neither place blocks
-     nothing: the copy is still sent".) */
-  test('one file that cannot be uploaded does not stop this device\'s other changes from reaching the other device', async () => {
-    google = createGoogle();
-    const A = await device('A2');
-    await addProject(A, 'BETA', 'Beta');
-    await setUp(A, 'Office PC');
-    const B = await device('B2');
-    await join(B, 'Lab Tablet');
-    assert.equal(await titleOf(B, 'BETA'), 'Beta');
-
-    await A.evaluate(() => window.__CFT_SYNC_GDRIVE__.setTiming({ chunkBytes: 4 * 256 * 1024 }));
-    google.hideRange = true;          // a large upload cannot be carried on in this browser
-    await attach(A, 'stack.tif', 9 * 1024 * 1024);
-    await setTitle(A, 'BETA', 'Beta, renamed on the PC');
-    await syncNow(A);
-    await syncNow(A);
-    await syncNow(B);
-    const sa = await status(A);
-    assert.equal(await titleOf(B, 'BETA'), 'Beta, renamed on the PC',
-      `A's rename never left A (A: ${sa.state}${sa.error ? ' — ' + sa.error.message : ''}); every check stops at the one file`);
-    assert.deepEqual(errors, []);
   });
 
   /* WHAT GOES WRONG (end to end; the unit proof is test/unit/review2-gdrive-put.test.js): every piece after the first is lost on the

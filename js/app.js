@@ -5083,7 +5083,8 @@
   // The last resort if a received copy never reports that it was stored or put back (it always does: every step of a replace has a
   // deadline). The page is then reloaded, which shows what is stored; it is never simply unblocked, which would let a person edit data
   // that a replace still running could put back.
-  const SYNC_APPLY_FAILSAFE_MS = 10 * 60 * 1000;
+  // (A test page, window.__CFT_TEST_HOOKS__, may shorten it with window.__CFT_SYNC_FAILSAFE_MS__.)
+  const SYNC_APPLY_FAILSAFE_MS = (global.__CFT_TEST_HOOKS__ === true && Number(global.__CFT_SYNC_FAILSAFE_MS__) > 0) ? Number(global.__CFT_SYNC_FAILSAFE_MS__) : 10 * 60 * 1000;
   let syncPokeTimer = null;
   // A tab that has just opened can learn a moment later that another tab of the app was already open and is the one that saves (the
   // database's tab guard asks the other tabs). Sync waits that long before its first word to the cloud, so a second tab never syncs.
