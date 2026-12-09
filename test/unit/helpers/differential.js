@@ -257,6 +257,12 @@ async function walk({ Commands, reseed, shapes, allKinds, commands, guesses, for
     if (shape.name === 'as an integer' || shape.name === 'integers inside a list of 500') {
       ja = ja.split(String(Number(digitsOf(g.right)))).join('N');
       jb = jb.split(String(Number(digitsOf(g.wrong)))).join('N');
+      // A price worked out from a number the caller sent (a service entry's quantity times its rate) is a JSON number made of that number: it is
+      // its own too (what steers it is covered by `steeredWalk`, which holds the request and varies what is stored).
+      if (spot.as === 'number') {
+        const total = (j) => j.replace(/"(total|subtotal|totalBeforeTax)":-?[0-9.e+]+/g, '"$1":N');
+        ja = total(ja); jb = total(jb);
+      }
     }
     // A date or a time the caller sent may come back as the date or the time it is (a day of a repeat, say). That is its own, and what tells a right guess
     // from a wrong one is what is made of it: a stored value hidden where the other is not. So the days and times are made alike before they are compared.

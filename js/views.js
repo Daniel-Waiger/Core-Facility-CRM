@@ -2024,6 +2024,33 @@
     </div>`;
   }
 
+  /* The Lists card (Settings, 1.18.0): every managed list a term can be added to (`Commands.addableLists`, the same lists `lists.add` accepts), its
+     terms as they are now, and a box with an Add Term button. The button calls the `lists.add` command (nothing here writes), so the card, the dialogs'
+     "+ Add New" and the assistant obey one rule. Needs Admin Mode like every Settings card: the controls are drawn disabled until it is on. */
+  function listsCard() {
+    const lists = global.Commands.addableLists();
+    return `
+    <div class="card mb-16" id="lists-card">
+      <div class="card-title">${ic('tag')} Lists</div>
+      <div class="card-body">
+        <div class="faint small mb-8">The choices offered in forms, such as a modality or a funding source. Type a new term and press Add Term; it is then offered everywhere that list is used. A term that is already on the list, or the word Other, cannot be added. A term cannot be removed from here.</div>
+        ${adminNote('Adding a term to a list needs Admin Mode.', 'lists-admin-note')}
+        ${lists.map((l) => {
+          const terms = global.DB.vocabList(l.category).filter((t) => t !== 'Other');
+          return `
+        <div class="field mb-16" data-list="${esc(l.name)}">
+          <label for="lists-input-${esc(l.name)}" style="font-weight:600">${esc(l.label)}</label>
+          <div class="chips mb-8" id="lists-terms-${esc(l.name)}">${terms.length ? terms.map((t) => `<span class="chip">${esc(global.UI.visibleText(t))}</span>`).join('') : '<span class="faint small">No terms yet.</span>'}</div>
+          <div class="row">
+            <input class="input grow" id="lists-input-${esc(l.name)}" placeholder="New ${esc(l.label)} term" autocomplete="off"${gateField('add a term to a list')} />
+            <button class="btn btn-secondary btn-sm" data-act="lists-add" data-list="${esc(l.name)}"${gate('add a term to a list')}>${ic('plus')} Add Term</button>
+          </div>
+        </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  }
+
   function settings() {
     const hideStartup = UI.storage.getItem('crm-hide-startup-modal') === '1';
     const autoBackupEnabled = UI.storage.getItem('auto-backup-enabled') !== '0';
@@ -2041,6 +2068,7 @@
     const assistant = assistantCard();
     const securityFlags = securityFlagsCard();
     const bookingTags = bookingTagsCard();
+    const listsSettings = listsCard();
     const tiers = global.DB.rows(`
       SELECT t.*, (SELECT COUNT(*) FROM group_tiers gt WHERE gt.tier_id = t.id) as group_count,
              (SELECT COUNT(*) FROM meetings m WHERE m.tier_id = t.id) as booking_count
@@ -2345,6 +2373,7 @@
     ${assistant}
 
     ${bookingTags}
+    ${listsSettings}
 
     ${securityFlags}
 

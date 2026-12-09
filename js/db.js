@@ -2282,11 +2282,20 @@
     const hidden = new Set(hiddenVocab(category));
     const seen = new Set();
     const out = [];
+    // A term the facility added itself that a later release made a built-in (1.18.0: "Micro-CT" and four more modalities) must not show twice: a
+    // custom term that is the same as a shown built-in apart from a capital, an accent or a hidden character is left out. Only on the modality list
+    // (the one that gained built-ins; elsewhere a facility's variant spelling is its own, and rulings such as P1 read the list as the facility
+    // wrote it), only against the built-ins, and not against a built-in the facility hid.
+    const loose = (v) => (global.Commands && global.Commands.foldLoose ? global.Commands.foldLoose(v) : String(v).normalize('NFC').trim().toLowerCase());
+    const builtIn = new Set();
     for (const v of [...defaults, ...custom]) {
       // "Other" isn't a real term — it's the escape hatch that opens "+ Add New" — so it's
       // never listed among the regular options; it's appended once at the very end below.
       if (!v || v === 'Other' || seen.has(v) || hidden.has(v)) continue;
+      const isDefault = defaults.includes(v);
+      if (!isDefault && category === 'MODALITY' && builtIn.has(loose(v))) continue;
       seen.add(v);
+      if (isDefault) builtIn.add(loose(v));
       out.push(v);
     }
     if (hasOther) out.push('Other');
