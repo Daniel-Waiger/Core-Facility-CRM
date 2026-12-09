@@ -628,6 +628,30 @@
             <td>Click <strong>Generate Code</strong> in the app. Click <strong>Copy</strong>. Paste the code into the <strong>Pairing Code</strong> setting of the extension. Restart the extension.</td>
           </tr>
           <tr>
+            <td>
+              <p>The assistant works in one conversation, but not in another. In the other conversation, it says that port 47821 is already in use. Or it answers with this sentence:</p>
+              <p><q>Port 47821 is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version.</q></p>
+            </td>
+            <td>Claude Desktop can start more than one copy of the helper at the same time. Only one copy can use the port. Since version 1.19.1, the other copies pass their requests to that copy, so every conversation reaches the app. A copy from version 1.19.0 or older cannot do this.</td>
+            <td>Download <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a> again and install it again (see <a href="#set-up">Set it up, step by step</a>). If Claude Desktop asks for the Pairing Code again, paste it again. Then quit Claude Desktop completely and open it again. If you only close the window, an old copy can stay open and keep the port. To find the copy that uses the port, ask the assistant for its connection status: the answer gives the process ID of that copy, which you can find in the PID column of Task Manager.</td>
+          </tr>
+          <tr>
+            <td>
+              <p>The assistant answers with this sentence:</p>
+              <p><q>Port 47821 is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again.</q></p>
+            </td>
+            <td>Two copies of the helper are open, and they have different Pairing Codes. This can happen when you change the Pairing Code of the extension while an old copy is still open.</td>
+            <td>Make sure that the <strong>Pairing Code</strong> setting of the extension has the code that the app has. Quit Claude Desktop completely and open it again.</td>
+          </tr>
+          <tr>
+            <td>
+              <p>The assistant answers with this sentence:</p>
+              <p><q>Port 47821 on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app.</q></p>
+            </td>
+            <td>A program that is not the helper uses the port.</td>
+            <td>Close that program. Or type another number in the <strong>Port</strong> setting of the extension, and type the same number in <strong>Helper Port</strong> in the app. Then click <strong>Save Connection Settings</strong> in the app.</td>
+          </tr>
+          <tr>
             <td>The status line says that the code does not match.</td>
             <td>The code in the app is not the code in the extension.</td>
             <td>Click <strong>Generate Code</strong> in the app. Click <strong>Copy</strong>. Paste the code into the <strong>Pairing Code</strong> setting of the extension. Save the settings of the extension. Then click <strong>Save Connection Settings</strong> in the app.</td>
@@ -740,6 +764,7 @@
         <li><strong>Not supported: Firefox and Safari.</strong> These browsers can block a web page that tries to connect to a program on your computer. Nobody tried them.</li>
         <li><strong>Not tested: tablets and phones.</strong> The helper runs inside Claude Desktop on a computer. So the app and Claude Desktop must be on the same computer.</li>
         <li><strong>Not tested: assistant apps other than Claude Desktop.</strong> The helper follows the open MCP standard (see <a href="#mcp">If you have heard of MCP</a>). If another app can start a local MCP server, the helper is expected to work with it. Nobody tried one. The README of the project on GitHub shows the usual configuration under "Other MCP apps".</li>
+        <li><strong>Not tested: several copies of the helper in Claude Desktop.</strong> Since version 1.19.1, the copies of the helper that Claude Desktop starts share one connection to the app. The test started several copies of the helper on a Linux computer. Nobody checked this with Claude Desktop itself, or on Windows.</li>
         <li><strong>The Claude Desktop install itself.</strong> The authors built the extension file with the published format for Claude Desktop extensions. They checked the contents of the file. They ran the helper inside it on its own. But the file has not been installed in a real copy of Claude Desktop by its authors.</li>
       </ul>
       <p>The menu names in this chapter come from the published instructions of Anthropic. They can differ in your version. If something does not work as described, please report it.</p>

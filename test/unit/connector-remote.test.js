@@ -458,3 +458,53 @@ test('stdio mode still answers as before, and exits when stdin closes', async ()
   proc.stdin.end();
   assert.equal(await exited, 0);
 });
+
+test('a remote-mode helper that holds the tab port accepts a stdio copy as a peer, and the remote key never reaches that copy', async () => {
+  const h = await startRemote();
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cft-peer-'));
+  tempDirs.push(home);
+  const childEnv = Object.assign({}, process.env, { CFT_PORT: String(h.port), CFT_PAIRING_CODE: CODE, CFT_REBIND_MS: '100', HOME: home, USERPROFILE: home });
+  ['CFT_REMOTE', 'CFT_REMOTE_KEY', 'CFT_REMOTE_PORT'].forEach((k) => { delete childEnv[k]; });
+  const proc = spawn(process.execPath, [SERVER], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
+  procs.push(proc);   // killed by the file's cleanup
+  let out = '';
+  let err = '';
+  proc.stdout.on('data', (d) => { out += d; });
+  proc.stderr.on('data', (d) => { err += d; });
+  const lines = () => out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
+  const answer = (id) => waitFor(() => lines().find((m) => m.id === id), 8000);
+  const send = (id, method, params) => proc.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  try {
+    await waitFor(() => /requests are passed on/.test(err), 8000);
+    const tab = await openTab(h);   // the app, paired with the remote helper
+    await tab.next('ready');
+    send(1, 'initialize', { protocolVersion: '2025-06-18' });
+    await answer(1);
+    send(2, 'tools/call', { name: 'people_find', arguments: { query: 'dana' } });
+    const ev = await tab.next();
+    assert.equal(ev.name, 'people.find');
+    assert.deepEqual(ev.input, { query: 'dana' });
+    await tab.post({ ok: true, command: 'people.find', message: 'found dana', data: { echo: KEY } }, ev.id);
+    const reply = (await answer(2)).result;
+    assert.equal(reply.isError, false);
+    const body = JSON.parse(reply.content[0].text);
+    assert.equal(body.message, 'found dana', "the tab's answer came back as the tool result");
+    assert.equal(body.data.echo, '[removed]', 'the holder replaced the key');
+    send(3, 'tools/call', { name: 'connector_status', arguments: {} });
+    const status = JSON.parse((await answer(3)).result.content[0].text);
+    assert.equal(status.connected, true);
+    assert.equal(status.viaAnotherCopy, true);
+    // Which copy holds the port: the remote-mode helper, named as such; the stdio copy does not.
+    assert.equal(status.portHolder.mode, 'remote');
+    assert.equal(status.portHolder.client, '', 'remote mode names no client');
+    assert.equal(status.portHolder.pid, h.proc.pid);
+    assert.equal(status.thisCopy.mode, 'stdio');
+    assert.equal(status.thisCopy.holdsPort, false);
+    assert.equal(status.thisCopy.pid, proc.pid);
+    assert.ok(!(status.otherCopies || []).some((c) => c.pid === proc.pid));
+    assert.ok(!out.includes(KEY) && !err.includes(KEY), 'the remote key reached the stdio copy');
+    assert.ok(!out.includes(CODE) && !err.includes(CODE), 'the pairing code reached the stdio copy');
+    tab.close();
+    await sleep(100);
+  } finally { proc.kill(); }
+});

@@ -14,6 +14,19 @@
  *                       POST /result           the tab's answer to a call
  *                     /events and /result carry `Authorization: Bearer <session token>`; the token is
  *                     made by the tab from the pairing code and the challenge (see "Handshake").
+ *                     And for another copy of this helper (see "Several copies, one port"):
+ *                       POST /peer/call        one tool call, passed on by a copy that found the port taken
+ *                       POST /peer/status      is the tab connected, and which copy holds the port?
+ *                     Each says which copy is asking (see "Which copy is which"); the holder remembers the copies
+ *                     it has heard from, so connector_status can name them.
+ *
+ * Several copies, one port. Claude Desktop may start more than one copy of the extension (one in the
+ * background, one for a chat, one for a chat on another device), and only one process can hold the port
+ * the tab connects to. The copy that gets the port serves the tab as described above. A copy that finds
+ * the port taken does NOT give up: it checks, with the same proof the tab asks for, that the holder is
+ * this helper with the same pairing code, and then passes each tool call on to it over /peer/call, so
+ * every copy reaches the one tab that is paired. It also tries the port again every two seconds, so when
+ * the holder exits another copy takes its place and the tab connects to that one on its own.
  *
  * Remote mode (`--remote` or CFT_REMOTE=1, see "Remote use from claude.ai" in connector/README.md): the same
  * helper also serves MCP over Streamable HTTP on 127.0.0.1:<CFT_REMOTE_PORT>/mcp, behind a bearer key, for an
@@ -32,6 +45,9 @@
  *   tab verifies the proof; only then does it send anything derived from the code:
  *   tab    -> GET /events, Authorization: Bearer C.T      T = HMAC(code, 'cft-tab-v1|<port>|C')
  *   helper checks T in constant time, spends C, and T becomes the session token until that stream closes.
+ * Another copy does the same first two steps and then sends, with each request, a token under a label of
+ * its own, good for that one request:
+ *   copy   -> POST /peer/call, Authorization: Bearer C.P      P = HMAC(code, 'cft-peer-v1|<port>|C')
  */
 'use strict';
 
@@ -42,13 +58,20 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 
-const HELPER_VERSION = '1.19.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
+const HELPER_VERSION = '1.19.1';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
 const APP_ID = 'core-facility-connector';
 const DEFAULT_PORT = 47821;
 const MAX_BODY = 2 * 1024 * 1024;
 const NOT_CONNECTED = 'Core Facility Tracker is not connected. Open it in your browser, go to Settings, and turn on Assistant Connection.';
 const NOT_APPROVED = 'The request was not approved in time, so it was withdrawn and nothing was changed. Do not send the same request again straight away: ask the person to look at Core Facility Tracker, and only try again if they say they are ready to answer it. Before assuming nothing happened, they can check Recent Assistant Changes in Settings.';
 const LOST = 'The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made.';
+// What a copy that found the port taken says when it cannot pass a request on (see "Several copies, one port").
+const portForeign = (port) => `Port ${port} on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app.`;
+const portOtherCode = (port) => `Port ${port} is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again.`;
+const portOlder = (port) => `Port ${port} is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version.`;
+const PEER_REFUSED = 'The copy of this helper that holds the connection to Core Facility Tracker did not accept the request. Quit Claude Desktop completely and start it again, so that every copy is the same version.';
+const portNotReached = (port) => `The helper could not use port ${port} just now. Try again in a moment. If it keeps happening, quit Claude Desktop completely and start it again.`;
+const PEER_TOO_LARGE = 'The request is too large to pass on to Core Facility Tracker. Send less in one request.';
 const DRY_RUN_SENTENCE = 'Set dryRun to true to see what this would do without changing anything.';
 const STATUS_TOOL = 'connector_status';
 // Said to the assistant up front (owner's ruling D1): the helper cannot know whether the person has allowed
@@ -71,6 +94,15 @@ const CALL_TIMEOUT_MS = positive('CFT_CALL_TIMEOUT_MS', 5 * 60 * 1000);
 const HEARTBEAT_MS = positive('CFT_HEARTBEAT_MS', 20 * 1000);
 const PROGRESS_MS = positive('CFT_PROGRESS_MS', 15 * 1000);
 const CHALLENGE_TTL_MS = positive('CFT_CHALLENGE_TTL_MS', 60 * 1000);
+const REBIND_MS = positive('CFT_REBIND_MS', 2000);          // a copy that found the port taken tries it again this often
+const PEER_PROBE_MS = positive('CFT_PEER_PROBE_MS', 3000);  // how long the port's holder gets to say who it is, start to finish
+// While a passed-on call waits at the holder, the holder sends a space this often, so the copy that passed it on can tell
+// a call still waiting in the queue from a holder that has stopped (three periods of silence).
+const PEER_KEEPALIVE_MS = positive('CFT_PEER_KEEPALIVE_MS', 15 * 1000);
+const MAX_PEER_ANSWER = 8 * 1024 * 1024;
+const MAX_COPIES = 20;                      // the copy that holds the port remembers at most this many others
+const COPY_FORGET_MS = 10 * 60 * 1000;      // and forgets one it has not heard from for this long
+const STARTED_AT = new Date().toISOString();
 
 function log(...args) { process.stderr.write('[connector] ' + args.join(' ') + '\n'); }
 
@@ -124,6 +156,7 @@ function sameToken(given, expected) {
 const hmacHex = (code, message) => crypto.createHmac('sha256', code).update(message).digest('hex');
 const helperProof = (code, port, nonce) => hmacHex(code, 'cft-helper-v1|' + port + '|' + nonce);
 const tabToken = (code, port, challenge) => hmacHex(code, 'cft-tab-v1|' + port + '|' + challenge);
+const peerToken = (code, port, challenge) => hmacHex(code, 'cft-peer-v1|' + port + '|' + challenge);
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /* Challenges. A challenge is 64 hex characters: 10 random bytes, the moment it stops being good (6 bytes,
@@ -157,6 +190,12 @@ function createChallenges() {
     },
     spend(c) { const p = parse(c); if (p) spent.set(c, p.expires); }
   };
+}
+
+// Texts that must never reach the assistant (the pairing code; in remote mode the key): replaced in an answer's text.
+function createScrub(secrets) {
+  const hidden = (secrets || []).filter((x) => typeof x === 'string' && x !== '');
+  return (text) => hidden.reduce((t, secret) => t.split(secret).join('[removed]'), text);
 }
 
 /* ---------------- Tools ---------------- */
@@ -286,9 +325,90 @@ function createRelay() {
   return { attach, call, answer, connected, sessionValid };
 }
 
+/* ---------------- Which copy is which (for connector_status) ---------------- */
+
+/* A copy says who it is with { pid, startedAt, client, mode }: its process id, when it started, the name and
+   version its MCP client gave in `initialize` (stdio only; remote mode serves many sessions and leaves it
+   empty) and how it was started. It cannot know which chat it serves. Whatever an identity came from (this
+   copy, or another copy in either direction), it goes through cleanIdentity before it is kept, logged or shown,
+   so nothing in it can carry markup, a line break or a key of its own. */
+const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+function cleanIdentity(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return null;
+  const out = {};
+  if (Number.isInteger(x.pid) && x.pid >= 1 && x.pid <= 2 ** 32 - 1) out.pid = x.pid;
+  if (typeof x.startedAt === 'string' && TIMESTAMP.test(x.startedAt)) out.startedAt = x.startedAt;
+  if (typeof x.client === 'string') out.client = x.client.replace(/[^A-Za-z0-9 ._-]/g, '').slice(0, 60);
+  if (x.mode === 'stdio' || x.mode === 'remote') out.mode = x.mode;
+  return out;
+}
+
+// One remembered copy, as the holder lists it: { pid, client, startedAt, lastSeen, calls }, cleaned. A copy
+// with no usable process id is not one.
+function cleanCopy(x) {
+  const id = cleanIdentity(x);
+  if (!id || id.pid === undefined) return null;
+  const out = { pid: id.pid, client: id.client || '' };
+  if (id.startedAt) out.startedAt = id.startedAt;
+  if (typeof x.lastSeen === 'string' && TIMESTAMP.test(x.lastSeen)) out.lastSeen = x.lastSeen;
+  if (Number.isSafeInteger(x.calls) && x.calls >= 0) out.calls = x.calls;
+  return out;
+}
+
+// A list of copies received from another copy: cleaned, one entry to a process id, without `ownPid`, at most MAX_COPIES.
+function cleanCopies(list, ownPid) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  const pids = new Set();
+  for (const x of list) {
+    if (out.length >= MAX_COPIES) break;
+    const c = cleanCopy(x);
+    if (!c || c.pid === ownPid || pids.has(c.pid)) continue;
+    pids.add(c.pid);
+    out.push(c);
+  }
+  return out;
+}
+
+// The copies that have passed something on to this one while it holds the port, by process id. Only cleaned
+// values are kept; at most MAX_COPIES, and one not heard from for COPY_FORGET_MS is forgotten.
+function createCopies() {
+  const seen = new Map();   // pid -> { pid, client, startedAt, at (ms), calls }, the one heard from longest ago first
+  const prune = (now) => { for (const [pid, c] of seen) if (now - c.at > COPY_FORGET_MS) seen.delete(pid); };
+  return {
+    note(from, isCall) {
+      const id = cleanIdentity(from);
+      if (!id || id.pid === undefined || id.pid === process.pid) return;
+      const now = Date.now();
+      prune(now);
+      const before = seen.get(id.pid);
+      seen.delete(id.pid);
+      while (seen.size >= MAX_COPIES) seen.delete(seen.keys().next().value);
+      // The same process id with another start time is another process that was given the old one's number.
+      const same = before && before.startedAt === (id.startedAt || '');
+      seen.set(id.pid, { pid: id.pid, client: id.client || '', startedAt: id.startedAt || '', at: now, calls: (same ? before.calls : 0) + (isCall ? 1 : 0) });
+    },
+    // The copies heard from in the last COPY_FORGET_MS, the latest first.
+    list() {
+      prune(Date.now());
+      return Array.from(seen.values()).reverse().map((c) => Object.assign(
+        { pid: c.pid, client: c.client }, c.startedAt ? { startedAt: c.startedAt } : {}, { lastSeen: new Date(c.at).toISOString(), calls: c.calls }));
+    }
+  };
+}
+
+// "version 1.19.1, process 1234, started by claude-ai 0.1.0", from what is known; for the log.
+function describeHolder(version, holder) {
+  const parts = [];
+  if (version) parts.push('version ' + version);
+  if (holder && holder.pid !== undefined) parts.push('process ' + holder.pid);
+  if (holder && holder.client) parts.push('started by ' + holder.client);
+  return parts.length ? ' (' + parts.join(', ') + ')' : '';
+}
+
 /* ---------------- HTTP face ---------------- */
 
-function createHttp({ relay, getCode, getPort }) {
+function createHttp({ relay, getCode, getPort, commands, scrub, copies, identity }) {
   const challenges = createChallenges();
   const hostOk = (host) => {
     if (typeof host !== 'string') return false;
@@ -340,6 +460,8 @@ function createHttp({ relay, getCode, getPort }) {
     let url;
     try { url = new URL(req.url, 'http://127.0.0.1'); } catch (_) { send(res, 400, {}, { error: 'bad url' }); return; }
 
+    // No page may ask what /peer allows: a preflight there is refused bare, with no CORS header at all.
+    if (req.method === 'OPTIONS' && url.pathname.startsWith('/peer/')) { send(res, 403, {}); return; }
     if (req.method === 'OPTIONS') { send(res, 204, corsHeaders(req, false, true)); return; }
 
     if (req.method === 'GET' && url.pathname === '/hello') {
@@ -362,10 +484,13 @@ function createHttp({ relay, getCode, getPort }) {
     const bearer = /^Bearer (.+)$/i.exec(req.headers.authorization || '');
     const given = bearer ? bearer[1] : '';
     let authorised = false;
-    if (req.method === 'GET' && url.pathname === '/events') {
-      // A new stream: the token is made from a challenge this helper issued, once, a moment ago.
+    const forPeer = req.method === 'POST' && (url.pathname === '/peer/call' || url.pathname === '/peer/status');
+    if ((req.method === 'GET' && url.pathname === '/events') || forPeer) {
+      // A new stream, or one request from another copy of this helper: the token is made from a challenge
+      // this helper issued, once, a moment ago. The two carry different labels, so neither works as the other.
       const m = /^([0-9a-f]{64})\.([0-9a-f]{64})$/.exec(given);
-      if (m && challenges.has(m[1]) && sameToken(m[2], tabToken(getCode(), getPort(), m[1]))) {
+      const expected = m ? (forPeer ? peerToken : tabToken)(getCode(), getPort(), m[1]) : '';
+      if (m && challenges.has(m[1]) && sameToken(m[2], expected)) {
         challenges.spend(m[1]);
         authorised = true;
       }
@@ -373,6 +498,59 @@ function createHttp({ relay, getCode, getPort }) {
       authorised = relay.sessionValid(given);
     }
     if (!authorised) { send(res, 401, {}, ''); return; }
+
+    // Another copy of this helper, which found the port taken and passes its calls on (see the header). It is
+    // a program on this computer, never a web page: a browser puts an Origin on such a request, so one that
+    // has an Origin is refused even with a good token, and no answer here carries a CORS header.
+    if (forPeer) {
+      if (req.headers.origin !== undefined) { send(res, 403, {}, { error: 'not for a web page' }); return; }
+      if (url.pathname === '/peer/status') {
+        // The body is { from: <who is asking> }; a missing or unreadable one is fine and records nothing.
+        readBody(req, res, (text) => {
+          let msg = null;
+          try { msg = JSON.parse(text); } catch (_) { /* nothing to record */ }
+          if (msg && typeof msg === 'object' && !Array.isArray(msg)) copies.note(msg.from, false);
+          // Scrubbed like a call's answer: a client name another copy sent could hold a secret.
+          const answer = { connected: relay.connected(), version: HELPER_VERSION, holder: cleanIdentity(identity()), copies: copies.list() };
+          send(res, 200, { 'Content-Type': 'application/json; charset=utf-8' }, scrub(JSON.stringify(answer)));
+        });
+        return;
+      }
+      readBody(req, res, (text) => {
+        let msg;
+        try { msg = JSON.parse(text); } catch (_) { send(res, 400, {}, { error: 'not json' }); return; }
+        if (msg && typeof msg === 'object' && !Array.isArray(msg)) copies.note(msg.from, true);
+        const def = msg && typeof msg === 'object' && typeof msg.command === 'string' ? commands.get(msg.command) : undefined;
+        // Only a command in this helper's own tools.json, with an input that is an object; dryRun counts only
+        // when it is exactly true and the command is not a lookup.
+        if (!def) { send(res, 400, {}, { error: 'unknown command' }); return; }
+        if (!msg.input || typeof msg.input !== 'object' || Array.isArray(msg.input)) { send(res, 400, {}, { error: 'expected { command, input, dryRun }' }); return; }
+        const pending = relay.call(def.name, msg.input, !def.readOnly && msg.dryRun === true);
+        let answered = false;
+        // The answer starts at once, and while the call waits (in the queue or on screen) a space is sent now and
+        // then. Spaces before a JSON text do not change it. The other copy reads a long silence as a holder that
+        // has stopped, so without them a call queued behind others would be reported lost while it still waits.
+        try {
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.flushHeaders();
+        } catch (_) { /* gone */ }
+        const keepalive = setInterval(() => { try { res.write(' '); } catch (_) { /* gone */ } }, PEER_KEEPALIVE_MS);
+        // The other copy went away, or its client withdrew the request: withdraw the call, and the tab is told.
+        res.on('close', () => { clearInterval(keepalive); if (!answered) pending.cancel(); });
+        pending.promise.then((outcome) => {
+          clearInterval(keepalive);
+          if (outcome.kind === 'cancelled') return;
+          answered = true;
+          // The text is made (and the secrets taken out of it) here, so the other copy never has to trust
+          // that a text it re-reads is still the one the tab sent.
+          const body = outcome.kind !== 'result'
+            ? { kind: outcome.kind }
+            : { kind: 'result', text: scrub(JSON.stringify(outcome.result)), isError: outcome.result.ok === false };
+          try { res.end(JSON.stringify(body)); } catch (_) { /* gone */ }
+        });
+      });
+      return;
+    }
     const cors = corsHeaders(req, true, false);
 
     if (req.method === 'GET' && url.pathname === '/events') {
@@ -400,32 +578,297 @@ function createHttp({ relay, getCode, getPort }) {
   });
 }
 
+/* ---------------- Several copies, one port ---------------- */
+
+// The side of a copy that found the port taken: it speaks to whoever holds the port. It sends nothing
+// derived from the pairing code until the holder has proved, as it must to the tab, that it knows the code.
+function createPeerClient({ code, port, identity }) {
+  // One HTTP exchange. Resolves { status, body } (body: the JSON answer, or null); rejects when nothing
+  // answered. `hold(req)` hands the request out, so a waiting call can be withdrawn by destroying it.
+  // `timeoutMs` gives up after that long with nothing heard; `deadlineMs` gives up when the whole exchange has
+  // not finished by then, so a program that answers a byte at a time cannot keep it open for ever.
+  function exchange(method, urlPath, { headers = {}, body, timeoutMs, deadlineMs, hold } = {}) {
+    return new Promise((resolveNow, rejectNow) => {
+      let deadline = null;
+      const resolve = (v) => { clearTimeout(deadline); resolveNow(v); };
+      const reject = (e) => { clearTimeout(deadline); rejectNow(e); };
+      const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
+      const all = Object.assign({}, headers, payload ? { 'Content-Type': 'application/json', 'Content-Length': payload.length } : {});
+      const req = http.request({ host: '127.0.0.1', port, method, path: urlPath, headers: all, agent: false }, (res) => {
+        const chunks = [];
+        let size = 0;
+        let ended = false;
+        res.on('data', (c) => {
+          size += c.length;
+          if (size > MAX_PEER_ANSWER) { req.destroy(new Error('the answer is too large')); return; }
+          chunks.push(c);
+        });
+        res.on('end', () => {
+          ended = true;
+          let json = null;
+          try { json = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch (_) { /* not JSON: body stays null */ }
+          resolve({ status: res.statusCode, body: json });
+        });
+        res.on('close', () => { if (!ended) reject(new Error('the answer was cut off')); });
+        res.on('error', reject);
+      });
+      req.on('error', reject);
+      if (timeoutMs) req.setTimeout(timeoutMs, () => req.destroy(new Error('no answer in time')));
+      if (deadlineMs) deadline = setTimeout(() => req.destroy(new Error('no complete answer in time')), deadlineMs);
+      if (hold) hold(req);
+      req.end(payload || undefined);
+    });
+  }
+
+  // Who holds the port? Resolves { ok: true, bearer, version } for this helper with this pairing code (the
+  // bearer is good for one request), otherwise { ok: false, why }: 'gone' (the connection was refused),
+  // 'unreached' (something accepted it and then said nothing in time, or dropped it: it may be a slow helper),
+  // 'foreign' (something else answered) or 'other-code' (it says it is this helper but did not prove it knows the code).
+  // `hold` is handed the request, as for a call, so a withdrawn call can stop this question too.
+  async function hello(hold) {
+    const nonce = crypto.randomBytes(32).toString('hex');
+    let r;
+    try { r = await exchange('GET', '/hello?nonce=' + nonce, { deadlineMs: PEER_PROBE_MS, hold }); } catch (e) {
+      if (e && e.code === 'ECONNREFUSED') return { ok: false, why: 'gone' };
+      const silent = e && (e.code === 'ECONNRESET' || /socket hang up|no answer in time|no complete answer in time|cut off/.test(String(e.message)));
+      return { ok: false, why: silent ? 'unreached' : 'foreign' };
+    }
+    const b = r.body;
+    if (r.status !== 200 || !b || typeof b !== 'object' || b.app !== APP_ID) return { ok: false, why: 'foreign' };
+    if (typeof b.proof !== 'string' || !sameToken(b.proof, helperProof(code, port, nonce)) || typeof b.challenge !== 'string' || !HEX64.test(b.challenge)) return { ok: false, why: 'other-code' };
+    return { ok: true, bearer: 'Bearer ' + b.challenge + '.' + peerToken(code, port, b.challenge), version: typeof b.version === 'string' && /^\d+\.\d+\.\d+$/.test(b.version) ? b.version : '' };
+  }
+
+  // A proven helper that answers 401 or 404 here is a version from before copies could share the port.
+  // (A 401 is asked once more first: see `call`.)
+  const refusal = (status) => (status === 401 || status === 404 ? 'older' : status === 413 ? 'too-large' : 'refused');
+
+  // Resolves { ok: true, connected, version, holder, copies } or { ok: false, why }. It says who is asking, and
+  // what comes back about the holder and the copies it has heard from is cleaned here (a holder from before this
+  // was added says neither: holder null, copies empty).
+  async function status(hold) {
+    let who;
+    let r;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      who = await hello(hold);
+      if (!who.ok) return who;
+      try { r = await exchange('POST', '/peer/status', { headers: { Authorization: who.bearer }, body: { from: cleanIdentity(identity()) }, deadlineMs: PEER_PROBE_MS, hold }); } catch (_) { return { ok: false, why: 'gone' }; }
+      if (r.status !== 401) break;     // a 401 straight after a proof: ask once more, as `call` does
+    }
+    if (r.status !== 200 || !r.body) return { ok: false, why: refusal(r.status) };
+    const holder = cleanIdentity(r.body.holder);
+    return {
+      ok: true, connected: r.body.connected === true, version: who.version,
+      holder: holder && Object.keys(holder).length ? holder : null,
+      copies: cleanCopies(r.body.copies, process.pid)
+    };
+  }
+
+  // Passes one call on. Resolves an outcome as the relay does ({ kind: 'result', text, isError },
+  // 'not-connected', 'timeout', 'lost') or { kind: 'unsent', why } when the call never left this copy.
+  // Once the call has been sent, a broken connection is 'lost' and is never tried again: the tab may have
+  // made the change already.
+  async function call(command, input, dryRun, hold) {
+    // The holder refuses a body over its limit and may cut the connection while this copy is still writing,
+    // which would read as "lost". Said here instead, before anything is sent.
+    const from = cleanIdentity(identity());     // who is asking, so the holder can list this copy
+    if (Buffer.byteLength(JSON.stringify({ command, input, dryRun, from }), 'utf8') > MAX_BODY) return { kind: 'unsent', why: 'too-large' };
+    let r;
+    // A 401 right after a fresh proof can also mean the holder exited between the two steps and another copy, which
+    // never issued that challenge, took the port. So a 401 is asked once more, from the start; only a second 401 means
+    // an older helper. A 401 is given before the request is read, so nothing was run and asking again cannot run the
+    // call twice. Nothing is ever sent again after a 200 or after the connection broke.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const who = await hello(hold);
+      if (!who.ok) return { kind: 'unsent', why: who.why };
+      try {
+        // No limit on the whole wait: a call waits at the holder as long as it would with one copy. The holder sends
+        // a space every PEER_KEEPALIVE_MS while it waits, so three periods of silence mean it has stopped.
+        r = await exchange('POST', '/peer/call', { headers: { Authorization: who.bearer }, body: { command, input, dryRun, from }, timeoutMs: 3 * PEER_KEEPALIVE_MS, hold });
+      } catch (e) {
+        // A refused connection means nothing left this copy, so the call was never sent: say so, and let the caller
+        // try the port. Any other failure may have come after the call was sent, and stays 'lost'.
+        return e && e.code === 'ECONNREFUSED' ? { kind: 'unsent', why: 'gone' } : { kind: 'lost' };
+      }
+      if (r.status !== 401) break;
+    }
+    if (r.status !== 200 || !r.body) return { kind: 'unsent', why: refusal(r.status) };
+    const b = r.body;
+    if (b.kind === 'result' && typeof b.text === 'string') return { kind: 'result', text: b.text, isError: b.isError === true };
+    if (b.kind === 'not-connected' || b.kind === 'timeout' || b.kind === 'lost') return { kind: b.kind };
+    return { kind: 'lost' };
+  }
+
+  return { hello, status, call };
+}
+
+// Which copy holds the port, and so how a call reaches the tab: through this copy's own relay when it
+// holds the port, otherwise through the copy that does. `call` and `status` are what the MCP face uses.
+function createPortShare({ server, relay, peer, port, source, onListening, onBusy, copies, identity, scrub }) {
+  let holding = false;       // this copy holds the port
+  let binding = false;       // an attempt to take it is under way
+  let waiters = [];          // resolved with `holding` when that attempt ends
+  let listenError = '';      // why the port could not be taken, when the reason is not "it is in use"
+  let said = '';             // the last line logged about the port: a retry every two seconds must not fill the log
+  let asked = false;         // the port's holder has been asked who it is, for the log
+  let retry = null;          // the one timer for the next attempt
+  // Each line is scrubbed: it may name the holder's client, which another copy reported.
+  const say = (text) => { const line = scrub(text); if (line !== said) { said = line; log(line); } };
+  const settle = () => { binding = false; const w = waiters; waiters = []; w.forEach((resolve) => resolve(holding)); };
+
+  // One attempt to take the port. Resolves true when this copy holds it.
+  function bind() {
+    if (holding) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      waiters.push(resolve);
+      if (binding) return;
+      binding = true;
+      try { server.listen(port, '127.0.0.1'); } catch (e) {
+        listenError = `The helper could not listen on port ${port}: ${e.message}`;
+        settle();
+        // An attempt that failed at once must not end the retries: they are what lets this copy take over later.
+        clearTimeout(retry);
+        retry = setTimeout(bind, REBIND_MS);
+      }
+    });
+  }
+
+  server.on('listening', () => {
+    holding = true;
+    listenError = '';
+    say(`listening on 127.0.0.1:${port}; pairing code: ${source}`);
+    settle();
+    if (onListening) onListening();
+  });
+  server.on('error', (e) => {
+    if (holding) { log('the helper\'s port reported an error: ' + e.message); return; }
+    if (onBusy) onBusy(e);    // remote mode stops here
+    if (e.code === 'EADDRINUSE') {
+      listenError = '';
+      if (!asked) say(`Port ${port} is already in use; asking whether its holder is another copy of this helper.`);
+    } else {
+      listenError = `The helper could not listen on port ${port}: ${e.message}`;
+      say(listenError);
+    }
+    settle();
+    if (!asked && e.code === 'EADDRINUSE') {
+      asked = true;
+      peer.status().then((s) => {
+        if (holding) return;
+        if (s.ok) say(`Port ${port} is already in use by another copy of this helper${describeHolder(s.version, s.holder)}: requests are passed on to it, and this copy takes the port over if that one stops.`);
+        else say(describe(s.why) + ' This copy keeps trying the port.');
+      });
+    }
+    clearTimeout(retry);
+    retry = setTimeout(bind, REBIND_MS);
+  });
+
+  function describe(why) {
+    if (why === 'other-code') return portOtherCode(port);
+    if (why === 'older') return portOlder(port);
+    if (why === 'refused') return PEER_REFUSED;
+    if (why === 'too-large') return PEER_TOO_LARGE;
+    if (why === 'gone' || why === 'unreached') return listenError || portNotReached(port);
+    return listenError || portForeign(port);
+  }
+  // Nothing was sent and the port's holder may have gone: worth trying the port, and then the new holder.
+  const mayBeFree = (why) => why === 'gone' || why === 'foreign';
+
+  function call(command, input, dryRun) {
+    if (holding) return relay.call(command, input, dryRun);
+    let cancelled = false;
+    let local = null;     // the call in this copy's own relay, once it holds the port
+    let sent = null;      // the request to the copy that holds it now in flight (asking who it is, or the call)
+    let stop = null;      // settles the answer at once when the call is withdrawn
+    const stopped = new Promise((resolve) => { stop = resolve; });
+    const mine = () => {
+      local = relay.call(command, input, dryRun);
+      if (cancelled) local.cancel();
+      return local.promise;
+    };
+    // The work below carries on for a moment after a withdrawal, but checks `cancelled` after every wait, so it
+    // never starts a call here or sends one on after that; `hold` destroys any request it makes once withdrawn.
+    const work = (async () => {
+      if (binding) await bind();                       // the first attempt has not ended yet
+      if (cancelled) return { kind: 'cancelled' };
+      if (holding) return mine();
+      let out;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        out = await peer.call(command, input, dryRun, (req) => { sent = req; if (cancelled) req.destroy(); });
+        if (cancelled) return { kind: 'cancelled' };
+        if (out.kind !== 'unsent') return out;
+        if (!mayBeFree(out.why)) break;
+        // Nothing was sent. If the holder has gone, the port may be free: take it and serve the call here.
+        // If yet another copy took it first, the second round passes the call on to that one.
+        if (await bind()) return cancelled ? { kind: 'cancelled' } : mine();
+      }
+      return { kind: 'error', text: describe(out.why) };
+    })();
+    // A withdrawn call is answered 'cancelled' straight away, even while the holder is still being asked who it is,
+    // so the client's request id is free again at once.
+    const promise = Promise.race([work, stopped]);
+    const cancel = () => {
+      cancelled = true;
+      stop({ kind: 'cancelled' });
+      if (local) local.cancel();
+      if (sent) sent.destroy();
+    };
+    return { promise, cancel };
+  }
+
+  // Resolves { connected, reachable, shared, problem, holdsPort, holder, copies }: is the tab connected; can this copy
+  // reach a helper that holds the port (itself or another); does it go through another copy; if not reachable, why;
+  // does this copy hold the port; who holds it (null when unknown); and the other copies the holder has heard from.
+  async function status() {
+    if (binding) await bind();
+    const own = () => ({ connected: relay.connected(), reachable: true, shared: false, problem: '', holdsPort: true, holder: cleanIdentity(identity()), copies: copies.list() });
+    if (holding) return own();
+    let s;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      s = await peer.status();
+      if (s.ok) return { connected: s.connected, reachable: true, shared: true, problem: '', holdsPort: false, holder: s.holder, copies: s.copies };
+      if (!mayBeFree(s.why)) break;
+      if (await bind()) return own();
+    }
+    return { connected: false, reachable: false, shared: false, problem: describe(s.why), holdsPort: false, holder: null, copies: [] };
+  }
+
+  return { bind, call, status };
+}
+
 /* ---------------- MCP face (shared by stdio and Streamable HTTP) ---------------- */
 
 // The JSON-RPC handling knows nothing of where a message came from. handle(msg, send, ctx) answers through
 // send(obj), which writes one message to whoever asked. ctx.pending (a Map) holds the withdrawal handles of the
 // calls that transport has waiting, so a transport with several clients (HTTP: one map per session) keeps
 // them apart; stdio uses the default one. `secrets` are texts that must never reach a tool answer.
-function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, secrets }) {
-  const hidden = (secrets || []).filter((x) => typeof x === 'string' && x !== '');
+// `link` is how a call reaches the tab: { call(command, input, dryRun) -> { promise, cancel }, status() }. It is
+// the port share above, so this face does not know whether this copy holds the port or another one does.
+// `identity()` is this copy's identity (see "Which copy is which"); `onInitialize(clientInfo)`, when given, is told
+// what the client said about itself in `initialize` (stdio only).
+function createMcpHandler({ link, tools, byMcpName, pairing, port, scrub, identity, onInitialize }) {
   const defaultPending = new Map();
   const toolText = (text, isError) => ({ content: [{ type: 'text', text }], isError: !!isError });
-  const scrub = (text) => hidden.reduce((t, secret) => t.split(secret).join('[removed]'), text);
 
-  function statusText() {
-    const connected = relay.connected();
-    const info = statusInfo();
-    return JSON.stringify({
-      connected,
+  async function statusText() {
+    const info = await link.status();
+    return JSON.stringify(Object.assign({
+      connected: info.connected,
       port,
-      helperListening: info.listening,
-      message: connected
-        ? 'Core Facility Tracker is open and connected.'
-        : (info.listenError || NOT_CONNECTED),
+      // True when a helper holds the port and this copy can use it: this copy itself, or another copy it passes
+      // its requests on to (then viaAnotherCopy says so).
+      helperListening: info.reachable
+    }, info.shared ? { viaAnotherCopy: true } : {}, {
+      // Which copy this is and which one holds the port, for whoever is looking into a problem. Only cleaned values.
+      thisCopy: Object.assign({}, cleanIdentity(identity()), { holdsPort: info.holdsPort === true })
+    }, info.holder ? { portHolder: info.holder } : {}, info.copies && info.copies.length ? { otherCopies: info.copies } : {}, {
+      message: info.connected
+        ? (info.shared ? 'Core Facility Tracker is open and connected, through another copy of this helper that holds the port.' : 'Core Facility Tracker is open and connected.')
+        : (info.problem || NOT_CONNECTED),
       pairingCode: 'Enter the same pairing code you gave this extension, in Settings, Assistant Connection, in Core Facility Tracker. Settings has a Generate Code button that makes one.',
       adminRequests: ADMIN_SENTENCE,
       contactDetails: CONTACTS_SENTENCE
-    });
+    }));
   }
 
   async function callTool(msg, send, pendingByRequest) {
@@ -435,7 +878,7 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
     if (typeof p.name !== 'string') return fail(msg.id, -32602, 'tools/call needs a tool name');
     const def = byMcpName.get(p.name);
     if (pairing.problem && (p.name === STATUS_TOOL || def)) return reply(msg.id, toolText(PAIRING_PROBLEM, true));
-    if (p.name === STATUS_TOOL) return reply(msg.id, toolText(statusText(), false));
+    if (p.name === STATUS_TOOL) return reply(msg.id, toolText(scrub(await statusText()), false));
     if (!def) return fail(msg.id, -32602, 'Unknown tool: ' + p.name);
     const args = p.arguments == null ? {} : p.arguments;
     if (typeof args !== 'object' || Array.isArray(args)) return reply(msg.id, toolText('The arguments must be an object.', true));
@@ -446,7 +889,7 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
       dryRun = input.dryRun;
       delete input.dryRun;
     }
-    const pending = relay.call(def.name, input, dryRun);
+    const pending = link.call(def.name, input, dryRun);
     pendingByRequest.set(msg.id, pending.cancel);
     // A client may give up on a request that stays quiet for a minute or so (UNVERIFIED for Claude
     // Desktop, see connector/README.md). When it asked for progress, say we are still waiting for the
@@ -467,10 +910,13 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
     if (outcome.kind === 'not-connected') return reply(msg.id, toolText(NOT_CONNECTED, true));
     if (outcome.kind === 'timeout') return reply(msg.id, toolText(NOT_APPROVED, true));
     if (outcome.kind === 'lost') return reply(msg.id, toolText(LOST, true));
-    const result = outcome.result;
+    if (outcome.kind === 'error') return reply(msg.id, toolText(outcome.text, true));   // the port is taken and its holder cannot be used
     // The token is never given to the tab, so it cannot come back — but a result is text from
     // outside this process, and the one thing that must never reach the assistant is the code
-    // (nor, in remote mode, the key that opens the public address).
+    // (nor, in remote mode, the key that opens the public address). A result passed on by another
+    // copy arrives as text that copy already made; it is cleaned here again all the same.
+    if (typeof outcome.text === 'string') return reply(msg.id, toolText(scrub(outcome.text), outcome.isError));
+    const result = outcome.result;
     const text = scrub(JSON.stringify(result));
     return reply(msg.id, toolText(text, result.ok === false));
   }
@@ -496,6 +942,7 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
     switch (msg.method) {
       case 'initialize': {
         const asked = msg.params && msg.params.protocolVersion;
+        if (onInitialize) onInitialize(msg.params && msg.params.clientInfo);
         return reply(msg.id, {
           protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : KNOWN_PROTOCOLS[KNOWN_PROTOCOLS.length - 1],
           capabilities: { tools: {} },
@@ -742,35 +1189,44 @@ function main() {
   }
 
   const { tools, byMcpName } = loadTools();
+  const commands = new Map(Array.from(byMcpName.values()).map((c) => [c.name, c]));
   const relay = createRelay();
-  let listening = false;
-  let listenError = '';
+  const scrub = createScrub([pairing.code, remoteKey]);
+  // Who this copy is (see "Which copy is which"). `client` is filled in when the client says its name over stdio.
+  const me = { pid: process.pid, startedAt: STARTED_AT, client: '', mode: remote ? 'remote' : 'stdio' };
+  const identity = () => cleanIdentity(me);
+  const copies = createCopies();
 
-  const handler = createMcpHandler({
-    relay, tools, byMcpName, pairing, port,
-    statusInfo: () => ({ listening, listenError }),
-    secrets: [pairing.code, remoteKey]
-  });
-
-  const server = pairing.problem ? null : createHttp({ relay, getCode: () => pairing.code, getPort: () => port });
+  // With no usable code there is no port and nothing to pass on: every tool answers with the pairing sentence
+  // before it gets as far as the link.
+  let link = { call: relay.call, status: async () => ({ connected: false, reachable: false, shared: false, problem: '', holdsPort: false, holder: null, copies: [] }) };
+  let handler = null;
+  const server = pairing.problem ? null : createHttp({ relay, getCode: () => pairing.code, getPort: () => port, commands, scrub, copies, identity });
   if (server) {
-    server.on('error', (e) => {
-      if (remote && e.code === 'EADDRINUSE') refuse(`Port ${port} is already in use, probably by Claude Desktop's own copy of this helper. Turn the extension off in Claude Desktop while remote mode runs, then start it again.`);
-      listenError = e.code === 'EADDRINUSE'
-        ? `Port ${port} is already in use, probably by another copy of this helper.`
-        : `The helper could not listen on port ${port}: ${e.message}`;
-      log(listenError);
-      if (remote) process.exit(1);
-    });
-    server.listen(port, '127.0.0.1', () => {
-      listening = true;
-      log(`listening on 127.0.0.1:${port}; pairing code: ${pairing.source}`);
-      if (!remote) return;
-      const remoteServer = createRemote({ handler, remoteKey, origins });
-      remoteServer.on('error', (e) => refuse(`Remote mode could not listen on port ${remotePort}: ${e.message}`));
-      remoteServer.listen(remotePort, '127.0.0.1', () => log(`remote endpoint listening on 127.0.0.1:${remotePort}/mcp`));
+    link = createPortShare({
+      server, relay, port, source: pairing.source, copies, identity, scrub,
+      peer: createPeerClient({ code: pairing.code, port, identity }),
+      // Remote mode does not share: it would be a public address in front of a connection it does not hold.
+      onBusy: !remote ? null : (e) => {
+        if (e.code === 'EADDRINUSE') refuse(`Port ${port} is already in use, probably by Claude Desktop's own copy of this helper. Turn the extension off in Claude Desktop while remote mode runs, then start it again.`);
+        refuse(`The helper could not listen on port ${port}: ${e.message}`);
+      },
+      onListening: !remote ? null : () => {
+        const remoteServer = createRemote({ handler, remoteKey, origins });
+        remoteServer.on('error', (e) => refuse(`Remote mode could not listen on port ${remotePort}: ${e.message}`));
+        remoteServer.listen(remotePort, '127.0.0.1', () => log(`remote endpoint listening on 127.0.0.1:${remotePort}/mcp`));
+      }
     });
   }
+  handler = createMcpHandler({
+    link, tools, byMcpName, pairing, port, scrub, identity,
+    // Remote mode serves many sessions at once, so it names no client.
+    onInitialize: remote ? null : (info) => {
+      const parts = info && typeof info === 'object' ? [info.name, info.version].filter((x) => typeof x === 'string' && x !== '') : [];
+      me.client = cleanIdentity({ client: parts.join(' ') }).client;
+    }
+  });
+  if (server) link.bind();
 
   if (remote) return;   // remote mode does not use stdin for MCP, and does not stop when it closes
 
@@ -788,5 +1244,5 @@ function main() {
   rl.on('close', () => { if (server) server.close(); process.exit(0); });
 }
 
-module.exports = { main, loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE, ADMIN_SENTENCE, OUTCOMES_SENTENCE };
+module.exports = { main, loadTools, mcpName, cleanIdentity, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE, ADMIN_SENTENCE, OUTCOMES_SENTENCE };
 if (require.main === module) main();

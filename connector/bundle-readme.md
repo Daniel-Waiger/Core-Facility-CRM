@@ -23,6 +23,10 @@ People's contact details (email, mobile number, Work ID, ORCID iD and Other ID) 
 Claude unless you allow them in the app's Settings, because whatever Claude reads goes to the company
 that runs it.
 
+Claude Desktop may start more than one copy of this helper at the same time. They share one connection
+to the app, so you pair the app once and every chat can use it. After you update this extension, quit
+Claude Desktop completely and start it again, so that no older copy is left running.
+
 The full guide, with what each message means and how to turn it off, is the chapter "Using an AI
 Assistant" in the Core Facility Tracker user manual.
 
