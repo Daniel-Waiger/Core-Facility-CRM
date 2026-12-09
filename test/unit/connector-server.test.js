@@ -1448,7 +1448,7 @@ describe('several copies, one port', () => {
     // None of that spent the challenge: the right token for it still works, and then only once.
     const ok = await peerPost(hh, '/peer/status', undefined, { authorization: 'Bearer ' + c + '.' + good });
     assert.equal(ok.status, 200);
-    assert.deepEqual(Object.keys(JSON.parse(ok.text)).sort(), ['connected', 'version']);
+    assert.deepEqual(Object.keys(JSON.parse(ok.text)).sort(), ['connected', 'copies', 'holder', 'version']);
     assert.equal(JSON.parse(ok.text).connected, true);
     assert.ok(!ok.text.includes(CODE));
     for (const p of ['/peer/status', '/peer/call']) {
@@ -1785,7 +1785,7 @@ describe('several copies, one port', () => {
     }
   });
 
-  test('an answer passed on by the copy that holds the port is cleaned again by the copy that receives it: a pairing code in it is [removed], and what the holder is sent is { command, input, dryRun } and no more', async () => {
+  test('an answer passed on by the copy that holds the port is cleaned again by the copy that receives it: a pairing code in it is [removed], and what the holder is sent is { command, input, dryRun, from } and no more', async () => {
     const answer = { ok: true, command: 'people.find', message: 'the code is ' + CODE, data: { echoed: [CODE, CODE] } };
     const holder = await standInHelper({
       respond: (p) => (p === '/peer/status'
@@ -1812,7 +1812,13 @@ describe('several copies, one port', () => {
     const [challenge, token] = sent[0].authorization.slice('Bearer '.length).split('.');
     assert.equal(token, peerToken(CODE, holder.port, challenge), 'the token is the peer label over the challenge');
     assert.notEqual(token, tabToken(CODE, holder.port, challenge), 'and not the one a tab would send');
-    assert.deepEqual(JSON.parse(sent[0].body), { command: 'people.create', input: { name: 'Zed', organization: 'BioLab' }, dryRun: true });
+    const sentBody = JSON.parse(sent[0].body);
+    assert.deepEqual(Object.keys(sentBody), ['command', 'input', 'dryRun', 'from']);
+    assert.deepEqual({ command: sentBody.command, input: sentBody.input, dryRun: sentBody.dryRun }, { command: 'people.create', input: { name: 'Zed', organization: 'BioLab' }, dryRun: true });
+    // `from` says which copy is asking, and no more (see "Which copy is which" in connector/server.js).
+    assert.deepEqual(Object.keys(sentBody.from).sort(), ['client', 'mode', 'pid', 'startedAt']);
+    assert.equal(sentBody.from.pid, h.proc.pid);
+    assert.equal(sentBody.from.mode, 'stdio');
     holder.seen.forEach((x) => assert.ok(!String(x.authorization).includes(CODE) && !x.body.includes(CODE), 'the code itself is never sent'));
     // Each request has a challenge of its own.
     const bearers = holder.seen.filter((x) => x.authorization).map((x) => x.authorization);
@@ -1966,5 +1972,180 @@ describe('several copies, one port', () => {
     assert.equal(count(/asking whether its holder/), 1, h2.stderr);
     assert.equal(count(/requests are passed on/), 1, h2.stderr);
     assert.ok(!listens(h2));
+  });
+  /* Which copy holds the port: connector_status names this copy (thisCopy), the port's holder (portHolder) and the
+     copies the holder has heard from (otherCopies). Every identity is cleaned (cleanIdentity in connector/server.js). */
+
+  const recent = (iso) => typeof iso === 'string' && Math.abs(Date.now() - Date.parse(iso)) < 60000;
+  // Text no identity may carry into connector_status or the log once cleaned: markup, quotes, line breaks, the pairing code.
+  const NASTY = '<script>alert(1)</script>"\'\n\r' + CODE + ' ' + 'x'.repeat(450);
+  const HOSTILE_FROMS = [
+    { pid: 'abc', client: NASTY, startedAt: 'yesterday', extraKeyOne: 'EXTRA_VALUE_ONE', mode: 'evil' },
+    { pid: -1, client: NASTY },
+    { pid: 1e99, client: NASTY, startedAt: '2026-01-01T00:00:00Z<script>' },
+    { pid: 4242, client: NASTY, startedAt: '2026-01-01T00:00:00Z\n', extraKeyTwo: 'EXTRA_VALUE_TWO', mode: 'remote', calls: 999999 },
+    'a string', ['an', 'array'], null, 12, { pid: [4243], client: ['list'] }
+  ];
+  const cleanText = (text, label) => {
+    assert.ok(!text.includes('<'), label + ': markup got through: ' + text);
+    assert.ok(!text.includes('\n') && !text.includes('\\n') && !text.includes('\\r') && !text.includes('\\u2028'), label + ': a line break got through');
+    assert.ok(!text.includes(CODE), label + ': the pairing code got through');
+    assert.ok(!/EXTRA_VALUE|extraKey/.test(text), label + ': a key of the sender’s own got through');
+  };
+
+  test('connector_status names this copy: thisCopy has its process id, a recent start time, the client it was started by and holdsPort true, portHolder is the same copy, and there is no otherCopies while no other copy has asked', async () => {
+    const h = await startHelper({ env: SHARE });
+    await h.send('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'test-client', version: '9.9' } });
+    const { text, status } = await statusOf(h);
+    assert.equal(status.thisCopy.pid, h.proc.pid);
+    assert.equal(status.thisCopy.holdsPort, true);
+    assert.equal(status.thisCopy.client, 'test-client 9.9');
+    assert.equal(status.thisCopy.mode, 'stdio');
+    assert.ok(recent(status.thisCopy.startedAt), 'startedAt is a recent timestamp: ' + status.thisCopy.startedAt);
+    assert.equal(status.portHolder.pid, h.proc.pid);
+    assert.equal(status.portHolder.client, 'test-client 9.9');
+    assert.equal('holdsPort' in status.portHolder, false);
+    assert.equal('otherCopies' in status, false);
+    // The keys that were there keep their order; the new ones come after helperListening.
+    const keys = Object.keys(status);
+    assert.deepEqual(keys, ['connected', 'port', 'helperListening', 'thisCopy', 'portHolder', 'message', 'pairingCode', 'adminRequests', 'contactDetails']);
+    assert.ok(!text.includes(CODE));
+  });
+
+  test('two copies started by different clients: the second says it does not hold the port and names the first as holder (process id and client); the first lists the second in otherCopies with lastSeen and its calls counted; the second does not list itself; its log names the holder’s process; after the first exits, the second holds the port and names itself', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    await h1.send('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'first-client', version: '1.0' } });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    await h2.send('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'second-client', version: '2.0' } });
+    assert.match(h2.stderr, new RegExp('another copy of this helper \\(version [0-9.]+, process ' + h1.proc.pid + '[,)]'));
+    const tab = await openTab(h1);
+    const pending = h2.callTool('projects_get', { id: 3 });
+    const call = await tab.next();
+    await tab.post({ ok: true, command: 'projects.get', message: 'three' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'three');
+
+    const second = (await statusOf(h2)).status;
+    assert.equal(second.viaAnotherCopy, true);
+    assert.equal(second.thisCopy.pid, h2.proc.pid);
+    assert.equal(second.thisCopy.client, 'second-client 2.0');
+    assert.equal(second.thisCopy.holdsPort, false);
+    assert.equal(second.portHolder.pid, h1.proc.pid);
+    assert.equal(second.portHolder.client, 'first-client 1.0');
+    assert.equal(second.portHolder.mode, 'stdio');
+    assert.ok(recent(second.portHolder.startedAt));
+    assert.ok(!(second.otherCopies || []).some((c) => c.pid === h2.proc.pid), 'the second copy does not list itself');
+
+    const first = (await statusOf(h1)).status;
+    assert.equal(first.thisCopy.holdsPort, true);
+    assert.equal(first.portHolder.pid, h1.proc.pid);
+    assert.equal(first.otherCopies.length, 1);
+    const listed = first.otherCopies[0];
+    assert.deepEqual(Object.keys(listed), ['pid', 'client', 'startedAt', 'lastSeen', 'calls']);
+    assert.equal(listed.pid, h2.proc.pid);
+    assert.equal(listed.client, 'second-client 2.0');
+    assert.ok(recent(listed.startedAt) && recent(listed.lastSeen));
+    assert.equal(listed.calls, 1, 'one call was passed on');
+
+    // The first copy exits: the second takes the port and is now its own holder.
+    h1.proc.stdin.end();
+    await h1.exited;
+    await until(() => listens(h2), 3000, 'the second copy to take the port');
+    const now = (await statusOf(h2)).status;
+    assert.equal(now.thisCopy.holdsPort, true);
+    assert.equal(now.portHolder.pid, h2.proc.pid);
+    assert.equal('viaAnotherCopy' in now, false);
+  });
+
+  test('a hostile identity sent straight to the holder (500 characters with markup, quotes, line breaks and the pairing code, a pid of "abc", -1 or 1e99, a start time that is not one, keys of its own, or from as a text, a list, null or a number): every request is answered 200 as before, and connector_status holds none of it', async () => {
+    const hh = await startHelper();
+    for (const from of HOSTILE_FROMS) {
+      const st = await peerPost(hh, '/peer/status', { from, extra: 'EXTRA_VALUE_ONE' }, { authorization: (await peerAuth(hh)).authorization });
+      assert.equal(st.status, 200, 'status with ' + JSON.stringify(from));
+      cleanText(st.text, 'the /peer/status answer');
+      // No tab is open, so the call is answered at once as not connected.
+      const r = await peerPost(hh, '/peer/call', { command: 'people.find', input: { query: 'x' }, dryRun: false, from }, { authorization: (await peerAuth(hh)).authorization });
+      assert.equal(r.status, 200, 'call with ' + JSON.stringify(from));
+      assert.equal(JSON.parse(r.text).kind, 'not-connected');
+    }
+    // A body that is not JSON, or not an object, is fine for /peer/status too.
+    for (const body of ['nope', '[1,2]', 'null', '']) {
+      const r = await peerPost(hh, '/peer/status', body, { authorization: (await peerAuth(hh)).authorization });
+      assert.equal(r.status, 200, JSON.stringify(body));
+    }
+    const { text, status } = await statusOf(hh);
+    cleanText(text, 'connector_status');
+    assert.deepEqual(status.otherCopies.map((c) => c.pid), [4242], 'only the copy with a usable process id is listed');
+    const c = status.otherCopies[0];
+    assert.ok(c.client.length <= 60, 'the client is cut to 60 characters');
+    assert.match(c.client, /^[A-Za-z0-9 ._[\]-]*$/);
+    assert.match(c.client, /^scriptalert1script\[removed\]x+$/, 'markup and line breaks are taken out, and the pairing code (whose characters are allowed) is scrubbed');
+    assert.equal('startedAt' in c, false, 'a start time that is not one is dropped');
+    assert.equal(c.calls, 1, 'the count is the holder’s own, not the sender’s');
+    assert.deepEqual(Object.keys(c), ['pid', 'client', 'lastSeen', 'calls']);
+    assert.deepEqual((await hh.send('ping')).result, {});
+    assert.equal(hh.proc.exitCode, null);
+    noSecretIn(hh, CODE);
+  });
+
+  test('a holder that answers /peer/status with a hostile holder and 500 hostile copies: the passing copy’s connector_status is clean and lists at most 20 copies, never itself, and its log holds no line the holder made up', async () => {
+    let ownPid = 0;
+    const copies = [];
+    for (let i = 0; i < 500; i++) {
+      copies.push({ pid: i % 50 === 0 ? 'abc' : 1000 + i, client: NASTY, startedAt: i % 2 ? '2026-12-01T10:00:00.000Z' : 'soon', lastSeen: i % 3 ? 'now<b>' : '2026-12-09T10:00:00Z', calls: i % 4 ? -1 : 5, extraKeyOne: 'EXTRA_VALUE_ONE' });
+    }
+    const holder = await standInHelper({
+      respond: (p) => (p === '/peer/status'
+        ? { status: 200, json: { connected: true, version: '9.9.9', holder: { pid: 77, client: CODE + '\n[connector] fake line <script>', startedAt: 'bad', extraKeyTwo: 'EXTRA_VALUE_TWO', mode: 'stdio' }, copies: [{ pid: ownPid, client: 'me' }].concat(copies) } }
+        : null)
+    });
+    const h = await startHelper({ port: holder.port, env: SHARE });
+    ownPid = h.proc.pid;
+    assert.match(h.stderr, /requests are passed on to it/);
+    const { text, status } = await statusOf(h);
+    cleanText(text, 'connector_status');
+    assert.equal(status.thisCopy.holdsPort, false);
+    assert.equal(status.portHolder.pid, 77);
+    assert.equal(status.portHolder.client, '[removed]connector fake line script');
+    assert.ok(status.portHolder.client.length <= 60);
+    assert.equal('startedAt' in status.portHolder, false);
+    assert.ok(status.otherCopies.length <= 20 && status.otherCopies.length > 0, 'at most 20 copies: ' + status.otherCopies.length);
+    assert.ok(!status.otherCopies.some((c) => c.pid === ownPid), 'the copy does not list itself');
+    status.otherCopies.forEach((c) => {
+      assert.ok(Number.isInteger(c.pid) && c.pid >= 1);
+      assert.ok(c.client.length <= 60);
+      assert.ok(!('calls' in c) || c.calls >= 0);
+      Object.keys(c).forEach((k) => assert.ok(['pid', 'client', 'startedAt', 'lastSeen', 'calls'].includes(k), k));
+    });
+    // The log names the holder's process, and nothing the holder said starts a line of its own.
+    assert.match(h.stderr, /process 77/);
+    assert.ok(!/\n\[connector\] fake/.test(h.stderr), 'a line the holder made up reached the log: ' + h.stderr);
+    assert.ok(!h.stderr.includes('<'), 'markup reached the log');
+    noSecretIn(h, CODE);
+  });
+
+  test('a holder from before copies said who they are (/peer/status answers only connected and version): connector_status works and has no portHolder and no otherCopies', async () => {
+    const holder = await standInHelper({ respond: (p) => (p === '/peer/status' ? { status: 200, json: { connected: true, version: '1.19.0' } } : null) });
+    const h = await startHelper({ port: holder.port, env: SHARE });
+    const s = (await statusOf(h)).status;
+    assert.equal(s.connected, true);
+    assert.equal(s.viaAnotherCopy, true);
+    assert.equal(s.thisCopy.pid, h.proc.pid);
+    assert.equal(s.thisCopy.holdsPort, false);
+    assert.equal('portHolder' in s, false);
+    assert.equal('otherCopies' in s, false);
+  });
+
+  test('a holder hears from more than 20 copies: only the 20 heard from last are listed', async () => {
+    const hh = await startHelper();
+    for (let i = 1; i <= 25; i++) {
+      const r = await peerPost(hh, '/peer/status', { from: { pid: 4000000000 + i, client: 'copy ' + i } }, { authorization: (await peerAuth(hh)).authorization });
+      assert.equal(r.status, 200);
+    }
+    const listed = (await statusOf(hh)).status.otherCopies;
+    assert.equal(listed.length, 20);
+    assert.deepEqual(listed.map((c) => c.pid).sort(), Array.from({ length: 20 }, (_, i) => 4000000006 + i));
+    const answer = JSON.parse((await peerPost(hh, '/peer/status', {}, { authorization: (await peerAuth(hh)).authorization })).text);
+    assert.equal(answer.copies.length, 20);
+    assert.equal(answer.holder.pid, hh.proc.pid);
   });
 });

@@ -494,6 +494,14 @@ test('a remote-mode helper that holds the tab port accepts a stdio copy as a pee
     const status = JSON.parse((await answer(3)).result.content[0].text);
     assert.equal(status.connected, true);
     assert.equal(status.viaAnotherCopy, true);
+    // Which copy holds the port: the remote-mode helper, named as such; the stdio copy does not.
+    assert.equal(status.portHolder.mode, 'remote');
+    assert.equal(status.portHolder.client, '', 'remote mode names no client');
+    assert.equal(status.portHolder.pid, h.proc.pid);
+    assert.equal(status.thisCopy.mode, 'stdio');
+    assert.equal(status.thisCopy.holdsPort, false);
+    assert.equal(status.thisCopy.pid, proc.pid);
+    assert.ok(!(status.otherCopies || []).some((c) => c.pid === proc.pid));
     assert.ok(!out.includes(KEY) && !err.includes(KEY), 'the remote key reached the stdio copy');
     assert.ok(!out.includes(CODE) && !err.includes(CODE), 'the pairing code reached the stdio copy');
     tab.close();

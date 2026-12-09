@@ -1097,6 +1097,15 @@ the queued call and the leading spaces, the silent holder, the 401 retry, one lo
 (2 s up to 30 s). When sharing is impossible the answer is one plain sentence
 (`portForeign`, `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
 `connector_status` from a passing copy says `helperListening: true` (now "a helper holds the port and this copy can use it") and `viaAnotherCopy: true`.
+**Which copy holds the port (for debugging):** `connector_status` adds `thisCopy` (`{ pid, startedAt, client, mode, holdsPort }`; `client` is the stdio
+client's `clientInfo` name and version, '' in remote mode), `portHolder` (left out when unknown: a pre-feature holder, a foreign program) and `otherCopies`
+(left out when empty). A passing copy sends `from: <identity>` in the body of `/peer/call` and `/peer/status` (so only after the holder's proof); the holder
+keeps a Map by pid (at most 20, dropping the one seen longest ago; one not seen for 10 min is pruned and not listed; `calls` counts `/peer/call`) and
+`/peer/status` answers `holder` and `copies`. EVERY identity, own or received in either direction, goes through `cleanIdentity` (pid an integer 1..4294967295,
+client only `[A-Za-z0-9 ._-]` cut at 60, `startedAt` a plain UTC timestamp, `mode` stdio or remote, any other key dropped) before it is kept, logged or shown,
+and the status text, the `/peer/status` answer and the log line ("... (version X, process N, started by C)") go through `scrub`. The helper cannot know which
+chat a copy serves; a pid and a client name reach the assistant. Tests: the last six of the block (one copy, two copies and takeover, hostile `from` sent
+directly, a stand-in holder answering hostile `holder` and 500 `copies`, a pre-feature holder, the 20 cap) and `portHolder.mode` in `connector-remote.test.js`.
 **Remote mode still refuses to start when the tab port is taken** (`onBusy`: it would be a public address in front of a connection it does not hold); a
 remote-mode helper that holds the port does accept peers. The stated cost (`connector/README.md`): a program on the computer that knows the pairing code
 can now send requests through a running helper (with the code it could already pose as the helper or the tab); every change still waits for Allow,

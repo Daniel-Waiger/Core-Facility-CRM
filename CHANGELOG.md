@@ -17,6 +17,7 @@ This project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 - **`connector_status` says when it answers through another copy.** From a copy that passes its requests on, the answer has `helperListening: true` and a new field `viaAnotherCopy: true`, and its message is "Core Facility Tracker is open and connected, through another copy of this helper that holds the port." `helperListening` now means "a helper holds the port and this copy can use it" (this copy itself, or another copy). The helper's log says once which case it is in, not on every try.
+- **`connector_status` says which copy holds the port, for looking into a problem.** It adds `thisCopy` (the process id, start time and client of the copy the assistant talks to, and `holdsPort`), `portHolder` (the copy that holds the port, when it says) and `otherCopies` (the copies the holder heard from in the last 10 minutes, at most 20, with how many requests each passed on). A copy says who it is only after the holder has proved the pairing code, every value is cleaned before it is kept, logged or shown, and the log line about a port in use now names the holder's process. The helper cannot tell which chat a copy belongs to, and a process id and a client name reach the assistant like any tool answer. Details: "Several copies, one port" in `connector/README.md`.
 
 ## [1.19.0] — 2026-12-09
 

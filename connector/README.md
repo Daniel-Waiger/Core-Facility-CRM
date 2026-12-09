@@ -135,6 +135,27 @@ the sentence for that is "The request is too large to pass on to Core Facility T
 connected, the message "Core Facility Tracker is open and connected, through another copy of this helper that holds the port."
 `helperListening` means that a helper holds the port and this copy can use it: this copy itself, or another one.
 
+**Which copy holds the port (for looking into a problem).** `connector_status` also names the copies, after `helperListening` /
+`viaAnotherCopy`:
+
+- `thisCopy`: the copy the assistant is talking to, `{ pid, startedAt, client, mode, holdsPort }`: its process id (the number Task
+  Manager shows in its PID column), when it started, the name and version its client gave when it connected (for example
+  `claude-ai 0.1.0`; empty in remote mode, which serves many sessions), `stdio` or `remote`, and whether it holds the port.
+- `portHolder`: the copy that holds the port, in the same form without `holdsPort`. It is this copy when it holds the port; it is left
+  out when the holder does not say (a helper from before this was added, another program, or no pairing code).
+- `otherCopies`: the copies the holder has heard from in the last 10 minutes, at most 20, each `{ pid, client, startedAt, lastSeen,
+  calls }` (`calls`: how many requests it passed on). A copy never lists itself; the field is left out when the list is empty.
+
+The helper cannot know which chat a copy belongs to: it knows only its own process id, when it started and what its client said
+about itself. A copy says who it is in the body of `/peer/call` and `/peer/status` (`from`), so it travels only after the holder's
+proof, like everything else there. Every identity, this copy's own and whatever another copy sends in either direction, is cleaned
+before it is kept, logged or shown (`cleanIdentity`: a process id must be a whole number from 1 to 4294967295, the client keeps only
+letters, digits, spaces, dots, dashes and underscores and is cut at 60 characters, a start time must be a plain UTC timestamp, any
+other key is dropped), and the answer goes through the same scrub that takes the pairing code and the remote key out. The helper's
+log line "Port N is already in use by another copy of this helper" names the holder in the same way, for example "(version 1.19.1,
+process 1234, started by claude-ai 0.1.0)". Note that a process id and a client name are given to the assistant, and so to the
+company that runs it, like every tool answer.
+
 **Why this is safe, and what it costs.**
 
 - **Proof before anything is sent.** A copy sends nothing derived from the pairing code until the holder of the port has proved it
