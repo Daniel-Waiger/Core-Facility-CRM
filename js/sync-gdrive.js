@@ -895,7 +895,7 @@
     const promise = (async () => {
       let r = null;
       try {
-        r = await send(`${API}/about?fields=${encodeURIComponent('user(permissionId,emailAddress,displayName)')}`, { method: 'GET', headers: auth(token), cache: 'no-store' }, 20000, guardFor(null));
+        r = await send(`${API}/about?fields=${encodeURIComponent('user(permissionId,emailAddress,displayName)')}`, { method: 'GET', headers: auth(token), cache: 'no-store' }, Math.min(20000, timing.requestTimeoutMs), guardFor(null));
         if (r.status === 401) { if (held && held.token === token) dropToken('refused'); return null; }
         if (r.status !== 200) return null;
         const b = await r.json();
@@ -1048,10 +1048,11 @@
         // did not mark as readable from other sites, and the two look the same from here. Only once this session has shown a
         // Range header (so the browser can read it) is a missing one taken at its word. Before that, rather than guess which bytes
         // Google holds (a piece sent again from 0 when Google holds more is refused), the upload stops: the session is never
-        // finished, so no file is made. (A remembered session asked again with nothing known of it begins anew instead.)
+        // finished, so no file is made. One exception: an answer to the QUESTION while Google is not known to hold a byte (the
+        // first piece was lost, or a remembered session is asked again): nothing is lost by beginning a new session instead, once.
         const rangeText = r.header('Range');
         if ((rangeText === null || rangeText === '') && !entry.rangeSeen) {
-          if (asked && resumed && entry.offset === 0) return { sessionGone: true };
+          if (asked && entry.offset === 0) return { sessionGone: true };
           throw fail('other', 'cannot-resume');
         }
         if (rangeText) entry.rangeSeen = true;
