@@ -130,7 +130,7 @@
         <li><q data-app-text>A Google Client ID ends with .apps.googleusercontent.com — copy the whole of it from Google Cloud Console.</q></li>
         <li><q data-app-text>A Google Client ID is made of letters, digits and dashes before .apps.googleusercontent.com.</q></li>
       </ul>
-      <p>The box and the <strong>Save</strong> button show only while Device Sync is not set up. Without a saved ID, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Save a Google Client ID above first.</q></p>
+      <p>The box and the <strong>Save</strong> button show while Device Sync is not set up. They also show on a device that is set up but has lost its saved ID (for example after the site data of the browser was cleared), so you can type it again there. Without a saved ID, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Save a Google Client ID above first.</q></p>
       <div class="callout tip"><p><strong>💡 Note.</strong> If you use the External user type, Google can show a screen that says that it has not verified the app. This is normal for an app that you made yourself. Check that the app name is the name that you typed, then continue. Whether Google asks for a review of the app before people outside your organization may use it has not been checked.</p></div>
     </section>
 
@@ -142,7 +142,7 @@
         <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, make sure that the Google Client ID is saved (see <a href="#client-id">Get a Google Client ID</a>).</li>
         <li>Click <strong>Set Up Device Sync</strong>. The sign-in window of Google opens.</li>
         <li>Sign in with your Google account. When Google asks, allow access to the app's own folder in your Google Drive. If the browser blocks the window, allow pop-ups for the site, then try again. If the app says <q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q>, click the button again.</li>
-        <li>The dialog <strong>Set Up Device Sync</strong> opens. It says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
+        <li>The dialog <strong>Set Up Device Sync</strong> opens. It first names the account that you signed in to: <q data-app-text>Signed in to</q> Google Drive <q data-app-text>as</q> your account. Check that it is the account that all your devices are to share. If not, click <strong>Cancel</strong> and sign in again. Then the dialog says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
         <li>In <strong>This Device’s Name</strong>, type a name, for example <strong>Office PC</strong> or <strong>Lab Tablet</strong>. The other devices show this name when they must tell you where a change came from.</li>
         <li>Type a <strong>Passphrase</strong> and type it again in <strong>Repeat Passphrase</strong>. To see what you type, click <strong>Show</strong>. See <a href="#passphrase">Choose a passphrase</a>.</li>
         <li>Click <strong>Set Up Device Sync</strong>. The app shows <q data-app-text>Device sync is set up on this device.</q></li>
@@ -155,7 +155,7 @@
         <li>On the second device, open the app from its web address. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
         <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, save the <strong>same Google Client ID</strong> that you used on the first device.</li>
         <li>Click <strong>Set Up Device Sync</strong>. Sign in with the <strong>same Google account</strong>.</li>
-        <li>The folder already holds a synced copy. So the app opens the dialog <strong>Join Device Sync</strong>. It says <q data-app-text>Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</q></li>
+        <li>The folder already holds a synced copy. So the app opens the dialog <strong>Join Device Sync</strong>. Like the set-up dialog, it first names the account that you signed in to. It says <q data-app-text>Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</q></li>
         <li>Type a name for this device and the <strong>same passphrase</strong>. Click <strong>Join Device Sync</strong>. The app shows <q data-app-text>This device has joined device sync.</q></li>
       </ol>
       <p>If the second device holds no data, it receives the synced copy at once. If it already holds data, the app asks which data to keep (see <a href="#which-data-to-keep">When the app asks which data to keep</a>). To avoid this question, join with a device that has no data of its own.</p>
@@ -295,14 +295,23 @@
             <td><strong>Keep This Device’s Data</strong></td>
             <td>
               <p>The app says: <q data-app-text>Keeping this device’s data sends it to the cloud storage, and the other devices take it at their next check: their own changes since they last matched are replaced.</q></p>
-              <p>This replaces the changes that the other devices made. The older copy stays in the cloud history, which keeps 20 copies. The app has no screen to bring it back. When it is done, the app shows <q data-app-text>This device’s data is kept and sent to the other devices.</q></p>
+              <p>This replaces the changes that the other devices made. The older copy stays in the cloud history, which keeps 20 copies. The app has no screen to bring it back. When the copy has reached Google Drive, the app shows <q data-app-text>This device’s data is kept and sent to the other devices.</q> If the device is offline or signed out at that moment, your answer still stands and the copy goes up later: the app shows <q data-app-text>This device’s data is kept. It is sent to the other devices as soon as the cloud storage can be reached again.</q> or <q data-app-text>This device’s data is kept. It is sent to the other devices after you reconnect.</q></p>
             </td>
           </tr>
           <tr>
             <td><strong>Use the Other Device’s Data</strong></td>
             <td>
               <p>The app says: <q data-app-text>Using another device’s data replaces this device’s data; a backup file of this device’s data is downloaded first.</q></p>
-              <p>The app downloads a backup file of this device first. The name is like <code>core-facility-pre-sync-backup-2026-12-08.json</code>. If the app cannot save the file, it changes nothing. Then the app replaces the data on this device. It shows <q data-app-text>This device now holds the data of</q> and the name of the other device. If you restore this backup file later, the restore reaches your other devices too (see <a href="#clear-restore">Clear All Data and Restore from Backup</a>).</p>
+              <p>From your click until the data is replaced, the page takes no other clicks and a thin layer says <q data-app-text>Replacing this device’s data…</q> So nothing can change the data on this device in between.</p>
+              <p>First the app makes a backup file of this device's data, exactly the data that is about to be replaced. The name is like <code>core-facility-pre-sync-backup-2026-12-08.json</code>. If the app cannot make the file, it changes nothing. The browser saves the file in your downloads. The app cannot see whether the browser really saved it, so it asks you in the dialog <strong>Before Replacing This Device’s Data</strong>:</p>
+              <ul>
+                <li>It names the file and says: <q data-app-text>was sent to this browser’s downloads. The app cannot tell whether the browser saved it: check that the file is in your downloads folder before you go on.</q> If you set a silent backup folder in Settings and the browser still lets the app write to it, the app writes the file there instead and says <q data-app-text>was saved to the backup folder</q> and the name of the folder.</li>
+                <li><strong>Download Again</strong> makes the backup file again.</li>
+                <li><strong>Replace This Device’s Data</strong> replaces the data. Nothing is replaced before you click it.</li>
+                <li>The red button, <strong>Cancel</strong>, replaces nothing. The app shows <q data-app-text>Nothing was replaced. This device keeps its data, and the choice is still open.</q></li>
+              </ul>
+              <p>Then the app replaces the data on this device. It shows <q data-app-text>This device now holds the data of</q> and the name of the other device. If you restore this backup file later, the restore reaches your other devices too (see <a href="#clear-restore">Clear All Data and Restore from Backup</a>).</p>
+              <p>The app replaces only the data that the backup file holds. If anything on this device changed after the backup was made (an assistant request, say), or a dialog was open at that moment, nothing is replaced and the question stays: see <a href="#problems-syncing">While syncing</a>.</p>
             </td>
           </tr>
           <tr>
@@ -319,7 +328,7 @@
         <li><q data-app-text>This copy cannot be opened on this device.</q></li>
         <li><q data-app-text>There is no other copy to use.</q></li>
       </ul>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Keep this device's data only when you are sure that the data on the other devices is the one that you want to lose. When you are not sure, use the other device's data, because the app first saves a backup file of this device. For <strong>Keep This Device’s Data</strong> the app saves no backup file of the other devices.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Keep this device's data only when you are sure that the data on the other devices is the one that you want to lose. When you are not sure, use the other device's data, because the app first makes a backup file of this device and asks you to check that you have it. For <strong>Keep This Device’s Data</strong> the app saves no backup file of the other devices.</p></div>
       <p>If the cloud copy changes while you decide, the app says <q data-app-text>The cloud copy changed while you were deciding. Look at both sides again.</q> and shows the dialog again.</p>
     </section>
 
@@ -332,6 +341,7 @@
         <li><strong>What is not removed from the cloud.</strong> In this version the app never removes an attached file from the hidden folder. When you delete a file in the app, its scrambled copy stays in Google Drive. <strong>Reset Cloud Copy</strong> removes all files.</li>
         <li><strong>What a device removes.</strong> A device that receives a copy removes only the attached files that the new data no longer lists. A device that only lacks a file never makes another device remove it. If a file is missing in the cloud, the copy is still sent and received. The file is fetched if it appears later.</li>
         <li><strong>A cut-short upload.</strong> If the upload of one file stops part-way, the app believes that the file is in the folder. The receiving device then lacks that one file. The app deletes nothing.</li>
+        <li><strong>One file never holds up the rest.</strong> If Google does not take one file (it is too large for the connection, or the space is full), or one file cannot be fetched, the app skips that file. Your other changes and the other files are still sent and received. The other devices lack that one file until it arrives. The card says so in one line, for example <q data-app-text>1 attached file could not be sent yet</q>, then the name of the file, the reason from Google and <q data-app-text>Everything else is synced. The app tries again later by itself.</q> This is a note, not an error. The app tries the file again 2 minutes later, then after twice as long each time, at most once an hour.</li>
       </ul>
     </section>
 
@@ -544,9 +554,14 @@
         <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
         <tbody>
           <tr>
-            <td><q data-app-text>The cloud folder no longer holds the synced copy this device was using. Join again, or set up sync again from the device with the right data.</q></td>
-            <td>The hidden folder is empty or it is another folder. Somebody removed the data, or you removed the access of the app.</td>
-            <td>Click <strong>Join Again</strong> if another device still has a copy in the cloud. Otherwise click <strong>Set Up</strong> on the device with the right data.</td>
+            <td><q data-app-text>The cloud storage holds no synced copy. First check that this device is signed in to the same account as before: if it is not, click Reconnect and choose that account. If the synced copy really is gone, start it again from this device with Reset Cloud Copy, or join again from a device that still syncs.</q></td>
+            <td>The hidden folder of the account this device is signed in to is empty. Most often this is another Google account (each account has its own hidden folder). Or somebody removed the data, or you removed the access of the app.</td>
+            <td>Check the <strong>Account</strong> row on the card. Click <strong>Reconnect</strong> and choose the account that your devices share. If the copy really is gone, click <strong>Join Again</strong> if another device still has a copy, or use <strong>Reset Cloud Copy</strong> on the device with the right data. The card does not offer <strong>Set Up</strong> here, because that would start a second, separate copy that your other devices never see. If you click <strong>Join Again</strong> and the account holds no copy, the app says <q data-app-text>This cloud storage holds no synced copy, so there is nothing to join. First check that you signed in with the same account as before: if not, click Reconnect and choose that account. To start the synced copy again from this device’s data, use Reset Cloud Copy.</q></td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device syncs through</q> and an account, then <q data-app-text>but the sign-in was to another account</q> and that account, then <q data-app-text>Nothing was changed. Click Reconnect and sign in as</q> and the right account. Or, when the app does not know the name of the right account: <q data-app-text>The sign-in was to another account</q> … <q data-app-text>than the one this device syncs through. Nothing was changed. Click Reconnect and sign in with the account this device was set up with.</q></td>
+            <td>You chose another Google account in the sign-in window. The app remembers the account that this device set up or joined with, and it does not look at the folder of any other account.</td>
+            <td>Click <strong>Reconnect</strong>. In the window of Google, choose the account that the message names. Nothing on this device was changed.</td>
           </tr>
           <tr>
             <td><q data-app-text>The cloud copy was reset from another device. Join it again on this device with the new passphrase.</q></td>
@@ -639,8 +654,38 @@
           </tr>
           <tr>
             <td><q data-app-text>The backup of this device’s data could not be saved, so nothing was changed:</q> and the reason</td>
-            <td>The app cannot save the backup file that it makes before it replaces your data.</td>
-            <td>Free space on the device. Allow downloads. Try again. The app changes nothing until it saves the backup.</td>
+            <td>The app cannot make the backup file that it makes before it replaces your data.</td>
+            <td>Free space on the device. Allow downloads. Try again. The app changes nothing until you say that you have the backup.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: this device’s data changed after the backup was taken. Look at both sides again and choose again.</q> Or <q data-app-text>Nothing was replaced: this device's data changed after you chose. Look at both sides again and choose again.</q></td>
+            <td>Something changed the data on this device after the backup file was made, so the backup would not hold it.</td>
+            <td>Click <strong>Resolve</strong> and choose again. The app makes a new backup file.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: something else was open or running on this device at that moment. Choose again when it has finished.</q></td>
+            <td>A dialog, a command or an assistant request was running at the moment of the replace.</td>
+            <td>Finish it, then click <strong>Resolve</strong> and choose again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: this device could not save its own changes just now. Try again in a moment.</q> Or <q data-app-text>Nothing was replaced: this device could not save its own changes first. Try again in a moment.</q></td>
+            <td>The browser's storage did not save a change in time.</td>
+            <td>Wait a moment, then choose again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another Device Sync action is still running (a sign-in window may be open). Wait for it to finish, then try again.</q></td>
+            <td>You clicked a Device Sync button while another one was still at work.</td>
+            <td>Wait, or close the sign-in window of Google if it is still open, then click again. <strong>Turn Off Device Sync</strong> is never refused for this reason: the app says <q data-app-text>Device sync is turned off as soon as the action under way has ended. If a sign-in window is still open, close it.</q></td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another change to the whole database (a restore, a clear, or changes from another device) is still running on this device. Wait a moment and try again; if it does not finish, reload the app.</q></td>
+            <td>Restore from Backup, Clear All Data or a copy from another device was still being stored, and it did not finish within 6 seconds. Nothing was changed by your action.</td>
+            <td>Wait a moment and try again. If it keeps saying so, reload the app.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This is taking much longer than it should. The app reloads now to show what is stored on this device.</q></td>
+            <td>A copy from another device was being stored and did not report back after 10 minutes. The browser's storage may be stuck.</td>
+            <td>Nothing. The app reloads by itself. If it happens again, see <a href="#problems">Problems</a> about the storage of the browser.</td>
           </tr>
         </tbody>
       </table>
@@ -737,7 +782,7 @@
         <li><strong>Not tried with a real Google account.</strong> See <a href="#know-first">What to know first</a>. The automated tests ran in Chromium, against a stand-in for Google. No other browser was tested.</li>
         <li><strong>One click to reconnect.</strong> The app cannot renew the sign-in by itself. You click <strong>Reconnect to Sync</strong> about once an hour (according to the documentation of Google) and in each new tab.</li>
         <li><strong>Sign-in needs the internet.</strong> The sign-in page of Google is loaded from Google, so signing in does not work offline. The app itself works offline.</li>
-        <li><strong>No screen for an earlier cloud copy.</strong> When you keep this device's data, the other copy stays in the cloud history (20 copies). The app has no screen to bring it back. When you use another device's data, the app first downloads a backup file of this device.</li>
+        <li><strong>No screen for an earlier cloud copy.</strong> When you keep this device's data, the other copy stays in the cloud history (20 copies). The app has no screen to bring it back. When you use another device's data, the app first makes a backup file of this device and asks you to check that you have it. The app cannot see whether the browser saved a download.</li>
         <li><strong>Deleted data stays in the cloud for a while.</strong> Deleted records stay, scrambled, in the older copies. Attached files that you delete are never removed from the folder in this version. Google can see the number of files, their sizes, when they change and which copy came from which copy.</li>
         <li><strong>The passphrase cannot be recovered.</strong> <strong>Change Passphrase</strong> does not lock out a person who knew the old passphrase and kept an old copy of the folder. <strong>Reset Cloud Copy</strong> does.</li>
         <li><strong>Somebody with write access to the folder.</strong> Google, or anybody who signs in to your Google account, can add or remove files. This cannot make a device apply wrong data, because the app opens each copy with the key first. But it can make devices stop and ask, or stop sending.</li>
@@ -767,7 +812,7 @@
       </details>
       <details class="quiz-q" data-layer="explain">
         <summary>You click <strong>Use the Other Device’s Data</strong>. What does the app do first?</summary>
-        <p>It downloads a backup file of this device's data. If it cannot save the file, it changes nothing.</p>
+        <p>It makes a backup file of this device's data and asks you to check that you have it. It replaces nothing until you click <strong>Replace This Device’s Data</strong>. If it cannot make the file, it changes nothing.</p>
       </details>
       <details class="quiz-q" data-layer="explain">
         <summary>You use <strong>Clear All Data</strong> on a device that syncs. Are the other devices cleared?</summary>

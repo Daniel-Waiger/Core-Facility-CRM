@@ -2002,7 +2002,10 @@
       case 'synced': return 'Up to date.';
       case 'syncing': return 'Syncing…';
       case 'offline': return 'Offline. Changes stay on this device and are sent when the connection returns.';
-      case 'needs-sign-in': return 'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.';
+      // Signed in to another account than the one this device syncs through: the engine's own sentence names the right one.
+      case 'needs-sign-in':
+        if (s.error && s.error.code === 'wrong-account' && msg) return msg;
+        return 'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.';
       case 'update-ready': return 'Changes from another device are ready. They are applied as soon as what you are doing now is finished.';
       case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
       case 'needs-app-update': {
@@ -2103,6 +2106,31 @@
     const left = syncTimeLeftWords(p.secondsLeft);
     return `${head} ${left ? left + '.' : 'Working out how long this will take…'}`;
   }
+  /* The attached files that could not be sent or received yet (Sync.status().files), as one note under the status line, or ''. Not an
+     error and not a state: everything else syncs. A file is named by the name it has in its project (looked up by its storage key; the
+     person's own data, escaped, with hidden characters made visible), at most three, then "and N more". The reason is the cloud
+     storage's own sentence for the first of them. */
+  function syncFilesNote(s) {
+    const list = Array.isArray(s.files) ? s.files : [];
+    const lines = [];
+    for (const direction of ['sending', 'receiving']) {
+      const these = list.filter((f) => f && f.direction === direction);
+      if (!these.length) continue;
+      const named = these.slice(0, 3).map((f) => {
+        let name = '';
+        try { const r = global.DB.row('SELECT name FROM files WHERE path = ? LIMIT 1', [String(f.key)]); name = r && r.name ? String(r.name) : ''; } catch (_) { name = ''; }
+        return '\u201C' + global.UI.visibleText(name || String(f.key)) + '\u201D';
+      });
+      const more = these.length > 3 ? ` and ${these.length - 3} more` : '';
+      const n = these.length;
+      const what = `${n} attached ${n === 1 ? 'file' : 'files'} could not be ${direction === 'sending' ? 'sent' : 'received'} yet (${named.join(', ')}${more}).`;
+      let reason = String(these[0].message || '').trim();
+      if (reason && !/[.!?]$/.test(reason)) reason += '.';
+      const rest = s.state === 'synced' ? ' Everything else is synced.' : '';
+      lines.push(`<div class="faint small sync-files" data-sync-files="${direction}">${esc(what + (reason ? ' ' + reason : '') + rest + ' The app tries again later by itself.')}</div>`);
+    }
+    return lines.join('');
+  }
   // The card's status area: the status line, and while files move a progress bar under it. app.js draws it again on its
   // own as progress moves (repaintSyncCard), so it holds nothing a person can focus or type in.
   function syncStatusArea(s) {
@@ -2115,7 +2143,7 @@
           <div class="assistant-status sync-status mb-8" id="sync-state" data-status="${esc(s.state)}"${p ? ` data-progress="${sending ? 'sending' : 'receiving'}" aria-busy="true"` : ''} role="status">
             <span class="ast-dot" aria-hidden="true"></span>
             <span class="sync-state-text">${esc(text)}</span>
-          </div>${bar}`;
+          </div>${bar}${syncFilesNote(s)}`;
   }
   /* Google Drive (js/sync-gdrive.js) signs in with a Google Client ID: a public name for this app that Google ties to the web
      address it is opened from. Whoever looks after that address registers one in Google Cloud Console and saves it here. It is
@@ -2144,12 +2172,15 @@
     const v = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
     return typeof v === 'string' && !googleClientIdProblem(v) ? v.trim() : '';
   }
-  // Why Set Up cannot start with Google Drive yet (Admin Mode aside), or ''.
+  // Why Set Up (or Join Again) cannot start with Google Drive yet (Admin Mode aside), or ''.
   function googleSetupBlocked() {
     if (global.location && global.location.protocol === 'file:') return 'Google sign-in needs the app opened from its web address, not from a file on this computer.';
     if (!googleClientIdSaved()) return 'Save a Google Client ID above first.';
     return '';
   }
+  // Whether the Google Client ID box is drawn: while Google Drive sync is not set up, and in any other state whenever no valid one is
+  // saved on this browser (a device that is set up but lost its saved ID must be able to type it again, or it can never sign in).
+  const googleClientIdWanted = (s) => !!s && s.adapterId === 'gdrive' && (!s.enabled || !googleClientIdSaved());
   // The attributes that hold Set Up back for that reason. Kept apart from the Admin Mode gate (data-admin-gate): with Admin Mode on,
   // nothing is disabled for Admin Mode's sake.
   function syncSetupBlock(s) {
@@ -2157,7 +2188,7 @@
     const why = googleSetupBlocked();
     return why ? ` disabled data-sync-setup-blocked title="${esc(why)}"` : '';
   }
-  // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up.
+  // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up, or while no ID is saved.
   function googleClientIdField() {
     const stored = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
     const what = 'change the Google Client ID';
@@ -2181,7 +2212,7 @@
     const head = `<div class="card-title">${ic('layers')} Device Sync</div>`;
     const google = s.adapterId === 'gdrive';
     const intro = google
-      ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own Google Drive. Setting up, joining and reconnecting open Google’s sign-in page, loaded from Google. The data is kept in a hidden folder of your Google Drive that only this app uses, scrambled with a passphrase only you know: Google stores it but cannot read it. Each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
+      ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own Google Drive. Google’s sign-in page is loaded from Google when you set up, join or reconnect and, on a device where Device Sync is set up, also in the background when the app is opened in a new tab, so that Reconnect opens at once. The data is kept in a hidden folder of your Google Drive that only this app uses, scrambled with a passphrase only you know: Google stores it but cannot read it. Each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
       : '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
     if (!s.available) {
       return `
@@ -2202,7 +2233,7 @@
       <div class="card-body">
         ${intro}
         ${note}
-        ${google ? googleClientIdField() : ''}
+        ${googleClientIdWanted(s) ? googleClientIdField() : ''}
         <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Set Up Device Sync</button>
       </div>
     </div>`;
@@ -2220,7 +2251,12 @@
     else if (s.state === 'conflict') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-resolve"${syncTabGate() || gate('choose which synced data to keep')}>${ic('alert')} Resolve</button>`;
     else if (s.state === 'needs-app-update') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reload">${ic('compass')} Reload</button>`;
     else if (s.state === 'needs-rejoin') {
-      stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} ${s.error && s.error.code === 'no-vault' ? 'Set Up' : 'Join Again'}</button>`;
+      // The cloud storage holds no synced copy for a device that was syncing: most likely the sign-in is to another account. Set Up is
+      // NOT offered here (it would start a second history the other devices never see): Reconnect (to choose the account) comes first,
+      // then Join Again; starting the copy again from this device is Reset Cloud Copy, below, which asks first.
+      const noCopy = !!(s.error && s.error.code === 'no-vault');
+      stateAct = (noCopy ? `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>` : '')
+        + `<button class="btn ${noCopy ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Join Again</button>`;
     }
     return `
     <div class="card mb-16" id="device-sync-card" data-sync-state="${esc(s.state)}">
@@ -2228,6 +2264,7 @@
       <div class="card-body">
         ${intro}
         ${note}
+        ${googleClientIdWanted(s) ? googleClientIdField() : ''}
         <div class="ar-list mb-8" id="sync-details">
           ${rows.map(([k, v]) => `<div class="ar-row"><div class="ar-k">${k}</div><div class="ar-v">${v}</div></div>`).join('')}
         </div>
