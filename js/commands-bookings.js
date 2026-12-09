@@ -79,7 +79,8 @@
     instruments: { type: 'array', items: INSTRUMENT_ITEM, description: 'Instruments used, each with its id and (for per-unit instruments) the amount. A retired instrument cannot be newly added; each instrument may appear once.' },
     staff: { type: 'array', items: STAFF_ITEM, description: 'Facility staff running or supporting the session, billed by the hour (at least one hour each, rounded up). Only people marked as facility staff can be newly added; each person may appear once.' },
     manualDiscountPct: { type: 'number', description: 'Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it.' },
-    groupDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the lab\'s group discount from this booking; "apply" puts the lab\'s current standing discount back. Omit to keep the usual rule: a new booking gets the lab\'s standing discount, an edit keeps the discount it was saved with unless the lab changes.' }
+    groupDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the lab\'s group discount from this booking; "apply" puts the lab\'s current standing discount back. Omit to keep the usual rule: a new booking gets the lab\'s standing discount, an edit keeps the discount it was saved with unless the lab changes.' },
+    categoryDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the booking category\'s default discount from this booking, so it bills normally (say why in the note); "apply" puts the category\'s current default discount back. Omit to keep the usual rule: a new booking gets its category\'s default discount (categories.get), an edit keeps the category discount it was saved with unless the category changes. The category discount comes after the lab\'s and the manual discount and applies to every line, staff time included; overhead and tax follow it, so a booking discounted 100 percent totals 0.' }
   };
   const REPEAT_FIELDS = {
     repeatWeeks: { type: 'integer', description: 'Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil.' },
@@ -165,6 +166,7 @@
           return { id: st.id, start: part('start'), end: part('end') };
         }),
       groupDiscount: input.groupDiscount || '',
+      categoryDiscount: input.categoryDiscount || '',
       // Whether the caller said anything about the lab (an edit that does not leaves the lab it holds alone).
       labSent: has(input, 'groupOrg'),
       // The lab text exactly as it arrived, before the single-line box's trimming: an exact echo of the stored text is "no change",
@@ -451,7 +453,8 @@
       start: p.start, end: p.end, instruments, staff,
       groupPct: p.groupPct || 0, manualPct: p.manualPct || 0,
       rates: { overheadPct: resolved.overheadPct, taxPct: DB.getConfigNum('tax_pct', 0) },
-      staffPctFactor: (Number(policy.staff_pct) || 0) / 100
+      staffPctFactor: (Number(policy.staff_pct) || 0) / 100,
+      categoryPct: p.categoryPct || 0
     });
     bom.tierId = resolved.tierId;
     bom.tierOverheadPct = resolved.tierOverheadPct;
@@ -464,7 +467,7 @@
 
   /* Everything the Cost & Time Breakdown shows, from one priceBooking result — moved from
      app.js renderBomRows / recomputeBomTotals (summary half), minus the HTML. */
-  function breakdown(bom, groupOrg) {
+  function breakdown(bom, groupOrg, category) {
     // groupPct + manualPct may exceed 100%; computeBookingBOM caps the deduction itself, and the
     // two summary rows are scaled so they add up to that capped deduction, exactly as the dialog
     // has always displayed them.
@@ -487,6 +490,9 @@
       standingGroupPct: groupOrg ? DB.getGroupDiscount(groupOrg) : 0,
       groupPct: bom.groupPct, manualPct: bom.manualPct, discPct: bom.discPct, discountAmt: bom.discountAmt,
       groupDiscountAmt: rawGroup * scale, manualDiscountAmt: rawManual * scale,
+      // Issue #71: the category's discount on this booking, what it takes off, and the category's own default (whether Revoke / Apply has anything to do).
+      categoryPct: bom.categoryPct, categoryDiscountAmt: bom.categoryDiscountAmt,
+      standingCategoryPct: category ? DB.categoryPolicy(category).default_discount_pct || 0 : 0,
       afterDiscount: bom.afterDiscount,
       tierId: bom.tierId, tierOverheadPct: bom.tierOverheadPct, tierName: bom.tierId != null ? DB.tierLabel(bom.tierId) : '',
       overheadPct: bom.overheadPct, overheadAmt: bom.overheadAmt,
@@ -509,6 +515,15 @@
     const manualPct = has(input, 'manualDiscountPct') ? input.manualDiscountPct : (s ? Number(s.discount_pct) || 0 : 0);
     v.groupPct = groupPct;
     v.manualPct = manualPct;
+    /* Issue #71: the category discount follows the same rule as the lab's (B4). It is never an input: on create it is the category's
+       default discount; on an edit the percent the booking was saved with is kept unless the category changes (then the new category's
+       default) or `categoryDiscount` is sent ("apply": the category's current default, "revoke": 0). A booking saved before this existed
+       holds NULL, which is 0: it is re-priced with no category discount, so its bill does not drop because it was edited (a DEFAULT). */
+    let categoryPct;
+    if (v.categoryDiscount === 'revoke') categoryPct = 0;
+    else if (v.categoryDiscount === 'apply' || !s || v.category !== (s.category || '')) categoryPct = DB.categoryPolicy(v.category).default_discount_pct || 0;
+    else categoryPct = Number(s.category_discount_pct) || 0;
+    v.categoryPct = categoryPct;
   }
 
   // Worded here, in the dialog's voice, rather than by the schema's generic "must be at most 100"
@@ -533,6 +548,7 @@
   // G10 / B4 / B5 / BK-37 / FB-12 / FB-14: the dialog only renders these controls in Admin Mode.
   function gateAdmin(v, h, cur) {
     if (v.groupDiscount) h.admin('Only Admin Mode can revoke or re-apply a lab\'s group discount');
+    if (v.categoryDiscount) h.admin('Only Admin Mode can revoke or re-apply a booking category\'s discount');
     if (!cur) {
       if (v.manualPct !== 0) h.admin('Only Admin Mode can set a manual discount');
     } else if (v.manualPct !== (Number(cur.row.discount_pct) || 0)) {
@@ -553,18 +569,19 @@
       : []);
     return {
       start: fields.start || '', end: fields.end || '',
-      manualPct: fields.manualPct || 0, groupPct: fields.groupPct || 0,
+      manualPct: fields.manualPct || 0, groupPct: fields.groupPct || 0, categoryPct: fields.categoryPct || 0,
       category: fields.category || '', groupOrg: fields.groupOrg || '',
       instruments: instruments.map((it) => ({ id: it.id, amount: timeBilled.has(it.id) ? 0 : (it.amount || 0) })),
       staff: staff.map((st) => ({ id: st.id, start: st.start || '', end: st.end || '' }))
     };
   }
-  // CE-10: start, end, both percents, category, lab, instruments + amounts, staff + windows.
+  // CE-10: start, end, the three percents (manual, group, category), category, lab, instruments + amounts, staff + windows.
   // Date, project, grant, title, note, actions, tags and attendees are not priced.
   function pricedInputsChanged(cur, v) {
     const s = cur.row;
     const before = priceSnapshot({
       start: s.start_time, end: s.end_time, manualPct: Number(s.discount_pct) || 0, groupPct: Number(s.group_discount_pct) || 0,
+      categoryPct: Number(s.category_discount_pct) || 0,
       category: s.category, groupOrg: s.group_org
     }, cur.instruments, cur.staff);
     const after = priceSnapshot(v, v.instruments, v.staff);
@@ -917,6 +934,7 @@
       data: {
         locked: true, frozen: true, wouldBeRefused: refused, started: hasStarted(s.date, s.start_time, now),
         groupOrg: s.group_org || '', groupPct: Number(s.group_discount_pct) || 0, manualPct: Number(s.discount_pct) || 0,
+        categoryPct: Number(s.category_discount_pct) || 0, categoryDiscountAmt: Number(s.category_discount_amt) || 0,
         subtotal: s.subtotal, beforeTax: s.total_before_tax, total: s.total_cost,
         instrumentLines: lines.instrumentLines,
         staffLines: lines.staffLines,
@@ -925,6 +943,7 @@
         saved: {
           subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost,
           tierId: s.tier_id, tierOverheadPct: s.tier_overhead_pct, categoryStaffPct: s.category_staff_pct,
+          categoryPct: Number(s.category_discount_pct) || 0, categoryDiscountAmt: Number(s.category_discount_amt) || 0,
           instrumentLines: lines.instrumentLines, staffLines: lines.staffLines
         }
       }
@@ -936,6 +955,8 @@
   // approval dialog states these, never a lookup of its own on the text that was typed. The percent is a number (kept in the assistant's
   // copy); the lab's name is stored text, which the assistant's copy leaves out unless it already holds it.
   const labOf = (lab, pct) => ({ groupOrg: lab || '', groupPct: Number(pct) || 0 });
+  // The category discount percent the command writes (issue #71), a number, as groupPct.
+  const categoryOf = (pct) => ({ categoryPct: Number(pct) || 0 });
 
   /* ================================================================================
      bookings.price (B16)
@@ -947,7 +968,7 @@
     // Text that comes from stored records only (an instrument's or a person's name, a unit, a tier's name): the lab, the
     // problems' wording and the like repeat the request and are not given to an assistant whose contacts are hidden.
     assistantKeep: ['name', 'costUnit', 'tierName'],
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal, the lab\'s group discount and any manual discount, overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.',
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal (the gross value of the session), the lab\'s group discount and any manual discount, the booking category\'s discount (`categoryPct`, `categoryDiscountAmt`), overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
@@ -962,7 +983,7 @@
       // B11: a cancelled booking's money is locked, so the only honest quote is what is stored.
       if (cur && cur.row.is_cancelled) return lockedQuote(cur, v, input.id, h.now());
       const bom = priceBooking(v);
-      const out = breakdown(bom, v.groupOrg);
+      const out = breakdown(bom, v.groupOrg, v.category);
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
       const frozen = !!cur && !pricedInputsChanged(cur, v);
       // The same refusal bookings.update makes when something else re-prices a booking that
@@ -974,10 +995,12 @@
       out.saved = frozen
         ? Object.assign({
           subtotal: cur.row.subtotal, totalBeforeTax: cur.row.total_before_tax, total: cur.row.total_cost,
-          tierId: cur.row.tier_id, tierOverheadPct: cur.row.tier_overhead_pct, categoryStaffPct: cur.row.category_staff_pct
+          tierId: cur.row.tier_id, tierOverheadPct: cur.row.tier_overhead_pct, categoryStaffPct: cur.row.category_staff_pct,
+          categoryPct: Number(cur.row.category_discount_pct) || 0, categoryDiscountAmt: Number(cur.row.category_discount_amt) || 0
         }, savedLines(cur.row.id))
         : {
           subtotal: bom.subtotal, totalBeforeTax: bom.beforeTax, total: bom.total, tierId: bom.tierId, tierOverheadPct: bom.tierOverheadPct, categoryStaffPct: bom.categoryStaffPct,
+          categoryPct: bom.categoryPct, categoryDiscountAmt: bom.categoryDiscountAmt,
           instrumentLines: out.instrumentLines.map((l) => ({ id: l.id, name: l.name, amount: l.amount, line: l.line })),
           staffLines: out.staffLines.map((l) => ({ id: l.id, name: l.name, start: l.start || '', end: l.end || '', line: l.line }))
         };
@@ -1099,7 +1122,7 @@
   Commands.define({
     name: 'bookings.create',
     title: 'New Booking',
-    description: 'Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility\'s current rates and saved with the booking; the lab\'s standing group discount applies automatically. Refuses a slot that clashes with another booking or breaks an instrument\'s booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking\'s id; data.ids lists every booking created.',
+    description: 'Book a session: a date, optionally a start and end time, the people attending, the instruments and facility staff used, and who is billed (project, grant, lab). The price is worked out from the facility\'s current rates and saved with the booking; the lab\'s standing group discount and the category\'s default discount (for example a free consult) apply automatically. Refuses a slot that clashes with another booking or breaks an instrument\'s booking limits, retired people/instruments/grants, non-staff in the staff list, a category that needs staff without any, and a manual discount or discount change outside Admin Mode. Asks for confirmation before booking an instrument marked Maintenance or Down, or adding work to an archived project. With repeatUntil, creates one independent booking per week (or every repeatWeeks weeks) — all of them or none. Returns the first booking\'s id; data.ids lists every booking created.',
     input: { type: 'object', properties: Object.assign({}, FIELDS, REPEAT_FIELDS), required: ['title', 'date'] },
     run(input, h) {
       checkRanges(input, h);
@@ -1129,10 +1152,10 @@
       const attendees = attendeeNames(v.attendeeIds);
       const tagPlan = planTags(v.tags, '', h);
       const ids = dates.map((d) => {
-        DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, tags)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt, tags)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [v.projectId, v.grantId, v.title, d, v.start, v.end, attendees, '', v.note, v.actions, bom.manualPct, v.groupOrg, bom.groupPct,
-          bom.subtotal, bom.beforeTax, bom.total, v.category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, v.tags]);
+          bom.subtotal, bom.beforeTax, bom.total, v.category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, bom.categoryPct, bom.categoryDiscountAmt, v.tags]);
         const mid = h.lastId();
         v.attendeeIds.forEach((pid) => DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, pid]));
         writeLines(mid, bom);
@@ -1143,7 +1166,7 @@
         id: ids[0],
         entity: 'meetings',
         message: (ids.length > 1 ? `${ids.length} bookings created` : 'Booking saved') + oneOffSentence(tagPlan, ids.length),
-        data: Object.assign({ ids, dates }, totalsOf(bom), labOf(v.groupOrg, bom.groupPct), oneOffData(tagPlan))
+        data: Object.assign({ ids, dates }, totalsOf(bom), labOf(v.groupOrg, bom.groupPct), categoryOf(bom.categoryPct), oneOffData(tagPlan))
       };
     }
   });
@@ -1154,7 +1177,7 @@
   Commands.define({
     name: 'bookings.update',
     title: 'Edit Booking',
-    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, either discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount. A re-price keeps the booking\'s saved discount percents (unless the lab or the discount itself is changed). A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount), and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change. A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is refused with `stored-time-invalid`, which names the time to type.',
+    description: 'Change an existing booking. Send the id and only the fields that change; everything else stays as it is. A list that is sent (attendeeIds, instruments, staff) REPLACES the booking\'s whole list — leave someone out and they are removed. If nothing that affects the price changes (times, instruments and amounts, staff and their hours, the lab, the category, any discount), the booking keeps its saved total even if rates have changed since; otherwise the whole booking is re-priced at today\'s rates. Changing the lab applies the new lab\'s standing discount, and changing the category applies the new category\'s default discount. A re-price keeps the booking\'s saved discount percents (unless the lab, the category or the discount itself is changed); a booking saved before category discounts existed has none, and keeps none when re-priced, unless the category changes or Admin Mode applies it. A cancelled booking is locked for money and holds no slot: its times, instruments, staff, lab, category and discounts (the category discount included) cannot change until it is reinstated, while its title, notes, date, project, grant, tags and attendees can, and it is not checked for clashes. Once a booking has started, two changes need Admin Mode, because they would undo a charge that now stands: moving it (cancelled or not) to a date or start time that has not arrived yet, and any change that lowers its total. The refusals are those of bookings.create, with these differences: advance notice is not re-checked when the date and start time are unchanged; the question about an instrument marked Maintenance or Down is skipped for a session that has already started when its instruments are unchanged; and a booking saved without facility staff in a category that now needs them stays editable as long as its category and (empty) staff list are unchanged. Moving a booking onto an archived project asks first; editing one already there does not. The rules about times, amounts and staff hours are applied to what you CHANGE: an older booking saved in a shape they now refuse (an instrument with no times, a start with no end, a negative amount, a staff window with one end or outside the booking) can still have its title, notes, date, project, grant and attendees edited, with everything else left exactly as stored — until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount), and then the whole result must satisfy them. Likewise a clash with another booking is checked only when the date, times, instruments or staff change. A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is refused with `stored-time-invalid`, which names the time to type.',
     input: { type: 'object', properties: Object.assign({}, ID_FIELD, FIELDS), required: ['id'] },
     run(input, h) {
       const cur = loadCurrent(h, input.id); // G2: a missing booking is 'not-found', not a silent "updated"
@@ -1237,7 +1260,7 @@
       const tagPlan = planTags(v.tags, s.tags, h);
       DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
                 discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
-                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, tags=?, updated_at=datetime('now') WHERE id=?`,
+                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, category_discount_pct=?, category_discount_amt=?, tags=?, updated_at=datetime('now') WHERE id=?`,
       // The percents are written as stored unless something priced changed: the pricing clamps them
       // to 0–100, and an old booking's untouched save must not move a column.
       [v.title, v.date, v.start, v.end, v.projectId, v.grantId, attendees, v.note, v.actions,
@@ -1249,6 +1272,9 @@
         changed ? bom.tierId : s.tier_id,
         changed ? bom.tierOverheadPct : s.tier_overhead_pct,
         changed ? bom.categoryStaffPct : s.category_staff_pct,
+        // Issue #71: written as stored (NULL included, for a booking saved before the category discount existed) unless re-priced.
+        changed ? bom.categoryPct : s.category_discount_pct,
+        changed ? bom.categoryDiscountAmt : s.category_discount_amt,
         v.tags, id]);
       // BK-55: attendees always rebuild.
       DB.run('DELETE FROM meeting_people WHERE meeting_id=?', [id]);
@@ -1260,7 +1286,7 @@
       }
       applyTagPlan(tagPlan);
       const saved = changed ? totalsOf(bom) : { subtotal: s.subtotal, totalBeforeTax: s.total_before_tax, total: s.total_cost };
-      return { id, entity: 'meetings', message: 'Booking updated' + oneOffSentence(tagPlan, 1), data: Object.assign({ repriced: changed }, saved, labOf(v.groupOrg, changed ? bom.groupPct : v.groupPct), oneOffData(tagPlan)) };
+      return { id, entity: 'meetings', message: 'Booking updated' + oneOffSentence(tagPlan, 1), data: Object.assign({ repriced: changed }, saved, labOf(v.groupOrg, changed ? bom.groupPct : v.groupPct), categoryOf(changed ? bom.categoryPct : v.categoryPct), oneOffData(tagPlan)) };
     }
   });
 

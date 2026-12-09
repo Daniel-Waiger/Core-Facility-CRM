@@ -59,7 +59,8 @@ describe('every field of every change has a reader, or only names the record it 
     assert.equal(Bridge.coverageOf('bookings.create', 'repeatWeeks'), 'read');
     assert.equal(Bridge.coverageOf('bookings.create', 'repeatUntil'), 'read');
     // identity: only the fields that say which record (or pair of records) a command acts on
-    identity.forEach((n) => assert.match(n, /\.(id|projectId|personId|instrumentId)$|^lists\.add\.name$/, n));
+    // (categories.update.category names the category whose billing it changes, by its name, as lists.add.name names the list: issue #71)
+    identity.forEach((n) => assert.match(n, /\.(id|projectId|personId|instrumentId)$|^lists\.add\.name$|^categories\.update\.category$/, n));
     assert.ok(identity.includes('projects.addMember.personId') && identity.includes('bookings.cancel.id'));
   });
 

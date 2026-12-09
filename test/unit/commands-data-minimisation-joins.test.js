@@ -180,6 +180,8 @@ const REQUESTS = [
   ['lists.get', { name: 'labs' }],
   ['lists.get', { name: 'pricing-tiers' }],
   ['lists.get', { name: 'booking-category' }],
+  ['categories.get', {}],
+  ['categories.get', { category: 'consult' }],
   ['facility.now', {}]
 ];
 

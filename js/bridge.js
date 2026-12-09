@@ -882,7 +882,9 @@
         groupOrg: col('group_org'), category: col('category'), note: col('note'), actions: col('actions'),
         tags: col('tags', 'csv'), manualDiscountPct: col('discount_pct', 'num'),
         // "apply" or "revoke" is not a number: what is stored beside it is the percent this booking was saved with.
-        groupDiscount: col('group_discount_pct', 'groupPct')
+        groupDiscount: col('group_discount_pct', 'groupPct'),
+        // The same for the booking category's discount (issue #71): the percent this booking was saved with.
+        categoryDiscount: col('category_discount_pct', 'categoryPct')
       },
       lists: {
         attendeeIds: idList('SELECT person_id AS id FROM meeting_people WHERE meeting_id = ?', 'people'),
@@ -967,6 +969,17 @@
       table: 'kv',
       cols: { projectId: col('project_id', 'id', 'projects'), key: col('key'), value: col('value') },
       lists: {}
+    },
+    // A booking category's billing policy (issue #71, categories.update). Its record is found by the category's name, not an id: `by` names the
+    // field of the request and the column it is read by.
+    categories: {
+      table: 'category_policies',
+      by: { category: 'category' },
+      cols: {
+        staffPct: col('staff_pct', 'num'), requiresStaff: col('requires_staff', 'bool'), followAssisted: col('follow_assisted', 'bool'),
+        defaultDiscountPct: col('default_discount_pct', 'num')
+      },
+      lists: {}
     }
   };
 
@@ -995,7 +1008,9 @@
     'projects.addMember': ['projectId', 'personId'], 'projects.removeMember': ['projectId', 'personId'],
     'projects.addInstrument': ['projectId', 'instrumentId'], 'projects.removeInstrument': ['projectId', 'instrumentId'],
     // `lists.add` `name` says which list the term goes on; the command cannot change what it says.
-    'lists.add': ['name']
+    'lists.add': ['name'],
+    // `categories.update` `category` says which category's policy changes.
+    'categories.update': ['category']
   };
   const isIdentity = (name, key) => IDENTITY['*'].includes(key) || (IDENTITY[name] || []).includes(key);
   // How a field of a command is shown: 'read' (a reader), 'identity' or 'none' (nothing: the guard test fails).
@@ -1010,7 +1025,7 @@
   // Does what was typed amount to what is stored? A text must match exactly (a dropped line break or another capital is a difference); an
   // empty value and nothing are the same.
   function typedEquals(sent, stored, spec) {
-    if (spec.type === 'groupPct') return false;       // "apply" / "revoke" is an instruction: it never equals the percent it leaves
+    if (spec.type === 'groupPct' || spec.type === 'categoryPct') return false;       // "apply" / "revoke" is an instruction: it never equals the percent it leaves
     if (spec.type === 'csv') return sameSet(splitCsv(sent), splitCsv(stored));
     if (spec.type === 'bool') return !!sent === !!stored;
     const a = sent === null || sent === undefined ? '' : sent;
@@ -1024,6 +1039,7 @@
 
   function storedView(stored, spec, key) {
     if (spec.type === 'groupPct') return { text: (Number(stored) || 0) + ' percent group discount, as saved with this booking', meta: '' };
+    if (spec.type === 'categoryPct') return { text: (Number(stored) || 0) + ' percent category discount, as saved with this booking', meta: '' };
     if (spec.type === 'bool') return { text: stored ? 'Yes' : 'No', meta: '' };
     if (spec.type === 'csv') return view(splitCsv(stored), key, null, null);
     if (stored === null || stored === undefined || stored === '') return { text: '(none)', meta: '' };
@@ -1173,9 +1189,13 @@
   function readState(def, input, id, result) {
     const domain = String(def.name).split('.')[0];
     const spec = EDITS[domain];
-    const known = !!spec && Number.isInteger(id);
+    // A record found by a name (`by`, a category's policy) or by its id.
+    const byField = spec && spec.by ? Object.keys(spec.by)[0] : null;
+    const known = !!spec && (byField ? typeof input[byField] === 'string' : Number.isInteger(id));
     let stored = null;
-    if (known) { try { stored = global.DB.row('SELECT * FROM ' + spec.table + ' WHERE id = ?', [id]); } catch (_) { stored = null; } }
+    if (known) {
+      try { stored = byField ? global.DB.row('SELECT * FROM ' + spec.table + ' WHERE ' + spec.by[byField] + ' = ?', [input[byField]]) : global.DB.row('SELECT * FROM ' + spec.table + ' WHERE id = ?', [id]); } catch (_) { stored = null; }
+    }
     const fields = {};
     Object.keys(input).forEach((key) => {
       if (key === 'id') return;
@@ -1378,6 +1398,7 @@
     retired_at: 'Retired On', is_archived: 'Archived', archived_at: 'Archived On', is_cancelled: 'Cancelled', cancelled_at: 'Cancelled On',
     billing_retained: 'Charge Kept', group_org: 'Lab', group_discount_pct: 'Group Discount', discount_pct: 'Manual Discount',
     tier_id: 'Pricing Tier', tier_overhead_pct: 'Tier Overhead', category_staff_pct: 'Category Staff Share', total_cost: 'Total',
+    category_discount_pct: 'Category Discount', category_discount_amt: 'Category Discount Amount', default_discount_pct: 'Default Discount',
     total_before_tax: 'Total Before Tax', acknowledges_facility: 'Acknowledges the Facility', rate_unit: 'Rate Unit', cost_unit: 'Cost Unit',
     min_duration_mins: 'Minimum Minutes', max_duration_mins: 'Maximum Minutes', min_gap_mins: 'Minimum Gap Minutes', min_notice_hours: 'Minimum Notice Hours',
     staff_pct: 'Staff Share', requires_staff: 'Needs Staff', follow_assisted: 'Follows Assisted', one_off: 'One-Off', overhead_pct: 'Overhead', qty: 'Quantity',
@@ -1690,6 +1711,11 @@
         rules.push({ table: 'instrument_tier_rates', kinds: ALL_KINDS, test: (r) => ids.includes(r.instrument_id) && tiers.includes(Number(r.tier_id)), cols: null, by: 'tierRates' });
       }
     }
+    if (spec && spec.by) {
+      // A record found by a name (a category's policy): its row is the one the request names.
+      const field = Object.keys(spec.by)[0];
+      rules.push({ table: spec.table, kinds: ALL_KINDS, test: (r) => r[spec.by[field]] === input[field], cols: null, by: 'the record itself' });
+    }
     if (def.name === 'lists.add') {
       // The term joins the list's rows (or a hidden built-in is shown again by emptying its entry of the hidden list): both are what the `value` row says.
       const list = global.Commands.addableLists().find((l) => l.name === input.name);
@@ -1983,7 +2009,7 @@
     'people.type': 'person-position', 'outputs.type': 'output-type', 'projects.status': 'project-status', 'milestones.status': 'milestone-status',
     'instruments.status': 'instrument-status', 'projects.priority': 'priority', 'projects.modality': 'modality', 'projects.funding': 'funding',
     'projects.sample': 'sample-type', 'projects.role': 'project-role', 'instruments.kind': 'modality', 'instruments.costUnit': 'cost-unit',
-    'serviceEntries.unit': 'service-unit', 'bookings.category': 'booking-category', 'bookings.groupOrg': 'labs', 'training.level': 'training-level'
+    'serviceEntries.unit': 'service-unit', 'bookings.category': 'booking-category', 'categories.category': 'booking-category', 'bookings.groupOrg': 'labs', 'training.level': 'training-level'
   };
   // Hidden characters in what the assistant typed are shown in a box as the command layer would store them: one "_" for a run of them.
   const HIDDEN_RUN = new RegExp('(?:' + HIDDEN_RE.source + ')+', 'gu');

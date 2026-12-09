@@ -950,3 +950,37 @@ Left as they are, by decision (release 1.16.1; do NOT "fix" these without the ow
 - A save that changes nothing else still trims stray spaces and line breaks from the single-line fields it sends.
 - The policy questions the owner has not ruled on stay at their DEFAULT: who sends the text (H1 above), and which of the fields the assistant
   still reads (names, labs, departments, positions, notes, projects, bookings, costs, staff rates, grants) should also be hidden from it.
+
+## 7. Category default discount (issue #71, owner's request 2026-12-09)
+
+C1 (OWNER) A booking category may carry a DEFAULT DISCOUNT (`category_policies.default_discount_pct`, 0-100, beside `staff_pct`), edited on the
+     Settings Category Billing card. A booking of that category gets it as its own line, "Category discount", separate from the lab's and the
+     manual discount, on its staff AND instrument lines; overhead and tax are worked out on what remains, so a consult discounted 100 percent
+     totals 0 and still shows what the time was worth. The percent and the amount are stored on the booking (`meetings.category_discount_pct`,
+     `category_discount_amt`) like every other priced input (B12): a later change of the category's default never moves a saved booking.
+C2 (OWNER) `bookings.create` / `bookings.update` take `categoryDiscount: "apply" | "revoke"`, Admin Mode only (`h.admin`, the same pattern as
+     `groupDiscount`). A revoked booking bills normally; why is written in the booking's note (the dialog's toast says so; the command does not
+     require it). The dialog offers Revoke / Apply in Admin Mode.
+C3 (OWNER) `categories.get` (open, read-only: every category's policy, or one) and `categories.update` (Admin Mode, `h.admin` first) are commands,
+     so the assistant reads and requests the same change as the Settings card, which now saves through `categories.update`.
+C4 (OWNER) The Reports screen, the exports and the project's Project Costs card show the gross value and the category discount, so the value of
+     facility time given free can be reported per lab and per project.
+
+DEFAULT (the owner may reverse each):
+  D-a Order: the category discount comes AFTER the lab's and the manual discount and is a percent of what they leave (subtotal - lab/manual
+      discount), on every line (staff, time-billed and per-unit instruments). With no lab or manual discount the order makes no difference.
+  D-b Seeding: a NEW database (and Clear All Data) starts with consult at 100 percent. An existing installation or an older backup gets 0 for
+      every category, so its consults keep billing as they did until someone sets the default in Settings.
+  D-c A booking saved before this release has no category discount (its columns are empty and read as 0). An edit that re-prices it (times,
+      staff, instruments, lab, a discount) keeps 0; only a change of its category, or Apply in Admin Mode, gives it the category's default.
+      So an old consult is never made free by an unrelated edit.
+  D-d The percent is taken from the category when the booking is created or its category changes (a new category brings ITS default, like a
+      new lab brings its discount, without Admin Mode); otherwise the booking keeps the percent it was saved with when it is re-priced. B17 still
+      applies: lowering the total of a started booking (a change to a category with a discount included) needs Admin Mode.
+  D-e B11: a cancelled booking's category discount is locked with the rest of its money (Revoke / Apply is `cancelled-locked`).
+  D-f "Same as assisted session" (`follow_assisted`, training only) links the staff percent and not the default discount.
+  D-g `categories.update` checks a percent's range (0-100) only when it changes, so a policy stored by an older version stays editable; it
+      refuses `followAssisted: true` for any category but training.
+  D-h "Given free" in the reports is the sum of the stored category discount amounts (before overhead and tax) of the bookings that count under
+      the Project Costs rule (a waived cancellation counts 0). "Gross value" is the stored subtotal (the line charges before any discount) under
+      the same rule; a service entry's gross is its total. A booking saved before this release counts 0 given free.

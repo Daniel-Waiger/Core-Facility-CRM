@@ -139,6 +139,8 @@
     tier_id INTEGER,
     tier_overhead_pct REAL,
     category_staff_pct REAL,
+    category_discount_pct REAL,
+    category_discount_amt REAL,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -213,7 +215,8 @@
     category TEXT PRIMARY KEY,
     staff_pct REAL DEFAULT 100,
     requires_staff INTEGER DEFAULT 0,
-    follow_assisted INTEGER DEFAULT 0
+    follow_assisted INTEGER DEFAULT 0,
+    default_discount_pct REAL DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS service_entries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -773,6 +776,15 @@
       `);
     } catch (_) {}
     // --- 1.15 end ---
+    // --- #71 begin --- category default discount (issue #71). Additive and at the very end of migrate(), after the meetings
+    // rebuild above, which copies an older explicit column list. category_policies.default_discount_pct is added with 0, so an
+    // EXISTING installation's categories (consult included) keep billing exactly as before; only a brand-new database is seeded
+    // with consult = 100 (seedDefaultCategoryPolicies). A booking's two columns are what it was saved with: the category discount
+    // percent and the amount it took off. NULL (every booking saved before this existed) reads as 0 percent and 0 taken off.
+    try { db.exec('ALTER TABLE category_policies ADD COLUMN default_discount_pct REAL DEFAULT 0'); } catch (_) {}
+    try { db.exec('ALTER TABLE meetings ADD COLUMN category_discount_pct REAL'); } catch (_) {}
+    try { db.exec('ALTER TABLE meetings ADD COLUMN category_discount_amt REAL'); } catch (_) {}
+    // --- #71 end ---
   }
 
   // Seeds the four built-in categories' default policies exactly once (idempotent: no-ops once
@@ -802,6 +814,11 @@
       run('INSERT INTO category_policies (category, staff_pct, requires_staff, follow_assisted) VALUES (?,?,?,?)',
         [category, staff_pct, requires_staff, follow_assisted]);
     });
+    // Issue #71: a consult is free but shows what the facility's time is worth, so a NEW database starts with consult's
+    // default discount at 100 percent. An existing database reaches this only through migrate(), whose table has no
+    // default_discount_pct column yet at this point (it is added at the end of migrate() with 0): the statement then fails
+    // quietly and an upgraded installation's consults keep billing as they did (a DEFAULT the owner can reverse in Settings).
+    try { run("UPDATE category_policies SET default_discount_pct = 100 WHERE category = 'consult'"); } catch (_) {}
   }
 
   /* ---------------- Per-category staff billing policy (roadmap item B) ----------------
@@ -815,13 +832,16 @@
      links the percent. Missing category (blank, or no row at all — an unknown/user-added vocab
      term) resolves to {100, false}, i.e. unscaled and no staff required: exactly today's
      behavior, so an unconfigured category changes nothing. */
+  // The category's default discount percent (issue #71), clamped to 0-100. It is the category's OWN: follow_assisted links the staff
+  // percent only, never the discount (a DEFAULT, rulings §7).
+  const discountOf = (r) => Math.min(100, Math.max(0, Number(r && r.default_discount_pct) || 0));
   function getCategoryPolicyRaw(category) {
-    if (!category) return { staff_pct: 100, requires_staff: false, follow_assisted: false };
-    const r = row('SELECT staff_pct, requires_staff, follow_assisted FROM category_policies WHERE category=?', [category]);
-    if (!r) return { staff_pct: 100, requires_staff: false, follow_assisted: false };
+    if (!category) return { staff_pct: 100, requires_staff: false, follow_assisted: false, default_discount_pct: 0 };
+    const r = row('SELECT * FROM category_policies WHERE category=?', [category]);
+    if (!r) return { staff_pct: 100, requires_staff: false, follow_assisted: false, default_discount_pct: 0 };
     // Same non-negative clamp as categoryPolicy/setCategoryPolicy — this raw form feeds the
     // Settings UI, which must never display a negative from a row written before the clamp.
-    return { staff_pct: Math.max(0, Number(r.staff_pct) || 0), requires_staff: !!r.requires_staff, follow_assisted: !!r.follow_assisted };
+    return { staff_pct: Math.max(0, Number(r.staff_pct) || 0), requires_staff: !!r.requires_staff, follow_assisted: !!r.follow_assisted, default_discount_pct: discountOf(r) };
   }
   function categoryPolicy(category) {
     const raw = getCategoryPolicyRaw(category);
@@ -830,17 +850,21 @@
       // recursive categoryPolicy() call (which would let a chain of follow_assisted flags loop).
       const assisted = row('SELECT staff_pct FROM category_policies WHERE category=?', ['assisted session']);
       // Same non-negative clamp as setCategoryPolicy, for rows written before the clamp existed.
-      return { staff_pct: assisted ? Math.max(0, Number(assisted.staff_pct) || 0) : 100, requires_staff: raw.requires_staff };
+      return { staff_pct: assisted ? Math.max(0, Number(assisted.staff_pct) || 0) : 100, requires_staff: raw.requires_staff, default_discount_pct: raw.default_discount_pct };
     }
-    return { staff_pct: Math.max(0, Number(raw.staff_pct) || 0), requires_staff: raw.requires_staff };
+    return { staff_pct: Math.max(0, Number(raw.staff_pct) || 0), requires_staff: raw.requires_staff, default_discount_pct: raw.default_discount_pct };
   }
-  function setCategoryPolicy(category, { staff_pct, requires_staff, follow_assisted }) {
+  // The whole policy of one category, written at once (a field left out is written as its "off" value, as it always was:
+  // requires_staff and follow_assisted false, the default discount 0). The command categories.update is the caller that
+  // decides; it sends every field.
+  function setCategoryPolicy(category, { staff_pct, requires_staff, follow_assisted, default_discount_pct }) {
     if (!category) return;
     // Clamp to non-negative: a negative percent would flow through computeBookingBOM's
     // staffPctFactor and produce negative staff lines and booking totals.
-    run(`INSERT INTO category_policies (category, staff_pct, requires_staff, follow_assisted) VALUES (?,?,?,?)
-         ON CONFLICT(category) DO UPDATE SET staff_pct=excluded.staff_pct, requires_staff=excluded.requires_staff, follow_assisted=excluded.follow_assisted`,
-      [category, Math.max(0, Number(staff_pct) || 0), requires_staff ? 1 : 0, follow_assisted ? 1 : 0]);
+    run(`INSERT INTO category_policies (category, staff_pct, requires_staff, follow_assisted, default_discount_pct) VALUES (?,?,?,?,?)
+         ON CONFLICT(category) DO UPDATE SET staff_pct=excluded.staff_pct, requires_staff=excluded.requires_staff, follow_assisted=excluded.follow_assisted,
+           default_discount_pct=excluded.default_discount_pct`,
+      [category, Math.max(0, Number(staff_pct) || 0), requires_staff ? 1 : 0, follow_assisted ? 1 : 0, discountOf({ default_discount_pct })]);
   }
 
   async function boot() {
@@ -3130,7 +3154,9 @@
     // seedSampleData never does, which is exactly why its cost regression triple stays valid.
     const catPolicy = categoryPolicy(category);
     const staffPctFactor = (Number(catPolicy.staff_pct) || 0) / 100;
-    const bom = global.UI.computeBookingBOM({ start, end, instruments: instrumentsForCalc, staff: staffForCalc, groupPct, manualPct: 0, rates, staffPctFactor });
+    // Issue #71: the category's default discount, exactly as bookings.create applies it (a consult in the demo is free).
+    const categoryPct = catPolicy.default_discount_pct || 0;
+    const bom = global.UI.computeBookingBOM({ start, end, instruments: instrumentsForCalc, staff: staffForCalc, groupPct, manualPct: 0, rates, staffPctFactor, categoryPct });
 
     const attendees = peopleIds.length
       ? rows(`SELECT name FROM people WHERE id IN (${peopleIds.map(() => '?').join(',')})`, peopleIds).map((r) => r.name).join(', ')
@@ -3139,15 +3165,15 @@
     const isCancelled = !!(cancelled && cancelled.cancelled !== false);
     run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, note, actions,
           discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost,
-          is_cancelled, cancelled_at, billing_retained, category, tier_id, tier_overhead_pct, category_staff_pct)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+          is_cancelled, cancelled_at, billing_retained, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       projectId, grantId, title, date, start, end, attendees, note, actions,
       0, groupOrg, groupPct, bom.subtotal, bom.beforeTax, bom.total,
       isCancelled ? 1 : 0,
       // Full timestamp, not a calendar day — toISOString() is the right tool here (see CLAUDE.md).
       isCancelled ? new Date().toISOString() : '',
       isCancelled && cancelled.retained ? 1 : 0,
-      category, resolvedOverhead.tierId, resolvedOverhead.tierOverheadPct, catPolicy.staff_pct
+      category, resolvedOverhead.tierId, resolvedOverhead.tierOverheadPct, catPolicy.staff_pct, bom.categoryPct, bom.categoryDiscountAmt
     ]);
     const inserted = row('SELECT last_insert_rowid() as id');
     const mid = inserted ? inserted.id : null;

@@ -138,6 +138,20 @@
     </section>
 
     <section>
+      <h2 id="category-discount">Step 5b: The category discount (a free consult)</h2>
+      <p>A booking category can have a <strong>default discount</strong> (see <a href="settings-admin.html#category-billing">Category Billing</a>). In a new database, <strong>consult</strong> has a default discount of 100%: a consult is free, and its bill still shows what the time of the facility was worth.</p>
+      <ol class="steps">
+        <li>Take the figure after the lab and manual discounts from Step 5.</li>
+        <li>Take the category discount percent of the booking.</li>
+        <li>Multiply. The result is the <strong>category discount</strong>. It applies to every line of the booking: staff time, instrument time and per-unit charges.<br><code>category discount = (subtotal − lab and manual discount) × category percent</code></li>
+      </ol>
+      <p>The bill shows the category discount on its own line, under the lab and manual discounts. Overhead and tax are worked out on what remains, so a booking discounted 100% has no overhead and no tax and its total is 0.</p>
+      <div class="callout math"><p><strong>🧮 The math.</strong> A 20-minute consult with one staff member at 100 per hour bills one hour (the one-hour minimum): staff line 100. Category discount 100% of 100 = 100. Figure after discounts 0, overhead 0, tax 0, total <strong>0</strong>.<br>The same consult with its category discount revoked, at 15% overhead and 8% tax: <code>100 × 1.15 = 115</code>, <code>115 × 1.08 = 124.20</code>.</p></div>
+      <p>In Admin Mode, the booking dialog shows <strong>Revoke</strong> beside the category discount. Revoke makes that one booking bill normally; write the reason in the booking's notes. <strong>Apply</strong> gives the booking the category's default discount again. A booking keeps the category discount it was saved with, as it keeps its other discounts: a later change of the category's default does not change a saved booking. A booking saved before the category discount existed has none, and an edit of its times, staff or lab does not give it one; a change of its category, or Apply, does.</p>
+      <p>Reports and exports show what a category discount gave away: the <strong>Projects &amp; Groups</strong> table of Reports has a <strong>Given Free</strong> column per project and per lab, the project's <strong>Project Costs</strong> card says how much was given free, and the spreadsheets carry the category discount of each booking.</p>
+    </section>
+
+    <section>
       <h2 id="overhead">Step 6: Overhead (applied after the discount)</h2>
       <p>The facility adds overhead to the figure after discount. One overhead percent applies to a booking. The lab of the booking decides the percent.</p>
       <ol class="steps">
@@ -191,6 +205,7 @@
             <tr><td>Subtotal</td><td><a href="#subtotal">Step 4</a></td><td>295</td></tr>
             <tr><td>Group discount</td><td><a href="#discounts">Step 5</a>. The discount applies to the time-billed sum only.</td><td>−10 (5% of 200)</td></tr>
             <tr><td>Manual discount</td><td><a href="#discounts">Step 5</a>. The row appears when the booking has a manual percent.</td><td>No row</td></tr>
+            <tr><td>Category discount</td><td><a href="#category-discount">Step 5b</a>. The row appears when the booking's category has a default discount (a consult, for example).</td><td>No row</td></tr>
             <tr><td>Overhead</td><td><a href="#overhead">Step 6</a></td><td>+42.75 (15% of 285)</td></tr>
             <tr><td>Before tax</td><td><a href="#overhead">Step 6</a></td><td>327.75</td></tr>
             <tr><td>Tax</td><td><a href="#tax">Step 7</a></td><td>+55.72 (17% of 327.75)</td></tr>

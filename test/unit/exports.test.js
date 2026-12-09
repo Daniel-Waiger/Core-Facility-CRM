@@ -93,8 +93,8 @@ describe('exports (R3): facility-wide XLSX carries the same "(Retired)" suffix a
     const bcRow = bcRows.find((r) => r[2] === 'Session');
     assert.ok(bcRow, 'the seeded booking must appear on the Bookings & Costs sheet');
     // header: [Project Code, Project, Booking, Tags, Grant, Tier, Status, Date, Start, End,
-    //          Instruments, Facility Staff, Subtotal, Group Disc %, Manual Disc %, Overhead %,
-    //          Before Tax, Effective Tax %, Total Cost]
+    //          Instruments, Facility Staff, Subtotal, Group Disc %, Manual Disc %,
+    //          Category Disc %, Category Discount, Overhead %, Before Tax, Effective Tax %, Charged Total]
     assert.match(bcRow[10], /Scope A \(Retired\)/, 'Bookings & Costs Instruments column must carry "(Retired)"');
     assert.match(bcRow[11], /Sam \(Retired\)/, 'Bookings & Costs Facility Staff column must carry "(Retired)"');
   });
@@ -149,12 +149,53 @@ describe('exports (R4): DOCX/PDF money follows the same waived-cancellation rule
     const bcRow = bcRows.find((r) => r[2] === 'Waived');
     assert.ok(bcRow, 'the waived booking must appear on the facility-wide Bookings & Costs sheet');
     // header: [Project Code, Project, Booking, Tags, Grant, Tier, Status, Date, Start, End,
-    //          Instruments, Facility Staff, Subtotal, Group Disc %, Manual Disc %, Overhead %,
+    //          Instruments, Facility Staff, Subtotal, Group Disc %, Manual Disc %,
+    //          Category Disc %, Category Discount (issue #71), Overhead %,
     //          Before Tax, Effective Tax %, Charged Total]
     assert.equal(bcRow[12], 150, 'Subtotal must stay the unwaived snapshot (150), unchanged by waiving the charge');
-    assert.equal(bcRow[16], 150, 'Before Tax must likewise stay the unwaived snapshot (150)');
-    assert.equal(bcRow[17], '', 'Effective Tax % is blank — nothing was actually billed to derive a rate from');
-    assert.equal(bcRow[18], 0, 'Charged Total must be zeroed for a waived cancellation');
+    assert.deepEqual([bcRows[0][15], bcRows[0][16]], ['Category Disc %', 'Category Discount']);
+    assert.deepEqual([bcRow[15], bcRow[16]], ['', 0], 'a booking saved with no category discount has a blank percent and no amount');
+    assert.equal(bcRow[18], 150, 'Before Tax must likewise stay the unwaived snapshot (150)');
+    assert.equal(bcRow[19], '', 'Effective Tax % is blank — nothing was actually billed to derive a rate from');
+    assert.equal(bcRow[20], 0, 'Charged Total must be zeroed for a waived cancellation');
+  });
+});
+
+describe('exports (issue #71): a free consult shows its gross value and its category discount, and totals 0', () => {
+  test('per-project Meetings sheet, DOCX cost line, Bookings & Costs and the Reports Projects & Groups sheet agree', async () => {
+    const app = await freshApp();
+    XLSX = app.XLSX;
+    const { DB, UI, Exports } = app;
+    const { liveProject } = seedFixture(DB);
+    // A consult priced as the command prices it: 100 of staff time, all of it given free (category discount 100 %).
+    DB.run(`INSERT INTO meetings (project_id, title, date, start_time, end_time, group_org, category, subtotal, total_before_tax, total_cost,
+              category_discount_pct, category_discount_amt) VALUES (?, 'Free consult', '2026-04-06', '09:00', '09:20', 'Free Lab', 'consult', 100, 0, 0, 100, 100)`, [liveProject]);
+
+    global.docx = stubDocx();
+    Exports.exportXlsx(liveProject);
+    const mtRows = sheetRows(app.captured[app.captured.length - 1], 'Meetings');
+    assert.deepEqual(mtRows[0].slice(12), ['Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount']);
+    const row = mtRows.find((r) => r[0] === 'Free consult');
+    assert.deepEqual(row.slice(12), [100, 0, 0, 100, 100]);
+
+    const paragraphsText = [];
+    global.docx.Paragraph = function (opts) { paragraphsText.push(typeof opts.text === 'string' ? opts.text : ''); return { opts }; };
+    Exports.exportDocx(liveProject);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const costLine = paragraphsText.find((t) => t.startsWith('Cost: Subtotal'));
+    assert.ok(costLine, 'a free consult still gets its cost line, though its total is 0');
+    assert.equal(costLine, `Cost: Subtotal ${UI.fmtMoney(100)}, Category Discount -${UI.fmtMoney(100)} (100%), Before Tax ${UI.fmtMoney(0)}, Total ${UI.fmtMoney(0)}`);
+
+    Exports.buildAllXlsxBlob();
+    const bcRows = sheetRows(app.captured[app.captured.length - 1], 'Bookings & Costs');
+    const bc = bcRows.find((r) => r[2] === 'Free consult');
+    assert.deepEqual([bc[12], bc[15], bc[16], bc[20]], [100, 100, 100, 0]);
+
+    Exports.exportReportsXlsx('2026-04-01', '2026-04-30');
+    const pg = sheetRows(app.captured[app.captured.length - 1], 'Projects & Groups');
+    assert.deepEqual(pg[0], ['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value', 'Given Free (Category Discount)']);
+    const lab = pg.find((r) => r[0] === 'Lab / Group' && r[1] === 'Free Lab');
+    assert.deepEqual(lab.slice(4), [0, 100, 100], 'the lab was billed 0 for 100 of facility time given free');
   });
 });
 

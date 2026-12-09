@@ -70,7 +70,8 @@ const ADMIN_COMMANDS = [
   'grants.create', 'grants.update', 'grants.retire', 'grants.restore',
   'serviceEntries.create', 'serviceEntries.update', 'serviceEntries.cancel', 'serviceEntries.reinstate',
   'projects.create', 'projects.archive', 'projects.restore', 'projects.duplicate',
-  'lists.add'
+  'lists.add',
+  'categories.update'
 ];
 
 // ctx for `name`, with Admin Mode on when the command needs it and the test said nothing about it.

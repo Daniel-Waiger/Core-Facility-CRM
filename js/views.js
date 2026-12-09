@@ -569,13 +569,18 @@
           mtgs.reduce((s, m) => s + ((m.is_cancelled && !m.billing_retained) ? 0 : (m.total_cost || 0)), 0) +
           entries.reduce((s, e) => s + ((e.is_cancelled && !e.billing_retained) ? 0 : (e.total_cost || 0)), 0)
         ))} total</span>
+        ${(() => {
+          // Issue #71: the value of the facility's time given free by a category discount (a free consult), counted by the Project Costs rule.
+          const free = mtgs.reduce((s, m) => s + ((m.is_cancelled && !m.billing_retained) ? 0 : (Number(m.category_discount_amt) || 0)), 0);
+          return free > 0 ? `<span class="small faint" id="project-given-free" title="The value of facility time given free by a category discount (before overhead and tax)">${esc(global.UI.fmtMoney(free))} given free</span>` : '';
+        })()}
         <button class="btn btn-ghost btn-sm" data-act="add-service-entry" data-project-id="${p.id}"${gate('add a service entry', 'Log standalone billable work outside any booking')}>${ic('plus')} Service Entry</button>
       </div>
       <div class="card-body">
         ${mtgs.length ? `
         <div class="tbl-wrap">
           <table class="tbl">
-            <thead><tr><th>Booking</th><th>Grant</th><th>Tier</th><th>Date / Time</th><th style="text-align:right">Subtotal</th><th style="text-align:right">Before Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Details</th></tr></thead>
+            <thead><tr><th>Booking</th><th>Grant</th><th>Tier</th><th>Date / Time</th><th style="text-align:right">Subtotal</th><th style="text-align:right">Category Discount</th><th style="text-align:right">Before Tax</th><th style="text-align:right">Total</th><th style="text-align:right">Details</th></tr></thead>
             <tbody>
               ${mtgs.map((m) => {
                 const waived = m.is_cancelled && !m.billing_retained;
@@ -592,6 +597,7 @@
                   <td class="small">${tierStr === '—' ? '<span class="faint">—</span>' : esc(tierStr)}</td>
                   <td class="mono small faint">${fmt(m.date)}${m.start_time ? ' ' + tl(m.start_time) + (m.end_time ? '–' + tl(m.end_time) : '') : ''}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(m.subtotal || 0))}</td>
+                  <td class="mono small" style="text-align:right">${Number(m.category_discount_amt) > 0 ? `−${esc(global.UI.fmtMoney(m.category_discount_amt))} <span class="faint">(${esc(String(Number(m.category_discount_pct) || 0))}%)</span>` : '<span class="faint">—</span>'}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(m.total_before_tax || 0))}</td>
                   <td class="mono font-medium" style="text-align:right">${waived ? `<span class="faint" style="text-decoration:line-through">${esc(global.UI.fmtMoney(m.total_cost || 0))}</span>` : esc(global.UI.fmtMoney(m.total_cost || 0))}</td>
                   <td style="text-align:right"><button class="btn btn-ghost btn-xs" data-act="edit-booking" data-id="${m.id}" title="View full cost breakdown">${ic('eye')}</button></td>
@@ -2229,7 +2235,7 @@
     <div class="card mb-16">
       <div class="card-title">${ic('tag')} Category Billing</div>
       <div class="card-body">
-        <div class="faint small mb-8">What percent of a Facility Staff member's normal rate a booking category bills, and whether that category requires a facility staff assignee at all. Instrument time is unaffected — tiers and discounts already govern that. An existing booking keeps its saved price until it is edited and re-saved — like every other rate in the app, a re-save prices at the rules in force at that moment. Renaming a category updates every booking that uses it; a category can only be removed once no booking uses it. consult, training and assisted session are built into the reports and billing rules and cannot be renamed or removed.</div>
+        <div class="faint small mb-8">What percent of a Facility Staff member's normal rate a booking category bills, and whether that category requires a facility staff assignee at all. The staff percent leaves instrument time alone — tiers and discounts already govern that. A category's default discount is taken off every line of a new booking in it, staff time and instruments alike, after the lab's and any manual discount, and overhead and tax follow it: at 100% the booking is free but still shows the full value of the facility's time, with the discount on a line of its own. An admin can revoke it on a single booking when a charge is justified. An existing booking keeps its saved price until it is edited and re-saved — like every other rate in the app, a re-save prices at the rules in force at that moment. Renaming a category updates every booking that uses it; a category can only be removed once no booking uses it. consult, training and assisted session are built into the reports and billing rules and cannot be renamed or removed.</div>
         ${categoryPolicies.map((p) => `
           <div class="row mb-8 cat-policy-row" style="gap:14px;align-items:center;flex-wrap:wrap" data-category="${esc(p.category)}">
             <span class="small font-medium" style="min-width:130px">${esc(p.category)}</span>
@@ -2238,6 +2244,10 @@
             <div class="field" style="margin:0">
               <label class="small faint">Staff %</label>
               <input type="number" min="0" max="100" step="1" class="input cat-staff-pct" value="${esc(p.staff_pct)}" style="width:90px" ${(p.category === 'training' && p.follow_assisted) || !adminOn ? 'disabled' : ''}${adminOn ? '' : ` data-admin-gate="change category billing" title="${esc(adminHint('change category billing'))}"`} ${p.category === 'assisted session' ? 'oninput="window.App && window.App.syncCategoryBillingHints && window.App.syncCategoryBillingHints()"' : ''} />
+            </div>
+            <div class="field" style="margin:0">
+              <label class="small faint">Default Discount %</label>
+              <input type="number" min="0" max="100" step="1" class="input cat-default-discount" value="${esc(p.default_discount_pct)}" style="width:90px"${gateField('change category billing')} />
             </div>
             <label class="row small" style="gap:6px;align-items:center;cursor:pointer">
               <input type="checkbox" class="cat-requires-staff" ${p.requires_staff ? 'checked' : ''}${gateField('change category billing')} /> Requires facility staff

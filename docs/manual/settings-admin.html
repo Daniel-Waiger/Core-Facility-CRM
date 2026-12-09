@@ -150,6 +150,7 @@
         <li>Type a percent in <strong>Staff %</strong> for a category. A value of 100 bills the full normal rate. A lower value bills less. A value of 0 bills nothing for the staff time of that category.</li>
         <li>To make a category require staff, select <strong>Requires facility staff</strong> on its row. The app then refuses to save a booking of that category with no Facility Staff member.</li>
         <li>To give <strong>training</strong> its own percent, clear <strong>Same as assisted session</strong>. Then type the percent in <strong>Staff %</strong>.</li>
+        <li>To make a category free, or cheaper, type a percent in <strong>Default Discount %</strong>. A value of 100 makes a booking of that category free; its bill still shows what the time was worth, and the discount on its own line. A value of 0 gives no discount.</li>
         <li>Click <strong>Save Category Billing</strong>.</li>
       </ol>
       <p>The <strong>training</strong> row has the check box <strong>Same as assisted session</strong>. A new database has this box selected. The <strong>Staff %</strong> field of <strong>training</strong> is then gray. While the box is selected, the app bills training at the percent that <strong>assisted session</strong> has now. It does not keep a separate number for training.</p>
@@ -166,6 +167,8 @@
       <p>The <strong>Staff %</strong> field changes only the charge for staff time. It does not change the charge for instruments. The <a href="#pricing-tiers">Pricing tiers</a> and the <strong>Billing Rates</strong> card control the charge for instruments. A category percent applies the next time that you save a booking. A saved booking keeps the percent that the app billed.</p>
 
       <div class="callout tip"><p><strong>💡 Note.</strong> In a new database, every category bills at 100 percent. The app changes no charge until you change this card. The categories <strong>assisted session</strong> and <strong>training</strong> require a Facility Staff member.</p></div>
+
+      <p>The <strong>Default Discount %</strong> applies to every line of a booking (staff, instruments and per-unit charges), after the lab's discount and a manual discount; overhead and tax are worked out on what remains (see <a href="costs-math.html#category-discount">the category discount</a>). A new database gives <strong>consult</strong> a default discount of 100. A database from an older version starts with 0 for every category, so its consults keep billing as before until you change this card. A change applies to bookings saved from then on; each saved booking keeps the discount it was saved with. In Admin Mode you can revoke the discount on one booking (in the booking dialog) when a consult should be charged; write why in the booking's notes.</p>
     </section>
 
     <section>

@@ -117,6 +117,18 @@
   // booking/entry showed its full original price here while the XLSX export (and the app's own
   // Project Costs view) already showed 0 for the same row — this closes that drift.
   function moneyCounts(row) { return !(row.is_cancelled && !row.billing_retained); }
+  // Issue #71: a booking's category discount (a free consult) as it was saved with the booking.
+  // The amount is the line charges given free, before overhead and tax. A booking saved before
+  // the category discount existed holds NULL and has none.
+  function categoryDiscountOf(m) { return Number(m.category_discount_amt) || 0; }
+  // The DOCX/PDF cost line. It always ends "Total <amount>" (tests read the total from there); the
+  // category discount is named in it only when the booking has one, so every other line reads as
+  // it always did. A free consult totals 0 and still gets its line, showing what it was worth.
+  function costLine(m) {
+    const cat = categoryDiscountOf(m);
+    const catPart = cat ? `, Category Discount -${UI.fmtMoney(cat)} (${round2(m.category_discount_pct)}%)` : '';
+    return `Cost: Subtotal ${UI.fmtMoney(m.subtotal || 0)}${catPart}, Before Tax ${UI.fmtMoney(m.total_before_tax || 0)}, Total ${UI.fmtMoney(moneyCounts(m) ? m.total_cost : 0)}`;
+  }
   function htmlToPlainText(html) {
     let s = '';
     (function walk(node) {
@@ -611,13 +623,14 @@
     // DB.buildTierLabelMap) — a per-project export is usually small, but there's no reason to pay
     // even that per row when the same one-time query answers every row.
     const tierMap = DB.buildTierLabelMap();
-    const mtRows = [['Meeting Title', 'Grant', 'Tier', 'Category', 'Tags', 'Status', 'Date', 'Start', 'End', 'Attendees', 'Notes', 'Action Items', 'Subtotal', 'Before Tax', 'Total Cost']];
+    const mtRows = [['Meeting Title', 'Grant', 'Tier', 'Category', 'Tags', 'Status', 'Date', 'Start', 'End', 'Attendees', 'Notes', 'Action Items', 'Subtotal', 'Before Tax', 'Total Cost', 'Category Disc %', 'Category Discount']];
     d.mtgs.forEach((m) => {
       // A cancelled booking stays in the report — it is part of the record — with its status and
       // whether its charge still counts, so a total can be reconciled against the rows.
       const status = m.is_cancelled ? (m.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Booked';
       const counts = !(m.is_cancelled && !m.billing_retained);
-      mtRows.push([m.title, grantLabelFor(m), DB.tierLabel(m.tier_id, tierMap), m.category || '—', m.tags || '—', status, m.date || '—', m.start_time || '—', m.end_time || '—', m.attendees || '—', htmlToPlainText(m.note), m.actions || '', m.subtotal || 0, m.total_before_tax || 0, counts ? (m.total_cost || 0) : 0]);
+      mtRows.push([m.title, grantLabelFor(m), DB.tierLabel(m.tier_id, tierMap), m.category || '—', m.tags || '—', status, m.date || '—', m.start_time || '—', m.end_time || '—', m.attendees || '—', htmlToPlainText(m.note), m.actions || '', m.subtotal || 0, m.total_before_tax || 0, counts ? (m.total_cost || 0) : 0,
+        m.category_discount_pct == null ? '' : round2(m.category_discount_pct), categoryDiscountOf(m)]);
     });
     const ws5 = XLSX.utils.aoa_to_sheet(mtRows);
     ws5['!cols'] = [{ wch: 25 }, { wch: 20 }, { wch: 16 }, { wch: 16 }, { wch: 20 }, { wch: 20 }, { wch: 12 }, { wch: 8 }, { wch: 8 }, { wch: 30 }, { wch: 40 }, { wch: 40 }, { wch: 12 }, { wch: 12 }, { wch: 12 }];
@@ -748,9 +761,9 @@
         if (m.tags) children.push(new Paragraph({ text: 'Tags: ' + m.tags, italics: true }));
         if (m.note) htmlToDocxParagraphs(m.note, docx).forEach((p) => children.push(p));
         if (m.actions) children.push(new Paragraph({ text: `Actions: ${m.actions}`, bold: true }));
-        if (m.total_cost) {
+        if (m.total_cost || categoryDiscountOf(m)) {
           if (m.tier_id) children.push(new Paragraph({ text: `Tier: ${DB.tierLabel(m.tier_id, tierMap)}`, italics: true }));
-          children.push(new Paragraph({ text: `Cost: Subtotal ${UI.fmtMoney(m.subtotal || 0)}, Before Tax ${UI.fmtMoney(m.total_before_tax || 0)}, Total ${UI.fmtMoney(moneyCounts(m) ? m.total_cost : 0)}`, bold: true }));
+          children.push(new Paragraph({ text: costLine(m), bold: true }));
         }
       });
     } else {
@@ -1015,7 +1028,7 @@
           pdf.setFont('helvetica', 'normal');
           y += 5;
         }
-        if (m.total_cost) {
+        if (m.total_cost || categoryDiscountOf(m)) {
           if (m.tier_id) {
             checkPage(5);
             pdf.setFontSize(8);
@@ -1027,7 +1040,7 @@
           }
           checkPage(6);
           pdf.setFont('helvetica', 'bold');
-          pdfText(pdf, `Cost: Subtotal ${UI.fmtMoney(m.subtotal || 0)}, Before Tax ${UI.fmtMoney(m.total_before_tax || 0)}, Total ${UI.fmtMoney(moneyCounts(m) ? m.total_cost : 0)}`, margin + 4, y);
+          pdfText(pdf, costLine(m), margin + 4, y);
           pdf.setFont('helvetica', 'normal');
           y += 5;
         }
@@ -1258,7 +1271,7 @@
     // 164.12 → 0, tax blank); naming it "Charged Total" instead — no different value, no
     // Subtotal/Before Tax change — makes plain that this column, unlike the two before it, answers
     // "what got billed", so a 0 next to an untouched Subtotal is expected, not an arithmetic gap.
-    const bcRows = [['Project Code', 'Project', 'Booking', 'Tags', 'Grant', 'Tier', 'Status', 'Date', 'Start', 'End', 'Instruments', 'Facility Staff', 'Subtotal', 'Group Disc %', 'Manual Disc %', 'Overhead %', 'Before Tax', 'Effective Tax %', 'Charged Total']];
+    const bcRows = [['Project Code', 'Project', 'Booking', 'Tags', 'Grant', 'Tier', 'Status', 'Date', 'Start', 'End', 'Instruments', 'Facility Staff', 'Subtotal', 'Group Disc %', 'Manual Disc %', 'Category Disc %', 'Category Discount', 'Overhead %', 'Before Tax', 'Effective Tax %', 'Charged Total']];
     // One tier-name lookup for the whole sheet (see DB.buildTierLabelMap) instead of a SELECT per
     // booking row — this sheet is every booking the facility has ever logged, so at scale that was
     // the single largest source of repeated queries in this export.
@@ -1283,11 +1296,14 @@
         m.is_cancelled ? (m.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Booked',
         m.date || '—', m.start_time || '—', m.end_time || '—',
         m.instruments || '—', m.staff || '—', m.subtotal || 0, m.group_discount_pct || 0, m.discount_pct || 0,
+        // Issue #71: the category discount the booking was saved with (blank % for a booking saved
+        // before it existed) and its amount, the value of facility time given free.
+        m.category_discount_pct == null ? '' : round2(m.category_discount_pct), categoryDiscountOf(m),
         overheadPct, beforeTax, effectiveTaxPct, counts ? (m.total_cost || 0) : 0
       ]);
     });
     const wsBc = XLSX.utils.aoa_to_sheet(bcRows);
-    wsBc['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 26 }, { wch: 20 }, { wch: 20 }, { wch: 16 }, { wch: 20 }, { wch: 14 }, { wch: 8 }, { wch: 8 }, { wch: 30 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }];
+    wsBc['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 26 }, { wch: 20 }, { wch: 20 }, { wch: 16 }, { wch: 20 }, { wch: 14 }, { wch: 8 }, { wch: 8 }, { wch: 30 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, wsBc, 'Bookings & Costs');
 
     // Sheet 7: Service Entries (roadmap 2.3) — standalone billable work outside any booking,
@@ -1494,11 +1510,12 @@
     XLSX.utils.book_append_sheet(wb, wsMatrix, 'Staff x Instrument');
 
     // Sheet 5: Projects & groups
-    const pgRows = [['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost']];
-    proj.projects.forEach((r) => pgRows.push(['Project', r.label, r.bookings, round2(r.hours), round2(r.cost)]));
-    proj.groups.forEach((r) => pgRows.push(['Lab / Group', r.label, r.bookings, round2(r.hours), round2(r.cost)]));
+    // Gross Value and Given Free (issue #71) come from the same computeProjectRows as the screen.
+    const pgRows = [['Scope', 'Name', 'Bookings', 'Hours', 'Total Cost', 'Gross Value', 'Given Free (Category Discount)']];
+    proj.projects.forEach((r) => pgRows.push(['Project', r.label, r.bookings, round2(r.hours), round2(r.cost), round2(r.gross), round2(r.givenFree)]));
+    proj.groups.forEach((r) => pgRows.push(['Lab / Group', r.label, r.bookings, round2(r.hours), round2(r.cost), round2(r.gross), round2(r.givenFree)]));
     const wsPg = XLSX.utils.aoa_to_sheet(pgRows);
-    wsPg['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 14 }];
+    wsPg['!cols'] = [{ wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 18 }];
     XLSX.utils.book_append_sheet(wb, wsPg, 'Projects & Groups');
 
     // Sheet 6: Instrument stewardship scorecard — flat row per supervisor x instrument, same

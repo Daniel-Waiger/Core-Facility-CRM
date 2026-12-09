@@ -1764,6 +1764,8 @@
       case 'email-open-blank': return void (window.location.href = 'mailto:');
       case 'bom-group-revoke': return handleGroupRevoke(el.closest('.modal'), el.closest('.modal')._bomIds);
       case 'bom-group-apply': return handleGroupReapply(el.closest('.modal'), el.closest('.modal')._bomIds);
+      case 'bom-category-revoke': return handleCategoryDiscount(el.closest('.modal'), el.closest('.modal')._bomIds, 'revoke');
+      case 'bom-category-apply': return handleCategoryDiscount(el.closest('.modal'), el.closest('.modal')._bomIds, 'apply');
       case 'category-rename': return renameCategoryFromSettings(el.dataset.category);
       case 'category-remove': return removeCategoryFromSettings(el.dataset.category);
 
@@ -3545,6 +3547,15 @@
     recomputeBomTotals(m, ids);
   }
 
+  // The booking category's discount (issue #71) on this one booking: Revoke makes it bill normally, Apply puts the category's
+  // current default back. Saved as categoryDiscount 'revoke' / 'apply' (bookings.create/update, Admin Mode: the command refuses
+  // without it). A charge that is justified is explained in the booking's note, so the toast says so.
+  function handleCategoryDiscount(m, ids, how) {
+    m._bom.categoryDiscount = how;
+    UI.toast(how === 'revoke' ? 'Category discount removed for this booking. Say why in the booking\u2019s notes.' : 'Category discount applied to this booking');
+    recomputeBomTotals(m, ids);
+  }
+
   // The rows of the breakdown: one per selected instrument (an amount input for a per-unit one)
   // and one per staff member (their billing window). Only the STRUCTURE is built here — every
   // rate, hour count and line cost cell is filled by recomputeBomTotals from bookings.price. On a
@@ -3660,7 +3671,9 @@
       d.instrumentLines.forEach((l) => set(cell('instruments', 'bom-line', l.id), fmtMoney(l.line)));
       d.staffLines.forEach((l) => set(cell('staff', 'bom-line', l.id), fmtMoney(l.line)));
       if (summaryEl) {
-        summaryEl.innerHTML = row('Subtotal', fmtMoney(d.subtotal)) + row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
+        summaryEl.innerHTML = row('Subtotal', fmtMoney(d.subtotal)) +
+          (d.categoryPct ? row(`Category discount (${esc(String(d.categoryPct))}%)`, '−' + fmtMoney(d.categoryDiscountAmt)) : '') +
+          row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
           totalRow(d.total) + `<div class="faint small mt-8">${ic('archive')} ${esc(res.message)}.</div>`;
       }
       return;
@@ -3707,9 +3720,26 @@
         <span class="row" style="gap:8px;align-items:center">${groupControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
       </div>`;
 
+    // The booking category's discount (issue #71): its own line, separate from the lab's and the manual discount, with Revoke / Apply
+    // for Admin Mode. Revoke is offered while the booking holds a category discount; Apply while it holds none and the category has one.
+    let categoryControl = '';
+    if (adminOn && d.categoryPct > 0) {
+      categoryControl = `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-category-revoke" data-tooltip="Bill this booking normally (say why in the notes)">Revoke</button>`;
+    } else if (adminOn && d.standingCategoryPct > 0) {
+      categoryControl = `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-category-apply" data-tooltip="Restore this category's default discount">Apply</button>`;
+    }
+    const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
+    const categoryName = categoryEl && categoryEl.value ? UI.visibleText(categoryEl.value, { edges: true }) : '';
+    const categoryRow = (amount) => (d.categoryPct > 0 || categoryControl
+      ? `<div class="row" id="${p}-bom-category-discount" style="justify-content:space-between;gap:8px">
+        <span class="faint small">Category discount (${categoryName ? esc(categoryName) + ', ' : ''}${esc(String(d.categoryPct))}%)</span>
+        <span class="row" style="gap:8px;align-items:center">${categoryControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
+      </div>`
+      : '');
+
     if (keepsOther) {
       summaryEl.innerHTML =
-        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) +
+        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) + categoryRow(d.saved.categoryDiscountAmt != null ? d.saved.categoryDiscountAmt : null) +
         row('Before tax', fmtMoney(d.saved.totalBeforeTax), { strong: true }) +
         totalRow(d.saved.total) +
         `<div class="faint small mt-8">${ic('check')} ${esc(res.message)}: nothing that affects the price has changed, so it keeps the total it was saved with. Changing its times, instruments, staff, lab, category or a discount re-prices it at today's rates.</div>`;
@@ -3726,6 +3756,7 @@
       row('Subtotal', fmtMoney(d.subtotal)) +
       groupRow(d.groupDiscountAmt) +
       (d.manualPct ? row(`Manual discount (${d.manualPct}%)`, '−' + fmtMoney(d.manualDiscountAmt)) : '') +
+      categoryRow(d.categoryDiscountAmt) +
       row(overheadLabel, '+' + fmtMoney(d.overheadAmt)) +
       row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
       row(`Tax (${d.taxPct}%)`, '+' + fmtMoney(d.taxAmt)) +
@@ -3811,7 +3842,8 @@
     if (allLabsEl) allLabsEl.addEventListener('change', () => filterOwnerPickerByGroup(m, m._bom.groupOrg, ids));
     // Category decides the staff billing percent and whether staff are required.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
-    if (categoryEl) categoryEl.addEventListener('change', () => { recalc(); recalcConflicts(); });
+    // A Revoke / Apply pressed for the previous category's discount no longer applies (as for the lab): the new category brings its own.
+    if (categoryEl) categoryEl.addEventListener('change', () => { delete m._bom.categoryDiscount; recalc(); recalcConflicts(); });
     // What is typed is what is priced — and what a save sends. An out-of-range value is refused
     // by the command (shown in place of the totals) rather than quietly clamped here.
     const discEl = m.querySelector('#' + ids.prefix + '-discount');
@@ -3953,6 +3985,7 @@
         return entry;
       });
       if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
+      if (m._bom.categoryDiscount) input.categoryDiscount = m._bom.categoryDiscount;
       const disc = el('discount');
       if (disc && Number(disc.value) !== Number(disc.defaultValue)) input.manualDiscountPct = Number(disc.value);
     }
@@ -5112,43 +5145,56 @@
     refresh();
   }
 
-  // Category Billing (Settings): one row per DB.vocabList('BOOKING_CATEGORY') entry, each an
-  // independent DB.setCategoryPolicy call — a facility-SETTINGS write, same "applies to NEW
-  // bookings only" framing as the card's own copy; no existing meetings row is ever touched here.
-  function saveCategoryPolicies() {
+  // Category Billing (Settings): one row per DB.vocabList('BOOKING_CATEGORY') entry. Each row that differs from what is stored is
+  // saved through categories.update (js/commands-categories.js, issue #71), the one place the rules are written: Admin Mode, 0-100
+  // for the staff percent and the default discount, "same as assisted session" for training only. A facility-SETTINGS write, same
+  // "applies to NEW bookings only" framing as the card's own copy; no saved booking's total is ever touched here.
+  // All or nothing, as the button always promised: every changed row is first checked by a dry run of the command, and nothing is
+  // written unless all of them pass; a refusal names its category and marks the box.
+  async function saveCategoryPolicies() {
     if (!requireAdmin('change category billing')) return;
     const rowEls = [...document.querySelectorAll('.cat-policy-row')];
-    // Validate every row BEFORE writing any of them, via the same rejectOutOfPercentRange helper
-    // every other percent field in this file uses: DB.setCategoryPolicy clamps a negative to 0 as
-    // a defensive floor (a belt-and-suspenders guard against some other future caller), but a
-    // value the admin actually typed here — negative, or over 100% — is a mistake that should be
-    // rejected with a toast naming the category, not silently clamped and saved without a word.
-    // A whole-form validation (rather than skipping just the bad row) avoids half the categories
-    // saving and one silently not, which the admin would have no way to notice.
-    for (const rowEl of rowEls) {
+    const num = (el, fallback) => (el ? Number(el.value) || 0 : fallback);
+    const changes = [];
+    rowEls.forEach((rowEl) => {
       const category = rowEl.dataset.category;
-      if (!category) continue;
+      if (!category) return;
+      const stored = DB.getCategoryPolicyRaw(category);
       const pctEl = rowEl.querySelector('.cat-staff-pct');
-      if (!pctEl) continue;
-      if (rejectOutOfPercentRange(pctEl.value, `"${category}" staff %`)) return;
-    }
-    // Validated-all-or-nothing: every category's policy is written by one button, so a failure
-    // partway through must not leave some categories saved and others still holding their old
-    // policy — the whole-form validation above already promises "all or nothing" to the admin.
-    DB.transaction(() => {
-      rowEls.forEach((rowEl) => {
-        const category = rowEl.dataset.category;
-        if (!category) return;
-        const pctEl = rowEl.querySelector('.cat-staff-pct');
-        const reqEl = rowEl.querySelector('.cat-requires-staff');
-        const followEl = rowEl.querySelector('.cat-follow-assisted');
-        DB.setCategoryPolicy(category, {
-          staff_pct: pctEl ? Number(pctEl.value) || 0 : 100,
-          requires_staff: !!(reqEl && reqEl.checked),
-          follow_assisted: !!(followEl && followEl.checked)
-        });
-      });
+      const discEl = rowEl.querySelector('.cat-default-discount');
+      const reqEl = rowEl.querySelector('.cat-requires-staff');
+      const followEl = rowEl.querySelector('.cat-follow-assisted');
+      const input = { category };
+      const staffPct = num(pctEl, stored.staff_pct);
+      const defaultDiscountPct = num(discEl, stored.default_discount_pct);
+      const requiresStaff = !!(reqEl && reqEl.checked);
+      // Only training's row offers "Same as assisted session"; every other row leaves what is stored alone.
+      const followAssisted = followEl ? !!followEl.checked : stored.follow_assisted;
+      if (staffPct !== stored.staff_pct) input.staffPct = staffPct;
+      if (defaultDiscountPct !== stored.default_discount_pct) input.defaultDiscountPct = defaultDiscountPct;
+      if (requiresStaff !== stored.requires_staff) input.requiresStaff = requiresStaff;
+      if (followAssisted !== stored.follow_assisted) input.followAssisted = followAssisted;
+      if (Object.keys(input).length > 1) changes.push({ rowEl, input });
     });
+    document.querySelectorAll('.cat-policy-row .is-invalid').forEach((el) => el.classList.remove('is-invalid'));
+    const markField = (rowEl, field) => {
+      const cls = { staffPct: '.cat-staff-pct', defaultDiscountPct: '.cat-default-discount', requiresStaff: '.cat-requires-staff', followAssisted: '.cat-follow-assisted' }[field];
+      const el = cls && rowEl.querySelector(cls);
+      if (el) el.classList.add('is-invalid');
+    };
+    for (const c of changes) {
+      const dry = Commands.run('categories.update', c.input, { actor: 'ui', admin: isAdminMode(), dryRun: true });
+      if (!dry.ok) {
+        const error = dry.errors && dry.errors[0];
+        UI.toast(error ? (error.code === 'admin-required' ? `${error.message}. Turn on Admin Mode with the switch in the top bar.` : error.message) : 'Category billing could not be saved', 'error');
+        if (error) markField(c.rowEl, error.field);
+        return;
+      }
+    }
+    for (const c of changes) {
+      const res = await runCommand('categories.update', c.input, { onError: (error) => markField(c.rowEl, error.field) });
+      if (!res) { refresh(); return; }
+    }
     UI.toast('Category billing policies saved');
     refresh();
   }

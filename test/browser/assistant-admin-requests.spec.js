@@ -1486,7 +1486,7 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
     /* ---- the property: every table the request changed is in the dialog */
 
     // Which tables the request's own fields (read back, in "What Was Asked") already cover: the test's own short list, not the app's.
-    const PRIMARY = { bookings: 'meetings', projects: 'projects', people: 'people', instruments: 'instruments', grants: 'grants', milestones: 'milestones', serviceEntries: 'service_entries', training: 'person_instrument_training', outputs: 'project_outputs', customFields: 'kv' };
+    const PRIMARY = { bookings: 'meetings', projects: 'projects', people: 'people', instruments: 'instruments', grants: 'grants', milestones: 'milestones', serviceEntries: 'service_entries', training: 'person_instrument_training', outputs: 'project_outputs', customFields: 'kv', categories: 'category_policies' };
     const LISTS = { attendeeIds: 'meeting_people', staff: 'meeting_staff', supervisorIds: 'instrument_staff', userIds: 'grant_users', ownerIds: 'milestone_owners', tierRates: 'instrument_tier_rates' };
     const shownByFields = (name, input) => {
       const domain = name.split('.')[0];
