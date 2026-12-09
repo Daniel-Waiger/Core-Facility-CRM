@@ -1248,6 +1248,7 @@
     let laterStreak = 0;       // checks in a row the database could not serve
     let laterThisCheck = false;
     let pendingLook = null;    // this device's own upload, unheard-of and not listed, waiting to be looked for again: { name, ripe, handle }
+    const refusedUploads = new Set(); // names of this device's copies whose upload the cloud storage answered with a refusal
     // Attachments that failed to move, by storage key: { direction: 'sending' | 'receiving', fails, ready, handle, message }.
     // In memory only (see "ONE FILE NEVER HOLDS UP THE REST" at the top of this section).
     const fileTrouble = new Map();
@@ -2198,8 +2199,9 @@
     // is left in place on purpose: an upload can fail on this side and still have arrived. So the
     // next send does not go straight ahead: while the noted copy is not listed, the folder is looked
     // at again CONFIRM_DELAY_MS later (the listing may lag behind an upload that did arrive), and only
-    // if it is still not there is a new copy sent (see awaitOwnUpload). Sending at once would leave two
-    // copies of this device's in the folder, and every other device would ask which to keep.
+    // if it is still not there is a new copy sent (see ownUploadSettled). Sending at once would leave two
+    // copies of this device's in the folder, and every other device would ask which to keep. (Not when
+    // the cloud storage answered the upload with a refusal, a full storage say: then it is not there.)
     async function send(folder, ctx, parents, seq, settling) {
       checkpoint();
       if (!ownUploadSettled(folder)) return null;
@@ -2261,7 +2263,15 @@
 
       await saveState({ ...st, pending: { id, seq, rev: shot.rev, name, size: sealed.length } });       // step 3
       checkpoint();
-      const ref = await cloud('put', name, sealed, withProgress(dbFile));                               // step 4
+      let ref;
+      try { ref = await cloud('put', name, sealed, withProgress(dbFile)); }                              // step 4
+      catch (e) {
+        // The cloud storage ANSWERED with a refusal (full, signed out, a request it would not take): the copy is not there,
+        // and the next send need not look for it again first (see ownUploadSettled). Offline, or anything else with no
+        // answer, may have arrived after all.
+        if (e !== CANCELLED && e && (e.kind === 'other' || e.kind === 'auth')) refusedUploads.add(name);
+        throw e;
+      }
       fileFinished(dbFile, sealed.length);
       endTransfer('sending');
       await saveState({ ...st, base: id, baseSeq: seq, syncedRev: shot.rev, pending: null, owed: null, lastSyncedAt: nowIso() });   // step 5
@@ -2279,15 +2289,15 @@
     // dealt with elsewhere (checkPending, adoptOwnUpload). If it does not, the upload may still have
     // arrived (a listing can lag behind), so the folder is looked at again CONFIRM_DELAY_MS later, and a
     // new copy goes up only if the second look agrees that the first is not there. Meanwhile nothing is sent.
+    // (An upload this engine saw REFUSED by the cloud storage, which answered, is not looked for: it is not there.)
     function ownUploadSettled(folder) {
       const p = st.pending;
-      if (!p || p.id === st.base || folder.has(p.name)) { clearPendingLook(); return true; }
-      if (pendingLook && pendingLook.name === p.name) {
-        if (!pendingLook.ripe) return false;
+      if (!p || p.id === st.base || folder.has(p.name) || refusedUploads.has(p.name)) { clearPendingLook(); return true; }
+      if (pendingLook && pendingLook.name === p.name && pendingLook.ripe) {
         clearPendingLook();
         return true;
       }
-      armPendingLook(p.name);
+      if (!pendingLook || pendingLook.name !== p.name) armPendingLook(p.name);
       // This check reached the folder and the database: a fault an earlier check reported is over.
       if (phase === 'error' || phase === 'offline' || phase === 'needs-sign-in') setPhase('synced');
       return false;

@@ -350,6 +350,20 @@ describe('5. an upload whose answer was lost is looked for again before a second
   });
 });
 
+describe('5b. ...but an upload the cloud storage answered with a refusal is not looked for again', () => {
+  test('refused (full storage, say): the next check sends at once, without the 10-second second look', async () => {
+    const { w, a, b } = await pcAndTablet();
+    a.edit('a1');
+    a.adapter.fail('put', 'other');
+    assert.equal((await a.sync()).state, 'error');
+    assert.ok(a.stored().pending, 'the note stays');
+    assert.equal((await a.sync()).state, 'synced');
+    assert.equal(w.snapNames().length, 2, 'sent at the very next check');
+    await b.sync();
+    assert.deepEqual(b.records(), ['a0', 'a1']);
+  });
+});
+
 describe('6. what the screen is told, and what an adapter is handed', () => {
   test('"Keep This Device\'s Data" says sent only when the copy went up', async () => {
     const { a } = await bothChanged();
