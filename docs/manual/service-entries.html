@@ -70,7 +70,8 @@
             <tr><td><strong>Project</strong></td><td>The project that the charge belongs to. If you leave the field empty, the entry is <strong>facility-wide</strong>. A facility-wide entry costs nothing against one project. It still counts in the revenue totals of the facility. If the project is <a href="projects.html#archive-restore">archived</a>, the app asks you to confirm before it saves the entry.</td></tr>
             <tr><td><strong>Grant</strong></td><td>The grant to bill the charge against, if any.</td></tr>
             <tr><td><strong>Instrument</strong></td><td>An instrument that the work relates to, if any. Example: sample preparation for a specific microscope. This field is for information only. The instrument does not change the charge, as it does on a booking.</td></tr>
-            <tr><td><strong>Quantity</strong>, <strong>Unit</strong>, <strong>Rate</strong></td><td>The numbers that give the charge (see the next section). The unit is hour, sample, unit, day or other. If you create an entry with no unit, the app uses hour.</td></tr>
+            <tr><td><strong>Quantity</strong>, <strong>Unit</strong>, <strong>Rate</strong></td><td>The numbers that give the charge (see the next section). The unit is hour, sample, unit, day or other. If you create an entry with no unit, the app uses hour. For staff time, type the hours that were really worked, for example 0.4.</td></tr>
+            <tr><td><strong>Bill Exact Hours</strong></td><td>A check box, off by default. It matters only for staff time in hours. Tick it to bill the hours exactly as worked, instead of a whole hour for any part of an hour (see the next section).</td></tr>
           </tbody>
         </table>
       </div>
@@ -85,16 +86,29 @@
 
     <section>
       <h2 id="the-math">How the charge is worked out</h2>
-      <p>The charge of a service entry is the simplest calculation in the app.</p>
+      <p>The charge of a service entry is the simplest calculation in the app. There is one special case: staff time in hours.</p>
       <div class="callout math">
         <p><strong>🧮 The math.</strong> The app calculates the charge with this formula:</p>
         <p><code>charge = quantity × rate</code></p>
         <p>Quantity is the number in the <strong>Quantity</strong> field. Rate is the number in the <strong>Rate</strong> field. The <strong>Total</strong> field of the dialog shows the charge.</p>
-        <p>Example: you log 3 samples at 40 for each sample. The charge is 3 × 40 = <strong>120</strong>. This is the whole calculation.</p>
+        <p>Example: you log 3 samples at 40 for each sample. The charge is 3 × 40 = <strong>120</strong>.</p>
       </div>
+      <h3 id="staff-hours">Staff time is billed for each hour or any part of an hour</h3>
+      <p>Facility policy bills staff time for each hour <em>or any part of an hour</em>. A booking already bills its staff this way. A service entry does the same when it has a <strong>Performing Staff</strong> member <em>and</em> its unit is <strong>hour</strong>:</p>
+      <div class="callout math">
+        <p><strong>🧮 The math.</strong> First the app works out the billed hours. Any staff time above zero is at least 1 hour, and part of an hour counts as a whole hour:</p>
+        <p><code>billed hours = the hours worked, rounded up to a whole hour (at least 1)</code></p>
+        <p><code>charge = billed hours × rate</code></p>
+        <p>Examples at a rate of 100: 0.4 hours worked bill 1 hour, so the charge is <strong>100</strong>. 2 hours bill 2 hours: <strong>200</strong>. 1.1 hours bill 2 hours: <strong>200</strong>.</p>
+      </div>
+      <p>The <strong>Quantity</strong> field keeps the hours that were really worked. The app saves the billed hours beside them. The dialog shows both under the total, for example <strong>worked 0.4 h · billed 1 h</strong>. The Project Costs card and the Reports screen show the same line under the quantity.</p>
+      <p>The rounding is for each entry. Eight entries of 0.55 hours bill 8 hours, not the 5 hours that their sum of 4.4 hours would give.</p>
+      <p>The rule does not apply to another unit (samples, days and so on) or to an entry without a staff member. Those keep <code>quantity × rate</code>.</p>
+      <p>For the rare entry where the exact hours are right, tick <strong>Bill Exact Hours</strong>. The charge is then the hours worked × rate, and the line under the total ends with <strong>(exact)</strong>. Like every change to a service entry, this needs Admin Mode.</p>
       <p>The charge has no discount, no overhead and no tax. A booking has these steps (see <a href="costs-math.html">How Costs Are Calculated</a>). The number that you type is the number that counts.</p>
       <p>When you save the entry, the app keeps the total as the price at that time. The app does not price the entry again. If you change the rates in Settings, or the own rate of a person, a saved entry does not change. A booking total works the same way.</p>
-      <p>To change a charge, edit the entry and change the <strong>Quantity</strong> or the <strong>Rate</strong>. The new charge starts from that edit. To lower a charge, you need Admin Mode (see <a href="#cancelling-a-service-entry"><strong>Cancelling, not deleting</strong></a>). An edit of the description, the date or another field never changes the saved total.</p>
+      <p>To change a charge, edit the entry and change the <strong>Quantity</strong> or the <strong>Rate</strong>. The new charge starts from that edit. The app also works out the charge again when you add or remove the staff member, change the unit to or from hour, or tick or clear <strong>Bill Exact Hours</strong>. To lower a charge, you need Admin Mode (see <a href="#cancelling-a-service-entry"><strong>Cancelling, not deleting</strong></a>). An edit of the description, the date, the project or another field never changes the saved total. Neither does a change from one staff member to another.</p>
+      <p><strong>Entries saved before this rule keep their totals.</strong> An entry with staff time in hours that was saved before the app billed any part of an hour as a whole hour keeps its saved total. The app bills it by the new rule only when you change one of the things named above.</p>
     </section>
 
     <section>
@@ -118,10 +132,10 @@
       <p>To make a cancelled entry active again, click <strong>Reinstate</strong>. You make no new charge decision.</p>
       <p>Two more rules stop other ways to remove a charge:</p>
       <ul>
-        <li><strong>A cancelled entry is locked for money.</strong> Its <strong>Quantity</strong> and <strong>Rate</strong> fields are gray, with a note, until you click <strong>Reinstate</strong>. You can still edit the description, the date, the project, the grant, the staff member and the instrument.</li>
+        <li><strong>A cancelled entry is locked for money.</strong> Its <strong>Quantity</strong>, <strong>Rate</strong> and <strong>Bill Exact Hours</strong> fields are gray, with a note, until you click <strong>Reinstate</strong>. You can still edit the description, the date, the project, the grant, the staff member, the unit and the instrument. These edits do not change the saved total or the billed hours of a cancelled entry.</li>
         <li><strong>Lowering the charge of an active entry needs Admin Mode.</strong> Every other change to a service entry needs Admin Mode too. Without this rule, a person can set the Quantity to 0 and then cancel the entry. The charge then vanishes.</li>
       </ul>
-      <p><strong>Older entries stay editable.</strong> An older entry can have no description, no date, an empty unit or a negative figure. It can also have a staff member, an instrument or a grant that does not exist now. You can open the entry and change its other details. The rules apply only to the value that you change. The app calculates the total again only when you change the <strong>Quantity</strong> or the <strong>Rate</strong>.</p>
+      <p><strong>Older entries stay editable.</strong> An older entry can have no description, no date, an empty unit or a negative figure. It can also have a staff member, an instrument or a grant that does not exist now. You can open the entry and change its other details. The rules apply only to the value that you change. The app calculates the total again only when you change the <strong>Quantity</strong> or the <strong>Rate</strong>, or one of the things that decide the staff-hour rule (see <a href="#staff-hours">Staff time is billed for each hour or any part of an hour</a>).</p>
     </section>
 
     <section>
@@ -129,7 +143,7 @@
       <ul>
         <li><strong>Project Costs.</strong> If the entry has a project, it appears as its own row on the Costs card of that project, with the bookings of the project. Its total goes into the total at the top of the card.</li>
         <li><strong>Reports &amp; Utilization.</strong> The <strong>Service Entries</strong> card of the Reports screen lists every entry in the date range. Facility-wide entries are in the list. The card has a total too.</li>
-        <li><strong>Exports.</strong> The XLSX, DOCX and PDF export of a project each include its service entries with its bookings. The facility-wide Reports export has a sheet <code>Service Entries</code>. The sheet lists every entry in the date range, with a project or without a project.</li>
+        <li><strong>Exports.</strong> The XLSX, DOCX and PDF export of a project each include its service entries with its bookings. The facility-wide Reports export has a sheet <code>Service Entries</code>. The sheet lists every entry in the date range, with a project or without a project. Each XLSX sheet of service entries has a <strong>Billed Hours</strong> column next to the unit, so that billed hours × rate gives the total of the row. In DOCX and PDF the line of the entry adds <strong>(worked 0.4 h · billed 1 h)</strong> after the quantity.</li>
       </ul>
       <p>Each total of a service entry uses the same rule as a booking to decide what counts. The charge counts unless the entry is <em>both</em> cancelled <em>and</em> its charge was waived. A cancelled entry with a kept charge counts in every one of these totals.</p>
     </section>

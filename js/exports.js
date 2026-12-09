@@ -117,6 +117,14 @@
   // booking/entry showed its full original price here while the XLSX export (and the app's own
   // Project Costs view) already showed 0 for the same row — this closes that drift.
   function moneyCounts(row) { return !(row.is_cancelled && !row.billing_retained); }
+  // Issue #72: a service entry's billed hours (staff time in hours, any part of an hour billed as a whole hour), so that
+  // Billed Hours x Rate = Total on the row; blank for an entry not billed by that rule. In DOCX and PDF the same figures
+  // follow the quantity as " (worked 0.4 h · billed 1 h)", the wording of the screens (UI.serviceHoursText).
+  function billedHoursCell(e) { return e.billed_hours == null ? '' : e.billed_hours; }
+  function hoursSuffix(e) {
+    const text = UI.serviceHoursText(e.qty, e.billed_hours, e.exact_hours);
+    return text ? ' (' + text + ')' : '';
+  }
   function htmlToPlainText(html) {
     let s = '';
     (function walk(node) {
@@ -624,7 +632,7 @@
     XLSX.utils.book_append_sheet(wb, ws5, 'Meetings');
 
     // Sheet 5b: Service Entries (roadmap 2.3) — standalone billable work outside any booking.
-    const seRows = [['Description', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Rate', 'Total Cost']];
+    const seRows = [['Description', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Billed Hours', 'Rate', 'Total Cost']];
     d.entries.forEach((e) => {
       const status = e.is_cancelled ? (e.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Active';
       const counts = !(e.is_cancelled && !e.billing_retained);
@@ -632,12 +640,12 @@
         e.description,
         e.person_name ? UI.retiredName(e.person_name, e.person_retired) : '—',
         e.instrument_name ? UI.retiredName(e.instrument_name, e.instrument_retired) : '—',
-        grantLabelFor(e), status, e.date || '—', e.qty || 0, e.unit || '—', e.rate || 0,
+        grantLabelFor(e), status, e.date || '—', e.qty || 0, e.unit || '—', billedHoursCell(e), e.rate || 0,
         counts ? (e.total_cost || 0) : 0
       ]);
     });
     const ws5b = XLSX.utils.aoa_to_sheet(seRows);
-    ws5b['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
+    ws5b['!cols'] = [{ wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, ws5b, 'Service Entries');
 
     // Sheet 6: Files
@@ -765,7 +773,7 @@
         if (e.person_name) children.push(new Paragraph({ text: `Staff: ${UI.retiredName(e.person_name, e.person_retired)}`, italics: true }));
         if (e.instrument_name) children.push(new Paragraph({ text: `Instrument: ${UI.retiredName(e.instrument_name, e.instrument_retired)}`, italics: true }));
         if (e.grant_id) children.push(new Paragraph({ text: `Grant: ${grantLabelFor(e)}`, italics: true }));
-        children.push(new Paragraph({ text: `Qty: ${e.qty || 0} ${e.unit || ''}   |   Rate: ${UI.fmtMoney(e.rate || 0)}   |   Total: ${UI.fmtMoney(moneyCounts(e) ? (e.total_cost || 0) : 0)}`, bold: true }));
+        children.push(new Paragraph({ text: `Qty: ${e.qty || 0} ${e.unit || ''}${hoursSuffix(e)}   |   Rate: ${UI.fmtMoney(e.rate || 0)}   |   Total: ${UI.fmtMoney(moneyCounts(e) ? (e.total_cost || 0) : 0)}`, bold: true }));
       });
     } else {
       children.push(new Paragraph({ text: 'No service entries recorded.' }));
@@ -1059,7 +1067,7 @@
         }
         checkPage(6);
         pdf.setFont('helvetica', 'bold');
-        pdfText(pdf, `Qty: ${e.qty || 0} ${e.unit || ''}   |   Rate: ${UI.fmtMoney(e.rate || 0)}   |   Total: ${UI.fmtMoney(moneyCounts(e) ? (e.total_cost || 0) : 0)}`, margin + 4, y);
+        pdfText(pdf, `Qty: ${e.qty || 0} ${e.unit || ''}${hoursSuffix(e)}   |   Rate: ${UI.fmtMoney(e.rate || 0)}   |   Total: ${UI.fmtMoney(moneyCounts(e) ? (e.total_cost || 0) : 0)}`, margin + 4, y);
         pdf.setFont('helvetica', 'normal');
         y += 5;
         y += 2;
@@ -1293,7 +1301,7 @@
     // Sheet 7: Service Entries (roadmap 2.3) — standalone billable work outside any booking,
     // across every project plus facility-wide (project-less) entries, same shape as the Meetings
     // sheet above.
-    const seRows = [['Project Code', 'Project', 'Description', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Rate', 'Total Cost']];
+    const seRows = [['Project Code', 'Project', 'Description', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Billed Hours', 'Rate', 'Total Cost']];
     DB.rows(`
       SELECT se.*, p.code as project_code, p.title as project_title,
              pe.name as person_name, pe.is_retired as person_retired,
@@ -1312,11 +1320,11 @@
         e.instrument_name ? UI.retiredName(e.instrument_name, e.instrument_retired) : '—',
         grantLabelFor(e),
         e.is_cancelled ? (e.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Active',
-        e.date || '—', e.qty || 0, e.unit || '—', e.rate || 0, counts ? (e.total_cost || 0) : 0
+        e.date || '—', e.qty || 0, e.unit || '—', billedHoursCell(e), e.rate || 0, counts ? (e.total_cost || 0) : 0
       ]);
     });
     const wsSe = XLSX.utils.aoa_to_sheet(seRows);
-    wsSe['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
+    wsSe['!cols'] = [{ wch: 14 }, { wch: 30 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, wsSe, 'Service Entries');
 
     // Sheet 8: Research Outputs (roadmap 3.3) — across every project, same "Project Code /
@@ -1530,18 +1538,18 @@
 
     // Sheet 8: Service Entries — standalone billable work outside any booking, fed from the exact
     // same Reports.computeServiceEntryRows the screen renders from.
-    const svcRows = [['Description', 'Project', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Rate', 'Total Cost']];
+    const svcRows = [['Description', 'Project', 'Staff', 'Instrument', 'Grant', 'Status', 'Date', 'Qty', 'Unit', 'Billed Hours', 'Rate', 'Total Cost']];
     svc.rows.forEach((r) => {
       const status = r.is_cancelled ? (r.billing_retained ? 'Cancelled (charged)' : 'Cancelled (waived)') : 'Active';
       svcRows.push([
         r.description, r.project_id == null ? 'Facility-wide' : (idv(r.project_code) ? idv(r.project_code) + ' — ' + r.project_title : r.project_title),
         r.person_name ? UI.retiredName(r.person_name, r.person_retired) : '—',
         r.instrument_name ? UI.retiredName(r.instrument_name, r.instrument_retired) : '—',
-        grantLabelFor(r), status, r.date || '—', r.qty || 0, r.unit || '—', r.rate || 0, round2(r.countedCost)
+        grantLabelFor(r), status, r.date || '—', r.qty || 0, r.unit || '—', billedHoursCell(r), r.rate || 0, round2(r.countedCost)
       ]);
     });
     const wsSvc = XLSX.utils.aoa_to_sheet(svcRows);
-    wsSvc['!cols'] = [{ wch: 30 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
+    wsSvc['!cols'] = [{ wch: 30 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 12 }, { wch: 8 }, { wch: 10 }, { wch: 12 }, { wch: 10 }, { wch: 12 }];
     XLSX.utils.book_append_sheet(wb, wsSvc, 'Service Entries');
 
     // Sheet 9: Breadth — distinct labs/people per period and per instrument, plus new-labs-onboarded

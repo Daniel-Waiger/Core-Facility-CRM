@@ -112,7 +112,8 @@ const SAMPLES = {
   'people.get': { id: 1 },
   'projects.find': {},
   'projects.get': { id: 1 },
-  'serviceEntries.list': {}
+  'serviceEntries.list': {},
+  'serviceEntries.price': { id: 1, staffId: 2, qty: 0.4, unit: 'hour', rate: 100 }
 };
 // More than one call per lookup where the answer differs a lot.
 const MORE = [

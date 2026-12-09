@@ -945,6 +945,33 @@ B18 addendum (OWNER, 1.18.0). Owner's request 2026-12-09: managed lists other th
         `DB.vocabList` leaves a custom term out of the MODALITY list when it is `foldLoose`-equal to a built-in that is shown (only that list: ruling P1 and others read the other lists as the facility wrote them). The
         stored row stays; bookings and projects that hold the old spelling keep it (the stored value is always allowed).
 
+S5 (OWNER, issue #72, 2026-12-09): service entries bill staff time like a booking's staff line. Facility policy bills staff time per hour or any
+      part of an hour. A service entry with a staff member and the unit hour is billed `UI.billableStaffHours(quantity) x rate` (the booking rule
+      itself, not a copy: at least 1 hour, rounded up to a whole hour, 0 stays 0); the typed quantity is stored as the hours WORKED and the billed
+      hours beside it (`service_entries.billed_hours`). Rounding is per entry, never on a sum. Every other entry keeps `quantity x rate` and stores
+      no billed hours. `serviceEntries.create` / `update` return `data.total`, `data.workedHours`, `data.billedHours` (JSON numbers, or null) and
+      `data.exactHours`; the read-only `serviceEntries.price` answers the same figures for the dialog's live "worked 0.4 h · billed 1 h" line.
+      A per-entry opt-out (`exactHours: true`, stored `service_entries.exact_hours`, the dialog's "Bill Exact Hours") bills the hours as worked;
+      every service-entry command needs Admin Mode (A1), so the opt-out does too. S3 now locks the opt-out with the quantity and the rate.
+      DEFAULTS (the owner may reverse each):
+      - "Unit hour" is the term `hour` compared with `foldLoose` (any capitals; a hidden character ignored), and a BLANK unit, which the list
+        documents as hour. A custom term ("hours", "hr", "staff hour") is NOT hour: such entries keep quantity x rate.
+      - "Has a staff member" is a person on record: an entry that still holds the id of someone since deleted is billed as having none.
+      - The opt-out is named `exactHours` in the command input (boolean, default false; left out on an edit = keep what is stored).
+      - Removing the staff member from an entry bills it again as quantity x rate (the rule no longer applies), and adding one bills it by the
+        rule; changing one staff member for another does NOT bill it again (the rate does not follow the staff member either, as before).
+      - When an existing entry is billed again ("sent versus changed", S4): only when its quantity or rate really changes, or the rule's MODE
+        changes: a staff member added or removed, the unit moved to or from hour, `exactHours` switched. A description, date, project, grant or
+        instrument edit, one staff member for another, or one non-hour unit for another keeps the saved total and billed hours exactly. So an
+        entry saved before this rule keeps its saved total (and no billed hours) until one of those changes; nothing is migrated.
+      - A cancelled entry: its quantity, rate and `exactHours` are refused (`cancelled-locked`); its staff member and unit stay editable as
+        before (S3 left them open), and its saved total and billed hours never move while it is cancelled, even when such an edit switches the
+        rule on or off. After reinstating, it is billed again only when one of the triggers above next changes.
+      - Display: "worked 0.4 h · billed 1 h" (" (exact)" after it for the opt-out) under the quantity on the Project Costs card and the Reports
+        screen and under the dialog's total; a "Billed Hours" column after Unit in every XLSX sheet of service entries (blank for an entry with
+        no billed hours, so Billed Hours x Rate = Total on a row that has them); the same text in brackets after the quantity in DOCX and PDF.
+      - The demo's seeded staff entry (2 hours of Tom Alvarez at 80) stores 2 billed hours; its total is unchanged.
+
 Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):
 - "Apply" the lab's group discount on a booking whose lab is a variant spelling of a listed lab writes 0 percent, and the dialog says so.
 - A save that changes nothing else still trims stray spaces and line breaks from the single-line fields it sends.

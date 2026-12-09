@@ -413,6 +413,29 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await answer(f, id);
     });
 
+    test('serviceEntries.update (issue #72): the billed hours of staff time are shown beside the total, the stored ones beside them', async () => {
+      const f = await make({});
+      await connect(f);
+      await grant();
+      await reseed();
+      // Entry 1 is Stan's 2 hours at 45, saved before the hour rule (no billed hours stored): 0.4 hours bill 1 hour.
+      const id = send(f, 'serviceEntries.update', { id: 1, qty: 0.4 });
+      await dialog();
+      const d = await view();
+      assert.deepEqual(d.pairs['Billed Hours'], [['Will Be', '1 h'], ['Now', 'None (not billed by the hour)']]);
+      assert.match(d.pairs.Total[0][1], /45\.00/);
+      assert.match(d.pairs.Total[1][1], /90\.00/);
+      assert.ok(!/Current value not shown/.test(d.text));
+      await no();
+      await answer(f, id);
+      const id2 = send(f, 'serviceEntries.update', { id: 1, exactHours: true });
+      await dialog();
+      const d2 = await view();
+      assert.deepEqual(d2.pairs.exactHours, [['Will Be', 'Yes'], ['Now', 'No']]);
+      await no();
+      await answer(f, id2);
+    });
+
     test('people.update of a staff rate and isStaff: Will Be beside Now', async () => {
       const f = await make({});
       await connect(f);
@@ -1001,6 +1024,12 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
           const r = d.happen.find((x) => x.key === (series ? key + ' per Booking' : key));
           assert.ok(r, `${label}: a "${key}" row`);
           assert.equal(r.will, await money(row[column]), `${label}: ${key} is what is stored`);
+        }
+        // Issue #72: a service entry's billed hours, when it has any, are the stored ones too.
+        if (table[0] === 'service_entries' && row.billed_hours != null) {
+          const r = d.happen.find((x) => x.key === 'Billed Hours');
+          assert.ok(r, `${label}: a "Billed Hours" row`);
+          assert.equal(r.will, (await page.evaluate((x) => UI.round2(x), row.billed_hours)) + ' h', `${label}: Billed Hours is what is stored`);
         }
       }
       return { d, res, checked, after };

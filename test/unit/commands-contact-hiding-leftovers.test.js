@@ -95,6 +95,9 @@ describe('B3: an id filter that names a record that is not there is refused, in 
     // a quote refuses a project or a grant that is not there too (the same check the booking's own save makes)
     ['bookings.price', { title: 't', date: '2027-03-01' }, 'projectId', 'Project'],
     ['bookings.price', { title: 't', date: '2027-03-01' }, 'grantId', 'Grant'],
+    // a service entry's quote refuses an entry or a staff member that is not there, as its save does (issue #72)
+    ['serviceEntries.price', { qty: 1 }, 'id', 'Service entry'],
+    ['serviceEntries.price', { qty: 1 }, 'staffId', 'Staff member'],
     ['instruments.schedule', { from: '2026-01-01', to: '2026-01-31' }, 'instrumentId', 'Instrument'],
     ['bookings.get', {}, 'id', 'Booking'],
     ['people.get', {}, 'id', 'Person'],

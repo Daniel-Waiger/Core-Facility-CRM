@@ -141,6 +141,10 @@ const TABLE = [
   ['milestones.setStatus', { id: 1, status: 'in-progress' }],
   ['serviceEntries.update', { id: 1, qty: 3, rate: 60 }],
   ['serviceEntries.create', { description: 'New prep', qty: 2, rate: 10.5 }],
+  // Issue #72: staff time in hours is billed per hour or any part of an hour; the opt-out bills it as worked.
+  ['serviceEntries.update', { id: 1, qty: 0.4 }],
+  ['serviceEntries.update', { id: 1, qty: 1.5, exactHours: true }],
+  ['serviceEntries.create', { description: 'Staff time', staffId: 2, unit: 'hour', qty: 1.1, rate: 100 }],
   ['training.update', { id: 1, level: 'Super User', trainedOn: '2026-02-01' }],
   ['training.create', { personId: 4, instrumentId: 3, level: 'Regular' }],
   ['outputs.update', { id: 1, doi: ' 10.1000/xyz ', acknowledgesFacility: false }],

@@ -42,6 +42,13 @@
     return `<span class="chips" style="display:inline-flex;gap:4px;margin-left:6px">${list.map((t) => `<span class="chip-sm">${esc(t)}</span>`).join('')}</span>`;
   }
 
+  // Issue #72: under a service entry's quantity, "worked 0.4 h · billed 1 h" when its staff time was billed by the
+  // any-part-of-an-hour rule (the stored figures, UI.serviceHoursText). '' otherwise. Shared by Project Costs and Reports.
+  function serviceHoursCell(e) {
+    const text = global.UI.serviceHoursText(e.qty, e.billed_hours, e.exact_hours);
+    return text ? `<div class="faint small service-hours">${esc(text)}</div>` : '';
+  }
+
   /* ---------------- Dashboard ---------------- */
   // One milestone line for the Dashboard's quick lists (Upcoming / Overdue / Due Today): name and
   // project (click opens the project), a clickable status badge, and the due date.
@@ -616,7 +623,7 @@
                   <td class="small">${e.instrument_name ? esc(global.UI.retiredName(e.instrument_name, e.instrument_retired)) : '<span class="faint">—</span>'}</td>
                   <td class="small">${entryGrantStr ? esc(entryGrantStr) : '<span class="faint">—</span>'}</td>
                   <td class="mono small faint">${fmt(e.date)}</td>
-                  <td class="mono small" style="text-align:right">${esc(e.qty || 0)}</td>
+                  <td class="mono small" style="text-align:right">${esc(e.qty || 0)}${serviceHoursCell(e)}</td>
                   <td class="small">${esc(e.unit || '')}</td>
                   <td class="mono small" style="text-align:right">${esc(global.UI.fmtMoney(e.rate || 0))}</td>
                   <td class="mono font-medium" style="text-align:right">${waived ? `<span class="faint" style="text-decoration:line-through">${esc(global.UI.fmtMoney(e.total_cost || 0))}</span>` : esc(global.UI.fmtMoney(e.total_cost || 0))}</td>
@@ -2422,6 +2429,7 @@
     calToday,
     statusBadge,
     typeBadge,
+    serviceHoursCell,
     // Hour-grid layout helpers factored out of the week calendar, reused by the per-instrument
     // resource timeline (calendarTimeline, roadmap 1.4): time->px, an event's {top,height} block,
     // and hour-row markup.

@@ -873,6 +873,168 @@ describe('serviceEntries.reinstate', () => {
   });
 });
 
+/* ================================================================================================
+   Issue #72: staff time in hours is billed like a booking's staff line (any part of an hour is a whole hour)
+   ================================================================================================ */
+
+describe('(issue #72) service entries bill staff hours like bookings', () => {
+  const hours = (id) => cols(entry(id), ['qty', 'billed_hours', 'exact_hours', 'total_cost']);
+  const staffHour = (qty, more) => run('serviceEntries.create', Object.assign({ description: 'Staff time', staffId: ids.sam, unit: 'hour', qty, rate: 100 }, more));
+
+  test('the acceptance figures: 0.4 h -> 100 (worked 0.4, billed 1); 2.0 h -> 200; 1.1 h -> 200', () => {
+    const a = staffHour(0.4);
+    assert.deepEqual(a.data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false });
+    assert.deepEqual(hours(a.id), [0.4, 1, 0, 100], 'the typed quantity is stored as the hours worked, the billed hours beside it');
+    const b = staffHour(2.0);
+    assert.deepEqual([b.data.total, b.data.workedHours, b.data.billedHours], [200, 2, 2]);
+    const c = staffHour(1.1);
+    assert.deepEqual([c.data.total, c.data.workedHours, c.data.billedHours], [200, 1.1, 2]);
+    assert.deepEqual(hours(c.id), [1.1, 2, 0, 200]);
+  });
+
+  test('it is the booking rule itself (UI.billableStaffHours): no staff time is 0, and a whole hour stays itself', () => {
+    assert.deepEqual([staffHour(0).data.total, staffHour(0).data.billedHours], [0, 0]);
+    assert.equal(staffHour(3).data.total, 300);
+    assert.equal(staffHour(3.01).data.total, 400);
+    assert.equal(staffHour(0.01).data.total, 100);
+  });
+
+  test('rounding is per entry: eight entries of 0.55 h bill 8 hours, not the 5 hours their sum (4.4) would', () => {
+    const totals = [];
+    for (let i = 0; i < 8; i++) totals.push(staffHour(0.55).data.total);
+    assert.deepEqual(totals, [100, 100, 100, 100, 100, 100, 100, 100]);
+    assert.equal(DB.row('SELECT SUM(billed_hours) AS h, SUM(qty) AS q FROM service_entries').h, 8);
+  });
+
+  test('a unit that is not hour, and an entry with no staff member, keep quantity x rate and store no billed hours', () => {
+    const sample = run('serviceEntries.create', { description: 'x', staffId: ids.sam, unit: 'sample', qty: 0.4, rate: 100 });
+    assert.deepEqual(sample.data, { total: 40, workedHours: null, billedHours: null, exactHours: false });
+    assert.deepEqual(hours(sample.id), [0.4, null, 0, 40]);
+    const nobody = run('serviceEntries.create', { description: 'x', unit: 'hour', qty: 0.4, rate: 100 });
+    assert.deepEqual(nobody.data, { total: 40, workedHours: null, billedHours: null, exactHours: false });
+    assert.deepEqual(hours(nobody.id), [0.4, null, 0, 40]);
+  });
+
+  test('a blank unit means hour, so a staff entry with no unit is billed by the rule too', () => {
+    const res = run('serviceEntries.create', { description: 'x', staffId: ids.sam, qty: 0.4, rate: 100 });
+    assert.deepEqual([entry(res.id).unit, res.data.total, res.data.billedHours], ['hour', 100, 1]);
+  });
+
+  test('the opt-out: exactHours bills the hours as worked, and is stored on the entry; it needs Admin Mode like every service-entry change', () => {
+    const res = staffHour(0.4, { exactHours: true });
+    assert.deepEqual(res.data, { total: 40, workedHours: 0.4, billedHours: 0.4, exactHours: true });
+    assert.deepEqual(hours(res.id), [0.4, 0.4, 1, 40]);
+    const refused = run('serviceEntries.create', { description: 'x', staffId: ids.sam, qty: 0.4, rate: 100, exactHours: true }, { admin: false });
+    assert.equal(refused.errors[0].code, 'admin-required');
+    assert.equal(run('serviceEntries.create', { description: 'x', staffId: ids.sam, exactHours: 'yes' }).errors[0].code, 'invalid-type');
+  });
+
+  test('a dry run reports both figures and stores nothing', () => {
+    const res = staffHour(0.4, {});
+    const n = count('service_entries');
+    const dry = run('serviceEntries.create', { description: 'x', staffId: ids.sam, unit: 'hour', qty: 1.1, rate: 100 }, { dryRun: true });
+    assert.equal(dry.dryRun, true);
+    assert.deepEqual(dry.data, { total: 200, workedHours: 1.1, billedHours: 2, exactHours: false });
+    assert.equal(count('service_entries'), n);
+    const dryEdit = run('serviceEntries.update', { id: res.id, qty: 2.5 }, { dryRun: true });
+    assert.deepEqual(dryEdit.data, { total: 300, workedHours: 2.5, billedHours: 3, exactHours: false });
+    assert.deepEqual(hours(res.id), [0.4, 1, 0, 100]);
+  });
+
+  test('an edit bills again only when the quantity, the rate or the hour rule\'s mode changes', () => {
+    const e = staffHour(0.4).id;
+    assert.deepEqual(run('serviceEntries.update', { id: e, description: 'renamed', qty: 0.4, rate: 100, unit: 'hour', staffId: ids.sam, exactHours: false }).data,
+      { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false });
+    run('serviceEntries.update', { id: e, qty: 1.1 });
+    assert.deepEqual(hours(e), [1.1, 2, 0, 200]);
+    run('serviceEntries.update', { id: e, rate: 50 });
+    assert.deepEqual(hours(e), [1.1, 2, 0, 100]);
+    run('serviceEntries.update', { id: e, exactHours: true });
+    assert.deepEqual(hours(e), [1.1, 1.1, 1, 55]);
+    run('serviceEntries.update', { id: e, exactHours: false });
+    assert.deepEqual(hours(e), [1.1, 2, 0, 100]);
+    run('serviceEntries.update', { id: e, unit: 'sample' });
+    assert.deepEqual(hours(e), [1.1, null, 0, 55], 'the unit moved off hour: quantity x rate');
+    run('serviceEntries.update', { id: e, unit: 'hour' });
+    assert.deepEqual(hours(e), [1.1, 2, 0, 100]);
+  });
+
+  test('(DEFAULT) removing the staff member bills the entry as quantity x rate; adding one bills it by the rule', () => {
+    const e = staffHour(0.4).id;
+    const res = run('serviceEntries.update', { id: e, staffId: null });
+    assert.deepEqual(res.data, { total: 40, workedHours: null, billedHours: null, exactHours: false });
+    assert.deepEqual(hours(e), [0.4, null, 0, 40]);
+    run('serviceEntries.update', { id: e, staffId: ids.tess });
+    assert.deepEqual(hours(e), [0.4, 1, 0, 100], 'the rate stays the stored one when the staff member changes');
+  });
+
+  test('one staff member for another, and one unit that is not hour for another, do not bill an entry again', () => {
+    const legacy = addEntry({ person_id: ids.sam, qty: 0.4, rate: 100, total_cost: 40 }); // saved before the rule
+    run('serviceEntries.update', { id: legacy, staffId: ids.tess });
+    assert.deepEqual(hours(legacy), [0.4, null, 0, 40]);
+    const sample = addEntry({ qty: 2, unit: 'sample', rate: 1, total_cost: 99 });
+    run('serviceEntries.update', { id: sample, unit: 'day' });
+    assert.deepEqual(hours(sample), [2, null, 0, 99]);
+  });
+
+  test('existing entries keep their saved totals: an entry saved before the rule is untouched by an edit of anything else', () => {
+    const legacy = addEntry({ person_id: ids.sam, qty: 0.4, rate: 100, total_cost: 40 });
+    const res = run('serviceEntries.update', { id: legacy, description: 'touched', date: '2026-03-09', qty: 0.4, rate: 100, unit: 'hour', staffId: ids.sam, exactHours: false });
+    assert.deepEqual(res.data, { total: 40, workedHours: 0.4, billedHours: null, exactHours: false });
+    assert.deepEqual(hours(legacy), [0.4, null, 0, 40]);
+  });
+
+  test('(ruling S3) a cancelled entry cannot have its exact hours switched; a staff or unit edit is allowed and its saved figures do not move', () => {
+    const e = staffHour(0.4).id;
+    run('serviceEntries.cancel', { id: e, billing: 'keep' }, { confirmed: ['billing'] });
+    assert.equal(entry(e).is_cancelled, 1);
+    const msg = 'This service entry is cancelled. Reinstate it to change whether its hours are billed exactly as worked.';
+    assert.deepEqual(run('serviceEntries.update', { id: e, exactHours: true }).errors, [{ code: 'cancelled-locked', message: msg, field: 'exactHours' }]);
+    assert.equal(run('serviceEntries.update', { id: e, qty: 0.5 }).errors[0].code, 'cancelled-locked');
+    assert.deepEqual(hours(e), [0.4, 1, 0, 100]);
+    assert.equal(run('serviceEntries.update', { id: e, staffId: ids.tess, qty: 0.4, rate: 100, unit: 'hour', exactHours: false, description: 'kept' }).ok, true,
+      'another staff member, and every figure sent back as stored, are allowed');
+    const off = run('serviceEntries.update', { id: e, staffId: null });
+    assert.equal(off.ok, true, 'everything but the figures stays editable, as before');
+    assert.equal(off.data.total, 100);
+    assert.deepEqual(hours(e), [0.4, 1, 0, 100], 'the cancelled entry\'s money does not move');
+    run('serviceEntries.update', { id: e, staffId: ids.sam });
+    run('serviceEntries.reinstate', { id: e });
+    assert.equal(run('serviceEntries.update', { id: e, exactHours: true }).ok, true);
+    assert.deepEqual(hours(e), [0.4, 0.4, 1, 40]);
+  });
+
+  test('serviceEntries.price answers what a save would store, without storing anything', () => {
+    const n = count('service_entries');
+    const q = run('serviceEntries.price', { staffId: ids.sam, qty: 0.4, unit: 'hour', rate: 100 }, { admin: false });
+    assert.deepEqual(q.data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false, kept: false });
+    assert.equal(run('serviceEntries.price', { staffId: ids.sam, qty: 2 }, { admin: false }).data.total, 180, 'the rate left out is the staff member\'s own');
+    assert.equal(count('service_entries'), n);
+    const e = staffHour(0.4).id;
+    const legacy = addEntry({ person_id: ids.sam, qty: 0.4, rate: 100, total_cost: 40 });
+    assert.deepEqual(run('serviceEntries.price', { id: legacy, staffId: ids.sam, qty: 0.4, rate: 100, unit: 'hour', exactHours: false }).data,
+      { total: 40, workedHours: 0.4, billedHours: null, exactHours: false, kept: true });
+    assert.deepEqual(run('serviceEntries.price', { id: legacy, qty: 0.5 }).data, { total: 100, workedHours: 0.5, billedHours: 1, exactHours: false, kept: false });
+    assert.deepEqual(run('serviceEntries.price', { id: e, exactHours: true }).data, { total: 40, workedHours: 0.4, billedHours: 0.4, exactHours: true, kept: false });
+    assert.equal(run('serviceEntries.price', { qty: -1 }).errors[0].code, 'negative');
+    assert.equal(run('serviceEntries.price', { id: 999 }).errors[0].code, 'not-found');
+    run('serviceEntries.cancel', { id: e, billing: 'keep' }, { confirmed: ['billing'] });
+    assert.equal(run('serviceEntries.price', { id: e, exactHours: true }).errors[0].code, 'cancelled-locked', 'the quote refuses what the save would');
+    assert.deepEqual(run('serviceEntries.price', { id: e, staffId: null }).data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false, kept: true },
+      'and a cancelled entry keeps its saved total and billed hours');
+    assert.equal(run('serviceEntries.price', { id: e, description: 'x' }).errors[0].code, 'unknown-field', 'it takes only what decides the price');
+  });
+
+  test('(D1) for the assistant the figures are JSON numbers, kept while contact details are hidden', async () => {
+    const res = await Commands.runExternal('serviceEntries.create', { description: 'x', staffId: ids.sam, unit: 'hour', qty: 0.4, rate: 100 }, { dryRun: true }, { admin: true });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.deepEqual(res.data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false });
+    const q = await Commands.runExternal('serviceEntries.price', { staffId: ids.sam, unit: 'hour', qty: 1.1, rate: 100 }, {}, { admin: false });
+    assert.deepEqual(q.data, { total: 200, workedHours: 1.1, billedHours: 2, exactHours: false, kept: false });
+    assert.equal(q.message, 'Price Service Entry: here is the answer.');
+  });
+});
+
 describe('every Grants and Service Entries change is logged; a refusal or a question is not', () => {
   test('one line per change, naming the actor, the command and the entity', () => {
     const asked = { actor: 'ai', confirmed: ['admin-decision'] };   // an outside caller's use of Admin Mode is put to a person

@@ -208,6 +208,7 @@
       <p>Not every charge on a project comes from a booking. A <strong>service entry</strong> is a separate billable line. Examples are technician time, sample prep and a per-unit charge. You log it without an instrument session (see <a href="service-entries.html">Service Entries</a>).</p>
       <p>The seven steps do not apply to a service entry. You type the quantity and the rate.</p>
       <p><code>charge = quantity × rate</code></p>
+      <p>One exception: staff time in hours. When the entry has a staff member and its unit is hour, the app bills it like the staff line of a booking. Any part of an hour is a whole hour, and the minimum is 1 hour: <code>charge = billed hours × rate</code>. For example, 0.4 hours at 100 is 100, and 1.1 hours at 100 is 200. A check box on the entry, <strong>Bill Exact Hours</strong>, bills the hours as worked instead. See <a href="service-entries.html#staff-hours">Service Entries</a>.</p>
       <p>The app applies no discount, no overhead and no tax to a service entry.</p>
       <p>A service entry counts toward the cost of a project in the same way as a booking. It has its own row on the <strong>Project Costs</strong> card of the project. Its charge adds to the total on that card.</p>
     </section>

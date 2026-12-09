@@ -1447,6 +1447,8 @@
         ccol('date', 'Date', 'text', (r) => r.date || '—'),
         ccol('qty', 'Qty', 'number', (r) => r.qty || 0),
         ccol('unit', 'Unit', 'text', (r) => r.unit || '—'),
+        // Issue #72: the hours a staff entry in hours was billed for (any part of an hour is a whole hour); blank otherwise.
+        ccol('billedHours', 'Billed Hours', 'number', (r) => (r.billed_hours == null ? '' : r.billed_hours)),
         ccol('cost', 'Total', 'money', (r) => r.countedCost)
       ]
     },
@@ -1855,7 +1857,7 @@
                 <td class="small">${r.person_name ? nameCell(r.person_name, r.person_retired) : '<span class="faint">—</span>'}</td>
                 <td class="small">${r.instrument_name ? nameCell(r.instrument_name, r.instrument_retired) : '<span class="faint">—</span>'}</td>
                 <td class="mono small faint">${esc(r.date || '—')}</td>
-                <td class="mono small" style="text-align:right">${esc(r.qty || 0)}</td>
+                <td class="mono small" style="text-align:right">${esc(r.qty || 0)}${global.Views.serviceHoursCell(r)}</td>
                 <td class="small">${esc(r.unit || '—')}</td>
                 <td class="mono small" style="text-align:right">${fmtMoney(r.countedCost)}</td>
                 <td style="text-align:right">

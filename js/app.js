@@ -5476,21 +5476,31 @@
       `<option value="${p.id}" ${selectedId === p.id ? 'selected' : ''}>${esc(p.title)}</option>`).join('');
   }
 
-  // Live total = qty * rate, and the Performing Staff select prefills Rate from that person's own
-  // rate whenever a different staff member is picked (people.rate — the simple, documented choice;
-  // see task notes for why a tier-resolved rate was not wired in here).
+  // The live total and "worked 0.4 h · billed 1 h" are serviceEntries.price's answer for exactly what Save would send
+  // (readServiceEntryForm), so the dialog keeps no copy of the hour rule (issue #72) or of when an edit re-bills: an
+  // edit that changes nothing that prices the entry shows the SAVED total, as the save keeps it. The Performing Staff
+  // select prefills Rate from that person's own rate whenever a different staff member is picked (people.rate).
   function recomputeServiceEntryTotal(m, prefix) {
-    const qty = Number((m.querySelector('#' + prefix + '-qty') || {}).value) || 0;
-    const rate = Number((m.querySelector('#' + prefix + '-rate') || {}).value) || 0;
-    const total = UI.round2(qty * rate);
+    const form = readServiceEntryForm(m, prefix);
+    const input = {};
+    ['staffId', 'qty', 'unit', 'rate', 'exactHours'].forEach((k) => { if (form[k] !== undefined) input[k] = form[k]; });
+    const saveBtn = m.querySelector('[data-act="se-edit-save"]');
+    if (saveBtn && saveBtn.dataset.id) input.id = Number(saveBtn.dataset.id);
+    const res = Commands.run('serviceEntries.price', input, { actor: 'ui', admin: UI.storage.getItem('admin-mode') === '1' });
     const el = m.querySelector('#' + prefix + '-total');
-    if (el) el.textContent = fmtMoney(total);
-    return total;
+    const hoursEl = m.querySelector('#' + prefix + '-hours');
+    if (el) el.textContent = res.ok ? fmtMoney(res.data.total) : '—';
+    if (hoursEl) hoursEl.textContent = res.ok ? UI.serviceHoursText(res.data.workedHours, res.data.billedHours, res.data.exactHours) : '';
+    return res.ok ? res.data.total : null;
   }
   function mountServiceEntryModal(m, prefix) {
     const staffEl = m.querySelector('#' + prefix + '-staff');
     const rateEl = m.querySelector('#' + prefix + '-rate');
     const qtyEl = m.querySelector('#' + prefix + '-qty');
+    const unitEl = m.querySelector('#' + prefix + '-unit');
+    const exactEl = m.querySelector('#' + prefix + '-exact');
+    if (unitEl) unitEl.addEventListener('change', () => recomputeServiceEntryTotal(m, prefix));
+    if (exactEl) exactEl.addEventListener('change', () => recomputeServiceEntryTotal(m, prefix));
     if (staffEl) staffEl.addEventListener('change', () => {
       // A cancelled entry's rate is locked (serviceEntries.update refuses a change), so picking
       // another staff member must not repaint it.
@@ -5499,13 +5509,23 @@
         rateEl.value = opt ? (opt.dataset.rate || 0) : 0;
         recomputeServiceEntryTotal(m, prefix);
       }
+      // Adding or removing the staff member decides the hour rule even when the rate is locked.
+      else recomputeServiceEntryTotal(m, prefix);
     });
     if (rateEl) rateEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
     if (qtyEl) qtyEl.addEventListener('input', () => recomputeServiceEntryTotal(m, prefix));
-    // The new dialog opens at quantity x rate. The edit dialog opens showing the STORED total —
-    // a legacy row can disagree with quantity x rate, and the command keeps it until one of them
-    // actually changes — and switches to the live figure only once the person edits one.
-    if (prefix === 'se') recomputeServiceEntryTotal(m, prefix);
+    // Both dialogs open with the command's answer: the edit dialog's is the STORED total (and stored billed hours)
+    // until something that prices the entry changes, because that is what a save would keep.
+    recomputeServiceEntryTotal(m, prefix);
+  }
+
+  // The per-entry opt-out of the any-part-of-an-hour rule (issue #72). Locked like the quantity and rate on a cancelled
+  // entry (S3), and then not sent.
+  function serviceExactHoursField(prefix, checked, locked) {
+    return `<div class="field">
+      <label class="row" style="gap:6px;align-items:center"><input type="checkbox" id="${prefix}-exact"${checked ? ' checked' : ''}${locked ? ' disabled' : ''} /> Bill Exact Hours</label>
+      <div class="hint">Staff time in hours is billed per hour or any part of an hour, like a booking (0.4 h worked bills 1 h). Tick this to bill the hours exactly as worked.</div>
+    </div>`;
   }
 
   // `projectId` prefills the project select — passed by the Project Costs card's own "+ Service
@@ -5537,7 +5557,8 @@
           ${vocabField({ category: 'SERVICE_UNIT', id: 'se-unit', label: 'Unit', selected: 'hour', placeholder: '-- Select Unit --' })}
           <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="se-rate" value="0" /></div>
         </div>
-        <div class="field"><label>Total</label><div class="mono font-medium" id="se-total">${fmtMoney(0)}</div></div>
+        ${serviceExactHoursField('se', false, false)}
+        <div class="field"><label>Total</label><div class="mono font-medium" id="se-total">${fmtMoney(0)}</div><div class="faint small" id="se-hours"></div></div>
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="close">Cancel</button>
@@ -5562,6 +5583,7 @@
     putDate(input, 'date', el('date'), true);
     if (el('qty') && !el('qty').disabled) input.qty = Number(val('qty')) || 0;
     if (el('rate') && !el('rate').disabled) input.rate = Number(val('rate')) || 0;
+    if (el('exact') && !el('exact').disabled) input.exactHours = !!el('exact').checked;
     return input;
   }
 
@@ -5601,8 +5623,9 @@
           ${vocabField({ category: 'SERVICE_UNIT', id: 'see-unit', label: 'Unit', selected: e.unit || '', placeholder: '-- Select Unit --' })}
           <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${esc(e.rate || 0)}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
-        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
-        <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div></div>
+        ${serviceExactHoursField('see', !!e.exact_hours, !!e.is_cancelled)}
+        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity, rate and exact hours are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
+        <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div><div class="faint small" id="see-hours">${esc(UI.serviceHoursText(e.qty, e.billed_hours, e.exact_hours))}</div></div>
       </div></div>
       <div class="foot">
         ${e.is_cancelled

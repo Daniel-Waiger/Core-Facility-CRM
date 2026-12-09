@@ -230,7 +230,9 @@
     is_cancelled INTEGER DEFAULT 0,
     cancelled_at TEXT DEFAULT '',
     billing_retained INTEGER DEFAULT 0,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    billed_hours REAL,
+    exact_hours INTEGER DEFAULT 0
   );
   CREATE TABLE IF NOT EXISTS project_outputs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -552,6 +554,12 @@
         CREATE INDEX IF NOT EXISTS ix_service_entries_project ON service_entries(project_id);
       `);
     } catch (_) {}
+    // Issue #72 (1.20.0): staff time on a service entry is billed like a booking's staff line, any part of an hour
+    // being a whole hour. billed_hours holds the hours the total was worked out from, next to qty (the hours worked);
+    // NULL means the entry was not billed by that rule (another unit, no staff member, or an entry saved before it,
+    // whose total stays as saved). exact_hours = 1 is the per-entry opt-out (bill the hours as worked).
+    try { db.exec('ALTER TABLE service_entries ADD COLUMN billed_hours REAL'); } catch (_) {}
+    try { db.exec('ALTER TABLE service_entries ADD COLUMN exact_hours INTEGER DEFAULT 0'); } catch (_) {}
 
     // One-time migration of the legacy overhead_internal/overhead_external app_config pair into
     // two default tiers, so an existing facility sees its old rates as named, editable tiers
@@ -3661,9 +3669,10 @@
     // is deliberately NOT priced off anyone's hourly rate — attributed to project 3 and to David
     // Kim (person id 6), already that project's Core Facility Support team member (see
     // project_people above).
-    run(`INSERT INTO service_entries (project_id, grant_id, person_id, date, description, qty, unit, rate, total_cost)
-         VALUES (?,?,?,?,?,?,?,?,?)`,
-      [1, 1, 8, day(-2), 'Retroactive image analysis support (Imaris batch reprocessing)', 2, 'hour', 80, 160]);
+    // Staff time in hours is billed by the any-part-of-an-hour rule (issue #72): 2 hours worked bill 2 hours.
+    run(`INSERT INTO service_entries (project_id, grant_id, person_id, date, description, qty, unit, rate, total_cost, billed_hours)
+         VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      [1, 1, 8, day(-2), 'Retroactive image analysis support (Imaris batch reprocessing)', 2, 'hour', 80, 160, 2]);
     run(`INSERT INTO service_entries (project_id, person_id, date, description, qty, unit, rate, total_cost)
          VALUES (?,?,?,?,?,?,?,?)`,
       [3, 6, day(-20), 'CUBIC-cleared islet sample preparation (per-sample fee)', 5, 'sample', 20, 100]);

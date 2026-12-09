@@ -368,6 +368,25 @@ describe('serviceEntries.update: an old record is editable', () => {
     ok('serviceEntries.update', Object.assign(stored(e), { description: 'C, edited' }));
     assert.equal(row('service_entries', e).total_cost, -2);
   });
+  // Issue #72: staff time in hours is billed per hour or any part of an hour. An entry saved before that rule (0.4 h of
+  // Sam's time at 100, billed 40, no billed hours stored) keeps its saved total on every edit that does not change what
+  // decides the price, and is billed by the rule once one of those changes.
+  test('(issue #72) a staff entry in hours saved before the hour rule keeps its total on an unrelated edit, every field sent back', () => {
+    const e = insert('INSERT INTO service_entries (person_id, date, description, qty, unit, rate, total_cost) VALUES (?,?,?,?,?,?,?)',
+      [ids.sam, '2026-03-05', 'Old staff time', 0.4, 'hour', 100, 40]);
+    const before = row('service_entries', e);
+    assert.equal(before.billed_hours, null);
+    const res = ok('serviceEntries.update', Object.assign(stored(e), { description: 'Old staff time, edited', exactHours: false, date: '2026-03-06', projectId: ids.liveProject }));
+    assert.deepEqual(row('service_entries', e), Object.assign({}, before, { description: 'Old staff time, edited', date: '2026-03-06', project_id: ids.liveProject }));
+    assert.deepEqual(res.data, { total: 40, workedHours: 0.4, billedHours: null, exactHours: false });
+    // one staff member for another is not a change of the price either
+    const tess = insert("INSERT INTO people (name, type, is_staff, rate) VALUES ('Tess','Facility Staff',1,120)");
+    ok('serviceEntries.update', Object.assign(stored(e), { staffId: tess }));
+    assert.deepEqual([row('service_entries', e).total_cost, row('service_entries', e).billed_hours], [40, null]);
+    // the quantity really changes: billed by the rule
+    ok('serviceEntries.update', { id: e, qty: 0.5 });
+    assert.deepEqual([row('service_entries', e).total_cost, row('service_entries', e).billed_hours], [100, 1]);
+  });
 });
 
 describe('grants.update: an old record is editable', () => {

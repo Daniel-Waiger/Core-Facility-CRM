@@ -617,7 +617,8 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.equal(await page.locator('.modal #see-qty').isDisabled(), true);
     assert.equal(await page.locator('.modal #see-rate').isDisabled(), true);
     assert.equal(await page.locator('.modal #see-desc').isDisabled(), false);
-    assert.equal(await page.textContent('.modal #see-locked-hint'), 'Quantity and rate are locked while this entry is cancelled. Reinstate it to change them.');
+    assert.equal(await page.locator('.modal #see-exact').isDisabled(), true, 'the exact-hours opt-out is locked with them (issue #72)');
+    assert.equal(await page.textContent('.modal #see-locked-hint'), 'Quantity, rate and exact hours are locked while this entry is cancelled. Reinstate it to change them.');
     assert.equal(await page.locator('.modal [data-act="se-cancel"]').count(), 0);
     assert.equal(await page.locator('.modal [data-act="se-reinstate"]').count(), 1);
 
@@ -630,6 +631,79 @@ describe('Grant and service entry dialogs save through the command layer', { ski
     assert.equal(await modalCount(), 0);
     const e = await entryByDesc('Cancelled one, renamed');
     assert.deepEqual([e.person_id, e.qty, e.rate, e.total_cost, e.is_cancelled, e.billing_retained], [sue, 2, 50, 100, 1, 1], 'money and cancellation are untouched');
+    assert.equal(e.billed_hours, null, 'adding a staff member to a cancelled entry does not bill it again');
+    assert.deepEqual(errors, []);
+  });
+
+  /* ------------------------------ Issue #72: staff hours billed like a booking ------------------------------ */
+
+  test('(issue #72) new entry: staff time in hours shows "worked 0.4 h · billed 1 h" live, from the command, and saves both figures', async () => {
+    const sue = await personId('Sue Staff');
+    await openProject(1);
+    await page.click('[data-act="add-service-entry"]');
+    await page.fill('.modal #se-desc', 'Staff hours 72');
+    await page.selectOption('.modal #se-staff', String(sue));
+    await page.selectOption('.modal #se-unit', 'hour');
+    await page.fill('.modal #se-rate', '100');
+    await page.fill('.modal #se-qty', '0.4');
+    assert.equal(await page.textContent('.modal #se-total'), '$100.00');
+    assert.equal(await page.textContent('.modal #se-hours'), 'worked 0.4 h · billed 1 h');
+    await page.fill('.modal #se-qty', '1.1');
+    assert.equal(await page.textContent('.modal #se-total'), '$200.00');
+    assert.equal(await page.textContent('.modal #se-hours'), 'worked 1.1 h · billed 2 h');
+    // The opt-out bills the hours as worked; a unit that is not hour, or no staff member, is quantity x rate with no hours line.
+    await page.check('.modal #se-exact');
+    assert.equal(await page.textContent('.modal #se-total'), '$110.00');
+    assert.equal(await page.textContent('.modal #se-hours'), 'worked 1.1 h · billed 1.1 h (exact)');
+    await page.uncheck('.modal #se-exact');
+    await page.selectOption('.modal #se-unit', 'sample');
+    assert.equal(await page.textContent('.modal #se-total'), '$110.00');
+    assert.equal(await page.textContent('.modal #se-hours'), '');
+    await page.selectOption('.modal #se-unit', 'hour');
+    await page.selectOption('.modal #se-staff', '');
+    await page.fill('.modal #se-rate', '100');
+    assert.equal(await page.textContent('.modal #se-total'), '$110.00');
+    assert.equal(await page.textContent('.modal #se-hours'), '');
+    await page.selectOption('.modal #se-staff', String(sue));
+    await page.fill('.modal #se-rate', '100');
+    await page.fill('.modal #se-qty', '0.4');
+    await page.click('.modal [data-act="se-save"]');
+    assert.equal(await lastToast(), 'Service entry saved');
+    const e = await entryByDesc('Staff hours 72');
+    assert.deepEqual([e.person_id, e.qty, e.unit, e.rate, e.billed_hours, e.exact_hours, e.total_cost], [sue, 0.4, 'hour', 100, 1, 0, 100]);
+    // The Project Costs card shows both figures under the quantity.
+    await openProject(1);
+    const cell = page.locator(`tr:has([data-act="edit-service-entry"][data-id="${e.id}"]) .service-hours`);
+    assert.equal(await cell.textContent(), 'worked 0.4 h · billed 1 h');
+    assert.deepEqual(errors, []);
+  });
+
+  test('(issue #72) edit entry: an entry saved before the rule keeps its total through an unrelated save; the opt-out and a new quantity bill it again', async () => {
+    const sue = await personId('Sue Staff');
+    const id = await makeEntry({ project_id: 1, person_id: sue, description: 'Old staff hours 72', qty: 0.4, rate: 100, total: 40 });
+    await openProject(1);
+    assert.equal(await page.locator(`tr:has([data-act="edit-service-entry"][data-id="${id}"]) .service-hours`).count(), 0, 'no billed hours are stored, so none are shown');
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.textContent('.modal #see-total'), '$40.00', 'the saved total, kept by the command');
+    assert.equal(await page.textContent('.modal #see-hours'), '');
+    await page.fill('.modal #see-desc', 'Old staff hours 72, renamed');
+    await page.click('.modal [data-act="se-edit-save"]');
+    assert.equal(await lastToast(), 'Service entry updated');
+    let e = await entryByDesc('Old staff hours 72, renamed');
+    assert.deepEqual([e.total_cost, e.billed_hours, e.exact_hours], [40, null, 0]);
+
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    await page.fill('.modal #see-qty', '0.5');
+    assert.equal(await page.textContent('.modal #see-total'), '$100.00');
+    assert.equal(await page.textContent('.modal #see-hours'), 'worked 0.5 h · billed 1 h');
+    await page.check('.modal #see-exact');
+    assert.equal(await page.textContent('.modal #see-total'), '$50.00');
+    await page.click('.modal [data-act="se-edit-save"]');
+    e = await entryByDesc('Old staff hours 72, renamed');
+    assert.deepEqual([e.qty, e.total_cost, e.billed_hours, e.exact_hours], [0.5, 50, 0.5, 1]);
+    await page.click(`[data-act="edit-service-entry"][data-id="${id}"]`);
+    assert.equal(await page.isChecked('.modal #see-exact'), true, 'the stored opt-out is shown');
+    assert.equal(await page.textContent('.modal #see-hours'), 'worked 0.5 h · billed 0.5 h (exact)');
     assert.deepEqual(errors, []);
   });
 
