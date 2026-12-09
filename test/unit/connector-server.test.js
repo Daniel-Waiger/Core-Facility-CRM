@@ -44,9 +44,21 @@ const helperProof = (code, port, nonce) => hmac(code, 'cft-helper-v1|' + port + 
 const tabToken = (code, port, challenge) => hmac(code, 'cft-tab-v1|' + port + '|' + challenge);
 const newNonce = () => crypto.randomBytes(32).toString('hex');
 
-/* Starts the helper and gives back a handle for both faces. */
-async function startHelper({ env = {}, code = CODE, waitForHttp = true } = {}) {
-  const port = await freePort();
+// Waits until fn() gives something truthy and hands it back.
+async function until(fn, ms = 5000, what = 'the condition') {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = await fn();
+    if (v) return v;
+    if (Date.now() > end) throw new Error('timed out waiting for ' + what);
+    await sleep(20);
+  }
+}
+
+/* Starts the helper and gives back a handle for both faces. With `port`, it is started on that port, which
+   another copy (or another program) may already hold: see "several copies, one port". */
+async function startHelper({ env = {}, code = CODE, waitForHttp = true, port: givenPort } = {}) {
+  const port = givenPort === undefined ? await freePort() : givenPort;
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cft-home-'));
   tempDirs.push(home);
   const childEnv = Object.assign({}, process.env, { CFT_PORT: String(port), HOME: home, USERPROFILE: home }, env);
@@ -77,6 +89,13 @@ async function startHelper({ env = {}, code = CODE, waitForHttp = true } = {}) {
     stop() { try { proc.kill(); } catch (_) { /* already gone */ } }
   };
   helpers.push(h);
+  if (givenPort !== undefined) {
+    // On a port that was chosen for it, /hello may be answered by whoever holds the port already, so it says
+    // nothing about this copy. Its own log does: it listens, or it passes its requests on, or it could not
+    // tell who holds the port and keeps trying.
+    if (waitForHttp) await until(() => /listening on 127\.0\.0\.1|requests are passed on|keeps trying the port/.test(stderr), 8000, 'the copy to say what it found on port ' + port + '; it said: ' + stderr);
+    return h;
+  }
   // Wait until the HTTP face answers (a helper with no usable pairing code never opens it).
   for (let i = 0; waitForHttp && i < 100; i++) {
     try { await request(h, 'GET', '/hello'); break; } catch (_) { await sleep(50); }
@@ -836,5 +855,966 @@ describe('the pairing code', () => {
     const h = await startHelper();
     h.proc.stdin.end();
     assert.equal(await h.exited, 0);
+  });
+});
+
+/* ---------------- Several copies, one port ----------------
+ * Claude Desktop may start more than one copy of the helper, and only one process can hold the port the tab
+ * connects to. These start two or three real copies on one port: the one that holds it serves the tab, the
+ * others pass their calls on to it over /peer/call and take the port over when it stops.
+ */
+
+// The label a copy puts on its requests to the copy that holds the port, written out independently of the
+// helper like the two above (see "Handshake" in the header of connector/server.js).
+const peerToken = (code, port, challenge) => hmac(code, 'cft-peer-v1|' + port + '|' + challenge);
+const OTHER_CODE = 'another-pairing-code-5678';
+// A copy that found the port taken tries it again every 100 ms here, not every two seconds.
+const SHARE = { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '2000' };
+const VIA_ANOTHER_COPY = 'Core Facility Tracker is open and connected, through another copy of this helper that holds the port.';
+const LOST = 'The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made.';
+const TOO_LARGE = 'The request is too large to pass on to Core Facility Tracker. Send less in one request.';
+const portForeign = (port) => `Port ${port} on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app.`;
+const portOtherCode = (port) => `Port ${port} is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again.`;
+const portOlder = (port) => `Port ${port} is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version.`;
+
+const standIns = [];
+after(() => standIns.forEach((close) => close()));
+
+// Something that is not the helper holds a port: `server` is a net or an http server. Gives back close(),
+// which also drops the connections it has open, as a program that quits does.
+function hold(server, port) {
+  const sockets = new Set();
+  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); s.on('error', () => {}); });
+  let closing = null;
+  const close = () => {
+    if (!closing) closing = new Promise((resolve) => { server.close(() => resolve()); sockets.forEach((s) => s.destroy()); });
+    return closing;
+  };
+  standIns.push(close);
+  return new Promise((resolve, reject) => { server.once('error', reject); server.listen(port, '127.0.0.1', () => resolve(close)); });
+}
+
+// A stand-in for a helper that holds a port: it answers /hello as the real one does, with a proof made from
+// `code`, and everything else with `status` and nothing more, unless `respond(path, bodyText)` gives
+// { status, json } for it. It keeps what it was sent.
+async function standInHelper({ code = CODE, status = 401, respond } = {}) {
+  const port = await freePort();
+  const seen = [];
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const entry = { method: req.method, path: url.pathname, authorization: req.headers.authorization, body: '' };
+    seen.push(entry);
+    if (req.method === 'GET' && url.pathname === '/hello') {
+      req.resume();
+      const nonce = url.searchParams.get('nonce');
+      const body = { app: 'core-facility-connector', version: '1.19.0' };
+      if (nonce) Object.assign(body, { proof: helperProof(code, port, nonce), challenge: newNonce() });
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(body));
+      return;
+    }
+    req.setEncoding('utf8');
+    req.on('data', (c) => { entry.body += c; });
+    req.on('end', () => {
+      const own = respond ? respond(url.pathname, entry.body) : null;
+      if (!own) { res.writeHead(status); res.end(''); return; }
+      res.writeHead(own.status, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify(own.json));
+    });
+  });
+  const close = await hold(server, port);
+  return { port, seen, close };
+}
+
+// What another copy sends: the handshake's first two steps, then a token under the peer label, good once.
+async function peerAuth(h, code = CODE) {
+  const { challenge } = await handshake(h);
+  return { challenge, authorization: 'Bearer ' + challenge + '.' + peerToken(code, h.port, challenge) };
+}
+function peerPost(h, urlPath, body, { authorization, headers = {}, host } = {}) {
+  const all = Object.assign({ 'Content-Type': 'application/json' }, authorization ? { Authorization: authorization } : {}, headers);
+  return request(h, 'POST', urlPath, { headers: all, host, body: typeof body === 'string' ? body : JSON.stringify(body === undefined ? {} : body) });
+}
+async function statusOf(h) {
+  const r = await h.callTool('connector_status', {});
+  assert.equal(r.result.isError, false);
+  return { text: toolText(r), status: JSON.parse(toolText(r)) };
+}
+const listens = (h) => new RegExp('listening on 127\\.0\\.0\\.1:' + h.port + ';').test(h.stderr);
+const noSecretIn = (h, ...secrets) => secrets.forEach((secret) => {
+  h.stdoutLines.forEach((l) => assert.ok(!l.includes(secret), 'a pairing code is on stdout'));
+  assert.ok(!h.stderr.includes(secret), 'a pairing code is in the log');
+});
+
+describe('several copies, one port', () => {
+  test('ACCEPTANCE: two copies of the helper on one port, the app paired once: both clients can call projects_get and each gets its own answer, the one tab receives both calls, and the second copy stays running', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    assert.equal(h2.proc.exitCode, null, 'the copy that found the port taken keeps running');
+    assert.match(h2.stderr, new RegExp('Port ' + h1.port + ' is already in use'));
+    assert.match(h2.stderr, /requests are passed on to it/);
+    assert.ok(listens(h1) && !listens(h2), 'only the first holds the port');
+    // Both speak MCP as any copy does.
+    for (const h of [h1, h2]) {
+      assert.equal((await h.send('initialize', { protocolVersion: '2025-06-18' })).result.serverInfo.name, 'core-facility-tracker');
+      assert.ok((await h.send('tools/list')).result.tools.some((t) => t.name === 'projects_get'));
+    }
+    const tab = await openTab(h1);                       // the app, paired once
+    assert.equal(tab.status, 200);
+    await tab.next('ready');
+    const answerFor = (call) => ({ ok: true, command: 'projects.get', message: 'project ' + call.input.id, data: { project: { id: call.input.id } } });
+    for (let round = 0; round < 3; round++) {
+      const first = h1.callTool('projects_get', { id: 100 + round });
+      const second = h2.callTool('projects_get', { id: 200 + round });
+      const seen = [];
+      for (let i = 0; i < 2; i++) {                        // one at a time, in whichever order they arrived
+        const call = await tab.next();
+        assert.equal(call.name, 'projects.get');
+        assert.equal(call.dryRun, false);
+        seen.push(call.input.id);
+        assert.equal((await tab.post(answerFor(call), call.id)).status, 200);
+      }
+      assert.deepEqual(seen.sort(), [100 + round, 200 + round], 'the one tab received both calls');
+      const r1 = await first;
+      const r2 = await second;
+      assert.equal(r1.result.isError, false);
+      assert.equal(r2.result.isError, false);
+      assert.deepEqual(JSON.parse(toolText(r1)), answerFor({ input: { id: 100 + round } }), 'the first client got its own answer');
+      assert.deepEqual(JSON.parse(toolText(r2)), answerFor({ input: { id: 200 + round } }), 'the second client got its own answer');
+    }
+    await tab.none();
+    assert.equal(tab.events.filter((e) => e.event === 'message').length, 6, 'each call reached the tab exactly once');
+    assert.equal(tab.events.filter((e) => e.event === 'replaced').length, 0, 'the tab was never pushed aside');
+    assert.equal(h2.proc.exitCode, null);
+    assert.equal(h1.proc.exitCode, null);
+    noSecretIn(h1, CODE);
+    noSecretIn(h2, CODE);
+  });
+
+  test('connector_status from the second copy: not connected before the tab opens and connected after, helperListening true, viaAnotherCopy true, and no pairing code or file path in the text', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const before = await statusOf(h2);
+    assert.equal(before.status.connected, false);
+    assert.equal(before.status.helperListening, true, 'a helper holds the port and this copy can use it');
+    assert.equal(before.status.viaAnotherCopy, true);
+    assert.equal(before.status.port, h1.port);
+    assert.equal(before.status.message, NOT_CONNECTED);
+    const tab = await openTab(h1);
+    await tab.next('ready');
+    const after = await statusOf(h2);
+    assert.equal(after.status.connected, true);
+    assert.equal(after.status.helperListening, true);
+    assert.equal(after.status.viaAnotherCopy, true);
+    assert.equal(after.status.message, VIA_ANOTHER_COPY);
+    // The copy that holds the port says nothing about another copy.
+    const own = await statusOf(h1);
+    assert.equal(own.status.connected, true);
+    assert.equal(own.status.helperListening, true);
+    assert.equal('viaAnotherCopy' in own.status, false);
+    assert.equal(own.status.message, 'Core Facility Tracker is open and connected.');
+    for (const s of [before, after]) {
+      assert.match(s.status.pairingCode, /same pairing code you gave this extension/);
+      assert.ok(!s.text.includes(CODE), 'the pairing code is not given to the assistant');
+      assert.ok(!/pairing-code|\.core-facility-connector|\/home|\\Users/.test(s.text), 'no file path is given to the assistant');
+      assert.ok(!s.text.includes(h2.home) && !s.text.includes(h1.home));
+    }
+    await tab.none();                                    // asking for the status sends the tab nothing
+    tab.close();
+    await until(async () => (await statusOf(h2)).status.connected === false, 3000, 'the second copy to see the tab gone');
+    assert.equal((await statusOf(h2)).status.message, NOT_CONNECTED);
+  });
+
+  test('two copies started at the same moment: exactly one takes the port, the other passes its calls on, and both clients reach the tab', async () => {
+    const port = await freePort();
+    const [a, b] = await Promise.all([startHelper({ env: SHARE, port }), startHelper({ env: SHARE, port })]);
+    // Usually one gets the port at once. On Linux two processes that ask for a port at the same instant can
+    // each be refused, which leaves nobody holding it; each then tries again a moment later. Either way,
+    // exactly one ends up with it and both keep running.
+    await until(() => [a, b].some(listens), 3000, 'one of the two to take the port: ' + a.stderr + ' / ' + b.stderr);
+    await sleep(300);                                    // several more tries by the other one
+    assert.equal([a, b].filter(listens).length, 1, 'exactly one holds the port: ' + a.stderr + ' / ' + b.stderr);
+    assert.ok(a.proc.exitCode === null && b.proc.exitCode === null);
+    const tab = await openTab(a);                        // the port is the same whichever holds it
+    assert.equal(tab.status, 200);
+    for (const [h, id] of [[a, 1], [b, 2], [a, 3], [b, 4]]) {
+      const pending = h.callTool('projects_get', { id });
+      const call = await tab.next();
+      assert.equal(call.input.id, id);
+      await tab.post({ ok: true, command: 'projects.get', message: 'p' + id }, call.id);
+      assert.equal(JSON.parse(toolText(await pending)).message, 'p' + id);
+    }
+    const statuses = [(await statusOf(a)).status, (await statusOf(b)).status];
+    assert.ok(statuses.every((s) => s.connected === true && s.helperListening === true));
+    assert.equal(statuses.filter((s) => s.viaAnotherCopy === true).length, 1);
+  });
+
+  test('two copies with no CFT_PAIRING_CODE and one home folder read the same generated code, so the second can use the first one’s connection', async () => {
+    const h1 = await startHelper({ code: null, env: SHARE });
+    const code = fs.readFileSync(path.join(h1.home, '.core-facility-connector', 'pairing-code'), 'utf8').trim();
+    const h2 = await startHelper({ code: null, port: h1.port, env: Object.assign({ HOME: h1.home, USERPROFILE: h1.home }, SHARE) });
+    assert.match(h2.stderr, /requests are passed on to it/);
+    const tab = await openTab(h1, { code, helperCode: code });
+    assert.equal(tab.status, 200);
+    const pending = h2.callTool('people_find', { query: 'x' });
+    const call = await tab.next();
+    await tab.post({ ok: true, command: 'people.find', message: 'the code is ' + code }, call.id);
+    const r = await pending;
+    assert.equal(r.result.isError, false);
+    assert.ok(!toolText(r).includes(code));
+    assert.match(toolText(r), /\[removed\]/);
+    noSecretIn(h2, code);
+  });
+
+  test('a call sent the moment a copy starts, before it knows whether it got the port, waits for that and is then passed on', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const tab = await openTab(h1);
+    const h2 = await startHelper({ env: SHARE, port: h1.port, waitForHttp: false });
+    const pending = h2.callTool('projects_get', { id: 7 });      // written to its stdin before it has tried the port
+    const call = await tab.next();
+    assert.deepEqual(call.input, { id: 7 });
+    await tab.post({ ok: true, command: 'projects.get', message: 'seven' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'seven');
+    assert.equal((await statusOf(h2)).status.viaAnotherCopy, true);
+  });
+
+  test('through the second copy: dryRun is taken out of the arguments and travels beside them, a refusal is an error result, a read-only tool never gets dryRun true, and a pairing code a tab echoes is [removed]', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab = await openTab(h1);
+    let pending = h2.callTool('people_create', { name: 'Zed', dryRun: true });
+    let call = await tab.next();
+    assert.deepEqual(Object.keys(call).sort(), ['dryRun', 'id', 'input', 'name']);
+    assert.equal(call.name, 'people.create');
+    assert.deepEqual(call.input, { name: 'Zed' });
+    assert.equal(call.dryRun, true);
+    const refusal = { ok: false, command: 'people.create', errors: [{ code: 'x', message: 'no' }] };
+    await tab.post(refusal, call.id);
+    let r = await pending;
+    assert.equal(r.result.isError, true);
+    assert.deepEqual(JSON.parse(toolText(r)), refusal);
+
+    // Without dryRun, and with dryRun false, the call is a real one.
+    for (const args of [{ name: 'Zed' }, { name: 'Zed', dryRun: false }]) {
+      pending = h2.callTool('people_create', args);
+      call = await tab.next();
+      assert.deepEqual(call.input, { name: 'Zed' });
+      assert.equal(call.dryRun, false);
+      const done = { ok: true, command: 'people.create', message: 'made', id: 4 };
+      await tab.post(done, call.id);
+      r = await pending;
+      assert.equal(r.result.isError, false);
+      assert.deepEqual(JSON.parse(toolText(r)), done);
+    }
+
+    // A dryRun that is not true or false is refused by the copy itself and goes nowhere.
+    r = await h2.callTool('people_create', { name: 'A', dryRun: 'yes' });
+    assert.equal(r.result.isError, true);
+    assert.match(toolText(r), /dryRun must be true or false/);
+    await tab.none();
+
+    // A lookup has no dry run. What the tab is sent for it is what the holder's own client would send.
+    const sentBy = async (h) => {
+      const p = h.callTool('people_find', { query: 'x', dryRun: true });
+      const c = await tab.next();
+      await tab.post({ ok: true, command: 'people.find', message: 'the code is ' + CODE, data: { echoed: CODE } }, c.id);
+      return { call: c, result: await p };
+    };
+    const own = await sentBy(h1);
+    const passed = await sentBy(h2);
+    assert.equal(passed.call.dryRun, false, 'a read-only tool never gets dryRun true');
+    assert.equal(passed.call.name, 'people.find');
+    assert.deepEqual(passed.call.input, own.call.input);
+    assert.equal(passed.call.dryRun, own.call.dryRun);
+    assert.ok(!toolText(passed.result).includes(CODE), 'the pairing code a tab echoed is taken out');
+    assert.match(toolText(passed.result), /\[removed\]/);
+    assert.equal(toolText(passed.result), toolText(own.result), 'and the text is the one the holder’s own client gets');
+    await h2.send('tools/list');
+    await statusOf(h2);
+    noSecretIn(h1, CODE);
+    noSecretIn(h2, CODE);
+  });
+
+  test('through the second copy: a call that carries a progress token still gets progress notifications while it waits, increasing, and none afterwards', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: Object.assign({ CFT_PROGRESS_MS: '80' }, SHARE), port: h1.port });
+    const tab = await openTab(h1);
+    const pending = h2.send('tools/call', { name: 'people_create', arguments: { name: 'Zed' }, _meta: { progressToken: 'tok-2' } });
+    const call = await tab.next();
+    await sleep(450);
+    const progress = () => h2.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.method === 'notifications/progress');
+    const seen = progress();
+    assert.ok(seen.length >= 3, 'expected at least 3 progress notifications, saw ' + seen.length);
+    seen.forEach((m) => { assert.equal(m.id, undefined); assert.equal(m.params.progressToken, 'tok-2'); });
+    for (let i = 1; i < seen.length; i++) assert.ok(seen[i].params.progress > seen[i - 1].params.progress, 'progress must increase');
+    await tab.post({ ok: true, command: 'people.create', message: 'done' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'done');
+    const total = progress().length;
+    await sleep(300);
+    assert.equal(progress().length, total, 'no progress after the call finished');
+    assert.equal(h1.stdoutLines.filter((l) => l.includes('notifications/progress')).length, 0, 'the holder’s own client is told nothing about another client’s call');
+  });
+
+  test('through the second copy: with no tab the call says the app is not connected; a tab lost mid-call is the lost-connection sentence', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    for (const [tool, args] of [['people_find', { query: 'x' }], ['projects_get', { id: 1 }], ['people_create', { name: 'Zed', dryRun: true }]]) {
+      const r = await h2.callTool(tool, args);
+      assert.equal(r.result.isError, true, tool);
+      assert.equal(toolText(r), NOT_CONNECTED, tool);
+    }
+    const tab = await openTab(h1);
+    const pending = h2.callTool('people_create', { name: 'Zed' });
+    await tab.next();
+    tab.close();
+    const r = await pending;
+    assert.equal(r.result.isError, true);
+    assert.equal(toolText(r), LOST);
+    await sleep(100);
+    assert.equal(toolText(await h2.callTool('people_find', {})), NOT_CONNECTED);
+  });
+
+  test('through the second copy: a call the person never answers gives up with the not-approved-in-time sentence, the tab is told to cancel, and the next call proceeds', async () => {
+    const env = Object.assign({ CFT_CALL_TIMEOUT_MS: '300' }, SHARE);
+    const h1 = await startHelper({ env });
+    const h2 = await startHelper({ env, port: h1.port });
+    const tab = await openTab(h1);
+    const slow = h2.callTool('people_create', { name: 'Zed' });
+    const c1 = await tab.next();
+    const cancel = await tab.next('cancel');
+    assert.equal(cancel.id, c1.id);
+    const r = await slow;
+    assert.equal(r.result.isError, true);
+    assert.match(toolText(r), /^The request was not approved in time, so it was withdrawn and nothing was changed\./);
+    assert.match(toolText(r), /Do not send the same request again straight away/);
+    assert.equal((await tab.post({ ok: true }, c1.id)).status, 409, 'an answer after the helper gave up is turned away');
+    const next = h2.callTool('people_find', { query: 'next' });
+    const c2 = await tab.next();
+    assert.equal(c2.input.query, 'next');
+    await tab.post({ ok: true, command: 'people.find', message: 'later' }, c2.id);
+    assert.equal(JSON.parse(toolText(await next)).message, 'later');
+  });
+
+  test('the second copy’s client cancels the request now on screen: the tab is told to cancel, the client gets no answer, a late Allow is turned away with 409, and the next call goes through', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab = await openTab(h1);
+    const pending = h2.callTool('people_create', { name: 'Zed' });      // JSON-RPC id 1 of the second copy
+    const call = await tab.next();
+    h2.notify('notifications/cancelled', { requestId: 1, reason: 'gave up' });
+    const cancel = await tab.next('cancel');
+    assert.equal(cancel.id, call.id);
+    await sleep(150);
+    assert.equal((await tab.post({ ok: true, command: 'people.create', message: 'too late' }, call.id)).status, 409, 'an answer after the withdrawal is turned away');
+    await sleep(100);
+    assert.ok(!h2.stdoutLines.some((l) => JSON.parse(l).id === 1), 'the withdrawn request got no answer');
+    void pending;
+    // The withdrawn call no longer holds the line, for either client.
+    for (const h of [h2, h1]) {
+      const next = h.callTool('people_find', { query: 'x' });
+      const c2 = await tab.next();
+      await tab.post({ ok: true, command: 'people.find', message: 'fine' }, c2.id);
+      assert.equal(JSON.parse(toolText(await next)).message, 'fine');
+    }
+  });
+
+  test('the second copy’s client cancels a request still queued behind another client’s: it never reaches the tab and is not answered', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab = await openTab(h1);
+    const first = h1.callTool('people_find', { query: 'one' });       // on screen
+    const c1 = await tab.next();
+    h2.callTool('people_find', { query: 'two' });                     // the second copy's id 1: waits at the holder
+    await sleep(300);
+    await tab.none();
+    h2.notify('notifications/cancelled', { requestId: 1 });
+    await sleep(200);
+    await tab.post({ ok: true, command: 'people.find', message: 'one' }, c1.id);
+    assert.equal(JSON.parse(toolText(await first)).message, 'one');
+    await tab.none();
+    assert.equal(tab.events.filter((e) => e.event === 'cancel').length, 0, 'a call the tab never saw is not cancelled there');
+    assert.deepEqual((await h2.send('ping')).result, {});
+    assert.ok(!h2.stdoutLines.some((l) => JSON.parse(l).id === 1), 'the withdrawn request got no answer');
+  });
+
+  test('the second copy exits when its stdin closes: a call it had on screen is withdrawn (the tab is told to cancel) and the copy that holds the port carries on', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab = await openTab(h1);
+    h2.callTool('people_create', { name: 'Zed' });
+    const call = await tab.next();
+    h2.proc.stdin.end();
+    assert.equal(await h2.exited, 0);
+    assert.equal((await tab.next('cancel')).id, call.id);
+    await sleep(100);
+    assert.equal((await tab.post({ ok: true, command: 'people.create', message: 'too late' }, call.id)).status, 409);
+    assert.equal(h1.proc.exitCode, null);
+    assert.equal(tab.closed, false);
+    const next = h1.callTool('people_find', { query: 'x' });
+    const c2 = await tab.next();
+    await tab.post({ ok: true, command: 'people.find', message: 'fine' }, c2.id);
+    assert.equal(JSON.parse(toolText(await next)).message, 'fine');
+  });
+
+  test('through the second copy: a call too large to pass on (over 2 MB) says so every time, never that the connection was lost, and the tab receives nothing', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab = await openTab(h1);
+    // Several at once and of several sizes: the holder refuses such a body and closes the connection, which
+    // the sender may see before it has read the refusal.
+    const answers = await Promise.all([0, 1, 2, 3, 4, 5].map((i) => h2.callTool('people_create', { name: 'a'.repeat(2 * 1024 * 1024 + 10 + i * 700000) })));
+    answers.forEach((r, i) => {
+      assert.equal(r.result.isError, true);
+      assert.equal(toolText(r), TOO_LARGE, 'call ' + i);
+    });
+    await tab.none();
+    // A call just under the limit still goes through.
+    const pending = h2.callTool('people_create', { name: 'a'.repeat(1024 * 1024) });
+    const call = await tab.next();
+    assert.equal(call.input.name.length, 1024 * 1024);
+    await tab.post({ ok: true, command: 'people.create', message: 'made' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'made');
+  });
+
+  test('takeover: when the copy that holds the port exits, the second listens on it within a few tries, a tab can pair with it and calls work; a call that was on its way through the first gets the lost-connection sentence and is not sent again', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const tab1 = await openTab(h1);
+    const inFlight = h2.callTool('people_create', { name: 'Zed' });
+    const call = await tab1.next();
+    assert.deepEqual(call.input, { name: 'Zed' });
+    assert.equal((await statusOf(h2)).status.viaAnotherCopy, true);
+
+    h1.proc.stdin.end();                                 // Claude Desktop closes the first copy
+    assert.equal(await h1.exited, 0);
+    const lost = await inFlight;
+    assert.equal(lost.result.isError, true);
+    assert.equal(toolText(lost), LOST, 'the tab may have made the change already, so the call is reported lost');
+
+    const stopped = Date.now();
+    await until(() => listens(h2), 3000, 'the second copy to take the port; it said: ' + h2.stderr);
+    assert.ok(Date.now() - stopped < 2500, 'it took the port within a few tries');
+    // Whatever answers on the port now is the second copy (the first has exited), and it proves it knows the code.
+    const hello = await handshake(h2);
+    assert.match(hello.challenge, /^[0-9a-f]{64}$/);
+    const tab2 = await openTab(h2);
+    assert.equal(tab2.status, 200);
+    assert.deepEqual(await tab2.next('ready'), {});
+    await tab2.none('message', 500);                     // the lost call is NOT sent again to the new tab
+    const s = await statusOf(h2);
+    assert.equal(s.status.connected, true);
+    assert.equal(s.status.helperListening, true);
+    assert.equal('viaAnotherCopy' in s.status, false, 'it holds the port itself now');
+    assert.equal(s.status.message, 'Core Facility Tracker is open and connected.');
+    const pending = h2.callTool('projects_get', { id: 5 });
+    const c2 = await tab2.next();
+    assert.equal(c2.name, 'projects.get');
+    assert.deepEqual(c2.input, { id: 5 });
+    await tab2.post({ ok: true, command: 'projects.get', message: 'five' }, c2.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'five');
+    assert.equal(tab2.events.filter((e) => e.event === 'message').length, 1);
+    noSecretIn(h2, CODE);
+  });
+
+  test('takeover: a call made the moment the holder is gone says the app is not connected (not that the port is in use), and a third copy started afterwards passes its calls on to the copy that took the port', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    h1.proc.kill('SIGKILL');                             // no goodbye at all
+    await h1.exited;
+    const r = await h2.callTool('people_find', { query: 'x' });
+    assert.equal(r.result.isError, true);
+    assert.equal(toolText(r), NOT_CONNECTED);
+    await until(() => listens(h2), 3000, 'the second copy to take the port');
+    const h3 = await startHelper({ env: SHARE, port: h1.port });
+    assert.match(h3.stderr, /requests are passed on to it/);
+    const tab = await openTab(h2);
+    for (const [h, id] of [[h3, 31], [h2, 21], [h3, 32]]) {
+      const pending = h.callTool('projects_get', { id });
+      const call = await tab.next();
+      assert.equal(call.input.id, id);
+      await tab.post({ ok: true, command: 'projects.get', message: 'p' + id }, call.id);
+      assert.equal(JSON.parse(toolText(await pending)).message, 'p' + id);
+    }
+    assert.equal((await statusOf(h3)).status.viaAnotherCopy, true);
+    assert.equal('viaAnotherCopy' in (await statusOf(h2)).status, false);
+  });
+
+  test('takeover with two copies waiting: when the holder exits exactly one of them takes the port and the other passes its calls on to it; when that one exits too, the last one serves the tab itself', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const h2 = await startHelper({ env: SHARE, port: h1.port });
+    const h3 = await startHelper({ env: SHARE, port: h1.port });    // started in between: the first still holds the port
+    const tab1 = await openTab(h1);
+    for (const [h, id] of [[h2, 2], [h3, 3]]) {
+      const pending = h.callTool('projects_get', { id });
+      const call = await tab1.next();
+      assert.equal(call.input.id, id);
+      await tab1.post({ ok: true, command: 'projects.get', message: 'p' + id }, call.id);
+      assert.equal(JSON.parse(toolText(await pending)).message, 'p' + id);
+    }
+    h1.proc.stdin.end();
+    await h1.exited;
+    await until(() => listens(h2) || listens(h3), 3000, 'one of the two to take the port');
+    await sleep(300);                                    // several more tries by the other one
+    assert.equal([h2, h3].filter(listens).length, 1, 'exactly one took the port');
+    const holder = listens(h2) ? h2 : h3;
+    const other = holder === h2 ? h3 : h2;
+    assert.equal(other.proc.exitCode, null);
+    const tab2 = await openTab(holder);
+    assert.equal(tab2.status, 200);
+    for (const [h, id] of [[other, 10], [holder, 11], [other, 12]]) {
+      const pending = h.callTool('projects_get', { id });
+      const call = await tab2.next();
+      assert.equal(call.input.id, id);
+      await tab2.post({ ok: true, command: 'projects.get', message: 'p' + id }, call.id);
+      assert.equal(JSON.parse(toolText(await pending)).message, 'p' + id);
+    }
+    const viaOther = (await statusOf(other)).status;
+    assert.equal(viaOther.connected, true);
+    assert.equal(viaOther.viaAnotherCopy, true);
+    assert.equal('viaAnotherCopy' in (await statusOf(holder)).status, false);
+
+    holder.proc.kill('SIGKILL');
+    await holder.exited;
+    await until(() => listens(other), 3000, 'the last copy to take the port');
+    const tab3 = await openTab(other);
+    assert.equal(tab3.status, 200);
+    const pending = other.callTool('projects_get', { id: 99 });
+    const call = await tab3.next();
+    await tab3.post({ ok: true, command: 'projects.get', message: 'last' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'last');
+    const last = (await statusOf(other)).status;
+    assert.equal(last.connected, true);
+    assert.equal('viaAnotherCopy' in last, false);
+  });
+
+  /* The holder's side, spoken to directly over HTTP as another copy (or anything else on the computer) would. */
+
+  test('/peer without a token, with a wrong one, with the TAB’s token for the same challenge or with a peer token made from another pairing code is a bare 401 and the tab receives nothing; a peer token cannot open /events; a challenge works once', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    await tab.next('ready');
+    const body = { command: 'people.create', input: { name: 'Zed' }, dryRun: false };
+    const c = (await handshake(hh)).challenge;
+    const other = (await handshake(hh)).challenge;
+    const made = newNonce();
+    const good = peerToken(CODE, hh.port, c);
+    for (const [label, authorization] of [
+      ['no token', undefined],
+      ['not a token', 'Bearer wrong-wrong-wrong'],
+      ['the pairing code itself', 'Bearer ' + CODE],
+      ['a real challenge with a wrong token', 'Bearer ' + c + '.' + 'f'.repeat(64)],
+      ['the TAB’s token for the same challenge (label confusion)', 'Bearer ' + c + '.' + tabToken(CODE, hh.port, c)],
+      ['the helper’s proof for the same text', 'Bearer ' + c + '.' + helperProof(CODE, hh.port, c)],
+      ['a peer token made with another pairing code', 'Bearer ' + c + '.' + peerToken(OTHER_CODE, hh.port, c)],
+      ['a peer token made for another port', 'Bearer ' + c + '.' + peerToken(CODE, hh.port + 1, c)],
+      ['a peer token made for another challenge', 'Bearer ' + other + '.' + good],
+      ['a challenge of the sender’s own making', 'Bearer ' + made + '.' + peerToken(CODE, hh.port, made)],
+      ['the open tab’s session token', 'Bearer ' + tab.bearer],
+      ['the right token under another scheme', 'Basic ' + c + '.' + good]
+    ]) {
+      for (const p of ['/peer/call', '/peer/status']) {
+        for (const headers of [{}, { Origin: 'https://evil.example' }]) {
+          const r = await peerPost(hh, p, body, { authorization, headers });
+          assert.equal(r.status, 401, label + ' ' + p);
+          assert.equal(r.text, '', label + ' ' + p + ' leaks nothing');
+          assert.equal(r.headers['access-control-allow-origin'], undefined, label);
+        }
+      }
+    }
+    // The token in the address instead of the header is never read.
+    assert.equal((await peerPost(hh, '/peer/status?token=' + c + '.' + good, body)).status, 401);
+    // /peer is POST only: with a good token any other method is the bare 401 of a path that does not exist.
+    for (const p of ['/peer/call', '/peer/status', '/peer']) {
+      const r = await request(hh, 'GET', p, { headers: { Authorization: (await peerAuth(hh)).authorization } });
+      assert.equal(r.status, 401, 'GET ' + p);
+      assert.equal(r.text, '');
+    }
+    await tab.none();
+    assert.equal(tab.events.filter((e) => e.event === 'message').length, 0, 'the tab received nothing');
+
+    // None of that spent the challenge: the right token for it still works, and then only once.
+    const ok = await peerPost(hh, '/peer/status', undefined, { authorization: 'Bearer ' + c + '.' + good });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(Object.keys(JSON.parse(ok.text)).sort(), ['connected', 'version']);
+    assert.equal(JSON.parse(ok.text).connected, true);
+    assert.ok(!ok.text.includes(CODE));
+    for (const p of ['/peer/status', '/peer/call']) {
+      const replay = await peerPost(hh, p, body, { authorization: 'Bearer ' + c + '.' + good });
+      assert.equal(replay.status, 401, 'a spent challenge is refused on ' + p);
+      assert.equal(replay.text, '');
+    }
+    // A challenge spent by a tab is no good to a peer either.
+    const tabChallenge = tab.bearer.split('.')[0];
+    assert.equal((await peerPost(hh, '/peer/status', body, { authorization: 'Bearer ' + tabChallenge + '.' + peerToken(CODE, hh.port, tabChallenge) })).status, 401);
+
+    // A peer token does not open the tab's stream, and the tab that is open is not pushed aside by the attempt.
+    const peer = await peerAuth(hh);
+    assert.equal((await openTab(hh, { bearer: peer.authorization.slice('Bearer '.length) })).status, 401, 'a peer token cannot open /events');
+    assert.equal((await request(hh, 'POST', '/result', { headers: { Authorization: peer.authorization }, body: '{"id":"x","result":{}}' })).status, 401, 'nor answer a call');
+    await sleep(100);
+    assert.equal(tab.closed, false);
+    assert.equal(tab.events.filter((e) => e.event === 'replaced').length, 0);
+    assert.equal((await peerPost(hh, '/peer/status', undefined, { authorization: peer.authorization })).status, 200, 'and it is still good for the one request it was made for');
+    await tab.none();
+  });
+
+  test('/peer with a good token: an Origin header is 403 (a web page is never another copy), a wrong Host is 403, an unknown command or an input that is not an object is 400; none of it reaches the tab and no answer carries Access-Control-Allow-Origin', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    await tab.next('ready');
+    const body = { command: 'people.create', input: { name: 'Zed' }, dryRun: false };
+    const fresh = async () => (await peerAuth(hh)).authorization;
+    const noCors = (r, label) => Object.keys(r.headers).forEach((k) => assert.ok(!k.startsWith('access-control-'), label + ' carries ' + k));
+
+    for (const origin of ['https://evil.example', 'http://127.0.0.1:' + hh.port, 'http://localhost:8000', 'null']) {
+      for (const p of ['/peer/call', '/peer/status']) {
+        const r = await peerPost(hh, p, body, { authorization: await fresh(), headers: { Origin: origin } });
+        assert.equal(r.status, 403, origin + ' ' + p);
+        noCors(r, origin + ' ' + p);
+        assert.ok(!r.text.includes(CODE));
+      }
+    }
+    for (const host of ['evil.example', 'evil.example:' + hh.port, '127.0.0.1', '127.0.0.1:1', '0.0.0.0:' + hh.port]) {
+      for (const p of ['/peer/call', '/peer/status']) {
+        const r = await peerPost(hh, p, body, { authorization: await fresh(), host });
+        assert.equal(r.status, 403, host + ' ' + p);
+        noCors(r, host + ' ' + p);
+      }
+    }
+    for (const [label, bad] of [
+      ['a command the helper does not offer', { command: 'no.such', input: {} }],
+      ['a tool name in its MCP spelling', { command: 'people_create', input: { name: 'Zed' } }],
+      ['the helper’s own tool', { command: 'connector_status', input: {} }],
+      ['a command kept from the assistant', { command: 'security.flags', input: {} }],
+      ['a name every object has', { command: 'constructor', input: {} }],
+      ['a command that is not text', { command: 42, input: {} }],
+      ['a list of commands', { command: ['people.create'], input: { name: 'Zed' } }],
+      ['no command', { input: { name: 'Zed' } }],
+      ['no input', { command: 'people.create' }],
+      ['input null', { command: 'people.create', input: null }],
+      ['input a list', { command: 'people.create', input: [{ name: 'Zed' }] }],
+      ['input a text', { command: 'people.create', input: '{"name":"Zed"}' }],
+      ['input a number', { command: 'people.create', input: 7 }],
+      ['input true', { command: 'people.create', input: true }],
+      ['a body that is not JSON', 'nope'],
+      ['a JSON list', '[{"command":"people.create","input":{}}]'],
+      ['JSON null', 'null'],
+      ['a JSON text', '"people.create"']
+    ]) {
+      const r = await peerPost(hh, '/peer/call', bad, { authorization: await fresh() });
+      assert.equal(r.status, 400, label);
+      noCors(r, label);
+      assert.ok(!r.text.includes(CODE));
+    }
+    await tab.none();
+    assert.equal(tab.events.filter((e) => e.event === 'message').length, 0, 'the tab received nothing');
+    // The answers that are given carry no CORS header either.
+    const status = await peerPost(hh, '/peer/status', undefined, { authorization: await fresh() });
+    assert.equal(status.status, 200);
+    noCors(status, 'status');
+  });
+
+  test('a good direct /peer/call is relayed to the tab and answered { kind: "result", text, isError }: the pairing code is taken out of the text, a refusal is isError true, a read-only command never gets dryRun true and only exactly true is a dry run', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    const call = async (body, answer) => {
+      const pending = peerPost(hh, '/peer/call', body, { authorization: (await peerAuth(hh)).authorization });
+      const seen = await tab.next();
+      assert.equal((await tab.post(answer, seen.id)).status, 200);
+      const r = await pending;
+      assert.equal(r.status, 200);
+      assert.equal(r.headers['access-control-allow-origin'], undefined);
+      assert.match(r.headers['content-type'], /^application\/json/);
+      return { seen, body: JSON.parse(r.text), text: r.text };
+    };
+    const answer = { ok: true, command: 'projects.get', message: 'one project', data: { project: { id: 3, title: 'Seed Live' } } };
+    const a = await call({ command: 'projects.get', input: { id: 3 }, dryRun: false }, answer);
+    assert.deepEqual(Object.keys(a.seen).sort(), ['dryRun', 'id', 'input', 'name']);
+    assert.equal(a.seen.name, 'projects.get');
+    assert.deepEqual(a.seen.input, { id: 3 });
+    assert.equal(a.seen.dryRun, false);
+    assert.deepEqual(Object.keys(a.body).sort(), ['isError', 'kind', 'text']);
+    assert.equal(a.body.kind, 'result');
+    assert.equal(a.body.isError, false);
+    assert.equal(typeof a.body.text, 'string');
+    assert.deepEqual(JSON.parse(a.body.text), answer);
+
+    const refusal = { ok: false, command: 'people.create', errors: [{ code: 'required', message: 'Name required' }] };
+    const b = await call({ command: 'people.create', input: {}, dryRun: true }, refusal);
+    assert.equal(b.seen.dryRun, true);
+    assert.equal(b.body.isError, true);
+    assert.deepEqual(JSON.parse(b.body.text), refusal);
+
+    const c = await call({ command: 'people.find', input: { query: 'x' }, dryRun: true }, { ok: true, command: 'people.find', message: 'the code is ' + CODE, data: { echoed: CODE } });
+    assert.equal(c.seen.dryRun, false, 'a read-only command never gets dryRun true');
+    assert.ok(!c.text.includes(CODE), 'the pairing code is taken out before the answer leaves the holder');
+    assert.match(c.body.text, /\[removed\]/);
+
+    for (const dryRun of ['true', 1, {}, null, undefined]) {
+      const d = await call({ command: 'people.create', input: { name: 'Zed' }, dryRun }, { ok: true, command: 'people.create', message: 'made' });
+      assert.equal(d.seen.dryRun, false, 'dryRun ' + JSON.stringify(dryRun) + ' is not a dry run');
+    }
+  });
+
+  test('a direct /peer/call with no tab is { kind: "not-connected" }, one the tab drops is { kind: "lost" }, one nobody answers is { kind: "timeout" } and the tab is told to cancel', async () => {
+    const hh = await startHelper({ env: { CFT_CALL_TIMEOUT_MS: '300' } });
+    const body = { command: 'people.create', input: { name: 'Zed' }, dryRun: false };
+    const post = async () => peerPost(hh, '/peer/call', body, { authorization: (await peerAuth(hh)).authorization });
+    const none = await post();
+    assert.equal(none.status, 200);
+    assert.deepEqual(JSON.parse(none.text), { kind: 'not-connected' });
+    assert.deepEqual(JSON.parse((await peerPost(hh, '/peer/status', undefined, { authorization: (await peerAuth(hh)).authorization })).text).connected, false);
+
+    const tab = await openTab(hh);
+    const slow = post();
+    const c1 = await tab.next();
+    assert.equal((await tab.next('cancel')).id, c1.id);
+    assert.deepEqual(JSON.parse((await slow).text), { kind: 'timeout' });
+
+    const dropped = post();
+    await tab.next();
+    tab.close();
+    assert.deepEqual(JSON.parse((await dropped).text), { kind: 'lost' });
+  });
+
+  test('closing the peer connection mid-call withdraws the call: the tab receives cancel, a late answer is 409, and the next call goes through', async () => {
+    const hh = await startHelper();
+    const tab = await openTab(hh);
+    const { authorization } = await peerAuth(hh);
+    const req = http.request({ host: '127.0.0.1', port: hh.port, method: 'POST', path: '/peer/call', headers: { Authorization: authorization, 'Content-Type': 'application/json' } });
+    req.on('error', () => { /* destroyed below */ });
+    req.end(JSON.stringify({ command: 'people.create', input: { name: 'Zed' }, dryRun: false }));
+    const call = await tab.next();
+    assert.deepEqual(call.input, { name: 'Zed' });
+    req.destroy();
+    const cancel = await tab.next('cancel');
+    assert.equal(cancel.id, call.id);
+    await sleep(100);
+    assert.equal((await tab.post({ ok: true, command: 'people.create', message: 'too late' }, call.id)).status, 409);
+    const next = hh.callTool('people_find', { query: 'x' });
+    const c2 = await tab.next();
+    await tab.post({ ok: true, command: 'people.find', message: 'fine' }, c2.id);
+    assert.equal(JSON.parse(toolText(await next)).message, 'fine');
+  });
+
+  /* What a copy does when it cannot use whatever holds the port. */
+
+  test('a second copy with a DIFFERENT pairing code keeps running, every tool call is an error with the different-pairing-code sentence, the tab receives nothing, and nothing made from its code is accepted; it serves its own code once it gets the port', async () => {
+    const h1 = await startHelper({ env: SHARE });
+    const tab = await openTab(h1);
+    await tab.next('ready');
+    const h2 = await startHelper({ env: SHARE, port: h1.port, code: OTHER_CODE });
+    assert.equal(h2.proc.exitCode, null);
+    assert.match(h2.stderr, /started with a different pairing code/);
+    assert.match(h2.stderr, /keeps trying the port/);
+    assert.ok(!/requests are passed on/.test(h2.stderr));
+    for (const [tool, args] of [['people_find', { query: 'x' }], ['projects_get', { id: 1 }], ['people_create', { name: 'Zed' }], ['people_create', { name: 'Zed', dryRun: true }]]) {
+      const r = await h2.callTool(tool, args);
+      assert.equal(r.result.isError, true, tool);
+      assert.equal(toolText(r), portOtherCode(h1.port), tool);
+    }
+    const s = await statusOf(h2);
+    assert.equal(s.status.connected, false, 'the first copy’s tab is not this copy’s to report');
+    assert.equal(s.status.helperListening, false);
+    assert.equal('viaAnotherCopy' in s.status, false);
+    assert.equal(s.status.message, portOtherCode(h1.port));
+    await tab.none();
+    assert.equal(tab.events.filter((e) => e.event === 'message').length, 0, 'the tab received nothing');
+    assert.equal(tab.closed, false);
+    assert.equal(h2.proc.exitCode, null);
+    noSecretIn(h2, CODE, OTHER_CODE);
+    noSecretIn(h1, CODE, OTHER_CODE);
+    // Spoken directly: a token made from the other code opens nothing on the copy that holds the port.
+    const c = (await handshake(h1)).challenge;
+    for (const p of ['/peer/call', '/peer/status']) {
+      const r = await peerPost(h1, p, { command: 'people.find', input: {}, dryRun: false }, { authorization: 'Bearer ' + c + '.' + peerToken(OTHER_CODE, h1.port, c) });
+      assert.equal(r.status, 401, p);
+      assert.equal(r.text, '');
+    }
+    assert.equal((await openTab(h1, { bearer: c + '.' + tabToken(OTHER_CODE, h1.port, c) })).status, 401);
+    await tab.none();
+    // The first copy still serves its own client.
+    const pending = h1.callTool('people_find', { query: 'mine' });
+    const call = await tab.next();
+    await tab.post({ ok: true, command: 'people.find', message: 'fine' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'fine');
+
+    // When the first copy stops, this one takes the port and serves a tab that has ITS code, and only that one.
+    h1.proc.stdin.end();
+    await h1.exited;
+    await until(() => listens(h2), 3000, 'the copy to take the port');
+    const stale = (await request(h2, 'GET', '/hello?nonce=' + newNonce())).text;
+    const staleChallenge = JSON.parse(stale).challenge;
+    assert.equal((await openTab(h2, { bearer: staleChallenge + '.' + tabToken(CODE, h2.port, staleChallenge) })).status, 401, 'the first copy’s code does not open it');
+    const tab2 = await openTab(h2, { code: OTHER_CODE, helperCode: OTHER_CODE });
+    assert.equal(tab2.status, 200);
+    const mine = h2.callTool('people_find', { query: 'x' });
+    const c2 = await tab2.next();
+    await tab2.post({ ok: true, command: 'people.find', message: 'fine' }, c2.id);
+    assert.equal(JSON.parse(toolText(await mine)).message, 'fine');
+  });
+
+  test('a copy sends nothing made from its pairing code to a port holder that has not proved it knows the code: only /hello is asked, never with an Authorization header', async () => {
+    const holder = await standInHelper({ code: OTHER_CODE, status: 200 });    // says it is the helper, proves another code
+    const h = await startHelper({ env: SHARE, port: holder.port });
+    for (const [tool, args] of [['people_find', { query: 'x' }], ['people_create', { name: 'Zed' }]]) {
+      const r = await h.callTool(tool, args);
+      assert.equal(r.result.isError, true);
+      assert.equal(toolText(r), portOtherCode(holder.port));
+    }
+    assert.equal((await statusOf(h)).status.message, portOtherCode(holder.port));
+    assert.ok(holder.seen.length >= 3, 'it asked who holds the port');
+    holder.seen.forEach((s) => {
+      assert.equal(s.method + ' ' + s.path, 'GET /hello');
+      assert.equal(s.authorization, undefined, 'no token was sent');
+    });
+  });
+
+  test('the port held by another program that never answers: the copy keeps running, a tool call says quickly that the port is in use by another program, and when that program closes the copy takes the port and works', async () => {
+    const port = await freePort();
+    const close = await hold(net.createServer(() => { /* accepts the connection and says nothing */ }), port);
+    const h = await startHelper({ port, env: { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '250' } });
+    assert.equal(h.proc.exitCode, null);
+    assert.match(h.stderr, new RegExp('Port ' + port + ' is already in use'));
+    assert.match(h.stderr, /in use by another program/);
+    assert.match(h.stderr, /keeps trying the port/);
+    const started = Date.now();
+    const r = await h.callTool('projects_get', { id: 1 });
+    assert.ok(Date.now() - started < 3000, 'the answer came quickly: ' + (Date.now() - started) + ' ms');
+    assert.equal(r.result.isError, true);
+    assert.equal(toolText(r), portForeign(port));
+    const s = await statusOf(h);
+    assert.equal(s.status.connected, false);
+    assert.equal(s.status.helperListening, false);
+    assert.equal('viaAnotherCopy' in s.status, false);
+    assert.equal(s.status.message, portForeign(port));
+    assert.deepEqual((await h.send('ping')).result, {}, 'it still answers its client');
+    assert.equal(h.proc.exitCode, null);
+
+    await close();                                       // the other program quits
+    await until(() => listens(h), 3000, 'the copy to take the port; it said: ' + h.stderr);
+    const tab = await openTab(h);
+    assert.equal(tab.status, 200);
+    const pending = h.callTool('projects_get', { id: 2 });
+    const call = await tab.next();
+    assert.deepEqual(call.input, { id: 2 });
+    await tab.post({ ok: true, command: 'projects.get', message: 'two' }, call.id);
+    assert.equal(JSON.parse(toolText(await pending)).message, 'two');
+    const now = (await statusOf(h)).status;
+    assert.equal(now.connected, true);
+    assert.equal(now.helperListening, true);
+    assert.equal('viaAnotherCopy' in now, false);
+  });
+
+  test('the port held by another program that answers something unrelated: tool calls say the port is in use by another program, and it is sent nothing made from the pairing code', async () => {
+    const port = await freePort();
+    const seen = [];
+    const close = await hold(http.createServer((req, res) => {
+      seen.push({ method: req.method, url: req.url, authorization: req.headers.authorization });
+      req.resume();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ service: 'something else entirely', version: '1.0.0' }));
+    }), port);
+    const h = await startHelper({ port, env: SHARE });
+    assert.equal(h.proc.exitCode, null);
+    assert.match(h.stderr, /in use by another program/);
+    for (const [tool, args] of [['people_find', { query: 'x' }], ['people_create', { name: 'Zed' }]]) {
+      const started = Date.now();
+      const r = await h.callTool(tool, args);
+      assert.ok(Date.now() - started < 3000, 'the answer came quickly');
+      assert.equal(r.result.isError, true);
+      assert.equal(toolText(r), portForeign(port));
+    }
+    const s = (await statusOf(h)).status;
+    assert.equal(s.helperListening, false);
+    assert.equal(s.message, portForeign(port));
+    assert.ok(seen.length >= 3);
+    seen.forEach((x) => {
+      assert.equal(x.method, 'GET');
+      assert.match(x.url, /^\/hello\?nonce=[0-9a-f]{64}$/);
+      assert.equal(x.authorization, undefined);
+      assert.ok(!x.url.includes(CODE));
+    });
+    await close();
+    await until(() => listens(h), 3000, 'the copy to take the port');
+    assert.equal((await openTab(h)).status, 200);
+  });
+
+  test('the port held by an older helper, which proves the code but answers 401 (or 404) to everything else: tool calls and connector_status give the older-version sentence', async () => {
+    for (const status of [401, 404]) {
+      const older = await standInHelper({ status });
+      const h = await startHelper({ port: older.port, env: SHARE });
+      assert.equal(h.proc.exitCode, null);
+      assert.match(h.stderr, /held by an older copy of this helper/);
+      assert.match(h.stderr, /keeps trying the port/);
+      for (const [tool, args] of [['people_find', { query: 'x' }], ['projects_get', { id: 1 }], ['people_create', { name: 'Zed', dryRun: true }]]) {
+        const r = await h.callTool(tool, args);
+        assert.equal(r.result.isError, true, tool);
+        assert.equal(toolText(r), portOlder(older.port), tool + ' against ' + status);
+      }
+      const s = (await statusOf(h)).status;
+      assert.equal(s.connected, false);
+      assert.equal(s.helperListening, false);
+      assert.equal('viaAnotherCopy' in s, false);
+      assert.equal(s.message, portOlder(older.port));
+      // It did ask the older helper, which had proved it knows the code, and the code itself was never sent.
+      assert.ok(older.seen.some((x) => x.method === 'POST' && x.path === '/peer/call' && /^Bearer [0-9a-f]{64}\.[0-9a-f]{64}$/.test(x.authorization)));
+      older.seen.forEach((x) => assert.ok(!String(x.authorization).includes(CODE)));
+      noSecretIn(h, CODE);
+      // When the older helper is gone, this copy takes the port.
+      await older.close();
+      await until(() => listens(h), 3000, 'the copy to take the port');
+      const tab = await openTab(h);
+      const pending = h.callTool('people_find', { query: 'x' });
+      const call = await tab.next();
+      await tab.post({ ok: true, command: 'people.find', message: 'fine' }, call.id);
+      assert.equal(JSON.parse(toolText(await pending)).message, 'fine');
+    }
+  });
+
+  test('an answer passed on by the copy that holds the port is cleaned again by the copy that receives it: a pairing code in it is [removed], and what the holder is sent is { command, input, dryRun } and no more', async () => {
+    const answer = { ok: true, command: 'people.find', message: 'the code is ' + CODE, data: { echoed: [CODE, CODE] } };
+    const holder = await standInHelper({
+      respond: (p) => (p === '/peer/status'
+        ? { status: 200, json: { connected: true, version: '9.9.9', pairing: CODE } }
+        : { status: 200, json: { kind: 'result', text: JSON.stringify(answer), isError: false } })
+    });
+    const h = await startHelper({ port: holder.port, env: SHARE });
+    assert.match(h.stderr, /requests are passed on to it/);
+    const r = await h.callTool('people_create', { name: 'Zed', organization: 'BioLab', dryRun: true });
+    assert.equal(r.result.isError, false);
+    assert.ok(!toolText(r).includes(CODE), 'the pairing code is taken out by the copy that receives the answer too');
+    assert.equal(toolText(r), JSON.stringify(answer).split(CODE).join('[removed]'));
+    const s = await statusOf(h);
+    assert.equal(s.status.connected, true);
+    assert.equal(s.status.viaAnotherCopy, true);
+    assert.ok(!s.text.includes(CODE));
+    noSecretIn(h, CODE);
+    // What it sent: one request, with a token under the peer label for the challenge it was given, and the
+    // command by its own name with dryRun beside the arguments.
+    const sent = holder.seen.filter((x) => x.path === '/peer/call');
+    assert.equal(sent.length, 1, 'the call was sent once');
+    assert.equal(sent[0].method, 'POST');
+    assert.match(sent[0].authorization, /^Bearer [0-9a-f]{64}\.[0-9a-f]{64}$/);
+    const [challenge, token] = sent[0].authorization.slice('Bearer '.length).split('.');
+    assert.equal(token, peerToken(CODE, holder.port, challenge), 'the token is the peer label over the challenge');
+    assert.notEqual(token, tabToken(CODE, holder.port, challenge), 'and not the one a tab would send');
+    assert.deepEqual(JSON.parse(sent[0].body), { command: 'people.create', input: { name: 'Zed', organization: 'BioLab' }, dryRun: true });
+    holder.seen.forEach((x) => assert.ok(!String(x.authorization).includes(CODE) && !x.body.includes(CODE), 'the code itself is never sent'));
+    // Each request has a challenge of its own.
+    const bearers = holder.seen.filter((x) => x.authorization).map((x) => x.authorization);
+    assert.equal(new Set(bearers).size, bearers.length);
+  });
+
+  test('a copy that holds the port but does not accept the request (any answer but 200, 401, 404 or 413): the tool call is an error that says so, and is not sent again', async () => {
+    for (const status of [500, 403, 400]) {
+      const holder = await standInHelper({ respond: (p) => (p === '/peer/status' ? { status: 200, json: { connected: true, version: '9.9.9' } } : null), status });
+      const h = await startHelper({ port: holder.port, env: SHARE });
+      const r = await h.callTool('people_create', { name: 'Zed' });
+      assert.equal(r.result.isError, true);
+      assert.equal(toolText(r), 'The copy of this helper that holds the connection to Core Facility Tracker did not accept the request. Quit Claude Desktop completely and start it again, so that every copy is the same version.', 'status ' + status);
+      assert.equal(holder.seen.filter((x) => x.path === '/peer/call').length, 1, 'the call was sent once, not again');
+      assert.equal(h.proc.exitCode, null);
+    }
   });
 });
