@@ -244,6 +244,11 @@
       const already = [...select.options].find((o) => o.value === value);
       if (already) {
         already.selected = true;
+      } else if (exists) {
+        // The term is on the list but this select does not offer it (the role list leaves "Principal Investigator" out: that role is the
+        // project's PI field). Selecting it would only be refused on Save, so the select is left as it was and the person is told why.
+        UI.toast(`"${value}" is already on the list, but it cannot be chosen here`, 'error');
+        return;
       } else {
         const opt = document.createElement('option');
         opt.value = value;

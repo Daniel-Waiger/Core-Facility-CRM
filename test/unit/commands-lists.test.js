@@ -188,6 +188,7 @@ describe('lists.add: the command', () => {
     const res = add('booking-category', 'SYNC');
     assert.equal(res.ok, true, JSON.stringify(res));
     assert.equal(res.data.outcome, 'restored');
+    assert.equal('id' in res, false, 'a built-in has no row, so a restore gives no id (review of 1.18.0)');
     assert.equal(res.message, '"sync" is back on the Booking Category list');
     assert.ok(got('booking-category').includes('sync'));
     assert.ok(!got('booking-category').includes('SYNC'), 'the built-in\'s own spelling, not a second term');

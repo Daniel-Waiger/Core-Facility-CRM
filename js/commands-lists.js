@@ -59,12 +59,12 @@
         const held = DB.row('SELECT id FROM vocab WHERE category=? AND value=?', [list.category, back]);
         if (!builtIn && !held) DB.addVocab(list.category, back);
         const row = held || DB.row('SELECT id FROM vocab WHERE category=? AND value=?', [list.category, back]);
-        return { id: row ? row.id : undefined, entity: 'vocab', message: `"${back}" is back on the ${list.label} list`, data: { list: list.name, outcome: 'restored' } };
+        return { ...(row ? { id: row.id } : {}), entity: 'vocab', message: `"${back}" is back on the ${list.label} list`, data: { list: list.name, outcome: 'restored' } };
       }
 
       DB.addVocab(list.category, value);
       const row = DB.row('SELECT id FROM vocab WHERE category=? AND value=?', [list.category, value]);
-      return { id: row ? row.id : undefined, entity: 'vocab', message: `"${value}" added to the ${list.label} list`, data: { list: list.name, outcome: 'added' } };
+      return { ...(row ? { id: row.id } : {}), entity: 'vocab', message: `"${value}" added to the ${list.label} list`, data: { list: list.name, outcome: 'added' } };
     }
   });
 })(window);
