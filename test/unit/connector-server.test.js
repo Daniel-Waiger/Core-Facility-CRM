@@ -874,6 +874,7 @@ const VIA_ANOTHER_COPY = 'Core Facility Tracker is open and connected, through a
 const LOST = 'The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made.';
 const TOO_LARGE = 'The request is too large to pass on to Core Facility Tracker. Send less in one request.';
 const portForeign = (port) => `Port ${port} on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app.`;
+const portNotReached = (port) => `The helper could not use port ${port} just now. Try again in a moment. If it keeps happening, quit Claude Desktop completely and start it again.`;
 const portOtherCode = (port) => `Port ${port} is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again.`;
 const portOlder = (port) => `Port ${port} is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version.`;
 
@@ -1487,6 +1488,13 @@ describe('several copies, one port', () => {
         assert.ok(!r.text.includes(CODE));
       }
     }
+    // A preflight to /peer is refused bare; the tab's own paths still answer one.
+    for (const p of ['/peer/call', '/peer/status', '/peer/other']) {
+      const r = await request(hh, 'OPTIONS', p, { headers: { Origin: 'https://evil.example', 'Access-Control-Request-Method': 'POST', 'Access-Control-Request-Headers': 'authorization, content-type' } });
+      assert.equal(r.status, 403, 'OPTIONS ' + p);
+      noCors(r, 'OPTIONS ' + p);
+    }
+    assert.equal((await request(hh, 'OPTIONS', '/result', { headers: { Origin: 'https://app.example' } })).status, 204);
     for (const host of ['evil.example', 'evil.example:' + hh.port, '127.0.0.1', '127.0.0.1:1', '0.0.0.0:' + hh.port]) {
       for (const p of ['/peer/call', '/peer/status']) {
         const r = await peerPost(hh, p, body, { authorization: await fresh(), host });
@@ -1683,24 +1691,24 @@ describe('several copies, one port', () => {
     });
   });
 
-  test('the port held by another program that never answers: the copy keeps running, a tool call says quickly that the port is in use by another program, and when that program closes the copy takes the port and works', async () => {
+  test('the port held by another program that never answers: the copy keeps running, a tool call says quickly that the port could not be used just now (not that another program holds it), and when that program closes the copy takes the port and works', async () => {
     const port = await freePort();
     const close = await hold(net.createServer(() => { /* accepts the connection and says nothing */ }), port);
     const h = await startHelper({ port, env: { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '250' } });
     assert.equal(h.proc.exitCode, null);
     assert.match(h.stderr, new RegExp('Port ' + port + ' is already in use'));
-    assert.match(h.stderr, /in use by another program/);
+    assert.match(h.stderr, /could not use port/);
     assert.match(h.stderr, /keeps trying the port/);
     const started = Date.now();
     const r = await h.callTool('projects_get', { id: 1 });
     assert.ok(Date.now() - started < 3000, 'the answer came quickly: ' + (Date.now() - started) + ' ms');
     assert.equal(r.result.isError, true);
-    assert.equal(toolText(r), portForeign(port));
+    assert.equal(toolText(r), portNotReached(port));
     const s = await statusOf(h);
     assert.equal(s.status.connected, false);
     assert.equal(s.status.helperListening, false);
     assert.equal('viaAnotherCopy' in s.status, false);
-    assert.equal(s.status.message, portForeign(port));
+    assert.equal(s.status.message, portNotReached(port));
     assert.deepEqual((await h.send('ping')).result, {}, 'it still answers its client');
     assert.equal(h.proc.exitCode, null);
 
@@ -1837,21 +1845,21 @@ describe('several copies, one port', () => {
     }
   });
 
-  test('the port held by a program that answers /hello with 200 and then sends a byte now and then, never ending: a tool call and connector_status still answer within about the probe limit with the in-use-by-another-program sentence, and the copy keeps running', async () => {
+  test('the port held by a program that answers /hello with 200 and then sends a byte now and then, never ending: a tool call and connector_status still answer within about the probe limit with the could-not-use-the-port sentence, and the copy keeps running', async () => {
     const port = await freePort();
     await hold(dripping(), port);
     const h = await startHelper({ port, env: { CFT_REBIND_MS: '100', CFT_PEER_PROBE_MS: '300' } });
-    assert.match(h.stderr, /in use by another program/);
+    assert.match(h.stderr, /could not use port/);
     let started = Date.now();
     const r = await h.callTool('projects_get', { id: 1 });
     assert.ok(Date.now() - started < 2500, 'the tool call answered in ' + (Date.now() - started) + ' ms');
     assert.equal(r.result.isError, true);
-    assert.equal(toolText(r), portForeign(port));
+    assert.equal(toolText(r), portNotReached(port));
     started = Date.now();
     const s = await statusOf(h);
     assert.ok(Date.now() - started < 2500, 'connector_status answered in ' + (Date.now() - started) + ' ms');
     assert.equal(s.status.helperListening, false);
-    assert.equal(s.status.message, portForeign(port));
+    assert.equal(s.status.message, portNotReached(port));
     assert.deepEqual((await h.send('ping')).result, {});
     assert.equal(h.proc.exitCode, null);
   });
@@ -1869,7 +1877,7 @@ describe('several copies, one port', () => {
     const answers = () => h.stdoutLines.map((l) => JSON.parse(l)).filter((m) => m.id === 'again');
     const [answer] = await until(() => (answers().length ? answers() : null), 8000, 'an answer to the reused id');
     assert.equal(answer.result.isError, true);
-    assert.equal(toolText(answer), portForeign(port));
+    assert.equal(toolText(answer), portNotReached(port));
     await sleep(300);
     assert.equal(answers().length, 1, 'the withdrawn call got no answer, the new one exactly one');
     assert.ok(!/request id is already in use/.test(h.stderr), 'the reused id was not dropped: ' + h.stderr);
@@ -1914,6 +1922,37 @@ describe('several copies, one port', () => {
     assert.equal(body.kind, 'result');
     assert.equal(JSON.parse(body.text).message, 'direct');
     assert.equal(r.headers['access-control-allow-origin'], undefined);
+  });
+
+  test('a holder that proves itself and then stops listening before the call is posted: the connection is refused, so nothing was sent and the answer is never the lost-connection sentence', async () => {
+    const port = await freePort();
+    let armed = false;
+    let posts = 0;
+    let closeHolder = null;
+    const server = http.createServer((req, res) => {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      req.resume();
+      if (req.method === 'GET' && url.pathname === '/hello') {
+        const nonce = url.searchParams.get('nonce');
+        const body = { app: 'core-facility-connector', version: '1.19.1' };
+        if (nonce) Object.assign(body, { proof: helperProof(CODE, port, nonce), challenge: newNonce() });
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(body));
+        if (armed && nonce) setImmediate(() => closeHolder());     // gone before the call is posted
+        return;
+      }
+      if (url.pathname === '/peer/status') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ connected: true, version: '1.19.1' })); return; }
+      posts += 1;
+      res.writeHead(500); res.end('');
+    });
+    closeHolder = await hold(server, port);
+    const h = await startHelper({ port, env: Object.assign({ CFT_REBIND_MS: '100' }, SHARE) });
+    armed = true;
+    const r = await h.callTool('people_create', { name: 'Zed' });
+    assert.notEqual(toolText(r), LOST);
+    assert.equal(posts, 0, 'nothing reached the stand-in');
+    assert.ok([NOT_CONNECTED, portNotReached(port)].includes(toolText(r)), 'the copy took the port and answered itself, or said the port was not reached: ' + toolText(r));
+    assert.equal(h.proc.exitCode, null);
   });
 
   test('a holder that takes a passed-on call, sends the head of its answer and then nothing: the tool call is the lost-connection sentence after about three keep-alive periods, and it is not sent again', async () => {

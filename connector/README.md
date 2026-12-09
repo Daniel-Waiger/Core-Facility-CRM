@@ -92,7 +92,7 @@ keeps running and does two things:
    and a one-use challenge C. Only when the proof matches does the copy send anything derived from the code:
    `POST /peer/call` (or `POST /peer/status`) with `Authorization: Bearer C.P`, where `P = HMAC(code, "cft-peer-v1|<port>|C")`.
    The holder checks P in constant time and spends C, so each token is good for one request. The body of `/peer/call` is
-   `{ command, input, dryRun }`: the command must be one in the holder's own `tools.json` and the input must be an object, and
+   `{ command, input, dryRun, from }` (`from` says which copy is asking, see below): the command must be one in the holder's own `tools.json` and the input must be an object, and
    `dryRun` counts only when it is exactly `true` and the command is not a lookup. The holder puts the call in the same queue as its
    own (one request on screen at a time, as before) and answers `{ kind: "result", text, isError }`, or `not-connected`, `timeout` or
    `lost`. So every copy reaches the one tab that is paired, and the app is paired once.
@@ -111,7 +111,7 @@ keeps running and does two things:
 A call that was withdrawn by the client (`notifications/cancelled`, or the copy that passed it on going away) is withdrawn at the
 holder too, and the tab is told, as for a call of the holder's own. Progress notifications are sent by the copy the client talks to.
 
-**A call is never sent twice.** While nothing has been sent (the holder did not answer `/hello`, or something else answered), the
+**A call is never sent twice.** While nothing has been sent (the holder did not answer `/hello`, something else answered, or the holder's port refused the connection before the call was posted), the
 copy tries to take the port itself and, if it gets it, serves the call from there; if yet another copy took the port first, it passes
 the call on to that one, once. As soon as the call has left for the holder, a broken connection is answered with the "connection
 lost" sentence ("The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was
@@ -122,7 +122,8 @@ sentence as its `message`, with `helperListening: false`), and the copy keeps tr
 
 | The port is held by | The sentence |
 |---|---|
-| A program that is not this helper | "Port 47821 on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app." |
+| A program that accepts the connection and then says nothing within 3 seconds, or drops it (it may be a slow copy of this helper) | The "could not use port" sentence of the last row, not the one below: the helper does not claim the port is held by another program |
+| A program that is not this helper (it answers, but not as this helper does) | "Port 47821 on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app." |
 | A helper that did not prove it knows this copy's pairing code | "Port 47821 is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again." |
 | A helper from before 1.19.1 (it proves the code, then answers `401` or `404` to `/peer/...`) | "Port 47821 is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version." |
 | A helper that proves the code and refuses the request for another reason | "The copy of this helper that holds the connection to Core Facility Tracker did not accept the request. Quit Claude Desktop completely and start it again, so that every copy is the same version." |
@@ -167,7 +168,7 @@ company that runs it, like every tool answer.
   a token that was seen cannot be used again.
 - **Never a web page.** A request to `/peer/call` or `/peer/status` that carries an `Origin` header is refused with `403`, even with a
   good token (a browser puts that header on such a request; another copy of the helper never does), and no answer from those
-  two paths carries a CORS header. The `Host` check and the bare `401` for a missing or wrong token apply as to every other path.
+  two paths carries a CORS header: a browser's preflight question (`OPTIONS`) to any `/peer/...` path is refused with a bare `403`. The `Host` check and the bare `401` for a missing or wrong token apply as to every other path.
 - **Only the helper's own tools.** `/peer/call` accepts a command only if it is in the holder's own `tools.json` (otherwise `400`),
   and only with an input that is an object (otherwise `400`); `dryRun` counts only when it is exactly `true` and the command is not
   a lookup.

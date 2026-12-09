@@ -460,6 +460,8 @@ function createHttp({ relay, getCode, getPort, commands, scrub, copies, identity
     let url;
     try { url = new URL(req.url, 'http://127.0.0.1'); } catch (_) { send(res, 400, {}, { error: 'bad url' }); return; }
 
+    // No page may ask what /peer allows: a preflight there is refused bare, with no CORS header at all.
+    if (req.method === 'OPTIONS' && url.pathname.startsWith('/peer/')) { send(res, 403, {}); return; }
     if (req.method === 'OPTIONS') { send(res, 204, corsHeaders(req, false, true)); return; }
 
     if (req.method === 'GET' && url.pathname === '/hello') {
@@ -619,19 +621,22 @@ function createPeerClient({ code, port, identity }) {
   }
 
   // Who holds the port? Resolves { ok: true, bearer, version } for this helper with this pairing code (the
-  // bearer is good for one request), otherwise { ok: false, why }: 'gone' (nothing answered), 'foreign'
-  // (something else answered) or 'other-code' (it says it is this helper but did not prove it knows the code).
+  // bearer is good for one request), otherwise { ok: false, why }: 'gone' (the connection was refused),
+  // 'unreached' (something accepted it and then said nothing in time, or dropped it: it may be a slow helper),
+  // 'foreign' (something else answered) or 'other-code' (it says it is this helper but did not prove it knows the code).
   // `hold` is handed the request, as for a call, so a withdrawn call can stop this question too.
   async function hello(hold) {
     const nonce = crypto.randomBytes(32).toString('hex');
     let r;
     try { r = await exchange('GET', '/hello?nonce=' + nonce, { deadlineMs: PEER_PROBE_MS, hold }); } catch (e) {
-      return { ok: false, why: e && e.code === 'ECONNREFUSED' ? 'gone' : 'foreign' };
+      if (e && e.code === 'ECONNREFUSED') return { ok: false, why: 'gone' };
+      const silent = e && (e.code === 'ECONNRESET' || /socket hang up|no answer in time|no complete answer in time|cut off/.test(String(e.message)));
+      return { ok: false, why: silent ? 'unreached' : 'foreign' };
     }
     const b = r.body;
     if (r.status !== 200 || !b || typeof b !== 'object' || b.app !== APP_ID) return { ok: false, why: 'foreign' };
     if (typeof b.proof !== 'string' || !sameToken(b.proof, helperProof(code, port, nonce)) || typeof b.challenge !== 'string' || !HEX64.test(b.challenge)) return { ok: false, why: 'other-code' };
-    return { ok: true, bearer: 'Bearer ' + b.challenge + '.' + peerToken(code, port, b.challenge), version: /^\d+\.\d+\.\d+$/.test(b.version) ? b.version : '' };
+    return { ok: true, bearer: 'Bearer ' + b.challenge + '.' + peerToken(code, port, b.challenge), version: typeof b.version === 'string' && /^\d+\.\d+\.\d+$/.test(b.version) ? b.version : '' };
   }
 
   // A proven helper that answers 401 or 404 here is a version from before copies could share the port.
@@ -680,7 +685,11 @@ function createPeerClient({ code, port, identity }) {
         // No limit on the whole wait: a call waits at the holder as long as it would with one copy. The holder sends
         // a space every PEER_KEEPALIVE_MS while it waits, so three periods of silence mean it has stopped.
         r = await exchange('POST', '/peer/call', { headers: { Authorization: who.bearer }, body: { command, input, dryRun, from }, timeoutMs: 3 * PEER_KEEPALIVE_MS, hold });
-      } catch (_) { return { kind: 'lost' }; }
+      } catch (e) {
+        // A refused connection means nothing left this copy, so the call was never sent: say so, and let the caller
+        // try the port. Any other failure may have come after the call was sent, and stays 'lost'.
+        return e && e.code === 'ECONNREFUSED' ? { kind: 'unsent', why: 'gone' } : { kind: 'lost' };
+      }
       if (r.status !== 401) break;
     }
     if (r.status !== 200 || !r.body) return { kind: 'unsent', why: refusal(r.status) };
@@ -759,7 +768,7 @@ function createPortShare({ server, relay, peer, port, source, onListening, onBus
     if (why === 'older') return portOlder(port);
     if (why === 'refused') return PEER_REFUSED;
     if (why === 'too-large') return PEER_TOO_LARGE;
-    if (why === 'gone') return listenError || portNotReached(port);
+    if (why === 'gone' || why === 'unreached') return listenError || portNotReached(port);
     return listenError || portForeign(port);
   }
   // Nothing was sent and the port's holder may have gone: worth trying the port, and then the new holder.

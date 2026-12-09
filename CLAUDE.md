@@ -1081,7 +1081,7 @@ block of `test/unit/connector-server.test.js` (and one in `connector-remote.test
 the tab's first two steps, `GET /hello?nonce`, and checks `helperProof` before it makes a token); **a label of its own**, `P = HMAC(code,
 'cft-peer-v1|<port>|C')` in `Authorization: Bearer C.P`, so a tab token never opens `/peer/*` and a peer token never opens `/events` or `/result`; **a
 one-use challenge** (each token is spent on its one request); **a request with an `Origin` header is refused 403 even with a good token** and no `/peer/*`
-answer carries a CORS header, so no web page can use it; **only a command in the holder's own `tools.json`** is accepted (400 otherwise; `dryRun` only for a
+answer carries a CORS header (an `OPTIONS` to any `/peer/` path is a bare 403), so no web page can use it; **only a command in the holder's own `tools.json`** is accepted (400 otherwise; `dryRun` only for a
 change); the holder makes the answer text and scrubs the pairing code and remote key from it (`createScrub`), and the passing copy scrubs again; **a call is
 never sent twice**: while nothing was sent (`unsent`: the holder is gone or foreign) the copy may take the port and serve the call itself or pass it to the
 new holder once, but once it has left, a broken connection is `lost` (the `LOST` sentence), because the tab may have made the change; a withdrawn call
@@ -1095,7 +1095,7 @@ and POST again: the holder may have changed in between; a 401 comes before the b
 the queued call and the leading spaces, the silent holder, the 401 retry, one log line each). **A copy without the port tries it again every 2 s**
 (`REBIND_MS`, also after a `listen` that threw at once), so another copy takes over when the holder exits and the tab reconnects on its usual backoff
 (2 s up to 30 s). When sharing is impossible the answer is one plain sentence
-(`portForeign`, `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
+(`portForeign` for a program that answers and is not this helper; a holder that accepts and then says nothing within the probe limit or drops the connection is `portNotReached`, not `portForeign`; a passed-on call whose POST is refused (ECONNREFUSED) was never sent and is `unsent`/`gone`, any other failure after the proof is `lost`; `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
 `connector_status` from a passing copy says `helperListening: true` (now "a helper holds the port and this copy can use it") and `viaAnotherCopy: true`.
 **Which copy holds the port (for debugging):** `connector_status` adds `thisCopy` (`{ pid, startedAt, client, mode, holdsPort }`; `client` is the stdio
 client's `clientInfo` name and version, '' in remote mode), `portHolder` (left out when unknown: a pre-feature holder, a foreign program) and `otherCopies`
