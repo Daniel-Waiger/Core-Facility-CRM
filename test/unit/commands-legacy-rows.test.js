@@ -387,6 +387,36 @@ describe('serviceEntries.update: an old record is editable', () => {
     ok('serviceEntries.update', { id: e, qty: 0.5 });
     assert.deepEqual([row('service_entries', e).total_cost, row('service_entries', e).billed_hours], [100, 1]);
   });
+  // Review of issue #72: a CANCELLED entry stored in an older shape (a negative rate; a quantity too large to multiply) is never
+  // refused for its locked figures. Its saved money is kept without being checked again; an edit that would switch the hour rule
+  // is refused for what it is (cancelled-locked), never as "Rate cannot be negative" on a field the dialog locks.
+  test('(issue #72, review) a cancelled entry with a negative rate or a huge quantity stays editable; a switch of the hour rule is refused as locked', () => {
+    const tess = insert("INSERT INTO people (name, type, is_staff, rate) VALUES ('Tess','Facility Staff',1,120)");
+    const neg = insert('INSERT INTO service_entries (person_id, date, description, qty, unit, rate, total_cost, is_cancelled, billing_retained) VALUES (?,?,?,?,?,?,?,1,1)',
+      [ids.sam, '2026-01-01', 'neg', 2, 'hour', -5, -10]);
+    const big = insert('INSERT INTO service_entries (person_id, date, description, qty, unit, rate, total_cost, is_cancelled, billing_retained) VALUES (?,?,?,?,?,?,?,1,1)',
+      [ids.sam, '2026-01-01', 'big', 1e200, 'sample', 1e200, 5]);
+    const negBefore = row('service_entries', neg); const bigBefore = row('service_entries', big);
+    // what the Edit dialog sends for a cancelled entry: every field but the locked quantity, rate and exact hours
+    const sent = (id, more) => { const s = stored(id); delete s.qty; delete s.rate; return Object.assign(s, more); };
+    ok('serviceEntries.update', sent(neg, { description: 'neg, edited', staffId: tess }));
+    ok('serviceEntries.update', sent(big, { description: 'big, edited', staffId: tess, unit: 'day' }));
+    assert.deepEqual(row('service_entries', neg), Object.assign({}, negBefore, { description: 'neg, edited', person_id: tess }));
+    assert.deepEqual(row('service_entries', big), Object.assign({}, bigBefore, { description: 'big, edited', person_id: tess, unit: 'day' }));
+    for (const [id, input] of [[neg, { unit: 'sample' }], [neg, { staffId: null }], [big, { unit: 'hour' }]]) {
+      for (const name of ['serviceEntries.update', 'serviceEntries.price']) {
+        const res = run(name, Object.assign({ id }, input));
+        assert.equal(res.errors[0].code, 'cancelled-locked', name + ' ' + JSON.stringify(input) + ': ' + JSON.stringify(res.errors));
+      }
+    }
+    assert.deepEqual(ok('serviceEntries.price', { id: neg, staffId: ids.sam }).data, { total: -10, workedHours: 2, billedHours: null, exactHours: false, kept: true });
+    assert.deepEqual(ok('serviceEntries.price', { id: big, unit: 'unit' }).data.kept, true);
+    // A LIVE entry stored with a negative rate that an edit bills again is checked like a new one (as a booking re-priced is).
+    const live = insert('INSERT INTO service_entries (person_id, date, description, qty, unit, rate, total_cost) VALUES (?,?,?,?,?,?,?)',
+      [ids.sam, '2026-01-01', 'live neg', 2, 'hour', -5, -10]);
+    ok('serviceEntries.update', sent(live, { description: 'live neg, edited' }));
+    assert.equal(run('serviceEntries.update', { id: live, unit: 'sample' }).errors[0].message, 'Rate cannot be negative');
+  });
 });
 
 describe('grants.update: an old record is editable', () => {

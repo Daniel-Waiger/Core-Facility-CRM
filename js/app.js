@@ -5490,8 +5490,25 @@
     const el = m.querySelector('#' + prefix + '-total');
     const hoursEl = m.querySelector('#' + prefix + '-hours');
     if (el) el.textContent = res.ok ? fmtMoney(res.data.total) : '—';
-    if (hoursEl) hoursEl.textContent = res.ok ? UI.serviceHoursText(res.data.workedHours, res.data.billedHours, res.data.exactHours) : '';
+    // A refusal is the one Save would give (the same code): its sentence goes under the total and its field is marked, until
+    // the next answer (`data-live-mark`, so typing elsewhere does not clear it early).
+    const err = !res.ok && res.errors && res.errors[0];
+    if (hoursEl) hoursEl.textContent = res.ok ? UI.serviceHoursText(res.data.workedHours, res.data.billedHours, res.data.exactHours) : (err ? err.message : '');
+    m.querySelectorAll('[data-live-mark="se"]').forEach((x) => { x.classList.remove('is-invalid'); delete x.dataset.liveMark; });
+    const marked = err && serviceEntryFieldEl(m, prefix, err.field);
+    if (marked) { marked.classList.add('is-invalid'); marked.dataset.liveMark = 'se'; }
     return res.ok ? res.data.total : null;
+  }
+  // The input a service-entry command's field name stands for, in the New ('se') or Edit ('see') dialog.
+  function serviceEntryFieldEl(m, prefix, field) {
+    const ids = { description: 'desc', date: 'date', staffId: 'staff', projectId: 'project', grantId: 'grant', instrumentId: 'inst', qty: 'qty', unit: 'unit', rate: 'rate', exactHours: 'exact' };
+    return ids[field] ? m.querySelector('#' + prefix + '-' + ids[field]) : null;
+  }
+  function markServiceEntryField(m, prefix) {
+    return (error) => {
+      const target = error && serviceEntryFieldEl(m, prefix, error.field);
+      if (target) target.classList.add('is-invalid');
+    };
   }
   function mountServiceEntryModal(m, prefix) {
     const staffEl = m.querySelector('#' + prefix + '-staff');
@@ -5589,7 +5606,7 @@
 
   async function seSave() {
     const m = UI.topModal();
-    const res = await runCommand('serviceEntries.create', readServiceEntryForm(m, 'se'));
+    const res = await runCommand('serviceEntries.create', readServiceEntryForm(m, 'se'), { onError: markServiceEntryField(m, 'se') });
     if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
     UI.toast(res.message);
@@ -5624,7 +5641,7 @@
           <div class="field"><label>Rate</label><input type="number" min="0" step="any" class="input" id="see-rate" value="${esc(e.rate || 0)}" ${e.is_cancelled ? 'disabled' : ''} /></div>
         </div>
         ${serviceExactHoursField('see', !!e.exact_hours, !!e.is_cancelled)}
-        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity, rate and exact hours are locked while this entry is cancelled. Reinstate it to change them.</div>' : ''}
+        ${e.is_cancelled ? '<div class="hint" id="see-locked-hint">Quantity, rate and exact hours are locked while this entry is cancelled, and so is a change to how it is billed (adding or removing the staff member of staff time in hours, or changing the unit to or from hour). Reinstate it to change them.</div>' : ''}
         <div class="field"><label>Total</label><div class="mono font-medium" id="see-total">${fmtMoney(e.total_cost || 0)}</div><div class="faint small" id="see-hours">${esc(UI.serviceHoursText(e.qty, e.billed_hours, e.exact_hours))}</div></div>
       </div></div>
       <div class="foot">
@@ -5638,7 +5655,7 @@
 
   async function seEditSave(id) {
     const m = UI.topModal();
-    const res = await runCommand('serviceEntries.update', Object.assign({ id: Number(id) }, readServiceEntryForm(m, 'see')));
+    const res = await runCommand('serviceEntries.update', Object.assign({ id: Number(id) }, readServiceEntryForm(m, 'see')), { onError: markServiceEntryField(m, 'see') });
     if (!res) return;
     UI.closeDim(m.closest('.modal-dim'));
     UI.toast(res.message);

@@ -118,7 +118,8 @@
   // Project Costs view) already showed 0 for the same row — this closes that drift.
   function moneyCounts(row) { return !(row.is_cancelled && !row.billing_retained); }
   // Issue #72: a service entry's billed hours (staff time in hours, any part of an hour billed as a whole hour), so that
-  // Billed Hours x Rate = Total on the row; blank for an entry not billed by that rule. In DOCX and PDF the same figures
+  // the hours its saved charge was worked out from (billed hours x rate; the Total column is what counts toward costs, so a
+  // cancelled-and-waived row shows 0 there); blank for an entry not billed by that rule. In DOCX and PDF the same figures
   // follow the quantity as " (worked 0.4 h · billed 1 h)", the wording of the screens (UI.serviceHoursText).
   function billedHoursCell(e) { return e.billed_hours == null ? '' : e.billed_hours; }
   function hoursSuffix(e) {

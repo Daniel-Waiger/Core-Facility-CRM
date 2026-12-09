@@ -984,7 +984,7 @@ describe('(issue #72) service entries bill staff hours like bookings', () => {
     assert.deepEqual(hours(legacy), [0.4, null, 0, 40]);
   });
 
-  test('(ruling S3) a cancelled entry cannot have its exact hours switched; a staff or unit edit is allowed and its saved figures do not move', () => {
+  test('(ruling S3) a cancelled entry cannot have its exact hours switched; another staff member is allowed and its saved figures do not move', () => {
     const e = staffHour(0.4).id;
     run('serviceEntries.cancel', { id: e, billing: 'keep' }, { confirmed: ['billing'] });
     assert.equal(entry(e).is_cancelled, 1);
@@ -992,16 +992,60 @@ describe('(issue #72) service entries bill staff hours like bookings', () => {
     assert.deepEqual(run('serviceEntries.update', { id: e, exactHours: true }).errors, [{ code: 'cancelled-locked', message: msg, field: 'exactHours' }]);
     assert.equal(run('serviceEntries.update', { id: e, qty: 0.5 }).errors[0].code, 'cancelled-locked');
     assert.deepEqual(hours(e), [0.4, 1, 0, 100]);
-    assert.equal(run('serviceEntries.update', { id: e, staffId: ids.tess, qty: 0.4, rate: 100, unit: 'hour', exactHours: false, description: 'kept' }).ok, true,
-      'another staff member, and every figure sent back as stored, are allowed');
-    const off = run('serviceEntries.update', { id: e, staffId: null });
-    assert.equal(off.ok, true, 'everything but the figures stays editable, as before');
-    assert.equal(off.data.total, 100);
-    assert.deepEqual(hours(e), [0.4, 1, 0, 100], 'the cancelled entry\'s money does not move');
-    run('serviceEntries.update', { id: e, staffId: ids.sam });
+    const swapped = run('serviceEntries.update', { id: e, staffId: ids.tess, qty: 0.4, rate: 100, unit: 'hour', exactHours: false, description: 'kept' });
+    assert.equal(swapped.ok, true, 'another staff member, and every figure sent back as stored, are allowed');
+    assert.equal(swapped.data.total, 100);
+    assert.deepEqual([entry(e).person_id, ...hours(e)], [ids.tess, 0.4, 1, 0, 100], 'the cancelled entry\'s money does not move');
     run('serviceEntries.reinstate', { id: e });
     assert.equal(run('serviceEntries.update', { id: e, exactHours: true }).ok, true);
     assert.deepEqual(hours(e), [0.4, 0.4, 1, 40]);
+  });
+
+  test('(S5 DEFAULT, review) a cancelled entry cannot switch the hour rule on or off: staff added or removed on hours, the unit to or from hour with staff', () => {
+    const staffMsg = 'This service entry is cancelled. Reinstate it to add or remove its staff member: on staff time in hours that changes how it is billed.';
+    const unitMsg = 'This service entry is cancelled. Reinstate it to change its unit to or from hour: with a staff member that changes how it is billed.';
+    const cancel = (id) => run('serviceEntries.cancel', { id, billing: 'keep' }, { confirmed: ['billing'] });
+    const snap = (id) => cols(entry(id), ['person_id', 'unit', 'qty', 'rate', 'billed_hours', 'exact_hours', 'total_cost']);
+
+    const a = staffHour(0.4).id; cancel(a);
+    const aBefore = snap(a); const logs = count('change_log');
+    assert.deepEqual(run('serviceEntries.update', { id: a, unit: 'sample' }).errors, [{ code: 'cancelled-locked', message: unitMsg, field: 'unit' }]);
+    assert.deepEqual(run('serviceEntries.update', { id: a, staffId: null }).errors, [{ code: 'cancelled-locked', message: staffMsg, field: 'staffId' }]);
+    assert.deepEqual(run('serviceEntries.price', { id: a, unit: 'sample' }).errors, [{ code: 'cancelled-locked', message: unitMsg, field: 'unit' }], 'the preview refuses what Save refuses');
+    assert.deepEqual(run('serviceEntries.price', { id: a, staffId: null }).errors[0].field, 'staffId');
+    assert.deepEqual(snap(a), aBefore, 'nothing is written');
+    assert.equal(count('change_log'), logs);
+
+    // Staff added to a cancelled entry in hours that had none, and the unit moved to hour on one with staff.
+    const b = run('serviceEntries.create', { description: 'nobody', unit: 'hour', qty: 0.4, rate: 100 }).id; cancel(b);
+    assert.deepEqual(run('serviceEntries.update', { id: b, staffId: ids.sam }).errors, [{ code: 'cancelled-locked', message: staffMsg, field: 'staffId' }]);
+    const c = run('serviceEntries.create', { description: 'samples', staffId: ids.sam, unit: 'sample', qty: 0.4, rate: 100 }).id; cancel(c);
+    assert.deepEqual(run('serviceEntries.update', { id: c, unit: 'hour' }).errors, [{ code: 'cancelled-locked', message: unitMsg, field: 'unit' }]);
+
+    // What does not switch the rule stays open: one non-hour unit for another, the staff member of a non-hour entry removed, unit
+    // to or from hour with no staff member.
+    assert.equal(run('serviceEntries.update', { id: c, unit: 'day' }).ok, true);
+    assert.equal(run('serviceEntries.update', { id: c, staffId: null }).ok, true);
+    assert.equal(run('serviceEntries.update', { id: c, unit: 'hour' }).ok, true, 'no staff member now, so hour does not switch the rule');
+    assert.deepEqual(snap(c), [null, 'hour', 0.4, 100, null, 0, 40], 'its money did not move');
+
+    // Reinstating unlocks it, and the entry is then billed by the rule it ends up under (the review's case: never the wrong one).
+    run('serviceEntries.reinstate', { id: a });
+    assert.equal(run('serviceEntries.update', { id: a, unit: 'sample' }).ok, true);
+    assert.deepEqual(snap(a), [ids.sam, 'sample', 0.4, 100, null, 0, 40]);
+    run('serviceEntries.reinstate', { id: b });
+    run('serviceEntries.update', { id: b, staffId: ids.sam });
+    assert.deepEqual(hours(b), [0.4, 1, 0, 100]);
+  });
+
+  test('(review) a cancelled entry cannot leave the rule switched while its money is frozen: after reinstating it is billed by the rule its staff and unit say', () => {
+    const e = staffHour(0.4).id;
+    run('serviceEntries.cancel', { id: e, billing: 'keep' }, { confirmed: ['billing'] });
+    run('serviceEntries.update', { id: e, unit: 'sample' });   // refused now
+    run('serviceEntries.reinstate', { id: e });
+    run('serviceEntries.update', { id: e, description: 'after reinstating', qty: 0.4, rate: 100, unit: entry(e).unit, staffId: ids.sam });
+    const r = entry(e);
+    assert.deepEqual([r.unit, r.billed_hours, r.total_cost], ['hour', 1, 100], 'staff time in hours, billed 1 hour');
   });
 
   test('serviceEntries.price answers what a save would store, without storing anything', () => {
@@ -1020,9 +1064,40 @@ describe('(issue #72) service entries bill staff hours like bookings', () => {
     assert.equal(run('serviceEntries.price', { id: 999 }).errors[0].code, 'not-found');
     run('serviceEntries.cancel', { id: e, billing: 'keep' }, { confirmed: ['billing'] });
     assert.equal(run('serviceEntries.price', { id: e, exactHours: true }).errors[0].code, 'cancelled-locked', 'the quote refuses what the save would');
-    assert.deepEqual(run('serviceEntries.price', { id: e, staffId: null }).data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false, kept: true },
+    assert.deepEqual(run('serviceEntries.price', { id: e, staffId: ids.tess }).data, { total: 100, workedHours: 0.4, billedHours: 1, exactHours: false, kept: true },
       'and a cancelled entry keeps its saved total and billed hours');
     assert.equal(run('serviceEntries.price', { id: e, description: 'x' }).errors[0].code, 'unknown-field', 'it takes only what decides the price');
+  });
+
+  test('(review) serviceEntries.price checks the unit against the list exactly as create and update do', () => {
+    for (const unit of ['Other', 'zzz']) {
+      const create = run('serviceEntries.create', { description: 'x', staffId: ids.sam, unit, qty: 1, rate: 1 });
+      const price = run('serviceEntries.price', { staffId: ids.sam, unit, qty: 1, rate: 1 });
+      assert.equal(create.errors[0].code, 'invalid-value');
+      assert.deepEqual(price.errors, create.errors, unit + ': the preview refuses with the very refusal Save gives');
+    }
+    const e = staffHour(0.4).id;
+    const update = run('serviceEntries.update', { id: e, unit: 'zzz' });
+    assert.equal(update.errors[0].code, 'invalid-value');
+    assert.deepEqual(run('serviceEntries.price', { id: e, unit: 'zzz' }).errors, update.errors);
+    // A unit the entry already holds is allowed though no longer on the list, and a stored blank sent back blank stays blank.
+    const custom = addEntry({ person_id: ids.sam, qty: 2, unit: 'Hours', rate: 10, total_cost: 20 });
+    assert.equal(run('serviceEntries.price', { id: custom, unit: 'Hours', qty: 3 }).data.total, 30, '"Hours" is not hour (S5): quantity x rate');
+    const blank = addEntry({ person_id: ids.sam, qty: 0.4, unit: '', rate: 100, total_cost: 40 });
+    assert.deepEqual(run('serviceEntries.price', { id: blank, unit: '' }).data, { total: 40, workedHours: 0.4, billedHours: null, exactHours: false, kept: true });
+    assert.equal(run('serviceEntries.update', { id: blank, unit: '' }).ok, true);
+    assert.equal(entry(blank).unit, '');
+  });
+
+  test('(review) serviceEntries.list gives billedHours and exactHours as a JSON number (or null) and a boolean', () => {
+    const a = staffHour(0.4).id;
+    const b = staffHour(1.1, { exactHours: true }).id;
+    const c = run('serviceEntries.create', { description: 'samples', unit: 'sample', qty: 2, rate: 5 }).id;
+    const items = run('serviceEntries.list', {}).data.items;
+    const pick = (id) => { const x = items.find((i) => i.id === id); return [x.total, x.qty, x.rate, x.billedHours, x.exactHours]; };
+    assert.deepEqual(pick(a), [100, 0.4, 100, 1, false]);
+    assert.deepEqual(pick(b), [110, 1.1, 100, 1.1, true]);
+    assert.deepEqual(pick(c), [10, 2, 5, null, false]);
   });
 
   test('(D1) for the assistant the figures are JSON numbers, kept while contact details are hidden', async () => {

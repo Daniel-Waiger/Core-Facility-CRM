@@ -1221,8 +1221,12 @@ always drops and after-start always keeps; that was only the factory default.)
   `serviceEntries.price` the dialog asks for its live total and "worked 0.4 h · billed 1 h" (`UI.serviceHoursText`, which only
   words stored or answered figures). An edit bills again only when qty or rate changes or the rule's MODE does (staff added or
   removed, unit to or from hour, `exactHours` switched): an older entry keeps its saved total on any other edit. S3 also locks
-  `exactHours`; a cancelled entry's staff and unit stay editable and its money does not move. The approval dialog shows Billed
-  Hours beside the total (`TOTALS` in `bridge.js`, an `'hours'` row). The DEFAULTS are listed under S5 in `rulings.md`.
+  `exactHours`, and on a cancelled entry an edit that would SWITCH the mode (staff added to or removed from an entry in hours, the
+  unit moved to or from hour with a staff member) is refused `cancelled-locked` too (`refuseLockedMode`); swapping one staff member
+  for another or between two units that are not hour stays open, and a cancelled entry's money is kept without being checked again
+  (an older shape stays editable). `serviceEntries.price` resolves the unit with `editedUnit` / `entryUnit`, as Save does, and the
+  dialog shows a refusal in its hours line with the field marked. `serviceEntries.list` returns `billedHours` and `exactHours`.
+  The approval dialog shows Billed Hours beside the total (`TOTALS` in `bridge.js`, an `'hours'` row). The DEFAULTS are listed under S5 in `rulings.md`.
 
 ### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)
 

@@ -964,12 +964,23 @@ S5 (OWNER, issue #72, 2026-12-09): service entries bill staff time like a bookin
         changes: a staff member added or removed, the unit moved to or from hour, `exactHours` switched. A description, date, project, grant or
         instrument edit, one staff member for another, or one non-hour unit for another keeps the saved total and billed hours exactly. So an
         entry saved before this rule keeps its saved total (and no billed hours) until one of those changes; nothing is migrated.
-      - A cancelled entry: its quantity, rate and `exactHours` are refused (`cancelled-locked`); its staff member and unit stay editable as
-        before (S3 left them open), and its saved total and billed hours never move while it is cancelled, even when such an edit switches the
-        rule on or off. After reinstating, it is billed again only when one of the triggers above next changes.
+      - A cancelled entry: its quantity, rate and `exactHours` are refused (`cancelled-locked`), and its saved total and billed hours never move
+        while it is cancelled; they are kept without being checked again, so a cancelled entry stored in an older shape (a negative rate, a
+        quantity too large to multiply) stays editable.
+      - (DEFAULT, the orchestrator's ruling after review, 2026-12-09.) On a cancelled entry an edit that would SWITCH the hour rule on or off
+        is refused `cancelled-locked` too, because it is a change to how the entry is billed: a staff member added to or removed from an entry in
+        hours (field `staffId`), or the unit moved to or from hour on an entry with a staff member (field `unit`). Allowed, it used up the
+        change of mode while the money was frozen, and after reinstating the entry was billed under the wrong rule for good (staff + hour, 0.4 h
+        at 100, cancelled, unit set to sample, reinstated: unit sample, total 100, 1 billed hour). Swapping one staff member for another and moving
+        between two units that are not hour stay open, as S3 left them. Reinstating unlocks all of it. Not chosen: working out the mode from
+        `billed_hours IS NULL`, because an entry saved before the rule has none and must not be billed again by an unrelated edit.
+      - A LIVE entry stored in an older shape (a negative rate) that an edit bills again (a figure or the mode changes) is checked like a new
+        one and refused (`negative`), as a booking is when an edit re-prices it: only an edit that leaves the price alone may leave the shape
+        alone.
       - Display: "worked 0.4 h · billed 1 h" (" (exact)" after it for the opt-out) under the quantity on the Project Costs card and the Reports
         screen and under the dialog's total; a "Billed Hours" column after Unit in every XLSX sheet of service entries (blank for an entry with
-        no billed hours, so Billed Hours x Rate = Total on a row that has them); the same text in brackets after the quantity in DOCX and PDF.
+        no billed hours: the hours the saved charge was worked out from, billed hours x rate; the Total column shows what counts toward costs, so a
+        cancelled entry whose charge was waived shows 0 there beside its billed hours); the same text in brackets after the quantity in DOCX and PDF.
       - The demo's seeded staff entry (2 hours of Tom Alvarez at 80) stores 2 billed hours; its total is unchanged.
 
 Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):

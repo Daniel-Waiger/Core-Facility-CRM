@@ -204,21 +204,22 @@
      opt-out switched): the mode before and after differ. Anything else - the description, the date, the project, one
      staff member for another, one unit that is not hour for another - keeps the saved total and billed hours exactly as
      they are, so an entry saved before the hour rule keeps its total until one of those changes. A cancelled entry's
-     money never moves (S3): its quantity, rate and opt-out are refused, and a staff or unit edit keeps the saved figures. Used by serviceEntries.update and by
-     serviceEntries.price, so the dialog's live figures are the save's. */
+     money never moves (S3): every change that would bill it again is refused first (refuseLockedMoney), and its saved
+     figures are kept WITHOUT being checked again, so a cancelled entry stored in an older shape (a negative rate, a
+     quantity too large to multiply) stays editable. Used by serviceEntries.update and by serviceEntries.price, so the
+     dialog's live figures are the save's. */
   function settle(before, qty, rate, mode, h) {
-    const modeBefore = hourMode(before.person_id, before.unit, !!before.exact_hours);
     const kept = { total: before.total_cost, billedHours: before.billed_hours == null ? null : before.billed_hours, kept: true };
+    if (before.is_cancelled) return kept;
+    const modeBefore = hourMode(before.person_id, before.unit, !!before.exact_hours);
     if (qty === (Number(before.qty) || 0) && rate === (Number(before.rate) || 0) && mode === modeBefore) return kept;
-    const fresh = checkAmounts(qty, rate, mode, h);
-    return before.is_cancelled ? kept : Object.assign(fresh, { kept: false });
+    return Object.assign(checkAmounts(qty, rate, mode, h), { kept: false });
   }
 
   /* S3 (owner, by extension of B11; issue #72 adds the opt-out): a cancelled entry is locked for money. Its quantity, rate
-     and `exactHours` cannot change until it is reinstated; resending the stored value is not a change. Everything else
-     stays editable as before, the staff member and the unit included, and its saved total and billed hours never move
-     while it is cancelled (settle keeps them), even when such an edit switches the hour rule on or off. One copy for
-     serviceEntries.update and serviceEntries.price, so the dialog's live line never says yes where Save says no. */
+     and `exactHours` cannot change until it is reinstated; resending the stored value is not a change. Called before
+     anything else is looked at. One copy for serviceEntries.update and serviceEntries.price, so the dialog's live line
+     never says yes where Save says no. */
   function refuseLockedMoney(before, change, h) {
     if (!before.is_cancelled) return;
     const locked = 'This service entry is cancelled. Reinstate it to change its quantity or rate.';
@@ -227,6 +228,33 @@
     if (change.exactHours !== !!before.exact_hours) {
       h.fail('cancelled-locked', 'This service entry is cancelled. Reinstate it to change whether its hours are billed exactly as worked.', 'exactHours');
     }
+  }
+
+  /* S5 (orchestrator's DEFAULT, the owner may reverse it): on a cancelled entry, an edit that would SWITCH the hour rule on
+     or off (a staff member added to or removed from an entry in hours, the unit moved to or from hour on an entry with a
+     staff member) is a change to how the entry is billed, and is refused like its quantity and rate. Were it allowed, the
+     saved figures would stay (S3) while the stored staff member and unit said otherwise, and after reinstating the entry
+     would be billed under the wrong rule until its quantity next moved. Swapping one staff member for another and moving
+     between two units that are not hour stay open. Called once the staff member and the unit are resolved. */
+  function refuseLockedMode(before, personId, unit, exactHours, h) {
+    if (!before.is_cancelled) return;
+    const plainBefore = hourMode(before.person_id, before.unit, exactHours) === 'plain';
+    const plainAfter = hourMode(personId, unit, exactHours) === 'plain';
+    if (plainBefore === plainAfter) return;
+    const onRecord = (id) => id != null && !!DB.row('SELECT 1 AS x FROM people WHERE id=?', [id]);
+    if (onRecord(before.person_id) !== onRecord(personId)) {
+      h.fail('cancelled-locked', 'This service entry is cancelled. Reinstate it to add or remove its staff member: on staff time in hours that changes how it is billed.', 'staffId');
+    }
+    h.fail('cancelled-locked', 'This service entry is cancelled. Reinstate it to change its unit to or from hour: with a staff member that changes how it is billed.', 'unit');
+  }
+
+  // The unit an edit leaves (serviceEntries.update and serviceEntries.price, one copy so the preview refuses what Save
+  // refuses). A blank unit stays blank unless the person picks one: the dialog's select would otherwise turn a stored blank
+  // into 'hour'. Any other value is checked against the Service Entry Unit list, the stored one always allowed.
+  function editedUnit(input, before, h) {
+    if (input.unit === undefined) return before.unit;
+    if (h.clean(input.unit, 'unit') === '' && h.clean(before.unit, 'unit') === '') return before.unit;
+    return entryUnit(input.unit, h, before.unit);
   }
 
   // What create, update and serviceEntries.price return, each a JSON number (or null, or true/false): the total and, for
@@ -296,7 +324,7 @@
   Commands.define({
     name: 'serviceEntries.update',
     title: 'Edit Service Entry',
-    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again only when the quantity or the rate really changes, or when what decides the hour rule changes (a staff member added or removed, the unit changed to or from hour, `exactHours` switched), using the stored value for anything not sent; so editing the description alone never moves the total, neither does sending back the quantity and rate unchanged, and an entry saved before staff time was billed by the hour keeps its saved total until one of those changes. Staff time in hours (a staff member and the unit hour) is billed per hour or any part of an hour, like a booking\'s staff line (0.4 hours worked bill 1 hour), unless `exactHours` is true. Changing the staff member for another does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity, rate or `exactHours` changed until it is reinstated; everything else stays editable, and its saved total and billed hours do not move while it is cancelled. Returns the total and, for staff time in hours, the hours worked and the hours billed (data.workedHours, data.billedHours). Moving an entry onto an archived project asks for confirmation first. Needs Admin Mode.',
+    description: 'Change a service entry. Send the id and only the fields that change; everything else is left as it is. The total is worked out again only when the quantity or the rate really changes, or when what decides the hour rule changes (a staff member added or removed, the unit changed to or from hour, `exactHours` switched), using the stored value for anything not sent; so editing the description alone never moves the total, neither does sending back the quantity and rate unchanged, and an entry saved before staff time was billed by the hour keeps its saved total until one of those changes. Staff time in hours (a staff member and the unit hour) is billed per hour or any part of an hour, like a booking\'s staff line (0.4 hours worked bill 1 hour), unless `exactHours` is true. Changing the staff member for another does not change the rate. Send null for staffId, projectId, grantId or instrumentId to clear it. A CANCELLED entry cannot have its quantity, rate or `exactHours` changed until it is reinstated, nor a change that switches the hour rule on or off (a staff member added to or removed from an entry in hours, the unit changed to or from hour on an entry with a staff member); everything else stays editable (one staff member for another, one unit that is not hour for another), and its saved total and billed hours do not move while it is cancelled. Returns the total and, for staff time in hours, the hours worked and the hours billed (data.workedHours, data.billedHours). Moving an entry onto an archived project asks for confirmation first. Needs Admin Mode.',
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'The service entry\'s id.' } }, ENTRY_FIELDS), required: ['id'] },
     run(input, h) {
       h.admin('Only Admin Mode can edit a service entry');
@@ -318,17 +346,16 @@
       const qty = has('qty') ? input.qty : storedQty;
       const rate = has('rate') ? input.rate : storedRate;
 
-      // A blank unit stays blank unless the person picks one: the dialog's select would otherwise
-      // turn a stored blank into 'hour'. Staff, instrument and grant carry no link in the database,
-      // so a stored id whose record has since been deleted is left alone — only a change is looked up.
-      let unit = before.unit;
-      if (has('unit') && !(h.clean(input.unit, 'unit') === '' && h.clean(before.unit, 'unit') === '')) unit = entryUnit(input.unit, h, before.unit);
+      // Staff, instrument and grant carry no link in the database, so a stored id whose record has
+      // since been deleted is left alone — only a change is looked up.
+      const unit = editedUnit(input, before, h);
       let personId = before.person_id; let instrumentId = before.instrument_id; let grantId = before.grant_id;
       if (has('staffId') && input.staffId !== before.person_id) { const r = entryStaff(input.staffId, h, before.person_id); personId = r ? r.id : null; }
       if (has('instrumentId') && input.instrumentId !== before.instrument_id) { const r = entryInstrument(input.instrumentId, h, before.instrument_id); instrumentId = r ? r.id : null; }
       if (has('grantId') && input.grantId !== before.grant_id) { const r = entryGrant(input.grantId, h, before.grant_id); grantId = r ? r.id : null; }
 
-      // The hour rule's mode after this edit (a cancelled entry's money stays as saved whatever it is: settle).
+      // A cancelled entry cannot switch the hour rule on or off (S5), then the mode after this edit.
+      refuseLockedMode(before, personId, unit, exactHours, h);
       const mode = hourMode(personId, unit, exactHours);
       // Billed again — and the figures checked (negative, too large) — only when a figure or the mode actually CHANGES
       // (settle). The Edit dialog sends every field every time, so "was it sent" cannot tell an edit of the description
@@ -361,7 +388,7 @@
     name: 'serviceEntries.price',
     title: 'Price Service Entry',
     fromRequest: true,
-    description: 'Work out what a service entry costs without saving anything: the total and, for staff time in hours (a staff member and the unit hour), the hours worked and the hours billed, any part of an hour being billed as a whole hour (0.4 hours bill 1, 1.1 bill 2) unless `exactHours` is true. Takes the fields of serviceEntries.create that decide the price (staffId, qty, unit, rate, exactHours); a rate left out is the staff member\'s own, as create does. With `id`, the fields are changes to that existing entry, and the answer says whether saving would keep the entry\'s saved total (`kept`: nothing that decides the price changed, or the entry is cancelled) or bill it again. Refuses an unknown entry or staff member, a negative quantity or rate, and on a cancelled entry a change that saving would refuse, as saving would; it does not check Admin Mode.',
+    description: 'Work out what a service entry costs without saving anything: the total and, for staff time in hours (a staff member and the unit hour), the hours worked and the hours billed, any part of an hour being billed as a whole hour (0.4 hours bill 1, 1.1 bill 2) unless `exactHours` is true. Takes the fields of serviceEntries.create that decide the price (staffId, qty, unit, rate, exactHours); a rate left out is the staff member\'s own, as create does. With `id`, the fields are changes to that existing entry, and the answer says whether saving would keep the entry\'s saved total (`kept`: nothing that decides the price changed, or the entry is cancelled) or bill it again. Refuses an unknown entry or staff member, a unit not on the list, a negative quantity or rate, and on a cancelled entry a change that saving would refuse, as saving would; it does not check Admin Mode.',
     readOnly: true,
     input: {
       type: 'object',
@@ -373,18 +400,25 @@
     run(input, h) {
       const before = input.id != null ? h.need('service_entries', input.id, 'Service entry', 'id') : null;
       const has = (key) => input[key] !== undefined;
-      let personId = before ? before.person_id : null;
-      let staff = null;
-      if (has('staffId') && (!before || input.staffId !== before.person_id)) {
-        staff = entryStaff(input.staffId, h, before ? before.person_id : null);
-        personId = staff ? staff.id : null;
-      }
-      const qty = has('qty') ? input.qty : (before ? Number(before.qty) || 0 : 1);
-      const rate = has('rate') ? input.rate : (before ? Number(before.rate) || 0 : (staff ? Math.max(0, Number(staff.rate) || 0) : 0));
-      const unit = has('unit') ? h.clean(input.unit, 'unit') : (before ? before.unit : '');
       const exactHours = has('exactHours') ? input.exactHours === true : (before ? !!before.exact_hours : false);
+      let qty; let rate; let unit; let personId;
+      // Each branch asks in the order its save does (create, or update), so the first refusal is the same one.
+      if (before) {
+        qty = has('qty') ? input.qty : Number(before.qty) || 0;
+        rate = has('rate') ? input.rate : Number(before.rate) || 0;
+        refuseLockedMoney(before, { qty, rate, exactHours }, h);
+        unit = editedUnit(input, before, h);
+        personId = before.person_id;
+        if (has('staffId') && input.staffId !== before.person_id) { const r = entryStaff(input.staffId, h, before.person_id); personId = r ? r.id : null; }
+        refuseLockedMode(before, personId, unit, exactHours, h);
+      } else {
+        const staff = entryStaff(input.staffId, h, null);
+        personId = staff ? staff.id : null;
+        qty = has('qty') ? input.qty : 1;
+        rate = has('rate') ? input.rate : (staff ? Math.max(0, Number(staff.rate) || 0) : 0);
+        unit = entryUnit(input.unit, h, null);
+      }
       const mode = hourMode(personId, unit, exactHours);
-      if (before) refuseLockedMoney(before, { qty, rate, exactHours }, h);
       const priced = before ? settle(before, qty, rate, mode, h) : Object.assign(checkAmounts(qty, rate, mode, h), { kept: false });
       return {
         id: before ? input.id : undefined,
