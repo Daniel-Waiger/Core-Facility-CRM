@@ -42,7 +42,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const readline = require('node:readline');
 
-const HELPER_VERSION = '1.18.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
+const HELPER_VERSION = '1.19.0';   // the app's version: test/unit/connector-bundle.test.js keeps the two together
 const APP_ID = 'core-facility-connector';
 const DEFAULT_PORT = 47821;
 const MAX_BODY = 2 * 1024 * 1024;
@@ -58,6 +58,7 @@ const CONTACTS_SENTENCE = 'People\u2019s contact details (email, mobile, work ID
 // Said to the assistant up front (owner's ruling A2): a tool whose description ends "Needs Admin Mode." is not closed to it, but
 // the helper cannot know whether the person has allowed admin requests, so it says what is true and where the person decides.
 // The rule is the app's (Commands.runExternal): the helper holds none, and the assistant cannot say it has Admin Mode.
+const OUTCOMES_SENTENCE = 'A person may also answer a change with Skip (the answer has the code \u201Cskipped\u201D: they judged the suggestion not relevant, so do not ask for it again and carry on with the rest) or Edit it and save their own version (the answer says the person edited it and saved it themselves, with the record\u2019s id: look the record up to read what was saved, and do not send the request again).';
 const ADMIN_SENTENCE = 'A tool whose description ends \u201CNeeds Admin Mode.\u201D works only if the person has allowed admin requests in the app\u2019s Settings and Admin Mode is switched on in the app; otherwise it is refused with the code admin-required and nothing is asked of the person. Even then, every change waits for the person\u2019s Allow in the app, so expect it to wait, and never try to switch Admin Mode on yourself: you cannot.';
 // What the assistant is told, in every tool answer, when the helper has no usable pairing code.
 const PAIRING_PROBLEM = 'The Pairing Code in the extension\'s settings is missing or shorter than 20 characters. In Core Facility Tracker open Settings, Assistant Connection, press Generate Code, paste the code into the extension\'s settings, and restart the extension.';
@@ -499,7 +500,7 @@ function createMcpHandler({ relay, tools, byMcpName, pairing, port, statusInfo, 
           protocolVersion: KNOWN_PROTOCOLS.includes(asked) ? asked : KNOWN_PROTOCOLS[KNOWN_PROTOCOLS.length - 1],
           capabilities: { tools: {} },
           serverInfo: { name: 'core-facility-tracker', version: HELPER_VERSION },
-          instructions: 'These tools read and change a core facility’s records in the Core Facility Tracker app. Every change must be allowed by a person in the app before it happens, so expect a change to wait for them. ' + ADMIN_SENTENCE + ' ' + CONTACTS_SENTENCE + ' Use connector_status if a call says the app is not connected.'
+          instructions: 'These tools read and change a core facility’s records in the Core Facility Tracker app. Every change must be allowed by a person in the app before it happens, so expect a change to wait for them. ' + OUTCOMES_SENTENCE + ' ' + ADMIN_SENTENCE + ' ' + CONTACTS_SENTENCE + ' Use connector_status if a call says the app is not connected.'
         });
       }
       case 'ping': return reply(msg.id, {});
@@ -787,5 +788,5 @@ function main() {
   rl.on('close', () => { if (server) server.close(); process.exit(0); });
 }
 
-module.exports = { main, loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE, ADMIN_SENTENCE };
+module.exports = { main, loadTools, mcpName, HELPER_VERSION, NOT_CONNECTED, DRY_RUN_SENTENCE, CONTACTS_SENTENCE, ADMIN_SENTENCE, OUTCOMES_SENTENCE };
 if (require.main === module) main();

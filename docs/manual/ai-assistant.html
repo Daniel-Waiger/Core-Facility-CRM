@@ -485,6 +485,8 @@
         <li><strong>Allow</strong> makes the change. It ignores clicks for the first second after the dialog opens. So a click that you meant for something else cannot approve a change.</li>
         <li><strong>Deny</strong> refuses the change. The app tells the assistant that you did not allow it. The dialog of the next request waits 3 seconds.</li>
         <li><strong>Deny and Turn Off</strong> refuses this request and all requests that wait. It also turns off the Assistant Connection. Use it if requests come that you did not expect.</li>
+        <li><strong>Skip</strong> changes nothing, like <strong>Deny</strong>. It tells the assistant that you read the suggestion and skipped it as not relevant, so it should not ask for it again and should carry on with the rest. Use it for a suggestion that is simply not needed. It is not a refusal of anything the assistant did wrong: <strong>Skip</strong> counts for nothing and never turns the connection off. The dialog of the next request waits 3 seconds, as after <strong>Deny</strong>.</li>
+        <li><strong>Edit</strong> lets you change what the assistant typed before you allow it (see <a href="#approval-edit">Editing what the assistant typed</a>).</li>
       </ul>
       <p>The <strong>Deny</strong> button is red in these cases:</p>
       <ul>
@@ -494,7 +496,18 @@
         <li>A list that the request names loses a person or an instrument that is on it now.</li>
         <li>A question under <strong>Allowing This Also Answers Yes To</strong> is a danger question.</li>
       </ul>
-      <p>The red color is on the button that prevents an accident.</p>
+      <p>The red color is on the button that prevents an accident. <strong>Skip</strong> is never red.</p>
+      <h3 id="approval-edit">Editing what the assistant typed</h3>
+      <p>The assistant may get a detail slightly wrong: a title, a date, a status, an amount. Click <strong>Edit</strong> and the details that are simple turn into boxes. You can change them without asking the assistant to try again.</p>
+      <ul>
+        <li><strong>What you can change.</strong> Text (a larger box for a note), numbers, dates, times, yes or no boxes, and a choice where the field takes only certain words (for example an instrument's status, a project's status, a booking category, a lab or a training level). Each box starts with what the assistant typed.</li>
+        <li><strong>What you cannot change here.</strong> Lists (the people on a booking, a project's flags), groups of details, and every record number stay as the assistant sent them. Each shows the line <q data-app-text>Change this in the app after saving.</q> A booking's note stays as it is too, because it is formatted text. Change these in the app after you save.</li>
+        <li><strong>Check Changes.</strong> After you change a box, click <strong>Check Changes</strong>. The app tries your version without saving it and redraws the whole dialog from the result: what will happen, the totals, <strong>Also Changes</strong> and the questions. If the app refuses your version, the dialog stays open and says why, so that you can change it again. Nothing is saved yet.</li>
+        <li><strong>Cancel Edit.</strong> This returns to what the assistant asked, with none of your changes.</li>
+        <li><strong>Allow.</strong> Click <strong>Allow</strong> when you are happy with the checked version. It waits one second, as always. The dialog also checks again when you click, and opens again with <q data-app-text>This request changed while you were deciding.</q> if the result would now read differently.</li>
+      </ul>
+      <p><strong>An edited request is saved as your own change,</strong> in the same way as when you type it in the app yourself. The change history shows that you made it, and you are asked any question as a dialog of the app, one by one (the part that lists the questions is then headed <strong>You Will Be Asked</strong>, because <strong>Allow</strong> does not answer them for you). It needs Admin Mode where the same change in the app needs it. If Admin Mode is off, <strong>Check Changes</strong> tells you so. Text that you type is judged as text that you type, so a direction mark that you type, for example in Hebrew, is kept and is not counted as a hidden character sent by the assistant. A hidden character does not count against the assistant when you edited the request.</p>
+      <p>The assistant is told only that you edited the request and saved it yourself, with the number of the record. It is not told what you typed. A request whose lists or groups of details hold hidden characters does not offer <strong>Edit</strong>. You can still <strong>Allow</strong>, <strong>Skip</strong> or <strong>Deny</strong> it.</p>
       <h3 id="approval-deny">What counts as Deny</h3>
       <p>Each of these counts as Deny: press <strong>Esc</strong>, click outside the dialog, move to another screen, or do not answer for about five minutes. The app never makes a change that you did not allow.</p>
       <p>If a dialog of your own is open, or the guided tour runs, the request of the assistant waits. A notice tells you. Close your dialog, or finish or skip the tour, to see the request. Three requests can wait behind the request that you see. The app turns away more requests with a message that too many requests wait.</p>

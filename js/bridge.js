@@ -415,6 +415,20 @@
   const commandLabel = (name) => (typeof name === 'string' && global.Commands && global.Commands.has(name) ? name : 'unknown');
   const declined = (name) => ({ ok: false, command: commandLabel(name), errors: [{ code: 'declined', message: 'The person did not allow this change.' }] });
   const failure = (name, code, message) => ({ ok: false, command: commandLabel(name), errors: [{ code, message }] });
+  // Skip, and a request the person edited (1.19.0). Fixed sentences: neither repeats a word of the request, and the only number an answer can
+  // carry is the record's id as a JSON number (never inside a text). Skip is not a "no" to a question: it is counted for nothing, and never
+  // turns the connection off. Deny keeps its own sentence above.
+  const SKIP_SENTENCE = 'Skipped: the person read this suggestion and skipped it as not relevant. Nothing was changed. Do not ask for it again; continue with the rest.';
+  const EDITED_SENTENCE = 'Done by the person: they edited this request and saved it themselves, so what was stored may differ from what you sent. Look the record up to read what was saved, and do not send this request again.';
+  const EDIT_NOT_SAVED_SENTENCE = 'Not done: the person edited this request, but it was not saved (they said no to a question, or the app could not carry it out), so nothing was changed.';
+  const SKIP = 'skip';           // what the dialog resolves to when the person chooses Skip
+  const skipped = (name) => failure(name, 'skipped', SKIP_SENTENCE);
+  const editNotSaved = (name) => failure(name, 'edit-not-saved', EDIT_NOT_SAVED_SENTENCE);
+  const editedDone = (name, id) => {
+    const out = { ok: true, command: commandLabel(name), message: EDITED_SENTENCE };
+    if (Number.isInteger(id)) out.id = id;
+    return out;
+  };
 
   // Calls arrive from the helper one at a time, but this side does not rely on that: it queues, lets
   // only a few wait, and answers the rest at once with a refusal.
@@ -432,7 +446,7 @@
   }
 
   function newActive(id, session) {
-    return { id, session, cancelled: false, withdrawn: false, changed: false, closers: new Set(), timer: null };
+    return { id, session, cancelled: false, withdrawn: false, changed: false, closers: new Set(), timer: null, edit: null, seen: '' };
   }
 
   function cancelActive() {
@@ -545,20 +559,72 @@
     // person may have been busy in a dialog of their own while the records moved), and after Allow it
     // is made once more: if anything the dialog showed would now read differently, nothing is run;
     // the dialog opens again with the new content and a line saying so.
+    //
+    // Edit and Skip (1.19.0). Skip answers like Deny, in its own fixed sentence. Edit turns the request's simple fields into boxes; Check Changes
+    // makes a dry run of what was typed in them and redraws the whole dialog from it, and Allow then saves it as the PERSON's own change (see
+    // runEdited): the dialog keeps `working` (the request, or the edited version of it) and `isEdited`.
+    const spec = editSpec(def, input);
+    let working = input;
+    let isEdited = false;
+    // The dialog's text for a dry run (the person's copy of it), the same for the request and for an edited one.
+    const htmlOf = (dryResult, inp, edited, note) => {
+      const mine = Commands.forPerson(dryResult);
+      const ask = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
+      return approvalHtml(def, inp, mine, ask, dialogIsDanger(def, inp, mine, ask), note || '', { edited, canEdit: !!spec });
+    };
+    const refusalText = (res) => {
+      const mine = Commands.forPerson(res);
+      if (mine.errors && mine.errors[0]) return String(mine.errors[0].message);
+      if (mine.choice) return 'This change needs a choice that only the app’s own dialog can ask. Change it back, or make the change in the app.';
+      return NO_LONGER_CARRIED_OUT;
+    };
+    const editor = spec ? {
+      def, input, spec,
+      // Check Changes: a dry run of what was typed, as the person. A refusal is the command's own, shown in the dialog.
+      async check(values) {
+        const edited = buildEdited(spec, input, values);
+        const dryEdited = previewEdited(def, edited);
+        if (!dryEdited.ok) return { ok: false, message: refusalText(dryEdited) };
+        return { ok: true, input: edited, html: htmlOf(dryEdited, edited, true, '') };
+      },
+      // Cancel Edit: the original request again, from a fresh dry run of it.
+      async revert() {
+        const again = await dryRunNow();
+        if (!again.ok) return { ok: false, message: refusalText(again) };
+        return { ok: true, html: htmlOf(again, input, false, '') };
+      }
+    } : null;
     let notice = '';
     for (;;) {
       if (!(await untilDialogMayOpen(state))) return declined(name);
-      const dry = await dryRunNow();
+      const dry = isEdited ? previewEdited(def, working) : await dryRunNow();
       // The request cannot be carried out any more. After a reopen ("changed while you were deciding") the person had pressed Allow, so they
       // are told, as for any refusal after Allow, that nothing was changed.
-      if (!dry.ok) return notice ? notifyIfAdminLost(dry) : dry;
+      if (!dry.ok) {
+        if (isEdited) { notifyIfAdminLost(dry); return editNotSaved(name); }
+        return notice ? notifyIfAdminLost(dry) : dry;
+      }
       const mine = Commands.forPerson(dry);                     // what the person reads, contact details and all
       const wouldAsk = Array.isArray(mine.wouldAsk) ? mine.wouldAsk : [];
-      const danger = dialogIsDanger(def, input, mine, wouldAsk);
-      const shown = approvalHtml(def, input, mine, wouldAsk, danger, '');
-      const yes = await askPerson(state, notice ? approvalHtml(def, input, mine, wouldAsk, danger, notice) : shown);
+      const danger = dialogIsDanger(def, working, mine, wouldAsk);
+      let shown = approvalHtml(def, working, mine, wouldAsk, danger, '', { edited: isEdited, canEdit: !!spec });
+      state.seen = shown;
+      state.edit = isEdited ? { input: working } : null;
+      const yes = await askPerson(state, notice ? approvalHtml(def, working, mine, wouldAsk, danger, notice, { edited: isEdited, canEdit: !!spec }) : shown, editor);
       if (state.withdrawn) return declined(name);
+      if (yes === SKIP && !state.cancelled) return skipped(name);
       if (!yes || state.cancelled) return declined(name);
+      shown = state.seen;                                       // what the person was last shown (Edit and Cancel Edit redraw the dialog)
+
+      // Allow on an EDITED request: saved as the person's own change. The same re-check as below, against the edited dry run.
+      if (state.edit) {
+        const picked = state.edit.input;
+        const again = previewEdited(def, picked);
+        if (!again.ok) { notifyIfAdminLost(again); return editNotSaved(name); }
+        if (htmlOf(again, picked, true, '') !== shown) { working = picked; isEdited = true; notice = CHANGED_NOTICE; continue; }
+        return runEdited(state, def, picked);
+      }
+      working = input; isEdited = false;
 
       // Allow was pressed: Admin Mode and the setting are read again, right now (ruling A2). If either was switched off while the
       // dialog was open, a change that needs Admin Mode is refused by the command layer itself (admin-required) and nothing is run.
@@ -567,7 +633,7 @@
       const freshMine = Commands.forPerson(fresh);
       const freshAsk = Array.isArray(freshMine.wouldAsk) ? freshMine.wouldAsk : [];
       const freshDanger = dialogIsDanger(def, input, freshMine, freshAsk);
-      if (approvalHtml(def, input, freshMine, freshAsk, freshDanger, '') !== shown) { notice = CHANGED_NOTICE; continue; }
+      if (approvalHtml(def, input, freshMine, freshAsk, freshDanger, '', { edited: false, canEdit: !!spec }) !== shown) { notice = CHANGED_NOTICE; continue; }
 
       // The yes covers exactly the questions the dialog showed, each once. Anything else the real run
       // asks (the records changed while the person was deciding) is put to them in its own dialog.
@@ -1824,8 +1890,12 @@
     return `<div class="ar-row" data-ar-table="${esc(g.table)}"><div class="ar-k">${esc(visible(g.label))}</div><div class="ar-v"><div class="ar-val" tabindex="0">${esc(g.lines.join('\n'))}</div></div></div>`;
   }
 
-  function approvalHtml(def, input, dry, wouldAsk, danger, notice) {
+  // `opts.edited`: the dialog shows the person's edited version of the request (it is saved as their own change). `opts.canEdit`: some field of the
+  // request can be edited here, so the dialog offers Edit.
+  function approvalHtml(def, input, dry, wouldAsk, danger, notice, opts) {
     const ic = global.UI.icon;
+    const edited = !!(opts && opts.edited);
+    const canEdit = !!(opts && opts.canEdit);
     // "Now" is read from the records as they are; "Will Be" from what the dry run left behind (`dry.after`, made by `inspect` in execute()). When
     // that could not be read, the dialog says so in one line and shows what was typed.
     const after = validAfter(dry.after) ? dry.after : null;
@@ -1846,6 +1916,7 @@
       <div class="body"${changes ? ` data-ar-tables="${esc(changes.tables.join(' '))}"` : ''}><div class="stack">
         ${dry.needsAdmin === true ? '<div class="ar-admin" role="alert">This change needs Admin Mode.</div>' : ''}
         ${notice ? `<div class="ar-changed" role="alert">${esc(notice)}</div>` : ''}
+        ${edited ? `<div class="ar-changed" role="status" data-ar="edited">${esc(EDITED_BANNER)}</div>` : ''}
         ${dry.hiddenCharacters ? '<div class="ar-hidden" role="alert">This request contains hidden characters. They will be stored as _.</div>' : ''}
         <div class="ar-command">${esc(visible(def.title))}${def.destructive ? ' <span class="badge danger">Removes or cancels something</span>' : ''}</div>
         ${changes && changes.empty ? '<div><div class="ar-nothing" role="status" data-ar="nothing">Nothing will change.</div><div class="faint small">One line is still added to the change history, as for every change.</div></div>' : ''}
@@ -1875,7 +1946,7 @@
         </div>` : ''}
         ${wouldAsk.length ? `
         <div>
-          <div class="ar-heading">Allowing This Also Answers Yes To</div>
+          <div class="ar-heading">${edited ? 'You Will Be Asked' : 'Allowing This Also Answers Yes To'}</div>
           ${wouldAsk.map((q) => `<div class="ar-question${q.danger ? ' danger' : ''}"><div class="ar-question-title">${esc(visible(q.title))}</div><div class="ar-question-text">${esc(visible(q.message))}</div></div>`).join('')}
         </div>` : ''}
         <div class="faint small">Requested by the assistant. Nothing changes unless you choose Allow.</div>
@@ -1883,9 +1954,178 @@
       </div></div>
       <div class="foot">
         <button class="btn btn-secondary" data-act="turn-off">Deny and Turn Off</button>
+        ${edited ? '<button class="btn btn-secondary" data-act="cancel-edit">Cancel Edit</button>' : ''}
+        ${canEdit ? '<button class="btn btn-secondary" data-act="edit-request">Edit</button>' : ''}
+        ${edited ? '' : '<button class="btn btn-secondary" data-act="skip">Skip</button>'}
         <button class="btn ${danger ? 'btn-danger' : 'btn-secondary'}" data-act="no">Deny</button>
         <button class="btn ${danger ? 'btn-secondary' : 'btn-primary'}" data-act="yes">Allow</button>
       </div>`;
+  }
+
+  /* ---------------- Edit (1.19.0): the person changes what the assistant typed ---------------- */
+
+  // What Edit turns into a box: the request's SIMPLE top-level fields. A text (a box, or a larger one where the app's own dialog has one), a number,
+  // a date or a time (the app's date and time boxes, or a plain box when the typed text is not one), a yes/no, and a choice of the allowed values
+  // (the command's own list of words, or the values of the list `lists.get` knows for that field). A list, an object and any id stay as the
+  // assistant sent them and are shown read-only ("Change this in the app after saving."), and so does a booking's note, which is rich text.
+  // Nothing here is a rule: whether a value is allowed is the command's, answered by Check Changes.
+  const EDIT_ELSEWHERE = 'Change this in the app after saving.';
+  const EDITED_BANNER = 'You edited this request. If you allow it, it is saved as your own change, and the assistant is told only that you saved it yourself.';
+  const isIdKey = (key) => key === 'id' || /Ids?$/.test(key);
+  const TEXTAREA_KEYS = new Set(['note', 'notes', 'actions']);
+  const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+  // The field of a command whose values `lists.get` knows by name ("domain.field" -> the list), so Edit offers a choice and not a free box.
+  const LIST_FIELDS = {
+    'people.type': 'person-position', 'outputs.type': 'output-type', 'projects.status': 'project-status', 'milestones.status': 'milestone-status',
+    'instruments.status': 'instrument-status', 'projects.priority': 'priority', 'projects.modality': 'modality', 'projects.funding': 'funding',
+    'projects.sample': 'sample-type', 'projects.role': 'project-role', 'instruments.kind': 'modality', 'instruments.costUnit': 'cost-unit',
+    'serviceEntries.unit': 'service-unit', 'bookings.category': 'booking-category', 'bookings.groupOrg': 'labs', 'training.level': 'training-level'
+  };
+  // Hidden characters in what the assistant typed are shown in a box as the command layer would store them: one "_" for a run of them.
+  const HIDDEN_RUN = new RegExp('(?:' + HIDDEN_RE.source + ')+', 'gu');
+  const HIDDEN_ONE = new RegExp(HIDDEN_RE.source, 'u');
+  const plain = (text) => String(text).replace(HIDDEN_RUN, '_');
+  const holdsHidden = (value) => {
+    if (typeof value === 'string') return HIDDEN_ONE.test(value);
+    if (Array.isArray(value)) return value.some(holdsHidden);
+    if (value && typeof value === 'object') return Object.keys(value).some((k) => HIDDEN_ONE.test(k) || holdsHidden(value[k]));
+    return false;
+  };
+  const listValues = (listName) => {
+    try {
+      const res = global.Commands.run('lists.get', { name: listName }, { actor: 'ui' });
+      const values = res && res.ok && res.data ? res.data.values : null;
+      return Array.isArray(values) && values.every((v) => typeof v === 'string') ? values : null;
+    } catch (_) { return null; }
+  };
+
+  // The boxes for a request: { fields: [{ key, kind, nullable, options? }], fixed: [key] } or null when nothing can be edited (or when a list or object the
+  // request carries holds hidden characters: it is carried into the person's own change as it is, so Edit is not offered, and Allow, Skip and Deny are).
+  function editSpec(def, input) {
+    const props = (def.inputSchema && def.inputSchema.properties) || {};
+    const required = (def.inputSchema && def.inputSchema.required) || [];
+    const domain = String(def.name).split('.')[0];
+    const fields = [];
+    const fixed = [];
+    Object.keys(input).forEach((key) => {
+      if (key === 'dryRun') return;
+      const value = input[key];
+      const sch = props[key];
+      const types = sch ? [].concat(sch.type) : [];
+      const nullable = types.includes('null');
+      const base = types.find((t) => t !== 'null');
+      const f = { key, nullable };
+      const typed = typeof value === 'string' || (value === null && nullable);
+      if (!sch || isIdKey(key) || (value !== null && typeof value === 'object') || base === 'array' || base === 'object' || (def.name.startsWith('bookings.') && key === 'note')) { fixed.push(key); return; }
+      if (base === 'boolean') { if (typeof value !== 'boolean') { fixed.push(key); return; } f.kind = 'bool'; fields.push(f); return; }
+      if (base === 'number' || base === 'integer') { if (typeof value !== 'number') { fixed.push(key); return; } f.kind = 'number'; fields.push(f); return; }
+      if (base !== 'string' || !typed) { fixed.push(key); return; }
+      const listName = LIST_FIELDS[domain + '.' + key];
+      const values = Array.isArray(sch.enum) ? sch.enum.slice() : (listName ? listValues(listName) : null);
+      if (values) {
+        f.kind = 'select';
+        f.blank = !Array.isArray(sch.enum) && !required.includes(key);
+        f.options = values;
+      } else if (sch.format === 'date') f.kind = typeof value === 'string' && global.Commands.isCalendarDay(value) ? 'date' : (value === null ? 'date' : 'text');
+      else if (sch.format === 'time') f.kind = typeof value === 'string' && TIME_RE.test(value) ? 'time' : (value === null ? 'time' : 'text');
+      else f.kind = TEXTAREA_KEYS.has(key) ? 'area' : 'text';
+      fields.push(f);
+    });
+    if (!fields.length) return null;
+    if (fixed.some((key) => holdsHidden(input[key]))) return null;
+    return { fields, fixed };
+  }
+
+  // The edited request: what the request carried (the lists, objects and ids, which are not boxes), with every box's own value in place of the field it
+  // stands for. The values of the boxes come only from the boxes (`values[i]`), never from the request.
+  function buildEdited(spec, base, values) {
+    const out = {};
+    Object.keys(base).forEach((key) => { out[key] = base[key]; });
+    spec.fields.forEach((f, i) => {
+      const raw = values[i];
+      if (f.kind === 'bool') { out[f.key] = raw === true; return; }
+      if (f.kind === 'number') {
+        if (raw === '' || raw === undefined) { delete out[f.key]; return; }
+        const n = Number(raw);
+        out[f.key] = Number.isFinite(n) ? n : String(raw);
+        return;
+      }
+      const text = raw === undefined ? '' : String(raw);
+      out[f.key] = text === '' && f.nullable ? null : text;
+    });
+    return out;
+  }
+
+  // The dry run of an edited request: as the PERSON (their hidden-character rule, their own Admin Mode), with the same readers the dialog uses.
+  function previewEdited(def, edited) {
+    const trusted = hooksFor(def, edited);
+    trusted.admin = adminModeOn();      // the PERSON's Admin Mode, not the assistant's grant: the person is the one who would save it
+    return global.Commands.previewAsPerson(def.name, edited, trusted);
+  }
+
+  function editFieldHtml(f, i, value) {
+    const id = 'ar-f-' + i;
+    const typed = value === null || value === undefined ? '' : (typeof value === 'string' ? plain(value) : String(value));
+    const hint = typeof value === 'string' && typed !== value ? '<div class="ar-note">Hidden characters the assistant sent are shown as _ here.</div>' : '';
+    let control;
+    if (f.kind === 'bool') control = `<input type="checkbox" id="${id}" data-ar-field="${i}"${value === true ? ' checked' : ''}>`;
+    else if (f.kind === 'number') control = `<input class="input" type="number" step="any" id="${id}" data-ar-field="${i}" value="${esc(typed)}">`;
+    else if (f.kind === 'area') control = `<textarea class="input" rows="4" id="${id}" data-ar-field="${i}">\n${esc(typed)}</textarea>`;
+    else if (f.kind === 'select') {
+      const options = f.options.slice();
+      if (typed !== '' && !options.includes(typed)) options.unshift(typed);
+      control = `<select class="input" id="${id}" data-ar-field="${i}">${f.blank || typed === '' ? `<option value=""${typed === '' ? ' selected' : ''}>(none)</option>` : ''}${options.map((o) => `<option value="${esc(o)}"${o === typed ? ' selected' : ''}>${esc(visible(o))}</option>`).join('')}</select>`;
+    } else {
+      const type = f.kind === 'date' ? 'date' : f.kind === 'time' ? 'time' : 'text';
+      control = `<input class="input" type="${type}" id="${id}" data-ar-field="${i}" value="${esc(typed)}">`;
+    }
+    return `<div class="ar-row" data-ar-edit-row="${i}"><label class="ar-k" for="${id}">${esc(visible(f.key))}</label><div class="ar-v">${control}${hint}</div></div>`;
+  }
+
+  // The dialog while the person edits. `source` is what the boxes start from (the request, or the version the person checked last).
+  function editHtml(def, spec, source, error) {
+    const ic = global.UI.icon;
+    const domain = String(def.name).split('.')[0];
+    const fixed = spec.fixed.map((key) => {
+      const kind = key === 'id' ? (KIND_BY_DOMAIN.get(domain) || null) : (KIND_BY_KEY.get(key) || null);
+      return rowHtml({ key, will: view(source[key], key, kind, KIND_BY_LIST.has(key) ? KIND_BY_LIST.get(key) : null), note: EDIT_ELSEWHERE });
+    });
+    const demo = global.IS_DEMO ? '<span class="badge warning ar-demo">Demo Sandbox</span>' : '';
+    return `
+      <div class="head"><span class="modal-title">${ic('sparkles')} Edit Assistant Request</span>${demo}</div>
+      <div class="body"><div class="stack">
+        <div class="ar-command">${esc(visible(def.title))}</div>
+        <div class="ar-hidden" role="alert" data-ar="edit-error"${error ? '' : ' hidden'}>${esc(error || '')}</div>
+        <div>
+          <div class="ar-heading">Edit What Was Asked</div>
+          <div class="faint small">Change any value, then choose Check Changes to see what it would do. Nothing is saved until you choose Allow, and then it is saved as your own change.</div>
+          <div class="ar-list">${spec.fields.map((f, i) => editFieldHtml(f, i, source[f.key])).join('')}${fixed.join('')}</div>
+        </div>
+      </div></div>
+      <div class="foot">
+        <button class="btn btn-secondary" data-act="cancel-edit">Cancel Edit</button>
+        <button class="btn btn-primary" data-act="check-edit">Check Changes</button>
+      </div>`;
+  }
+
+  const readForm = (m, spec) => spec.fields.map((f, i) => {
+    const el = m.querySelector('[data-ar-field="' + i + '"]');
+    if (!el) return undefined;
+    return f.kind === 'bool' ? !!el.checked : el.value;
+  });
+
+  // Saves an edited request as the PERSON's own change: the app's own command path (runCommand in app.js: the person's Admin Mode, the person's
+  // hidden-character rule, a question asked as a dialog of the app), so the change history says it was the person (actor ui) and what they typed
+  // never counts against the assistant. The assistant is told one fixed sentence and the record's id, as a number, and nothing else.
+  async function runEdited(state, def, edited) {
+    const app = global.App;
+    if (!app || typeof app.runCommand !== 'function') return editNotSaved(def.name);
+    const saved = await app.runCommand(def.name, edited, {});
+    if (!saved) return editNotSaved(def.name);
+    state.changed = true;
+    UI().toast('Saved your edit of the assistant’s request: ' + (saved.message || def.title));
+    if (typeof app.refresh === 'function') app.refresh();
+    return editedDone(def.name, saved.id);
   }
 
   // "N more requests waiting", kept current while the dialog is open.
@@ -1946,13 +2186,16 @@
     }
   }
 
-  // Resolves true only on Allow. Deny, Esc, a click outside, navigating away (every open dialog is
-  // closed) and silence all resolve false, and each leaves nothing behind.
-  // `html` is the dialog, already built from the dry run made when it was about to open.
-  function askPerson(state, html) {
+  // Resolves true only on Allow, SKIP when the person chose Skip. Deny, Esc, a click outside, navigating away (every open dialog is
+  // closed) and silence all resolve false, and each leaves nothing behind. `html` is the dialog, already built from the dry run made when it was
+  // about to open. With an `editor` the dialog also offers Edit: the dialog stays open while the person edits and checks, `state.seen` is always the
+  // text of the dialog on screen (without a notice) and `state.edit` the edited request an Allow would save (null for the request itself).
+  function askPerson(state, html, editor) {
     return new Promise((resolve) => {
       let settled = false;
       let dim = null;
+      let armedAt = 0;
+      let busy = false;
       const settle = (answer) => {
         if (settled) return;
         settled = true;
@@ -1960,30 +2203,83 @@
         resolve(answer);
       };
       const close = () => { if (dim) UI().closeDim(dim); settle(false); };
-      // The person said no (or walked away): the next request waits a moment before it appears.
-      const refuse = () => { denyUntil = Date.now() + TIMING.denyCooldownMs; settle(false); };
+      // The person said no (or walked away): the next request waits a moment before it appears. Skip is the same for the next request.
+      const refuse = (answer) => { denyUntil = Date.now() + TIMING.denyCooldownMs; settle(answer === SKIP ? SKIP : false); };
       state.closers.add(close);
       if (state.cancelled) { settle(false); return; }
       UI().openModal(html, (m, d) => {
         dim = d;
-        const no = m.querySelector('[data-act="no"]');
-        const yes = m.querySelector('[data-act="yes"]');
-        const off = m.querySelector('[data-act="turn-off"]');
-        const armedAt = Date.now() + TIMING.allowDelayMs;
-        // Allow ignores the person for a moment after the dialog appears, so a click or key press
-        // that was meant for what was on screen a moment ago cannot approve a change.
-        if (TIMING.allowDelayMs > 0) {
-          yes.disabled = true;
-          setTimeout(() => { yes.disabled = false; }, TIMING.allowDelayMs);
+        const labelledBy = m.getAttribute('aria-labelledby');
+        const draw = (markup) => {
+          m.innerHTML = markup;
+          const title = m.querySelector('.modal-title');
+          if (title && labelledBy) title.id = labelledBy;
+          wire();
+        };
+        function wire() {
+          const q = (act) => m.querySelector('[data-act="' + act + '"]');
+          const no = q('no');
+          const yes = q('yes');
+          // Allow ignores the person for a moment after the dialog appears (and after every redraw), so a click or key press
+          // that was meant for what was on screen a moment ago cannot approve a change.
+          armedAt = Date.now() + TIMING.allowDelayMs;
+          if (yes && TIMING.allowDelayMs > 0) {
+            yes.disabled = true;
+            setTimeout(() => { yes.disabled = false; }, TIMING.allowDelayMs);
+          }
+          if (no) no.onclick = () => { UI().closeDim(dim); refuse(); };
+          const off = q('turn-off');
+          if (off) off.onclick = () => { UI().closeDim(dim); denyAndTurnOff(state.session); settle(false); };
+          if (yes) yes.onclick = () => { if (Date.now() < armedAt) return; UI().closeDim(dim); settle(true); };
+          const skip = q('skip');
+          if (skip) skip.onclick = () => { UI().closeDim(dim); refuse(SKIP); };
+          const edit = q('edit-request');
+          if (edit && editor) {
+            edit.onclick = () => draw(editHtml(editor.def, editor.spec, state.edit ? state.edit.input : editor.input, ''));
+          }
+          const check = q('check-edit');
+          if (check && editor) {
+            check.onclick = async () => {
+              if (busy) return;
+              busy = true;
+              try {
+                const res = await editor.check(readForm(m, editor.spec));
+                if (settled || !dim || !dim.isConnected) return;
+                if (!res.ok) {
+                  const box = m.querySelector('[data-ar="edit-error"]');
+                  if (box) { box.textContent = res.message; box.hidden = false; box.scrollIntoView({ block: 'nearest' }); }
+                  return;
+                }
+                state.edit = { input: res.input };
+                state.seen = res.html;
+                draw(res.html);
+              } finally { busy = false; }
+            };
+          }
+          const cancelEdit = q('cancel-edit');
+          if (cancelEdit && editor) {
+            cancelEdit.onclick = async () => {
+              if (busy) return;
+              busy = true;
+              try {
+                const res = await editor.revert();
+                if (settled || !dim || !dim.isConnected) return;
+                if (!res.ok) { UI().toast(res.message, 'error', 7000); return; }
+                state.edit = null;
+                state.seen = res.html;
+                draw(res.html);
+              } finally { busy = false; }
+            };
+          }
+          paintWaiting();
+          const first = no || m.querySelector('[data-ar-field]');
+          try { if (first) first.focus(); } catch (_) { /* focus is a courtesy */ }
         }
-        no.onclick = () => { UI().closeDim(dim); refuse(); };
-        off.onclick = () => { UI().closeDim(dim); denyAndTurnOff(state.session); settle(false); };
-        yes.onclick = () => { if (Date.now() < armedAt) return; UI().closeDim(dim); settle(true); };
+        wire();
         m.addEventListener('keydown', (e) => {
+          const yes = m.querySelector('[data-act="yes"]');
           if (Date.now() < armedAt && (e.key === 'Enter' || e.key === ' ') && e.target === yes) e.preventDefault();
         }, true);
-        paintWaiting();
-        try { no.focus(); } catch (_) { /* focus is a courtesy */ }
       }, refuse);
     });
   }
@@ -2031,6 +2327,9 @@
     // The accounting of "Also Changes": the hooks themselves, and the lists the guard test reads.
     api.hooksFor = hooksFor;
     api.listLosesSomeone = listLosesSomeone;
+    api.editSpec = editSpec;
+    api.buildEdited = buildEdited;
+    api.EDIT = { SKIP_SENTENCE, EDITED_SENTENCE, EDIT_NOT_SAVED_SENTENCE, LIST_FIELDS };
     api.accounting = { TABLE_SPECS, IGNORED_TABLES, IGNORED_COLUMNS, EDITS, PRIMARY_LINK, readSchema, planTables, scanTable, validAfter, validChanges };
   }
   global.Bridge = Object.freeze(api);

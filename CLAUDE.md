@@ -1022,6 +1022,40 @@ command is classed admin or open), `assistant-docs.test.js` (the manual chapter 
 status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
 Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
+**Skip and Edit in the approval dialog (1.19.0).** Two more buttons, and neither weakens "no change without a person's click".
+
+- **Skip** (`data-act="skip"`, every change request, never a lookup) changes nothing, exactly as Deny, and answers the assistant with ONE fixed sentence
+  (`SKIP_SENTENCE`, code `skipped`, built in `bridge.js` like `declined`, so it repeats no request text; Deny keeps its own). It is counted for nothing
+  (no strike, no flag, no cool-down difference: the next dialog waits as after Deny) and never turns the connection off. It is a neutral secondary
+  button; on a danger dialog Deny stays the red one and Esc stays Deny. `askPerson` resolves `true` (Allow), `SKIP` or `false`.
+- **Edit** (`edit-request`; offered when `editSpec(def, input)` finds a box) turns the request's SIMPLE top-level fields into inputs: text (a textarea
+  for `note`, `notes`, `actions`), numbers, `format: date` / `time` (the date or time box when the typed text is one, a plain box when not), booleans
+  (check box), enums (the schema's words) and list-backed fields (`LIST_FIELDS`: the values `Commands.run('lists.get')` gives that field's list, the
+  typed value kept as an option if it is not on it). Lists, objects and every id (`id`, `*Id`, `*Ids`) and a booking's rich-text `note` stay read-only
+  with "Change this in the app after saving." and are carried into the edited request as the assistant sent them; a request whose carried list or object
+  holds a hidden character is not offered Edit (it would be saved as the person's text under the person's lenient rule). A box is prefilled with the TYPED
+  value, hidden characters shown as `_`. The edited input is `buildEdited(spec, input, values)`: the carried fields, and every box's value from the box,
+  never from the request. **Check Changes** (`check-edit`) dry-runs it with `Commands.previewAsPerson` (below) and redraws the whole dialog from that dry
+  run (Will Be, Typed, Now, Also Changes, totals, "You Will Be Asked" for the questions, a banner that the person edited it); a refusal is written into the
+  dialog (`data-ar="edit-error"`) and the boxes stay. **Cancel Edit** (`cancel-edit`) returns to the request from a fresh dry run of it. `state.seen` is
+  always the text of the dialog on screen and `state.edit` the edited input an Allow would save; Allow is disabled again for `allowDelayMs` after every
+  redraw, and the Allow-time re-check compares the dialog with a fresh dry run of the same thing (the edited one for an edit), reopening with "This
+  request changed while you were deciding." exactly as before.
+- **An edited request is saved as the PERSON's change**: `runEdited` calls `App.runCommand` (the app's own path: `Commands.run` as actor `ui` with the
+  person's Admin Mode read from storage, a question asked with `confirmModal`, a refusal toasted). So the change history says `ui`, the hidden-character
+  rule is the person's (`actor 'ui'`: a direction mark kept, no flag against the assistant, no strike: `countHidden` is never called for an edited run),
+  and a command that needs Admin Mode is refused while it is off (at Check Changes, and again after Allow). The assistant gets `editedDone`: ONE fixed
+  sentence and the record's id as a JSON number if the command returned one, no field value and no message (D1); `editNotSaved` (code `edit-not-saved`)
+  when the person said no to a question or the app refused. An unedited Allow is exactly the 1.18 path (actor `ai`, `Commands.runExternal`).
+- **`Commands.previewAsPerson(name, input, trusted)`** (`js/commands.js`) is the one new core entry: a DRY RUN as actor `ui` (`trusted.admin` is the person's
+  Admin Mode, from the bridge's `adminModeOn()`, never the assistant's grant) that walks through every question like a dry run through `runExternal` and
+  returns them as `wouldAsk`, and is handed the dialog's readers (`trusted.inspect` / `trusted.settle`, through the private `INSPECT` / `SETTLE` keys, so a
+  ctx an app dialog builds still cannot carry one). It writes nothing, records no flag and no change history. `needsAdmin` is set for it too, so the edited
+  dialog is a danger dialog exactly when the original would be. The edited helpers in `bridge.js` call no `forPerson` (a person's own result is never minimised);
+  `forPerson` stays inside `execute()` as the tests require, and `previewEdited` is the only place `hooksFor` reaches `previewAsPerson`.
+- Tests: `test/browser/assistant-approval-edit.spec.js` (Skip, Edit, Check Changes, a refusal, Cancel Edit, a direction mark, an unedited Allow, a danger
+  dialog, Admin Mode), `test/unit/assistant-approval-edit.test.js` (`editSpec`, `buildEdited`, `previewAsPerson`), `assistant-docs.test.js`, `wiring.test.js`.
+
 **Remote mode (1.17.0): the same helper, a second way in, for claude.ai through ngrok.** `node connector/server.js --remote` (or `CFT_REMOTE=1`) adds a
 Streamable HTTP MCP endpoint (`/mcp`, spec 2025-06-18) on `127.0.0.1:<CFT_REMOTE_PORT>` (default 3000), next to the unchanged tab face. The JSON-RPC
 handling is `createMcpHandler` (`handle(msg, send, ctx)`), shared by stdio and HTTP; `createRemote` is the HTTP half. Rules, each with a test in

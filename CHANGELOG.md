@@ -3,6 +3,16 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.19.0] — 2026-12-09
+
+### Added
+- **Skip and Edit in the assistant's approval dialog.** Every change request now has **Skip** beside **Allow** and **Deny**, and most have **Edit**.
+  - **Skip** changes nothing, like Deny, and tells the assistant in one fixed sentence that you skipped the suggestion as not relevant, that it must not ask for it again and should carry on with the rest (code `skipped`). It is counted for nothing and never turns the connection off. Deny keeps its own sentence. Skip is a plain button: on a dialog that is red because of a removal or Admin Mode, Deny stays the red one, and Esc is still Deny.
+  - **Edit** turns the request's simple fields into boxes: text (a larger box for notes), numbers, dates and times, yes/no boxes, and a choice for a field with allowed words (an instrument's status, a project's status, a booking category, a lab, a training level and the like, from the same lists `lists.get` gives). Lists, objects and ids (the people on a booking, a project's flags, a record's number) stay as the assistant sent them, with the line "Change this in the app after saving.", and so does a booking's note, which is rich text. **Check Changes** makes a dry run of what you typed and redraws the whole dialog from it (what was asked, what will happen, totals, Also Changes, the questions); a refusal is shown in the dialog, which stays open for more edits. **Cancel Edit** returns to the assistant's own request. Then **Allow** (after the usual one-second wait) saves it.
+  - **An edited request is saved as your own change**, through the same path the app's own dialogs use (`runCommand`, `Commands.run` as `ui`, with your Admin Mode, and a question put to you as a dialog of the app). So the change history says `ui`, the hidden-character rule is the one for a person at the app (a direction mark you type is kept and not flagged), and what you typed never counts as a strike against the assistant. It still needs Admin Mode where the command needs it. The assistant is told one fixed sentence (you edited it and saved it yourself) and the record's id as a number, and nothing else. An Allow with no edit works exactly as before.
+  - The values of an edited request come only from the boxes, never from the request. A request whose lists or objects hold hidden characters is not offered Edit (they would be saved as your own text); Allow, Skip and Deny remain.
+- `Commands.previewAsPerson(name, input, trusted)` (`js/commands.js`): a dry run as the person (actor `ui`, the person's Admin Mode) that walks through every question like a dry run of the assistant does and is given the dialog's readers. It writes nothing and records no flag. `App.runCommand` is now reachable by the bridge. The helper's instructions tell the assistant about skipped and edited answers.
+
 ## [1.18.0] — 2026-12-09
 
 ### Added

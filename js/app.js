@@ -12,6 +12,8 @@
     boot: boot,
     route: route,
     refresh: refresh,
+    // The assistant's approval dialog saves a request the person EDITED through the app's own command path (js/bridge.js runEdited).
+    runCommand: runCommand,
     get project() { return ctx.project; },
     get autoBackupFolderStatus() { return autoBackupFolderStatus; },
     onSaving() { UI.setSavedState('pending'); },

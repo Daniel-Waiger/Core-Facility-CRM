@@ -94,6 +94,11 @@ const HANDLED_ELSEWHERE = new Map([
   // The assistant approval dialog (js/bridge.js) wires its three buttons by hand, like confirmModal:
   // 'yes' and 'no' as above, and "Deny and Turn Off" as `off.onclick = ...` on [data-act="turn-off"].
   ['turn-off', 'js/bridge.js askPerson() — `off.onclick = ...` right after the approval dialog is built'],
+  // Skip and Edit (1.19.0): the same dialog, the same hand-wiring in askPerson()'s `wire()`, which runs again each time Edit or Cancel Edit redraws it.
+  ['skip', 'js/bridge.js askPerson() wire() — `skip.onclick = ...`'],
+  ['edit-request', 'js/bridge.js askPerson() wire() — `edit.onclick = ...`'],
+  ['check-edit', 'js/bridge.js askPerson() wire() — `check.onclick = ...`'],
+  ['cancel-edit', 'js/bridge.js askPerson() wire() — `cancelEdit.onclick = ...`'],
   // The startup/welcome modal's "Start Fresh" card is bound directly rather than through the
   // delegated handler: `modalDim.querySelectorAll('[data-act="startup-fresh"]').forEach(el => { el.onclick = ... })`.
   ['startup-fresh', 'js/app.js openStartupModal() — `.querySelectorAll(\'[data-act="startup-fresh"]\').forEach(el => el.onclick = ...)`'],
