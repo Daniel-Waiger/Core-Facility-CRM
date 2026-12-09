@@ -1255,6 +1255,12 @@
     // False once stop() was called: from then on this engine writes nothing (see checkpoint) and tells the
     // screen nothing, and the app builds a new engine only once this one's last step has ended (idle).
     let alive = true;
+    // Aborted (and replaced) when sync is turned off or the engine stops: see cloud().
+    let aborter = typeof AbortController === 'function' ? new AbortController() : null;
+    function abortTransfers(renew) {
+      if (aborter) { try { aborter.abort(); } catch (_) { /* nothing in flight */ } }
+      aborter = renew && typeof AbortController === 'function' ? new AbortController() : null;
+    }
 
     const changeListeners = new Set();
     const appliedListeners = new Set();
@@ -1686,9 +1692,22 @@
 
     // Every call to the provider goes through here, so every failure has one of three kinds:
     // auth (the person must reconnect), offline (try again later), other (show the message).
-    async function cloud(op, a, b, c) {
-      try { return await (c === undefined ? adapter[op](a, b) : adapter[op](a, b, c)); }
+    //
+    // Each transfer and listing also carries `signal`, an AbortSignal that is aborted when sync is turned
+    // off on this device or this engine is stopped: an adapter that honours it stops a long upload or
+    // download at once (it then fails with code 'cancelled'), so Turn Off never waits for one. A transfer
+    // stopped that way is "stopped", never an error to show. An adapter that ignores the option is unaffected.
+    const OPTIONS_AT = { list: 1, get: 1, remove: 1, put: 2 };
+    async function cloud(op, ...args) {
+      const ctl = aborter;
+      if (ctl && Object.prototype.hasOwnProperty.call(OPTIONS_AT, op)) {
+        const i = OPTIONS_AT[op];
+        while (args.length < i) args.push(undefined);
+        args[i] = { ...(isPlainObject(args[i]) ? args[i] : {}), signal: ctl.signal };
+      }
+      try { return await adapter[op](...args); }
       catch (e) {
+        if ((ctl && ctl.signal.aborted) || (e && e.code === 'cancelled')) throw CANCELLED;
         const kind = e && (e.kind === 'auth' || e.kind === 'offline') ? e.kind : 'other';
         const err = syncError('cloud-' + kind, cap(e && typeof e.message === 'string' ? e.message : '', 300) || 'The cloud storage did not answer as expected.');
         err.kind = kind;
@@ -1820,7 +1839,11 @@
       fileSized(f, sealedFile.length);
       checkpoint();
       let fileRef;
-      try { fileRef = await cloud('put', fileName, sealedFile, withProgress(f)); }
+      // `resumeByName`: an attachment is sealed with a fresh random start each time, so its bytes differ at every send, and an
+      // upload of it that was interrupted (the sign-in ran out half-way, say) could never be matched by its bytes. Its NAME says
+      // which attachment it holds, so an adapter may carry on the interrupted upload of that name and size with the bytes it
+      // began with. Never for a copy of the database: their names are new each time. (Ignored by an adapter that does not know it.)
+      try { fileRef = await cloud('put', fileName, sealedFile, { ...withProgress(f), resumeByName: true }); }
       catch (e) {
         if (e.kind !== 'other') throw e;
         // A listing that lagged behind may have hidden a file that is there (uploaded a moment ago, by this
@@ -2781,12 +2804,15 @@
     // tells the others a file was deleted.)
     function turnOff() {
       stopping++;
+      // A transfer in flight stops at once (an adapter that honours the signal), so turning off never waits for a long upload.
+      abortTransfers(true);
       return exclusive(async () => {
         try {
           await db.syncStore.del(STATE_KEY);
           await db.syncStore.del(KEYS_KEY);
         } catch (e) {
           stopping--;
+          abortTransfers(true);
           const err = errorOf(e);
           return refuse(err.code, cap(err.message, 300));
         }
@@ -2798,6 +2824,7 @@
         try { await adapter.signOut(); } catch (_) { /* signing out is a courtesy */ }
         signedIn = false; account = null;
         stopping--;
+        abortTransfers(true);
         tell();
         return { ok: true };
       });
@@ -3043,6 +3070,7 @@
     // whatever was in flight has ended, so the next engine starts only then.
     function stop() {
       alive = false;
+      abortTransfers(false);
       if (stopWatching) { stopWatching(); stopWatching = null; }
       clearSuspect();
       clearPendingLook();

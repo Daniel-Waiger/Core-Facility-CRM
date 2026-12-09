@@ -742,6 +742,31 @@
             <td>Report it. Small files still sync.</td>
           </tr>
           <tr>
+            <td><q data-app-text>The connection keeps dropping the upload of a large file to Google Drive, so it was stopped before anything was stored. Sync tries again at the next check.</q></td>
+            <td>The pieces of a large file kept getting lost on the way to Google. Nothing of it was stored. Your other changes are still sent.</td>
+            <td>Check the connection, or try from another network. The app tries the file again later by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Sending a large file to Google Drive is taking very long, so it was paused before anything was stored. Sync carries on with it at the next check.</q></td>
+            <td>A large file is slow to send. The app pauses it rather than hold up everything else, and carries on from where it stopped.</td>
+            <td>Nothing. Keep the app open on this device until the file has gone.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file from Google Drive arrived incomplete, so it was not used. Sync tries again at the next check.</q></td>
+            <td>A download was cut short. The app did not use the part that arrived. Your other data is still received.</td>
+            <td>Nothing. The app fetches the file again later by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A download from Google Drive was answered by another site, so it was not used. Check the internet connection; sync tries again at the next check.</q></td>
+            <td>Something between this device and Google (a hotel or guest network that asks you to sign in, for example) answered in place of Google.</td>
+            <td>Open any web page to finish the sign-in of that network, or use another network. The app tries again by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The transfer to Google Drive was stopped because sync was stopped on this device.</q></td>
+            <td>You turned Device Sync off (or this tab stopped syncing) while a file was on its way. This is not an error.</td>
+            <td>Nothing. Nothing was stored in part.</td>
+          </tr>
+          <tr>
             <td><q data-app-text>A file in the sync folder is no longer in Google Drive.</q></td>
             <td>Somebody removed a file from the hidden folder.</td>
             <td>Wait for the next check. If the app asks which data to keep, choose a side.</td>

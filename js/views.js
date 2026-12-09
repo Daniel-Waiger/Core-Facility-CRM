@@ -2016,6 +2016,8 @@
       case 'needs-rejoin': return msg || 'This device must join the synced copy again.';
       case 'error':
         if (s.error && s.error.code === 'cannot-save') return 'This device cannot save its changes right now, so nothing is sent or received. Sync tries again by itself.';
+        // The tail is left out when the sentence already says when it is tried again (many of the cloud storage's own do).
+        if (/\bat the next check\.?$/.test(msg)) return 'Sync stopped: ' + msg;
         return 'Sync stopped: ' + (msg || 'something went wrong.') + ' It is tried again at the next check.';
       default: return '';
     }
