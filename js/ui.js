@@ -807,6 +807,15 @@
   // every export reads back, instead of column-drifting a cent or two.
   function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
 
+  // Issue #72: a service entry's staff time in hours, as every screen and export words it: "worked 0.4 h · billed 1 h"
+  // ("(exact)" after it when the entry opted out of the any-part-of-an-hour rule). The figures are the stored ones
+  // (qty, billed_hours, exact_hours) or the serviceEntries.price answer; nothing is worked out here. '' when there are
+  // no billed hours (another unit, no staff member, or an entry saved before the rule and not billed again since).
+  function serviceHoursText(workedHours, billedHours, exact) {
+    if (billedHours == null || billedHours === '') return '';
+    return 'worked ' + round2(workedHours) + ' h · billed ' + round2(billedHours) + ' h' + (exact ? ' (exact)' : '');
+  }
+
   // Percentages and quantities that price a booking are meaningless (or actively wrong — see the
   // review's M7) once negative: a negative discount is a surcharge in disguise, a negative
   // instrument amount or staff rate flips a charge into a phantom credit. This is the last-resort
@@ -1187,6 +1196,7 @@
     fmtMoney,
     DATE_LOCALE,
     round2,
+    serviceHoursText,
     unitLabel,
     msStatusLabel,
     detectOS,

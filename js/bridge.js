@@ -942,7 +942,8 @@
       cols: {
         description: col('description'), date: col('date'), staffId: col('person_id', 'id', 'people'),
         projectId: col('project_id', 'id', 'projects'), grantId: col('grant_id', 'id', 'grants'),
-        instrumentId: col('instrument_id', 'id', 'instruments'), qty: col('qty', 'num'), unit: col('unit'), rate: col('rate', 'num')
+        instrumentId: col('instrument_id', 'id', 'instruments'), qty: col('qty', 'num'), unit: col('unit'), rate: col('rate', 'num'),
+        exactHours: col('exact_hours', 'bool')
       },
       lists: {}
     },
@@ -1146,7 +1147,9 @@
   // whole series, summed from the saved bookings themselves (`result.data.ids` names them; the shape of the SQL depends only on how many).
   const TOTALS = {
     bookings: { table: 'meetings', cols: [['Subtotal', 'subtotal'], ['Total Before Tax', 'total_before_tax'], ['Total', 'total_cost']] },
-    serviceEntries: { table: 'service_entries', cols: [['Total', 'total_cost']] }
+    // Issue #72: the hours a staff entry in hours is billed for (any part of an hour is a whole hour) are shown beside its total, as hours,
+    // "None" for an entry not billed by that rule.
+    serviceEntries: { table: 'service_entries', cols: [['Billed Hours', 'billed_hours', 'hours'], ['Total', 'total_cost']] }
   };
   function readTotals(def, id, result, input) {
     const domain = String(def.name).split('.')[0];
@@ -1154,7 +1157,7 @@
     if (!spec || !/\.(create|update)$/.test(def.name) || !Number.isInteger(id)) return null;
     const row = global.DB.row('SELECT ' + spec.cols.map((c) => c[1]).join(', ') + ' FROM ' + spec.table + ' WHERE id = ?', [id]);
     if (!row) return null;
-    const out = { rows: spec.cols.map(([label, column]) => [label, Number(row[column]) || 0]) };
+    const out = { rows: spec.cols.map(([label, column, kind]) => (kind === 'hours' ? [label, row[column] == null ? null : Number(row[column]), kind] : [label, Number(row[column]) || 0])) };
     const ids = savedIds(result);
     const sentRepeat = def.name === 'bookings.create' && !!input && (Object.prototype.hasOwnProperty.call(input, 'repeatWeeks') || Object.prototype.hasOwnProperty.call(input, 'repeatUntil'));
     // The dates are listed for every create that sent a repeat field, even when it made one booking.
@@ -1257,6 +1260,7 @@
   // For a repeating booking every figure is ONE booking's and says so, beside the sum of the saved bookings and their dates.
   function totalRows(before, after, data) {
     const money = (v) => (typeof v === 'number' && isFinite(v) ? UI().fmtMoney(v) : null);
+    const hours = (v) => (typeof v === 'number' && isFinite(v) ? UI().round2(v) + ' h' : v === null ? 'None (not billed by the hour)' : null);
     let source = after && after.totals ? after.totals : null;
     if (!source && !after && data && typeof data === 'object') {
       // Not read back: the figures the command reported, each for one booking.
@@ -1268,11 +1272,14 @@
     const series = source.series;
     const many = !!series && series.count > 1;
     const out = [];
-    source.rows.forEach(([label, v], i) => {
-      const m = money(v);
+    source.rows.forEach(([label, v, kind], i) => {
+      const shown = kind === 'hours' ? hours : money;
+      // Billed hours that are none now and none after (an entry not billed by the hour) are not worth a line.
+      if (kind === 'hours' && v === null && !(before && before.totals && before.totals.rows[i] && before.totals.rows[i][1] !== null)) return;
+      const m = shown(v);
       if (m === null) return;
       const r = { key: many ? label + ' per Booking' : label, will: { text: m, meta: '' } };
-      const was = before && before.totals && before.totals.rows[i] ? money(before.totals.rows[i][1]) : null;
+      const was = before && before.totals && before.totals.rows[i] ? shown(before.totals.rows[i][1]) : null;
       if (was !== null) r.now = { text: was, meta: '' };
       out.push(r);
     });
@@ -1642,7 +1649,7 @@
     // itself named the column (a manual discount, "apply" or "revoke" for the group discount: `spec.cols` adds those below).
     bookings: ['attendees', 'subtotal', 'total_before_tax', 'total_cost'],
     'bookings.cancel': ['is_cancelled', 'cancelled_at', 'billing_retained'], 'bookings.reinstate': ['is_cancelled', 'cancelled_at', 'billing_retained'],
-    serviceEntries: ['total_cost'],
+    serviceEntries: ['total_cost', 'billed_hours'],
     'serviceEntries.cancel': ['is_cancelled', 'cancelled_at', 'billing_retained'], 'serviceEntries.reinstate': ['is_cancelled', 'cancelled_at', 'billing_retained'],
     'people.retire': ['is_retired', 'retired_at'], 'people.restore': ['is_retired', 'retired_at'],
     'instruments.retire': ['is_retired', 'retired_at'], 'instruments.restore': ['is_retired', 'retired_at'],

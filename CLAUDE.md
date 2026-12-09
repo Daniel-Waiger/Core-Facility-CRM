@@ -1256,6 +1256,20 @@ always drops and after-start always keeps; that was only the factory default.)
   `choice`). Its quantity and rate are locked while it is cancelled (S3). Since ruling A1 every
   service-entry command needs Admin Mode, which is why lowering a live entry's charge (S4) and
   waiving one have no separate check of their own and the no-Admin-Mode wording is gone.
+- **Staff time on a service entry is billed like a booking's staff line (ruling S5, issue #72).** An entry with a staff member
+  (a person on record) and the unit `hour` (any capitals, or blank) is billed `UI.billableStaffHours(qty) x rate`; `qty` stays the
+  hours worked and `service_entries.billed_hours` holds the hours billed (NULL for every other entry, and for an entry saved before
+  the rule). `exactHours: true` (`exact_hours`, "Bill Exact Hours") bills the hours as worked. The rule is `hourMode` /
+  `checkAmounts` / `settle` in `js/commands-grants.js`, one copy for `serviceEntries.create`, `update` and the read-only
+  `serviceEntries.price` the dialog asks for its live total and "worked 0.4 h · billed 1 h" (`UI.serviceHoursText`, which only
+  words stored or answered figures). An edit bills again only when qty or rate changes or the rule's MODE does (staff added or
+  removed, unit to or from hour, `exactHours` switched): an older entry keeps its saved total on any other edit. S3 also locks
+  `exactHours`, and on a cancelled entry an edit that would SWITCH the mode (staff added to or removed from an entry in hours, the
+  unit moved to or from hour with a staff member) is refused `cancelled-locked` too (`refuseLockedMode`); swapping one staff member
+  for another or between two units that are not hour stays open, and a cancelled entry's money is kept without being checked again
+  (an older shape stays editable). `serviceEntries.price` resolves the unit with `editedUnit` / `entryUnit`, as Save does, and the
+  dialog shows a refusal in its hours line with the field marked. `serviceEntries.list` returns `billedHours` and `exactHours`.
+  The approval dialog shows Billed Hours beside the total (`TOTALS` in `bridge.js`, an `'hours'` row). The DEFAULTS are listed under S5 in `rulings.md`.
 
 ### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)
 
@@ -1352,8 +1366,8 @@ It refuses outside `IS_DEMO` and in a read-only tab, is all-or-nothing, and a fa
 
 Booking durations are minute arithmetic on `'HH:MM'` strings on a single day — no `Date` objects
 involved. `UI.timeToMinutes`, `UI.hoursBetween` and `UI.billableStaffHours` (the 1-hour floor,
-rounding up) live in `ui.js` precisely so `app.js`'s cost calculator and `reports.js`'s
-aggregations count hours identically. Never fork a second copy: a report that disagrees with the
+rounding up) live in `ui.js` precisely so `app.js`'s cost calculator, `reports.js`'s
+aggregations and a service entry's staff hours (`js/commands-grants.js`, ruling S5) count hours identically. Never fork a second copy: a report that disagrees with the
 booking modal about money is worse than no report.
 
 ### Reports: aggregation lives in one place, screen and export both read it

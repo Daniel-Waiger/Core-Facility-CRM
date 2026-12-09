@@ -614,7 +614,7 @@
   Commands.define({
     name: 'serviceEntries.list',
     title: 'List Service Entries',
-    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching entries that count toward costs, not just this page: a cancelled entry whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not.' + PAGING,
+    description: 'Billable work logged outside any booking (technician time, sample preparation, per-item charges), newest first: by date, then id. Each has the id, date, description, quantity, unit, rate, saved total, billedHours (the hours billed for staff time in hours, where any part of an hour is billed as a whole hour and the saved total was worked out as billedHours x rate; null for an entry not billed by the hour, or saved before that rule and not billed again since) and exactHours (true when the entry bills its hours exactly as worked), the project, staff member, instrument and grant, and whether it is cancelled and whether the charge was kept. Filter by dates (both optional, both days included) or by projectId. Cancelled entries are left out unless includeCancelled is true. summary.countedTotal is the sum of the saved totals of ALL matching entries that count toward costs, not just this page: a cancelled entry whose charge was kept IS included in it even when it is not listed, and one whose charge was waived is not.' + PAGING,
     readOnly: true,
     input: {
       type: 'object',
@@ -646,7 +646,10 @@
         where: 'WHERE ' + where.join(' AND '), params, order: 'se.date DESC, se.id DESC'
       }, input, (e) => ({
         id: e.id, date: e.date || '', description: e.description || '', qty: Number(e.qty) || 0, unit: e.unit || '', rate: Number(e.rate) || 0,
-        total: Number(e.total_cost) || 0, project: projectRef(e),
+        total: Number(e.total_cost) || 0,
+        // Issue #72: the figures that explain a staff-time total (a JSON number or null, and a boolean; D1 keeps both).
+        billedHours: e.billed_hours == null || e.billed_hours === '' ? null : (Number(e.billed_hours) || 0), exactHours: bool(e.exact_hours),
+        project: projectRef(e),
         person: link(e.person_id, e.person_name, e.person_retired), instrument: link(e.instrument_id, e.instrument_name, e.instrument_retired),
         grant: link(e.grant_id, e.grant_name, e.grant_retired),
         isCancelled: bool(e.is_cancelled), billingRetained: bool(e.billing_retained), countsTowardCosts: counts(e)

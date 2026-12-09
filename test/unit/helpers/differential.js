@@ -405,6 +405,8 @@ const STEERED_REQUESTS = [
   ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '10:00', instruments: [{ id: 2 }] }],
   ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '10:30', instruments: [{ id: 2 }, { id: 1 }], staff: [{ id: 2 }], manualDiscountPct: 5 }],
   ['bookings.price', { title: 't', date: '2026-12-20', start: '09:00', end: '12:10', instruments: [{ id: 2 }] }],
+  ['serviceEntries.price', { staffId: 2, qty: 0.4, unit: 'hour', rate: 1220 }],
+  ['serviceEntries.price', { id: 1, qty: 12.2 }],
   ['bookings.conflicts', { date: '2026-02-03', start: '09:00', end: '09:30', instrumentIds: [1, 2] }],
   ['bookings.conflicts', { date: '2026-12-20', start: '00:00', end: '20:20', instrumentIds: [2], repeatUntil: '2027-01-17' }],
   ['lists.get', {}],
