@@ -1896,7 +1896,8 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await connect(f);
       await grant();
       const domains = [...new Set(CHANGES.map((n) => n.split('.')[0]))].sort();
-      assert.deepEqual(domains, ['bookings', 'customFields', 'grants', 'instruments', 'lists', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
+      // categories (issue #71): categories.update needs Admin Mode (h.admin first, commands-admin-gate.test.js); categories.get is an open lookup.
+      assert.deepEqual(domains, ['bookings', 'categories', 'customFields', 'grants', 'instruments', 'lists', 'milestones', 'outputs', 'people', 'projects', 'serviceEntries', 'training'], 'a new domain of commands needs a decision about Admin Mode');
       assert.deepEqual(TOOLS.filter((t) => !CHANGES.includes(t.name)).every((t) => t.readOnly), true);
       for (const name of ['settings.save', 'backup.restore', 'data.clear', 'lists.remove', 'lists.rename', 'organizations.rename', 'security.flags', 'files.delete']) {
         const res = await ask(f, name, {});
