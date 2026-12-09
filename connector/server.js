@@ -536,6 +536,9 @@ function createPeerClient({ code, port }) {
   // Once the call has been sent, a broken connection is 'lost' and is never tried again: the tab may have
   // made the change already.
   async function call(command, input, dryRun, hold) {
+    // The holder refuses a body over its limit and may cut the connection while this copy is still writing,
+    // which would read as "lost". Said here instead, before anything is sent.
+    if (Buffer.byteLength(JSON.stringify({ command, input, dryRun }), 'utf8') > MAX_BODY) return { kind: 'unsent', why: 'too-large' };
     const who = await hello();
     if (!who.ok) return { kind: 'unsent', why: who.why };
     let r;

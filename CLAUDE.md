@@ -624,7 +624,8 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
 
 1. **The helper**, `connector/server.js`: plain Node 18+, **no dependencies**, speaks MCP (JSON-RPC,
    one object per line) on stdin/stdout to Claude Desktop and HTTP + Server-Sent Events on
-   `127.0.0.1` to the tab. It holds no data. Its tools are `connector/tools.json`, a snapshot of
+   `127.0.0.1` to the tab (and, since 1.19.1, plain HTTP on the same port to other copies of itself, see
+   "Several copies, one port" below). It holds no data. Its tools are `connector/tools.json`, a snapshot of
    `Commands.list({ assistant: true })` (every command except those defined `internal: true`; MCP name `bookings_create` for `bookings.create`; every write tool also takes an
    optional `dryRun` the helper strips out), plus its own `connector_status`.
 2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
@@ -1014,7 +1015,7 @@ with no tools. **A release rebuilds it**: the manifest `version`, `HELPER_VERSIO
 `connector/server.js` and `APP_VERSION` move together with the `?v=` strings.
 
 **Tests that guard it:** `connector-server.test.js` (the helper as a real process: MCP, the HTTP
-face, the handshake, queueing, cancellation, progress), `connector-tools.test.js` (`tools.json`
+face, the handshake, queueing, cancellation, progress, and several copies sharing one port), `connector-tools.test.js` (`tools.json`
 equals the live `Commands.list({ assistant: true })`), `connector-bundle.test.js` (the archive reads back; its content
 equals its sources, compared by content, so a stale bundle fails; manifest fields follow the
 published format; one version; the unpacked bundle answers MCP), `commands-admin-gate.test.js` (every
@@ -1068,6 +1069,31 @@ Allow: every change still waits for the approval dialog at the PC**, contact det
 `Commands.runExternal` believes. Settings come from the environment or `connector/remote/.env` (git-ignored; `.env.example` has placeholders);
 `connector/remote/start-remote.ps1` starts the helper and the tunnel on Windows. The bundle holds only `server.js`, `tools.json`, the manifest and the
 readme, never `connector/remote/`. What claude.ai's UI accepts and how long it waits for a result are UNVERIFIED (`connector/README.md`).
+
+**Several copies, one port (1.19.1).** Claude Desktop starts more than one copy of the helper (a background copy, one for a Desktop chat, one for a chat
+reached from another device; seen on Windows) and only one process can hold the tab port; until 1.19.1 a later copy said "already in use", reported
+`helperListening: false` and never tried again. Now the copy that holds the port serves the tab as before, and a copy that finds it taken keeps running and
+**passes each tool call on to the holder**, so every copy reaches the one paired tab. It lives in `connector/server.js` only (`js/bridge.js` and
+`Commands.runExternal` are unchanged, and the tab cannot tell which copy a request came through): `createPeerClient` (the asking side: `hello`, `status`,
+`call`), `createPortShare` (who holds the port; its `call` / `status` are the `link` the MCP face uses, so `createMcpHandler` does not know which case it is
+in) and `POST /peer/call` / `POST /peer/status` in `createHttp`. The rules that keep it safe, each with a test in the `describe('several copies, one port')`
+block of `test/unit/connector-server.test.js` (and one in `connector-remote.test.js`): **proof before anything derived from the code is sent** (the copy does
+the tab's first two steps, `GET /hello?nonce`, and checks `helperProof` before it makes a token); **a label of its own**, `P = HMAC(code,
+'cft-peer-v1|<port>|C')` in `Authorization: Bearer C.P`, so a tab token never opens `/peer/*` and a peer token never opens `/events` or `/result`; **a
+one-use challenge** (each token is spent on its one request); **a request with an `Origin` header is refused 403 even with a good token** and no `/peer/*`
+answer carries a CORS header, so no web page can use it; **only a command in the holder's own `tools.json`** is accepted (400 otherwise; `dryRun` only for a
+change); the holder makes the answer text and scrubs the pairing code and remote key from it (`createScrub`), and the passing copy scrubs again; **a call is
+never sent twice**: while nothing was sent (`unsent`: the holder is gone or foreign) the copy may take the port and serve the call itself or pass it to the
+new holder once, but once it has left, a broken connection is `lost` (the `LOST` sentence), because the tab may have made the change; a withdrawn call
+destroys the request and the holder withdraws it at the tab. **A copy without the port tries it again every 2 s** (`REBIND_MS`), so another copy takes over
+when the holder exits and the tab reconnects on its usual backoff (2 s up to 30 s). When sharing is impossible the answer is one plain sentence
+(`portForeign`, `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
+`connector_status` from a passing copy says `helperListening: true` (now "a helper holds the port and this copy can use it") and `viaAnotherCopy: true`.
+**Remote mode still refuses to start when the tab port is taken** (`onBusy`: it would be a public address in front of a connection it does not hold); a
+remote-mode helper that holds the port does accept peers. The stated cost (`connector/README.md`): a program on the computer that knows the pairing code
+can now send requests through a running helper (with the code it could already pose as the helper or the tab); every change still waits for Allow,
+lookups run without it and contact details stay hidden, as before. UNVERIFIED on Windows and against the real Claude Desktop (tested with copies the suite
+starts on Linux); after updating, the person reinstalls the `.mcpb` and quits Claude Desktop completely, or a pre-1.19.1 copy keeps the port and cannot share.
 
 ### The database is relational, but display strings are denormalized alongside it
 
