@@ -279,7 +279,7 @@ describe('the assistant connector', { skip }, () => {
     const d = await approval();
     assert.equal(d.title, 'Assistant Request');
     assert.equal(d.command, 'New Booking');
-    assert.deepEqual(d.buttons, ['Deny and Turn Off', 'Deny', 'Allow']);
+    assert.deepEqual(d.buttons, ['Deny and Turn Off', 'Edit', 'Skip', 'Deny', 'Allow']);   // Edit and Skip: 1.19.0
     assert.match(d.denyClass, /btn-secondary/);
     assert.match(d.allowClass, /btn-primary/);
     // What was asked: each field and its value; the title reads as typed, not as markup, and not double-escaped.
