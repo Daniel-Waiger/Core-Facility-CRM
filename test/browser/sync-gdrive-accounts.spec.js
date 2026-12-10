@@ -394,13 +394,12 @@ describe('Device Sync over Google Drive: accounts, one stuck file, a lost Client
     assert.deepEqual(errors, []);
   });
 
-  /* WHAT GOES WRONG: an attachment that the adapter cannot upload (here: over 8 MiB while the browser cannot read Google's Range
-     header, the case the plan, section 16, says only "fails clearly"; equally a file that takes longer than one sign-in, see
-     test/unit/review2-gdrive-put.test.js) fails put() the same way at every check. The engine uploads attachments at the start of
-     every check and before the database copy, so that one file stops EVERY other change on this device from leaving it, for good:
-     the person keeps working, the other devices never see any of it, and the longer it lasts the bigger the eventual conflict.
-     (The engine already tolerates a copy that refers to an attachment the folder lacks: "one that is in neither place blocks
-     nothing: the copy is still sent".) */
+  /* WHAT WENT WRONG before the engine skipped such a file: an attachment that the adapter cannot upload (here: over 8 MiB while the
+     browser cannot read Google's Range header, the case the plan, section 16, says only "fails clearly") fails put() the same way
+     at every check. The engine uploads attachments at the start of every check and before the database copy, so that one file
+     stopped EVERY other change on this device from leaving it, for good: the person kept working, the other devices never saw any
+     of it, and the longer it lasted the bigger the eventual conflict. (The engine already tolerated a copy that refers to an
+     attachment the folder lacks: "one that is in neither place blocks nothing: the copy is still sent".) */
   test('one file that cannot be uploaded does not stop this device\'s other changes from reaching the other device', async () => {
     google = createGoogle();
     const A = await device('A2');

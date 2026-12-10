@@ -89,6 +89,7 @@ function createGoogle() {
     dropPiecesFrom: undefined, // a network that loses every piece once the session holds this many bytes (questions get through)
     dropped: 0,
     lateMs: 3000,              // how late the 'late' sign-in mode answers
+    lateAnswers: 0,            // queued { delayMs } failures whose wait is over (the request is then let go)
   };
 
   g.ask = (device, req) => {
@@ -149,6 +150,13 @@ function errorBody(status, reason, message) {
 }
 
 const indexOfBuf = (buf, needle, from = 0) => buf.indexOf(needle, from);
+
+// Every name in the stand-in's folder that is held more than once, with the sizes of its copies.
+function twinsOf(g) {
+  const by = new Map();
+  for (const f of g.files.values()) { if (!by.has(f.name)) by.set(f.name, []); by.get(f.name).push(f.bytes.length); }
+  return Array.from(by).filter(([, sizes]) => sizes.length > 1);
+}
 
 /* A multipart upload, read the way Google reads it. Answers { meta, bytes } or a reason it is refused. */
 function readMultipart(contentType, body) {
@@ -222,6 +230,7 @@ function driveHandler(g, device) {
     if (f && f.status) return reply(f.status, errorBody(f.status, f.reason, f.message), Object.assign({ 'Content-Type': 'application/json' }, f.retryAfter ? { 'Retry-After': String(f.retryAfter) } : {}));
     if (f && f.delayMs) {
       await new Promise((r) => setTimeout(r, f.delayMs));
+      g.lateAnswers += 1;
       try { await route.abort('timedout'); } catch (_) { /* the page gave up first */ }
       return undefined;
     }
@@ -589,29 +598,84 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
     assert.deepEqual(errors, []);
   });
 
-  test('a large upload whose session address, or whose progress, the browser may not read is stopped and leaves no file', async () => {
-    const A = devices.A.page;
-    await attach(A, [['scan-2.tif', 5200000]]);
-    const files = google.files.size;
+  /* One attachment that cannot go up never holds up the rest (js/sync.js, "ONE FILE NEVER HOLDS UP THE REST"): the file is skipped,
+     the state stays "synced", the card carries a note with Google's sentence, and the file is tried again by itself 2 minutes after
+     the first failure, then 4 minutes after the second (FILE_RETRY_FIRST_MS, doubling). A's clock is a fake one from here on (it
+     still runs at its natural pace) so that those waits can be jumped over. */
+  test('a large upload whose session address, or whose progress, the browser may not read is skipped: a note, no file, the rest syncs, and it goes up later', async () => {
+    const A = devices.A.page; const B = devices.B.page;
+    await devices.A.ctx.clock.install();
+    const attachmentsIn = () => google.names().filter((n) => n.startsWith('file-'));
+    const startsSince = (from) => google.requests.slice(from).filter((r) => r.device === 'A' && r.op === 'resumable-start').length;
+    // Waits until A's engine has tried the file again by itself (a new upload session) and its check has ended.
+    const retried = async (from) => {
+      for (let i = 0; i < 300 && !(startsSince(from) > 0 && !(await status(A)).busy); i++) await A.waitForTimeout(100);
+      assert.ok(startsSince(from) > 0, 'the file was tried again by itself');
+    };
+    const note = (sentence) => `1 attached file could not be sent yet (“scan-2.tif”). ${sentence} Everything else is synced. The app tries again later by itself.`;
+    const before = attachmentsIn();
+    const [scan] = await attach(A, [['scan-2.tif', 5200000]]);
+    await addProject(A, 'BETA', 'Beta, beside a file that cannot go up');
+
+    // The session's address cannot be read: no session can be carried on, so none is used.
     google.hideLocation = true;
+    let from = google.requests.length;
     await syncNow(A);
     let s = await status(A);
-    assert.equal(s.state, 'error');
-    assert.equal(s.error.message, SAYS.cannotResume);
-    assert.equal(google.files.size, files, 'no file was made');
+    assert.equal(s.state, 'synced', 'one file never stops the check');
+    assert.equal(s.error, null);
+    assert.deepEqual(s.files, [{ key: scan.key, direction: 'sending', message: SAYS.cannotResume }]);
+    assert.equal(startsSince(from), 1, 'tried once in the check');
+    assert.equal(google.requests.slice(from).filter((r) => r.op === 'resumable-put').length, 0, 'no piece was sent');
+    assert.deepEqual(attachmentsIn(), before, 'no file under the attachment\'s name');
+    await settings(A);
+    assert.equal(await A.getAttribute('#sync-state', 'data-status'), 'synced', 'not an error state');
+    assert.equal(await A.textContent('[data-sync-files="sending"]'), note(SAYS.cannotResume));
+    // Everything else went: B receives the change, and lacks only the file.
+    await syncNow(B);
+    assert.equal((await status(B)).state, 'synced');
+    assert.equal(await titleOf(B, 'BETA'), 'Beta, beside a file that cannot go up');
+    assert.equal(await shaOf(B, scan.key), null);
+    // A Sync Now does not send it again before its wait is over.
+    from = google.requests.length;
     google.hideLocation = false;
     google.hideRange = true;
     await syncNow(A);
+    assert.equal(startsSince(from), 0, 'waits its turn');
+    assert.equal((await status(A)).files.length, 1);
+
+    // Two minutes on, it is tried again by itself. Google's progress (the Range header) cannot be read: stopped at the first piece,
+    // the session is never finished, so no file is made.
+    from = google.requests.length;
+    await devices.A.ctx.clock.fastForward('02:05');
+    await retried(from);
     s = await status(A);
-    assert.equal(s.state, 'error');
-    assert.equal(s.error.message, SAYS.cannotResume);
-    assert.equal(google.files.size, files, 'an unfinished session makes no file');
+    assert.equal(s.state, 'synced');
+    assert.deepEqual(s.files, [{ key: scan.key, direction: 'sending', message: SAYS.cannotResume }]);
+    assert.equal(google.requests.slice(from).filter((r) => r.op === 'resumable-put').length, 1, 'stopped after the first piece');
+    assert.deepEqual(attachmentsIn(), before, 'an unfinished session makes no file');
     await settings(A);
-    assert.equal(await A.textContent('#sync-state .sync-state-text'), `Sync stopped: ${SAYS.cannotResume} It is tried again at the next check.`);
+    assert.equal(await A.textContent('[data-sync-files="sending"]'), note(SAYS.cannotResume));
+
+    // Once Google's headers can be read, the next try (four minutes after the second failure) sends it, and the note goes.
     google.hideRange = false;
-    await syncNow(A);
-    assert.equal((await status(A)).state, 'synced');
-    assert.equal(google.refused.length, 0);
+    from = google.requests.length;
+    await devices.A.ctx.clock.fastForward('02:05');
+    await A.waitForTimeout(300);
+    assert.equal(startsSince(from), 0, 'the second wait is twice as long');
+    await devices.A.ctx.clock.fastForward('02:05');
+    await retried(from);
+    s = await status(A);
+    assert.equal(s.state, 'synced');
+    assert.deepEqual(s.files, [], 'the note is gone');
+    assert.equal(startsSince(from), 1);
+    assert.equal(attachmentsIn().length, before.length + 1, 'the file is in the folder, once');
+    assert.deepEqual(twinsOf(google), []);
+    await settings(A);
+    assert.equal(await A.locator('[data-sync-files]').count(), 0);
+    await syncNow(B);
+    assert.equal(await shaOf(B, scan.key), scan.sha, 'B holds the very same bytes');
+    assert.equal(google.refused.length, 0, JSON.stringify(google.refused));
     assert.deepEqual(errors, []);
   });
 
@@ -782,9 +846,9 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
 
 /* ------------------------------------------------------------------ when the network and Google fail */
 
-/* A second afternoon, with a fresh stand-in: two devices set up, then every way the connection can fail part-way. These were
-   written for review 2 of the Google Drive connection: before its fixes a large upload whose pieces were lost never ended, an
-   upload interrupted by the sign-in running out began again from byte 0 after every Reconnect, and a late sign-in answer was kept. */
+/* A second afternoon, with a fresh stand-in: two devices set up, then every way the connection can fail part-way. Before the
+   adapter's limits and its memory of unfinished uploads, a large upload whose pieces were lost never ended, an upload interrupted
+   by the sign-in running out began again from byte 0 after every Reconnect, and a late sign-in answer was kept. */
 describe('device sync through Google Drive when the network and Google fail part-way', { skip }, () => {
   let browser; let srv; let google;
   const errors = [];
@@ -845,12 +909,7 @@ describe('device sync through Google Drive when the network and Google fail part
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await b.arrayBuffer()));
     return Array.from(digest, (x) => x.toString(16).padStart(2, '0')).join('');
   }, key);
-  // Every name in the folder that is held more than once, with the sizes of its copies.
-  const twins = () => {
-    const by = new Map();
-    for (const f of google.files.values()) { if (!by.has(f.name)) by.set(f.name, []); by.get(f.name).push(f.bytes.length); }
-    return Array.from(by).filter(([, sizes]) => sizes.length > 1);
-  };
+  const twins = () => twinsOf(google);
 
   before(async () => {
     srv = await startServer();
@@ -1026,27 +1085,63 @@ describe('device sync through Google Drive when the network and Google fail part
     assert.deepEqual(errors, []);
   });
 
-  /* WAITING for the engine (js/sync.js): it seals an attachment again every time it sends it, so its bytes differ from one check
-     to the next and the adapter can carry an interrupted upload on only when the engine says the name is what counts
-     (put(..., { resumeByName: true }) for an attachment). Until then this end-to-end case begins again from byte 0 after
-     Reconnect; the adapter's part is proven by the test above. */
-  nodeTest('WAITING FOR THE ENGINE: an attachment interrupted by the sign-in running out carries on after Reconnect', { timeout: 120000, todo: 'js/sync.js must pass resumeByName: true when it puts an attachment' }, async () => {
+  /* The engine seals an attachment again every time it sends it (a fresh random start), so its bytes differ from one check to the
+     next; it puts an attachment with resumeByName, and the adapter then carries the interrupted upload on with the bytes it began
+     with. Were the two sealings mixed (three pieces of one, four of the other), the file in the folder would not open anywhere. */
+  test('an attachment interrupted by the sign-in running out carries on after Reconnect: one session, no piece twice, a file that opens', async () => {
     const P = pages.P; const T = pages.T;
+    const attachmentsIn = () => Array.from(google.files).filter(([, f]) => f.name.startsWith('file-'));
+    const before = new Set(attachmentsIn().map(([id]) => id));
+    const sessions = google.sessions.size;
+    const stored = google.pieces;
     const big = await attach(P, 'scan-c.tif', 7000000);
-    google.expireAtPiece = google.pieces + 3;
+    google.expireAtPiece = google.pieces + 3;            // the hour is over after the third piece
     const from = google.requests.length;
     await syncNow(P);
-    assert.equal((await status(P)).state, 'needs-sign-in');
+    let s = await status(P);
+    assert.equal(s.state, 'needs-sign-in');
+    assert.deepEqual(s.files, [], 'a sign-in that ran out is not a file that failed');
+    assert.equal(google.pieces - stored, 3, 'Google holds three pieces');
     assert.equal(await reconnect(P), 'Reconnected to Google Drive.');
-    assert.equal((await status(P)).state, 'synced');
+    s = await status(P);
+    assert.equal(s.state, 'synced');
+    assert.deepEqual(s.files, []);
     const ops = uploadOps(from);
-    try {
-      assert.equal(ops.filter((x) => x.op === 'resumable-start').length, 1, 'one session, carried on: ' + ops.map((x) => x.op + ' ' + (x.contentRange || '')).join(' | '));
-    } finally {
-      await syncNow(T);
-      if ((await status(T)).state === 'needs-sign-in') await reconnect(T);
-      assert.equal(await shaOf(T, big.key), big.sha);
-    }
+    const said = ops.map((x) => x.op + ' ' + (x.contentRange || '')).join(' | ');
+    // One upload session, begun before the sign-in ran out and finished after Reconnect.
+    assert.equal(ops.filter((x) => x.op === 'resumable-start').length, 1, 'one session, carried on: ' + said);
+    assert.equal(google.sessions.size - sessions, 1, said);
+    // No piece twice: Google stored each piece once (seven of 1 MiB), and the only piece sent twice is the one Google refused because
+    // the sign-in had run out; after Reconnect the adapter asked Google how much it holds and carried on from there.
+    const made = attachmentsIn().filter(([id]) => !before.has(id));
+    assert.equal(made.length, 1, 'one new file in the folder');
+    const [fileId, file] = made[0];
+    const pieces = Math.ceil(file.bytes.length / (4 * PIECE));
+    assert.equal(pieces, 7);
+    assert.equal(google.pieces - stored, pieces, 'every piece stored once: ' + said);
+    const ranges = ops.filter((x) => x.op === 'resumable-put').map((x) => x.contentRange);
+    const refusedAt = ranges.findIndex((r) => r.startsWith('bytes 3145728-'));
+    assert.equal(refusedAt, 3, said);
+    assert.equal(ranges.filter((r) => r.startsWith('bytes 3145728-')).length, 2, 'the refused piece, sent again once');
+    assert.equal(new Set(ranges).size, ranges.length - 1, 'no other piece sent twice: ' + said);
+    assert.equal(ranges.length, pieces + 1, said);
+    const refusedOp = ops.findIndex((x) => x.op === 'resumable-put' && x.contentRange.startsWith('bytes 3145728-'));
+    assert.equal(ops[refusedOp + 1].op, 'status', 'after Reconnect it asks Google how much it holds: ' + said);
+    assert.match(ops[refusedOp + 2].contentRange, /^bytes 3145728-/, said);
+    const session = Array.from(google.sessions.values()).find((x) => x.fileId === fileId);
+    assert.ok(session && session.chunks.length === pieces, 'the file is the pieces of that one session');
+    assert.deepEqual(twins(), [], 'no name twice');
+    // The other device downloads exactly the stored bytes, opens them, and holds the very same attachment.
+    const fetched = google.requests.length;
+    await syncNow(T);
+    if ((await status(T)).state === 'needs-sign-in') await reconnect(T);
+    assert.equal((await status(T)).state, 'synced');
+    const gets = google.requests.slice(fetched).filter((r) => r.device === 'T' && r.op === 'get' && r.url.includes(encodeURIComponent(fileId)));
+    assert.equal(gets.length, 1, 'T downloaded the stored file once');
+    assert.ok(google.files.get(fileId).bytes.equals(file.bytes), 'the stored file was not changed');
+    assert.equal(await shaOf(T, big.key), big.sha, 'it opened on T, and holds the very same bytes');
+    assert.equal(google.refused.length, 0, JSON.stringify(google.refused));
+    assert.deepEqual(errors, []);
   });
 
   test('Google\'s sign-in script answering twice keeps the first token; an answer after the wait is over is thrown away', async () => {
@@ -1080,29 +1175,70 @@ describe('device sync through Google Drive when the network and Google fail part
     assert.deepEqual(errors, []);
   });
 
-  /* Before review 2's fix: every piece after the first lost on the way, every question answered 308, and the upload never ended:
-     the check never ended, the same piece went up about once a second, and Turn Off (which waits for the running check) never
-     finished. Only a reload of the tab stopped it. */
-  test('a large upload that cannot get its pieces through ends, and Turn Off still works', async () => {
-    const P = pages.P;
+  /* Every piece after the first lost on the way, every question answered 308. Before the adapter's limits the upload never ended:
+     the check never ended, the same piece went up about once a second, and Turn Off (which waited for the running check) never
+     finished; only a reload of the tab stopped it. Now the upload ends within its limits (five tries at the place it reached), the
+     file is skipped like any file that cannot go up (a note, never an error), the rest syncs, and Turn Off stops an upload that is
+     still on its way at once (the engine's abort signal), without waiting for Google's answer. */
+  test('a large upload that cannot get its pieces through ends within its limits, the rest syncs, and Turn Off stops an upload in progress at once', async () => {
+    const P = pages.P; const T = pages.T;
+    const attachmentsIn = () => google.names().filter((n) => n.startsWith('file-'));
+    const before = attachmentsIn();
     google.dropPiecesFrom = 4 * 256 * 1024;   // the first piece arrives, every later one is lost
-    const files = google.files.size;
-    await attach(P, 'stack.tif', 9 * 1024 * 1024);
-    await P.evaluate(() => { window.__checkDone = false; Sync.syncNow().then(() => { window.__checkDone = true; }); });
-    await P.waitForTimeout(8000);
-    const lost = google.dropped;
-    const checkDone = await P.evaluate(() => window.__checkDone);
-    const s = await status(P);
-    const off = await P.evaluate(() => Promise.race([Sync.turnOff().then((r) => (r && r.ok ? 'turned off' : 'refused')), new Promise((r) => setTimeout(() => r('still waiting'), 5000))]));
+    const dropped = google.dropped;
+    const stack = await attach(P, 'stack.tif', 9 * 1024 * 1024);
+    await setTitle(P, 'OMEGA', 'Omega, beside a file whose pieces are lost');
+    const t0 = Date.now();
+    const ended = await P.evaluate(() => Promise.race([Sync.syncNow().then(() => 'ended'), new Promise((r) => setTimeout(() => r('still running'), 30000))]));
+    const took = Date.now() - t0;
     google.dropPiecesFrom = undefined;
-    assert.ok(checkDone && off === 'turned off',
-      `after 8 s the check has ${checkDone ? '' : 'not '}ended, ${lost} pieces of 1 MiB were sent and lost, and Turn Off is ${off} after 5 s more`);
-    // Five tries at the place the upload reached, then it stopped; the engine may try the file twice in one check (it sends
-    // attachments before deciding, and again before sending its copy), each try ending the same way.
-    assert.ok(lost >= 5 && lost % 5 === 0 && lost <= 20, String(lost));
-    assert.equal(s.state, 'error');
-    assert.equal(s.error.message, 'The connection keeps dropping the upload of a large file to Google Drive, so it was stopped before anything was stored. Sync tries again at the next check.');
-    assert.equal(google.files.size, files, 'no file was made');
+    assert.equal(ended, 'ended', 'the check ended');
+    assert.ok(took < 15000, `the check took ${took} ms`);
+    assert.equal(google.dropped - dropped, 5, 'five tries at the place the upload reached, then it stopped (and it is not tried again in the same check)');
+    const keepsFailing = 'The connection keeps dropping the upload of a large file to Google Drive, so it was stopped before anything was stored. Sync tries again at the next check.';
+    let s = await status(P);
+    assert.equal(s.state, 'synced', 'one file never stops the check');
+    assert.equal(s.error, null);
+    assert.deepEqual(s.files, [{ key: stack.key, direction: 'sending', message: keepsFailing }]);
+    assert.deepEqual(attachmentsIn(), before, 'no file under the attachment\'s name');
+    await P.evaluate(() => App.route('settings'));
+    assert.equal(await P.getAttribute('#sync-state', 'data-status'), 'synced');
+    assert.equal(await P.textContent('[data-sync-files="sending"]'), `1 attached file could not be sent yet (“stack.tif”). ${keepsFailing} Everything else is synced. The app tries again later by itself.`);
+    await syncNow(T);
+    if ((await status(T)).state === 'needs-sign-in') await reconnect(T);   // the test before let every token run out
+    assert.equal((await status(T)).state, 'synced');
+    assert.equal(await titleOf(T, 'OMEGA'), 'Omega, beside a file whose pieces are lost', 'the change reached the other device');
+
+    // Another large file, whose second piece Google takes 8 seconds to answer. Turn Off is pressed while that piece is on its way.
+    const lateAnswers = google.lateAnswers;
+    google.fail('resumable-put', { delayMs: 8000, skip: 1 }, 1);
+    await attach(P, 'stack-2.tif', 9 * 1024 * 1024);
+    const from = google.requests.length;
+    await P.evaluate(() => { window.__checkDone = false; Sync.syncNow().then(() => { window.__checkDone = true; }); });
+    const puts = () => google.requests.slice(from).filter((r) => r.device === 'P' && r.op === 'resumable-put').length;
+    for (let i = 0; i < 200 && puts() < 2; i++) await P.waitForTimeout(50);
+    assert.equal(puts(), 2, 'the second piece is on its way');
+    await P.waitForTimeout(300);
+    s = await status(P);
+    assert.equal(s.busy, true);
+    assert.equal(s.progress && s.progress.direction, 'sending', 'the upload is in progress');
+    const t1 = Date.now();
+    const off = await P.evaluate(() => Promise.race([Sync.turnOff().then((r) => (r && r.ok ? 'turned off' : 'refused')), new Promise((r) => setTimeout(() => r('still waiting'), 5000))]));
+    const offTook = Date.now() - t1;
+    assert.equal(off, 'turned off');
+    assert.ok(offTook < 2000, `Turn Off took ${offTook} ms`);
+    assert.equal(google.lateAnswers, lateAnswers, 'Google had not answered the piece yet: Turn Off did not wait for it');
+    await P.waitForFunction(() => window.__checkDone === true, null, { timeout: 2000 });
+    const after = google.requests.length;
+    await P.waitForTimeout(1500);
+    assert.equal(google.requests.slice(after).filter((r) => r.device === 'P').length, 0, 'nothing more was sent');
+    s = await status(P);
+    assert.equal(s.enabled, false);
+    assert.equal(s.state, 'off');
+    assert.equal(s.error, null);
+    assert.deepEqual(s.files, []);
+    assert.deepEqual(attachmentsIn(), before, 'neither file was made');
+    assert.equal(google.refused.length, 0, JSON.stringify(google.refused));
     assert.deepEqual(errors, []);
   });
 });
