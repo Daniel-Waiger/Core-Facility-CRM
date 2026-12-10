@@ -120,6 +120,15 @@ describe('the chapter quotes the app', () => {
     for (const word of ['>Deny<', '>Allow<']) assert.ok(dialog.includes(word), word);
   });
 
+  test('Skip, Edit, Check Changes and Cancel Edit are the dialog\u2019s own words (1.19.0)', () => {
+    const dialog = bridge.slice(bridge.indexOf('function approvalHtml'), bridge.indexOf('// "N more requests waiting"'));
+    for (const label of ['Skip', 'Edit', 'Check Changes', 'Cancel Edit', 'You Will Be Asked', 'Change this in the app after saving.']) {
+      assert.ok(dialog.includes(label), 'the dialog has no "' + label + '"');
+      assert.ok(chapterText.includes(label), 'the chapter never mentions "' + label + '"');
+    }
+    assert.ok(chapter.includes('id="approval-edit"'));
+  });
+
   test('the numbers the chapter states are the numbers the code uses', () => {
     assert.match(bridge, /askTimeoutMs: 290 \* 1000/);
     assert.match(chapterText, /about five minutes/);

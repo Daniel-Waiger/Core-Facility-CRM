@@ -353,6 +353,7 @@
         <li><strong>Training records.</strong> Add, edit and delete a record.</li>
         <li><strong>Service entries.</strong> Add, edit, cancel and reinstate a service entry.</li>
         <li><strong>Projects.</strong> Create, archive, restore and duplicate a project.</li>
+        <li><strong>Lists.</strong> Add a term to a list of the app, for example a new modality such as <em>Cryo-EM</em>. It can add to the lists that have an <strong>Add New</strong> button in a form: project status, funding source, role on a project, modality, sample type, position, what an instrument is billed per, booking category, service unit and research output type. The app refuses a term that the list already has and the word <em>Other</em>. The assistant cannot add a booking tag this way, and it cannot change a fixed list. The dialog shows the list and the exact term, and you decide. See <a href="settings-admin.html#lists">Lists</a> in Settings.</li>
         <li><strong>Billing decisions inside a booking.</strong> These are the decisions in the next list.</li>
       </ul>
       <ul>
@@ -484,6 +485,8 @@
         <li><strong>Allow</strong> makes the change. It ignores clicks for the first second after the dialog opens. So a click that you meant for something else cannot approve a change.</li>
         <li><strong>Deny</strong> refuses the change. The app tells the assistant that you did not allow it. The dialog of the next request waits 3 seconds.</li>
         <li><strong>Deny and Turn Off</strong> refuses this request and all requests that wait. It also turns off the Assistant Connection. Use it if requests come that you did not expect.</li>
+        <li><strong>Skip</strong> changes nothing, like <strong>Deny</strong>. It tells the assistant that you read the suggestion and skipped it as not relevant, so it should not ask for it again and should carry on with the rest. Use it for a suggestion that is simply not needed. It is not a refusal of anything the assistant did wrong: <strong>Skip</strong> counts for nothing and never turns the connection off. The dialog of the next request waits 3 seconds, as after <strong>Deny</strong>.</li>
+        <li><strong>Edit</strong> lets you change what the assistant typed before you allow it (see <a href="#approval-edit">Editing what the assistant typed</a>).</li>
       </ul>
       <p>The <strong>Deny</strong> button is red in these cases:</p>
       <ul>
@@ -493,7 +496,18 @@
         <li>A list that the request names loses a person or an instrument that is on it now.</li>
         <li>A question under <strong>Allowing This Also Answers Yes To</strong> is a danger question.</li>
       </ul>
-      <p>The red color is on the button that prevents an accident.</p>
+      <p>The red color is on the button that prevents an accident. <strong>Skip</strong> is never red.</p>
+      <h3 id="approval-edit">Editing what the assistant typed</h3>
+      <p>The assistant may get a detail slightly wrong: a title, a date, a status, an amount. Click <strong>Edit</strong> and the details that are simple turn into boxes. You can change them without asking the assistant to try again.</p>
+      <ul>
+        <li><strong>What you can change.</strong> Text (a larger box for a note), numbers, dates, times, yes or no boxes, and a choice where the field takes only certain words (for example an instrument's status, a project's status, a booking category, a lab or a training level). Each box starts with what the assistant typed.</li>
+        <li><strong>What you cannot change here.</strong> Lists (the people on a booking, a project's flags), groups of details, and every record number stay as the assistant sent them. Each shows the line <q data-app-text>Change this in the app after saving.</q> A booking's note stays as it is too, because it is formatted text. Change these in the app after you save.</li>
+        <li><strong>Check Changes.</strong> After you change a box, click <strong>Check Changes</strong>. The app tries your version without saving it and redraws the whole dialog from the result: what will happen, the totals, <strong>Also Changes</strong> and the questions. If the app refuses your version, the dialog stays open and says why, so that you can change it again. Nothing is saved yet.</li>
+        <li><strong>Cancel Edit.</strong> This returns to what the assistant asked, with none of your changes.</li>
+        <li><strong>Allow.</strong> Click <strong>Allow</strong> when you are happy with the checked version. It waits one second, as always. The dialog also checks again when you click, and opens again with <q data-app-text>This request changed while you were deciding.</q> if the result would now read differently.</li>
+      </ul>
+      <p><strong>An edited request is saved as your own change,</strong> in the same way as when you type it in the app yourself. The change history shows that you made it, and you are asked any question as a dialog of the app, one by one (the part that lists the questions is then headed <strong>You Will Be Asked</strong>, because <strong>Allow</strong> does not answer them for you). It needs Admin Mode where the same change in the app needs it. If Admin Mode is off, <strong>Check Changes</strong> tells you so. Text that you type is judged as text that you type, so a direction mark that you type, for example in Hebrew, is kept and is not counted as a hidden character sent by the assistant. A hidden character does not count against the assistant when you edited the request.</p>
+      <p>The assistant is told only that you edited the request and saved it yourself, with the number of the record. It is not told what you typed. A request whose lists or groups of details hold hidden characters does not offer <strong>Edit</strong>. You can still <strong>Allow</strong>, <strong>Skip</strong> or <strong>Deny</strong> it.</p>
       <h3 id="approval-deny">What counts as Deny</h3>
       <p>Each of these counts as Deny: press <strong>Esc</strong>, click outside the dialog, move to another screen, or do not answer for about five minutes. The app never makes a change that you did not allow.</p>
       <p>If a dialog of your own is open, or the guided tour runs, the request of the assistant waits. A notice tells you. Close your dialog, or finish or skip the tour, to see the request. Three requests can wait behind the request that you see. The app turns away more requests with a message that too many requests wait.</p>
@@ -546,7 +560,7 @@
             <li>category billing</li>
             <li>group discounts</li>
             <li>the cancellation rules</li>
-            <li>lists of allowed terms</li>
+            <li>lists of allowed terms (it can ask to add one term to a list, see <a href="#admin-requests">above</a>, but never to remove or rename one)</li>
             <li>the name of a lab or a category</li>
           </ul>
         </li>
@@ -591,6 +605,11 @@
         <thead><tr><th>Symptom</th><th>Cause</th><th>What to do</th></tr></thead>
         <tbody>
           <tr>
+            <td>Claude Desktop says that Core Facility Tracker Connector "didn't respond within 2 minutes". The status line in the app says that the helper is not running.</td>
+            <td>The extension is from version 1.17.0 or older. Those versions did not start in Claude Desktop on Windows.</td>
+            <td>Download <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a> again and install it again (see <a href="#set-up">Set it up, step by step</a>). If Claude Desktop asks for the Pairing Code again, paste it again. Then quit Claude Desktop completely and open it again.</td>
+          </tr>
+          <tr>
             <td>The assistant says that Core Facility Tracker is not connected.</td>
             <td>The app is not open, or the connection is off. Or this tab is read-only (see the status table).</td>
             <td>Open the app. Open Settings. Check the check box and the status line. You can also ask the assistant to check the connection.</td>
@@ -607,6 +626,30 @@
             </td>
             <td>The Pairing Code of the extension is empty, or it has fewer than 20 characters. The extension starts, but it does not open its port. So the app cannot find the helper.</td>
             <td>Click <strong>Generate Code</strong> in the app. Click <strong>Copy</strong>. Paste the code into the <strong>Pairing Code</strong> setting of the extension. Restart the extension.</td>
+          </tr>
+          <tr>
+            <td>
+              <p>The assistant works in one conversation, but not in another. In the other conversation, it says that port 47821 is already in use. Or it answers with this sentence:</p>
+              <p><q>Port 47821 is held by an older copy of this helper, which cannot share its connection. Quit Claude Desktop completely and start it again, so that every copy is the current version.</q></p>
+            </td>
+            <td>Claude Desktop can start more than one copy of the helper at the same time. Only one copy can use the port. Since version 1.19.1, the other copies pass their requests to that copy, so every conversation reaches the app. A copy from version 1.19.0 or older cannot do this.</td>
+            <td>Download <a href="../../connector/dist/core-facility-connector.mcpb" download>core-facility-connector.mcpb</a> again and install it again (see <a href="#set-up">Set it up, step by step</a>). If Claude Desktop asks for the Pairing Code again, paste it again. Then quit Claude Desktop completely and open it again. If you only close the window, an old copy can stay open and keep the port. To find the copy that uses the port, ask the assistant for its connection status: the answer gives the process ID of that copy, which you can find in the PID column of Task Manager.</td>
+          </tr>
+          <tr>
+            <td>
+              <p>The assistant answers with this sentence:</p>
+              <p><q>Port 47821 is held by what looks like another copy of this helper that was started with a different pairing code, so this copy cannot use its connection. Give every copy of the extension the same Pairing Code, then quit Claude Desktop completely and start it again.</q></p>
+            </td>
+            <td>Two copies of the helper are open, and they have different Pairing Codes. This can happen when you change the Pairing Code of the extension while an old copy is still open.</td>
+            <td>Make sure that the <strong>Pairing Code</strong> setting of the extension has the code that the app has. Quit Claude Desktop completely and open it again.</td>
+          </tr>
+          <tr>
+            <td>
+              <p>The assistant answers with this sentence:</p>
+              <p><q>Port 47821 on this computer is in use by another program, so this helper cannot reach Core Facility Tracker. Close that program, or choose another port in the extension's settings and the same one in Settings, Assistant Connection, in the app.</q></p>
+            </td>
+            <td>A program that is not the helper uses the port.</td>
+            <td>Close that program. Or type another number in the <strong>Port</strong> setting of the extension, and type the same number in <strong>Helper Port</strong> in the app. Then click <strong>Save Connection Settings</strong> in the app.</td>
           </tr>
           <tr>
             <td>The status line says that the code does not match.</td>
@@ -666,6 +709,19 @@
     </section>
 
     <section>
+      <h2 id="remote">Using it from claude.ai (optional, advanced)</h2>
+      <p>Most people never need this. It lets you use the assistant on the claude.ai website, not only in Claude Desktop, by opening a protected door from your computer to the internet. A small program called ngrok makes the door.</p>
+      <ul>
+        <li>The computer must stay on, with Core Facility Tracker open in the browser, for it to work.</li>
+        <li>Every change still waits for your <strong>Allow</strong> in the app on that computer. You cannot allow a change from anywhere else.</li>
+        <li>Only someone who has the secret key can use the door. Keep the key private, like a password.</li>
+        <li>What the assistant reads travels through ngrok and goes to the company that runs the assistant. People&rsquo;s contact details are still hidden from it unless you allow them.</li>
+        <li>A university network may not allow this kind of tunnel. Ask your IT department before you try.</li>
+      </ul>
+      <p>The setup steps are in the helper&rsquo;s file <code>connector/README.md</code>, in the section &ldquo;Remote use from claude.ai (advanced)&rdquo;. This has not been tested with the real claude.ai website yet. To stop it, close the window that the start script opened.</p>
+    </section>
+
+    <section>
       <h2 id="turn-off">Turn it off, and remove it</h2>
       <h3>To pause the connection</h3>
       <ol class="steps">
@@ -708,6 +764,7 @@
         <li><strong>Not supported: Firefox and Safari.</strong> These browsers can block a web page that tries to connect to a program on your computer. Nobody tried them.</li>
         <li><strong>Not tested: tablets and phones.</strong> The helper runs inside Claude Desktop on a computer. So the app and Claude Desktop must be on the same computer.</li>
         <li><strong>Not tested: assistant apps other than Claude Desktop.</strong> The helper follows the open MCP standard (see <a href="#mcp">If you have heard of MCP</a>). If another app can start a local MCP server, the helper is expected to work with it. Nobody tried one. The README of the project on GitHub shows the usual configuration under "Other MCP apps".</li>
+        <li><strong>Not tested: several copies of the helper in Claude Desktop.</strong> Since version 1.19.1, the copies of the helper that Claude Desktop starts share one connection to the app. The test started several copies of the helper on a Linux computer. Nobody checked this with Claude Desktop itself, or on Windows.</li>
         <li><strong>The Claude Desktop install itself.</strong> The authors built the extension file with the published format for Claude Desktop extensions. They checked the contents of the file. They ran the helper inside it on its own. But the file has not been installed in a real copy of Claude Desktop by its authors.</li>
       </ul>
       <p>The menu names in this chapter come from the published instructions of Anthropic. They can differ in your version. If something does not work as described, please report it.</p>

@@ -501,7 +501,7 @@ real account on a real PC and tablet.
 
 ## 16. Phase 5, Google Drive: built against the documentation, not yet tried with a real account
 
-Added 2026-12-08, app 1.17.0. `js/sync-gdrive.js` was written from Google's documentation (13 pages
+Added 2026-12-08 (released as app 1.20.0). `js/sync-gdrive.js` was written from Google's documentation (13 pages
 read that day) and proven against a strict stand-in of Google in the tests. No Google account was
 available, so the first real test is the owner's.
 
@@ -524,3 +524,27 @@ available, so the first real test is the owner's.
 - The Google Client ID is saved per browser and is not synced.
 
 **Steps for the owner**: the manual chapter "Device Sync".
+
+## 17. The second independent review (2026-12-10, before release as 1.20.0)
+
+Only phases 1 to 3 had been reviewed. Two reviewers then read everything written after that: the
+fixes from the first review, the screen, the progress display and the Google Drive connection. They
+proved these with failing tests, and all are fixed:
+
+- A large upload could repeat without end, freezing sync and re-sending the same piece.
+- One file that could not be uploaded stopped all syncing on that device.
+- A file slower than one sign-in could never be uploaded.
+- An answer from Google that stalled hung sync.
+- A different Google account at Reconnect was accepted and the app's advice then split the data.
+- "Use the Other Device's Data" could discard a change made after the click, or replace the data
+  under an open dialog.
+- A stalled receive blocked every later whole-database operation, silently.
+- The safety backup was reported as downloaded when the app cannot know that.
+
+What section 15 and 16 say that is now different: the page is blocked from the "use another
+device's data" click; one attachment never blocks the rest and is shown as a note; the account is
+remembered and checked; whole-database operations have time limits; the stored state also holds
+`accountKey` and `accountName`, and `status()` also holds `files`.
+
+Still not done: no review of the fixes from THIS round beyond their authors' tests, the two
+reviewers' tests and both whole test groups; no run against a real Google account.

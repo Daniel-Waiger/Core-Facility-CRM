@@ -3,7 +3,7 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
-## [1.17.0] — 2026-12-08
+## [1.20.0] — 2026-12-10
 
 ### Added
 - **Device Sync through your own Google Drive (first version, not yet tried with a real Google account).** A new card in Settings keeps one facility's data the same on your devices, a PC and a tablet for example. Each device sends a scrambled copy of the data to a hidden folder in your own Google Drive and fetches the newest copy when it is opened. The passphrase that scrambles it is typed once on each device and never leaves it, so Google holds only data it cannot read. Each device still keeps its own full copy and works without a connection.
@@ -19,6 +19,57 @@ This project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 - **Clear All Data counts as a change from its first step.**
+## [1.19.1] — 2026-12-09
+
+### Fixed
+- **The assistant works in every Claude Desktop chat, not only in the one whose copy of the helper started first.** Claude Desktop can start more than one copy of the extension's helper at the same time (seen on Windows: one in the background, one for a chat in Claude Desktop, one for a chat reached from another device). Only one program can hold the port the app connects to (47821 unless you changed it). The later copies said "Port 47821 is already in use", never tried again, and the assistant in those chats had no access; closing the copy that held the port did not help.
+  - **The copies now share one connection.** The copy that holds the port serves the app as before. A copy that finds the port taken keeps running: it first checks that the holder is this helper with the same pairing code (the same proof the app asks of the helper), and then passes each request on to it. So every chat reaches the one tab that is paired, and the app is paired once.
+  - **Another copy takes over when the holder stops.** A copy that does not hold the port tries it again every 2 seconds. When the holder exits, one of the others takes the port and the app connects to it on its own (it waits 2 seconds before its first try and longer between later ones, up to 30 seconds, as it always did). A request that was already passed on when the holder stopped is answered with "The connection to Core Facility Tracker was lost before it answered. Check the app to see whether the change was made." and is never sent a second time.
+  - **Plain sentences when sharing is not possible:** the port is used by another program; it is held by a helper that was started with a different pairing code; or it is held by an older copy of the helper (from before 1.19.1), which cannot share. For the last two, quit Claude Desktop completely and start it again.
+  - **What stays as it was:** every change still waits for your Allow in the app, lookups answer without it as before, and contact details stay hidden by default. Nothing in the app changed apart from the version number. Remote mode (`--remote`) still refuses to start when the port is taken; a remote-mode helper that holds the port does accept Claude Desktop's copies.
+  - **The cost, said plainly:** a program on this computer that knows the pairing code can now send requests through a running helper. With the code it could already pose as the helper or as the app's tab, so the code protects what it protected before. A web page cannot use the new way in (a request that comes from a page is refused even with a good token), and only the helper's own list of tools is accepted. Details: "Several copies, one port" in `connector/README.md`.
+  - **To get the fix:** install the extension again from the new `core-facility-connector.mcpb`, then quit Claude Desktop completely and start it again, so that no old copy is left holding the port. (Your Pairing Code setting may need to be entered again.)
+  - **Not tested with Claude Desktop on Windows.** It was tested with several copies of the helper started by the test suite on Linux. Whether Claude Desktop's own copies behave the same way has not been checked.
+
+### Changed
+- **`connector_status` says when it answers through another copy.** From a copy that passes its requests on, the answer has `helperListening: true` and a new field `viaAnotherCopy: true`, and its message is "Core Facility Tracker is open and connected, through another copy of this helper that holds the port." `helperListening` now means "a helper holds the port and this copy can use it" (this copy itself, or another copy). The helper's log says once which case it is in, not on every try.
+- **`connector_status` says which copy holds the port, for looking into a problem.** It adds `thisCopy` (the process id, start time and client of the copy the assistant talks to, and `holdsPort`), `portHolder` (the copy that holds the port, when it says) and `otherCopies` (the copies the holder heard from in the last 10 minutes, at most 20, with how many requests each passed on). A copy says who it is only after the holder has proved the pairing code, every value is cleaned before it is kept, logged or shown, and the log line about a port in use now names the holder's process. The helper cannot tell which chat a copy belongs to, and a process id and a client name reach the assistant like any tool answer. Details: "Several copies, one port" in `connector/README.md`.
+
+## [1.19.0] — 2026-12-09
+
+### Added
+- **Skip and Edit in the assistant's approval dialog.** Every change request now has **Skip** beside **Allow** and **Deny**, and most have **Edit**.
+  - **Skip** changes nothing, like Deny, and tells the assistant in one fixed sentence that you skipped the suggestion as not relevant, that it must not ask for it again and should carry on with the rest (code `skipped`). It is counted for nothing and never turns the connection off. Deny keeps its own sentence. Skip is a plain button: on a dialog that is red because of a removal or Admin Mode, Deny stays the red one, and Esc is still Deny.
+  - **Edit** turns the request's simple fields into boxes: text (a larger box for notes), numbers, dates and times, yes/no boxes, and a choice for a field with allowed words (an instrument's status, a project's status, a booking category, a lab, a training level and the like, from the same lists `lists.get` gives). Lists, objects and ids (the people on a booking, a project's flags, a record's number) stay as the assistant sent them, with the line "Change this in the app after saving.", and so does a booking's note, which is rich text. **Check Changes** makes a dry run of what you typed and redraws the whole dialog from it (what was asked, what will happen, totals, Also Changes, the questions); a refusal is shown in the dialog, which stays open for more edits. **Cancel Edit** returns to the assistant's own request. Then **Allow** (after the usual one-second wait) saves it.
+  - **An edited request is saved as your own change**, through the same path the app's own dialogs use (`runCommand`, `Commands.run` as `ui`, with your Admin Mode, and a question put to you as a dialog of the app). So the change history says `ui`, the hidden-character rule is the one for a person at the app (a direction mark you type is kept and not flagged), and what you typed never counts as a strike against the assistant. It still needs Admin Mode where the command needs it. The assistant is told one fixed sentence (you edited it and saved it yourself) and the record's id as a number, and nothing else. An Allow with no edit works exactly as before.
+  - The values of an edited request come only from the boxes, never from the request. A request whose lists or objects hold hidden characters is not offered Edit (they would be saved as your own text); Allow, Skip and Deny remain.
+- `Commands.previewAsPerson(name, input, trusted)` (`js/commands.js`): a dry run as the person (actor `ui`, the person's Admin Mode) that walks through every question like a dry run of the assistant does and is given the dialog's readers. It writes nothing and records no flag. `App.runCommand` is now reachable by the bridge. The helper's instructions tell the assistant about skipped and edited answers.
+
+## [1.18.0] — 2026-12-09
+
+### Added
+- **`lists.add`: a term can be added to a managed list from one place.** The command `lists.add { name, value }` (new file `js/commands-lists.js`) adds a term to a list that had an **Add New** button in a form: project status, funding source, role on project, modality, sample type, position, billed per (cost unit), booking category, service unit and research output type. It needs Admin Mode (`h.admin` is its first statement), so the assistant can use it only with both switches on, and every use waits for an Allow like any change. It refuses an empty term, the word *Other* (the form's escape, never a term) and a term the list already has (compared with `foldLoose`: another capital letter or a hidden character is the same term; an accent is part of the name). A built-in term the facility had hidden (renaming or removing a booking category does that) is shown again instead of being added twice. It never takes a fixed list, the labs, the pricing tiers or the booking tags (ruling B18 is unchanged; addendum in `docs/plans/1.14.0-command-layer/rulings.md`). The result says `data.outcome` `"added"` or `"restored"`; a new refusal code `already-on-list` has its fixed sentence for the assistant.
+- **A Lists card in Settings.** It shows each of those lists with its terms and a box with **Add Term**; the button calls the command. Gated like every Settings card: the controls are drawn disabled with the usual hint without Admin Mode, and `lists-add` is in `ADMIN_ACTS`.
+- **The approval dialog says what a list term request does.** The list is shown by name, the term as the list will hold it (read from the state the command leaves, with hidden characters marked), and "Now" says whether it is on the list. The `vocab` row and the `hidden_vocab_` setting a restore changes are accounted for. `lists.get` and each list's `about` text tell an assistant that `lists.add` exists and needs Admin Mode.
+- **Five more built-in modalities:** 3D printing – FDM, 3D printing – Resin, Image analysis, Micro-CT and Sample prep. A term a facility had added itself that is the same apart from capitals or a hidden character is not shown twice on the modality list (the stored row stays).
+
+### Changed
+- **The forms' "+ Add New" calls `lists.add`** instead of writing the list directly, so it is checked by the same rule and written to the change history. A term the list already has is chosen in the form, as before; the word *Other* and an empty term are refused with a message. The Lab / Group and Department "Add New" (not managed lists) is unchanged.
+- `test/unit/commands-one-off-tags.test.js` now allows `js/commands-lists.js` to write the list table, and checks that it never touches the booking tags.
+- The echo walk (`test/unit/helpers/differential.js`) treats a total worked out from a number the caller sent as that number's own, as it already did for the number itself.
+
+## [1.17.1] — 2026-12-08
+
+### Fixed
+- **The Claude Desktop extension now starts.** On Windows it was installed but never answered, and Claude Desktop said it "didn't respond within 2 minutes". Claude Desktop's built-in Node.js loads the extension's file in a way that the helper did not recognise as "being started", so the helper loaded and then did nothing. The extension now starts from a small file that always starts the helper. Reinstall the extension from the new `core-facility-connector.mcpb` (your Pairing Code setting may need to be entered again).
+
+## [1.17.0] — 2026-12-08
+
+### Added
+- **The assistant connector can be used from claude.ai, through an ngrok tunnel (advanced, optional).** `node connector/server.js --remote` runs a Streamable HTTP endpoint at `/mcp` on `127.0.0.1` (port 3000 by default) next to the usual face for the app. Every request needs a long secret key (`Authorization: Bearer ...`); a request with a wrong key, or from an unlisted origin, is refused, and there is no lockout. Changes still wait for your Allow at the PC, and contact details are still hidden by default. `connector/remote/start-remote.ps1` sets it up on Windows (it was not run on Windows before release). What claude.ai accepts and how long it waits are unverified.
+
+### Changed
+- The helper's message handling is shared by both ways in (Claude Desktop and the remote endpoint). The extension behaves as before, and the extension file does not contain the remote files.
 
 ## [1.16.2] — 2026-12-07
 

@@ -1,5 +1,5 @@
 /* consts.js — shared vocabularies (keep in sync with UI) + the demo-sandbox flag */
-window.APP_VERSION = '1.17.0';
+window.APP_VERSION = '1.20.0';
 
 /* ---------------- Demo sandbox flag ----------------
    The demo dataset must never be able to touch a real facility's records, so it does not share
@@ -20,7 +20,7 @@ window.CONST = {
   PRIORITY: ['Low', 'Medium', 'High'],
   FUNDING: ['NSF', 'NIH', 'DOE', 'Internal', 'Industry', 'Other'],
   ROLE: ['Principal Investigator', 'Co-PI', 'Researcher', 'Postdoc', 'Student', 'Technician', 'Collaborator', 'Other'],
-  MODALITY: ['Confocal', 'SEM', 'TEM', 'AFM', 'Light-sheet', 'Super-res', 'Widefield', 'Other'],
+  MODALITY: ['Confocal', 'SEM', 'TEM', 'AFM', 'Light-sheet', 'Super-res', 'Widefield', '3D printing \u2013 FDM', '3D printing \u2013 Resin', 'Image analysis', 'Micro-CT', 'Sample prep', 'Other'],
   SAMPLE: ['Cells', 'Tissue', 'Biomaterial', 'Materials', 'Other'],
   FLAGS: ['At-risk', 'Blocked', 'Needs-review'],
   PERSON_TYPES: ['Undergrad', 'MSc', 'PhD', 'Postdoc', 'Technician', 'PI', 'Facility Staff', 'Other'],

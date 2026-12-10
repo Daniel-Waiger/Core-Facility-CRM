@@ -1309,6 +1309,11 @@ textarea.input { resize: vertical; min-height: 74px; }
 .ar-question.danger { border-left-color: var(--danger); }
 .ar-question-title { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .ar-question-text { font-size: 13px; color: var(--text-muted); overflow-wrap: anywhere; }
+/* Edit (1.19.0): the approval dialog's boxes. */
+.ar-row .input { width: 100%; }
+.ar-row textarea.input { min-height: 5.5em; resize: vertical; }
+.ar-row input[type="checkbox"] { width: 18px; height: 18px; }
+.ar-hidden[hidden] { display: none; }
 @media (max-width: 640px) {
   .ar-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
 }

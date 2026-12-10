@@ -58,6 +58,7 @@ const REQUEST = {
   'instruments.restore': { id: 2 },
   'instruments.retire': { id: 1 },
   'instruments.update': { id: 1, cost: 150 },
+  'lists.add': { name: 'modality', value: 'Cryo-EM' },
   'milestones.create': { projectId: 1, name: 'Second Data' },
   'milestones.delete': { id: 1 },
   'milestones.setStatus': { id: 1, status: 'in-progress' },
@@ -155,7 +156,8 @@ const SIDE_SETUP = "INSERT INTO grants (id,name,number,is_retired) VALUES (3,'Sp
   + " INSERT INTO grant_users (grant_id,person_id) VALUES (1,4),(3,4),(3,1);"
   + " INSERT INTO instrument_staff (instrument_id,person_id) VALUES (1,4),(3,4),(3,2);"
   + " INSERT INTO instrument_tier_rates (instrument_id,tier_id,cost) VALUES (3,1,50),(3,2,60);"
-  + " INSERT INTO person_instrument_training (id,person_id,instrument_id,level,trainer_id) VALUES (2,1,1,'Regular',4)";
+  + " INSERT INTO person_instrument_training (id,person_id,instrument_id,level,trainer_id) VALUES (2,1,1,'Regular',4)"
+  + " ; INSERT OR REPLACE INTO app_config (key,value) VALUES ('hidden_vocab_SERVICE_UNIT','[\"day\"]')";
 
 // Requests whose point is what they change beside what they name. Each needs the SEED, EXTRAS and SIDE_SETUP.
 const SIDE_EFFECTS = [
@@ -175,7 +177,9 @@ const SIDE_EFFECTS = [
   ['bookings.cancel', { id: 3, billing: 'waive' }],
   ['instruments.update', { id: 1, tierRates: [{ tierId: 2, rate: 5 }] }],
   ['milestones.delete', { id: 1 }],
-  ['training.create', { personId: 4, instrumentId: 3 }]
+  ['training.create', { personId: 4, instrumentId: 3 }],
+  ['lists.add', { name: 'modality', value: 'Cryo-EM' }],           // a new row on the list
+  ['lists.add', { name: 'service-unit', value: 'DAY' }]            // a built-in the facility hid is shown again, not added twice
 ];
 
 module.exports = { SEED, REQUEST, EXTRAS, TABLE, SIDE_SETUP, SIDE_EFFECTS, DAY };

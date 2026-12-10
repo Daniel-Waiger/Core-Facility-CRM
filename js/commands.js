@@ -2081,6 +2081,7 @@
     'already-cancelled': 'That is already cancelled.',
     'already-linked': 'That is already assigned.',
     'already-member': 'That person is already on the team.',
+    'already-on-list': 'That term is already on the list.',
     'already-retired': 'That is already retired.',
     'approval-unavailable': 'This change needs a person to confirm it in the app, and nobody can be asked right now.',
     'cancelled-locked': 'That is cancelled, so its money, times and lab cannot change until it is reinstated.',
@@ -2161,7 +2162,7 @@
   const SAFE_CODE = /^[a-z][a-z0-9-]{0,59}$/;
   const safeCode = (c) => (typeof c === 'string' && SAFE_CODE.test(c) ? c : 'error');
   const askKey = (code) => (/^choice-/.test(code) ? 'choice' : code);
-  const FIXED_WORDS = { outcome: new Set(['deleted', 'retired', 'archived', 'cancelled', 'reinstated', 'restored']) };
+  const FIXED_WORDS = { outcome: new Set(['deleted', 'retired', 'archived', 'cancelled', 'reinstated', 'restored', 'added']) };
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
   /* A field name the caller can be told: the longest part of the path that is the command's own, by its schema. A key the
@@ -2414,8 +2415,9 @@
       scrub: typeof c.scrub === 'function' ? c.scrub : null,
       // Set only by runExternal, from the app's own `trusted.inspect`, and believed only for an outside caller's DRY RUN (see execute): a
       // reader that is handed the result while the dry run's changes are still in place, before they are rolled back.
-      inspect: c.actor === 'ai' && c.dryRun === true && typeof c[INSPECT] === 'function' ? c[INSPECT] : null,
-      settle: c.actor === 'ai' && c.dryRun === true && typeof c[INSPECT] === 'function' && typeof c[SETTLE] === 'function' ? c[SETTLE] : null,
+      // (The key is a private symbol, so only runExternalFull and previewAsPerson below can set it: a ctx the app's dialogs build cannot carry one.)
+      inspect: c.dryRun === true && typeof c[INSPECT] === 'function' ? c[INSPECT] : null,
+      settle: c.dryRun === true && typeof c[INSPECT] === 'function' && typeof c[SETTLE] === 'function' ? c[SETTLE] : null,
       confirmed: Array.isArray(c.confirmed) ? c.confirmed.slice() : [],
       // Set only by runExternal: the exact questions (code + title + message) a person has said
       // yes to. When present it is used instead of `confirmed` — see h.confirm.
@@ -2990,7 +2992,7 @@
       // An outside caller got through a step that needs Admin Mode (owner's ruling A2): the person's approval dialog says so at
       // the top (`Commands.forPerson(result).needsAdmin`). It is not an enumerable key, so it is in no copy, spread or JSON
       // text of the result: the caller is told nothing by it.
-      if (c.actor === 'ai' && c.adminUsed) Object.defineProperty(res, 'needsAdmin', { value: true, enumerable: false });
+      if ((c.actor === 'ai' || c.inspect) && c.adminUsed) Object.defineProperty(res, 'needsAdmin', { value: true, enumerable: false });
       return res;
     };
 
@@ -3124,6 +3126,33 @@
     }
   }
 
+  /* A DRY RUN of a person's own request, for the approval dialog's Edit (1.19.0): the same as a person's dry run through run(), but it walks through
+     every question the command asks (like a dry run through runExternal) and returns them as `wouldAsk`, and it is handed the dialog's two read-only
+     readers (`trusted.inspect`, `trusted.settle`) so the dialog can show Now, Will Be and Also Changes for what the person typed. It runs as the
+     PERSON (actor 'ui': the person's hidden-character rule, the person's Admin Mode in `trusted.admin`), never writes (a dry run), records no flag
+     and writes no change history. A real run of an edited request is NOT here: the app's own dialog path (runCommand) makes it, asking its own
+     questions. `trusted` comes from the app's own code, never from a request. */
+  function previewAsPerson(name, input, trusted) {
+    const t = trusted || {};
+    const copy = copyInput(name, input);
+    if (copy.refused) return copy.refused;
+    const confirmed = [];
+    const wouldAsk = [];
+    for (let i = 0; i < 20; i++) {
+      const res = runCore(name, copy.data, {
+        actor: 'ui', admin: t.admin === true, dryRun: true, confirmed: confirmed.slice(),
+        [INSPECT]: typeof t.inspect === 'function' ? t.inspect : null, [SETTLE]: typeof t.settle === 'function' ? t.settle : null
+      }, null);
+      if (!res.confirm) {
+        if (wouldAsk.length) res.wouldAsk = wouldAsk;
+        return res;
+      }
+      wouldAsk.push(res.confirm);
+      confirmed.push(res.confirm.code);
+    }
+    throw new Error('Commands.previewAsPerson: "' + name + '" kept asking for confirmation');
+  }
+
   /* The entry point for a caller OUTSIDE the app. Runs the request (runExternalFull, above) and, unless
      the app says `trusted.contacts === true`, returns the MINIMISED result: see "Contact details stay on
      the computer". The full result is kept behind forPerson() for the approval dialog and goes nowhere else.
@@ -3156,6 +3185,18 @@
     return out;
   }
 
+  /* The managed lists a term can be added to (`lists.add`, the Settings "Lists" card and the dialogs' "+ Add New"): the name `lists.get` knows the
+     list by, the vocabulary category behind it, and the label a person sees. ONE table, so the command, the card and the dialogs cannot differ.
+     Never here: the fixed lists (priority, flags, statuses of an instrument or milestone, training levels), labs, pricing tiers and booking tags
+     (ruling B18). `departments` is free text on a person and is left out: its "Add New" is a different picker. */
+  const ADDABLE_LISTS = Object.freeze([
+    ['project-status', 'STATUS', 'Project Status'], ['funding', 'FUNDING', 'Funding Source'], ['project-role', 'ROLE', 'Role on Project'],
+    ['modality', 'MODALITY', 'Modality / Technique'], ['sample-type', 'SAMPLE', 'Sample Type'], ['person-position', 'PERSON_TYPES', 'Position / Role'],
+    ['cost-unit', 'UNIT', 'Billed Per'], ['booking-category', 'BOOKING_CATEGORY', 'Booking Category'], ['service-unit', 'SERVICE_UNIT', 'Service Unit'],
+    ['output-type', 'OUTPUT_TYPE', 'Research Output Type']
+  ].map(([name, category, label]) => Object.freeze({ name, category, label })));
+  const addableLists = () => ADDABLE_LISTS;
+
   // `ASSISTANT_SAYS`: the fixed sentences an assistant whose contacts are hidden is told (a test reads them to see that every code has one).
-  global.Commands = { define, has, list, run, runExternal, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, identifierField, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
+  global.Commands = { addableLists, define, has, list, run, runExternal, previewAsPerson, forPerson, pieces, recordExternalFlag, checkInput, isCalendarDay, fold, foldLoose, hasHidden, normalizeOrcid, knownLabs, identifierField, HIDDEN: HIDDEN_MARK, ASSISTANT_SAYS: Object.freeze({ errors: Object.freeze(Object.assign({}, SAYS)), questions: Object.freeze(Object.assign({}, ASKS)), otherError: SAYS_OTHER, otherQuestion: ASKS_OTHER, choice: CHOICE_SAYS }) };
 })(window);

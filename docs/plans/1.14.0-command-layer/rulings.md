@@ -933,6 +933,18 @@ B (bookings, addendum 1.16.1; DEFAULT). The booking dialog and the commands agre
          `UI.cancelledEntryBadge`, the same label, class and tooltip worded for an entry, on the project and on the Reports screen); the project pickers of the booking dialogs mark an archived
          project; a booking keeps a grant that is no longer on record ("Grant no longer on record").
 
+B18 addendum (OWNER, 1.18.0). Owner's request 2026-12-09: managed lists other than booking tags can be extended by `lists.add`, Admin Mode only; booking tags keep B18.
+      `lists.add { name, value }` (js/commands-lists.js) takes the lists that had "+ Add New" in a form (project status, funding source, project role, modality,
+        sample type, position, cost unit, booking category, service unit, research output type) and never a fixed list, the labs, the pricing tiers or the
+        booking tags. It is the same rule as the old button: one line, not empty, never "Other", refused when the list already has the term (compared with
+        `foldLoose`: another capital, accent or hidden character is the same term), and a built-in term the facility hid is shown again instead of added
+        twice. The Settings "Lists" card and the dialogs' "+ Add New" call it; so does the assistant, through the usual Allow. The vocab table is written by
+        commands-bookings.js (B18) and commands-lists.js only.
+      DEFAULT (the owner may reverse it): a custom term a facility added earlier that equals one of the five new built-in modalities (3D printing -
+        FDM, 3D printing - Resin, Image analysis, Micro-CT, Sample prep) apart from a capital, an accent or a hidden character is not shown a second time:
+        `DB.vocabList` leaves a custom term out of the MODALITY list when it is `foldLoose`-equal to a built-in that is shown (only that list: ruling P1 and others read the other lists as the facility wrote them). The
+        stored row stays; bookings and projects that hold the old spelling keep it (the stored value is always allowed).
+
 Left as they are, by decision (release 1.16.1; do NOT "fix" these without the owner):
 - "Apply" the lab's group discount on a booking whose lab is a variant spelling of a listed lab writes 0 percent, and the dialog says so.
 - A save that changes nothing else still trims stray spaces and line breaks from the single-line fields it sends.

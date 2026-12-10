@@ -40,6 +40,7 @@
         <li>Rename or merge a lab/group everywhere it appears, in one step</li>
         <li>Read how a booking remembers its own discount, and revoke or apply one</li>
         <li>See the Booking Tags card, keep a one-off tag in the list, and read the Security Flags list</li>
+        <li>Add a term to one of your lists, such as a modality or a funding source, with the Lists card</li>
         <li>Find the Assistant Connection card, and know that you need Admin Mode to turn the connection on and to change its settings</li>
         <li>Decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
         <li>Find the Device Sync card, and know which of its controls need Admin Mode</li>
@@ -391,6 +392,21 @@
         <li>In the <strong>One-Off Tags</strong> group, click <strong>Keep in List</strong> beside a tag. The app then offers the tag to everyone.</li>
       </ol>
       <p>The tag is then an ordinary tag. If no booking uses a one-off tag any more, the app removes it from the group. See <a href="bookings.html#one-off-tags">One-off tags</a> in the Bookings chapter for how a tag becomes a one-off tag.</p>
+    </section>
+
+    <section>
+      <h2 id="lists">Lists</h2>
+      <p>Many fields in the app are a choice from a list. A project has a <strong>Modality / Technique</strong> and a <strong>Funding Source</strong>. An instrument has a modality and a unit that it is billed per. A person has a position. A booking has a category. The <strong>Lists</strong> card shows every one of these lists with the terms that it has now. Under each list is a box and the button <strong>Add Term</strong>.</p>
+      <p>The lists are: Project Status, Funding Source, Role on Project, Modality / Technique, Sample Type, Position / Role, Billed Per, Booking Category, Service Unit and Research Output Type. The list of Modality / Technique has these terms from the start: Confocal, SEM, TEM, AFM, Light-sheet, Super-res, Widefield, 3D printing &ndash; FDM, 3D printing &ndash; Resin, Image analysis, Micro-CT and Sample prep.</p>
+      <ol class="steps">
+        <li>If Admin Mode is off, turn it on (see <a href="#admin-mode">Admin Mode</a>). Without Admin Mode the boxes and the buttons of the card are gray.</li>
+        <li>Find the list. Type the new term in its box.</li>
+        <li>Click <strong>Add Term</strong>. The term appears in the list on the card. Every form that uses the list offers the term from then on.</li>
+      </ol>
+      <p>The app refuses a term in three cases. The first case is an empty box. The second case is the word <strong>Other</strong>, because <strong>Other</strong> is the option that opens a form to add a term. The third case is a term that the list already has. A different capital letter does not make a term new. So <em>micro-ct</em> is the term <em>Micro-CT</em> that the list already has. The app shows the reason in a message and adds nothing.</p>
+      <p>You can also add a term inside a form. Click <strong>Add New</strong> beside the list. The app uses the same rule as the Lists card, so the result is the same. The new term is then chosen in the form.</p>
+      <p>Some lists are not here. The lists of priorities, flags, instrument statuses, milestone statuses and training levels are fixed. The labs, the pricing tiers and the booking tags have their own cards (see <a href="#rename-lab">Rename a lab or group</a>, <a href="#pricing-tiers">Pricing tiers</a> and <a href="#booking-tags">Booking Tags</a>). The Lists card cannot remove a term. A term that you added is not a record, and nothing that was saved with it changes.</p>
+      <p>The assistant can also add a term to one of these lists. It needs Admin Mode and your <strong>Allow</strong> (see <a href="ai-assistant.html#admin-requests">Letting the assistant ask for Admin Mode changes</a>).</p>
     </section>
 
     <section>

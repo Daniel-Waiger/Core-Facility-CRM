@@ -89,7 +89,7 @@ Later files freely call into earlier ones' globals (e.g. `app.js` calls `DB.run`
   bookings, projects, milestones, instruments, training, grants, service entries, custom fields
   and research outputs. `commands-people`, `-bookings`, `-projects` (projects and milestones),
   `-instruments` (instruments and training), `-grants` (grants and service entries), `-outputs`
-  (custom fields and research outputs), and `-queries` (read-only lookups). They touch no page.
+  (custom fields and research outputs), `-lists` (adding a term to a managed list: `lists.add`, 1.18.0) and `-queries` (read-only lookups). They touch no page.
 - `js/app.js` — routing, the central action dispatcher, and the dialogs: each reads its fields,
   calls a command through `runCommand`, and shows what comes back (by far the largest file;
   organized into commented sections per entity — Projects, Milestones, People, Instruments,
@@ -138,10 +138,10 @@ that carries it out, for people, bookings, projects, milestones, instruments, tr
 service entries, custom fields and research outputs, lives in a command** in
 `js/commands-<domain>.js`; `app.js` only asks. Not everything is behind a command, and what is not
 is neither checked by one nor written to `change_log`: the Settings cards (rates and tax, pricing
-tiers, category billing, the two cancellation rules, group discounts, vocabulary lists, the Assistant Connection card's own settings), including
+tiers, category billing, the two cancellation rules, group discounts, the Assistant Connection card's own settings), including
 `DB.renameOrganization` and `DB.renameBookingCategory`, which rewrite `people.organization`,
 `meetings.group_org` and `meetings.category` directly, "Apply to Future Too" (`DB.setGroupDiscount`)
-and the vocabulary "Add New" saves (`DB.addVocab`); and a project's files (`fSave`, `deleteFile`
+and the Lab / Group and Department "Add New" saves (`listAddSave`, which still call `DB.addVocab`; the managed lists' "+ Add New" and the Settings Lists card go through `lists.add` since 1.18.0, and a list term can still not be removed or renamed from anywhere); and a project's files (`fSave`, `deleteFile`
 and `importOutputFile` in `app.js`). A connector would have to leave those alone or give them
 commands first. The reason is the assistant connector (1.15.0, see "Assistant connector"), whose
 only way in is `Commands.runExternal`: it has to make the same changes under the same rules as the
@@ -180,7 +180,7 @@ level the app will use when users are managed later. It is held in three places,
    `h.admin` puts each use of it to a person as an "Admin Mode Decision" (folded into the one
    approval dialog, which also says "This change needs Admin Mode."). Each gated command's description
    ends "Needs Admin Mode." The gated commands are `people.*`, `instruments.*`, `training.*`, `grants.*`,
-   `serviceEntries.*` and `projects.create|archive|restore|duplicate`; `bookings.*`,
+   `serviceEntries.*`, `lists.add` and `projects.create|archive|restore|duplicate`; `bookings.*`,
    `projects.update|setStatus|addMember|removeMember|addInstrument|removeInstrument`,
    `milestones.*`, `customFields.*`, `outputs.*` and the read-only lookups are open.
    **A new facility-side command starts with `h.admin`**, and `test/unit/commands-admin-gate.test.js`
@@ -345,6 +345,23 @@ TO THAT BOOKING is decided about, so an edit that sends the stored tags back cha
 no booking uses is removed (`DB.pruneOneOffTags`, after every save and delete); Settings' Booking Tags card
 lists them under "One-Off Tags" and `keep-tag` (Admin Mode) promotes one. No other command adds a term to a
 managed list, and `commands-one-off-tags.test.js` fails if one starts to.
+
+**B18 addendum (1.18.0, owner's request 2026-12-09): the other managed lists are extended by `lists.add`, Admin Mode only; booking tags keep B18.**
+`lists.add { name, value }` (`js/commands-lists.js`, `h.admin` first) takes exactly the lists that had "+ Add New" in a form: `Commands.addableLists()`
+in `js/commands.js` is the ONE table (name as `lists.get` knows it, vocabulary category, Title Case label): project-status, funding, project-role,
+modality, sample-type, person-position, cost-unit, booking-category, service-unit and output-type. Never a fixed list, the labs, the pricing tiers,
+departments (free text; its "Add New" is `listAddSave`) or booking tags. The rules are the old button's, now in the command: `h.line`, empty is `required`,
+"Other" is `invalid-value` (the escape, never storable, on every list), a term the list shows is `already-on-list` (compared with `foldLoose`, which
+is accent-aware: only capitals, including those of accented letters, and hidden characters are ignored), and a built-in the facility hid
+(`hidden_vocab_<CATEGORY>` in `app_config`) is un-hidden (`data.outcome` `restored`, the built-in's own spelling) instead of inserted
+(`added`). The command file is the only one besides `commands-bookings.js` that writes the `vocab` table, never for BOOKING_TAG or a one-off tag
+(`commands-one-off-tags.test.js` allows exactly those two files). The Settings "Lists" card (`listsCard` in `views.js`, `lists-add` in `ADMIN_ACTS`, `addListTerm`
+in `app.js`) and the dialogs' `vocab-add` (`vocabSave`: a refusal leaves the add dialog open; `already-on-list` selects the existing term) call it through
+`runCommand`; a new list that gains an "Add New" must be added to `addableLists` (the unit test compares each with `lists.get`). The approval dialog reads
+`value` with `readListTerm` (Now: is it on the list; Will Be: the term as the list holds it), `name` is IDENTITY, and the changed `vocab` / `hidden_vocab_` rows are
+covered by `coverageRules`. For D1 the assistant's copy is `{ list, outcome }` (`assistantFixed` names the list words; `outcome` `added` is a fixed word).
+`DB.vocabList` leaves a custom MODALITY term out when it is `foldLoose`-equal to a shown built-in (the five modalities added in 1.18.0), and only there:
+ruling P1 and others read the other lists as the facility wrote them.
 
 **The contract** (the header of `js/commands.js` is the full text). `Commands.run(name, input,
 ctx)` returns exactly one of:
@@ -607,7 +624,8 @@ Three parts, and none holds a rule or a write of its own (everything ends in `Co
 
 1. **The helper**, `connector/server.js`: plain Node 18+, **no dependencies**, speaks MCP (JSON-RPC,
    one object per line) on stdin/stdout to Claude Desktop and HTTP + Server-Sent Events on
-   `127.0.0.1` to the tab. It holds no data. Its tools are `connector/tools.json`, a snapshot of
+   `127.0.0.1` to the tab (and, since 1.19.1, plain HTTP on the same port to other copies of itself, see
+   "Several copies, one port" below). It holds no data. Its tools are `connector/tools.json`, a snapshot of
    `Commands.list({ assistant: true })` (every command except those defined `internal: true`; MCP name `bookings_create` for `bookings.create`; every write tool also takes an
    optional `dryRun` the helper strips out), plus its own `connector_status`.
 2. **The bridge**, `js/bridge.js` (`Bridge`): off until switched on in Settings; connects only from
@@ -997,7 +1015,7 @@ with no tools. **A release rebuilds it**: the manifest `version`, `HELPER_VERSIO
 `connector/server.js` and `APP_VERSION` move together with the `?v=` strings.
 
 **Tests that guard it:** `connector-server.test.js` (the helper as a real process: MCP, the HTTP
-face, the handshake, queueing, cancellation, progress), `connector-tools.test.js` (`tools.json`
+face, the handshake, queueing, cancellation, progress, and several copies sharing one port), `connector-tools.test.js` (`tools.json`
 equals the live `Commands.list({ assistant: true })`), `connector-bundle.test.js` (the archive reads back; its content
 equals its sources, compared by content, so a stale bundle fails; manifest fields follow the
 published format; one version; the unpacked bundle answers MCP), `commands-admin-gate.test.js` (every
@@ -1005,7 +1023,96 @@ command is classed admin or open), `assistant-docs.test.js` (the manual chapter 
 status lines and control labels), and the browser spec `assistant-connector.spec.js` (Settings card,
 Generate Code, the approval dialog end to end, Deny paths, Admin Mode refusals).
 
-### Device Sync (1.17.0): the whole database as one encrypted file, never record by record
+**Skip and Edit in the approval dialog (1.19.0).** Two more buttons, and neither weakens "no change without a person's click".
+
+- **Skip** (`data-act="skip"`, every change request, never a lookup) changes nothing, exactly as Deny, and answers the assistant with ONE fixed sentence
+  (`SKIP_SENTENCE`, code `skipped`, built in `bridge.js` like `declined`, so it repeats no request text; Deny keeps its own). It is counted for nothing
+  (no strike, no flag, no cool-down difference: the next dialog waits as after Deny) and never turns the connection off. It is a neutral secondary
+  button; on a danger dialog Deny stays the red one and Esc stays Deny. `askPerson` resolves `true` (Allow), `SKIP` or `false`.
+- **Edit** (`edit-request`; offered when `editSpec(def, input)` finds a box) turns the request's SIMPLE top-level fields into inputs: text (a textarea
+  for `note`, `notes`, `actions`), numbers, `format: date` / `time` (the date or time box when the typed text is one, a plain box when not), booleans
+  (check box), enums (the schema's words) and list-backed fields (`LIST_FIELDS`: the values `Commands.run('lists.get')` gives that field's list, the
+  typed value kept as an option if it is not on it). Lists, objects and every id (`id`, `*Id`, `*Ids`) and a booking's rich-text `note` stay read-only
+  with "Change this in the app after saving." and are carried into the edited request as the assistant sent them; a request whose carried list or object
+  holds a hidden character is not offered Edit (it would be saved as the person's text under the person's lenient rule). A box is prefilled with the TYPED
+  value, hidden characters shown as `_`. The edited input is `buildEdited(spec, input, values)`: the carried fields, and every box's value from the box,
+  never from the request. **Check Changes** (`check-edit`) dry-runs it with `Commands.previewAsPerson` (below) and redraws the whole dialog from that dry
+  run (Will Be, Typed, Now, Also Changes, totals, "You Will Be Asked" for the questions, a banner that the person edited it); a refusal is written into the
+  dialog (`data-ar="edit-error"`) and the boxes stay. **Cancel Edit** (`cancel-edit`) returns to the request from a fresh dry run of it. `state.seen` is
+  always the text of the dialog on screen and `state.edit` the edited input an Allow would save; Allow is disabled again for `allowDelayMs` after every
+  redraw, and the Allow-time re-check compares the dialog with a fresh dry run of the same thing (the edited one for an edit), reopening with "This
+  request changed while you were deciding." exactly as before.
+- **An edited request is saved as the PERSON's change**: `runEdited` calls `App.runCommand` (the app's own path: `Commands.run` as actor `ui` with the
+  person's Admin Mode read from storage, a question asked with `confirmModal`, a refusal toasted). So the change history says `ui`, the hidden-character
+  rule is the person's (`actor 'ui'`: a direction mark kept, no flag against the assistant, no strike: `countHidden` is never called for an edited run),
+  and a command that needs Admin Mode is refused while it is off (at Check Changes, and again after Allow). The assistant gets `editedDone`: ONE fixed
+  sentence and the record's id as a JSON number if the command returned one, no field value and no message (D1); `editNotSaved` (code `edit-not-saved`)
+  when the person said no to a question or the app refused. An unedited Allow is exactly the 1.18 path (actor `ai`, `Commands.runExternal`).
+- **`Commands.previewAsPerson(name, input, trusted)`** (`js/commands.js`) is the one new core entry: a DRY RUN as actor `ui` (`trusted.admin` is the person's
+  Admin Mode, from the bridge's `adminModeOn()`, never the assistant's grant) that walks through every question like a dry run through `runExternal` and
+  returns them as `wouldAsk`, and is handed the dialog's readers (`trusted.inspect` / `trusted.settle`, through the private `INSPECT` / `SETTLE` keys, so a
+  ctx an app dialog builds still cannot carry one). It writes nothing, records no flag and no change history. `needsAdmin` is set for it too, so the edited
+  dialog is a danger dialog exactly when the original would be. The edited helpers in `bridge.js` call no `forPerson` (a person's own result is never minimised);
+  `forPerson` stays inside `execute()` as the tests require, and `previewEdited` is the only place `hooksFor` reaches `previewAsPerson`.
+- Tests: `test/browser/assistant-approval-edit.spec.js` (Skip, Edit, Check Changes, a refusal, Cancel Edit, a direction mark, an unedited Allow, a danger
+  dialog, Admin Mode), `test/unit/assistant-approval-edit.test.js` (`editSpec`, `buildEdited`, `previewAsPerson`), `assistant-docs.test.js`, `wiring.test.js`.
+
+**Remote mode (1.17.0): the same helper, a second way in, for claude.ai through ngrok.** `node connector/server.js --remote` (or `CFT_REMOTE=1`) adds a
+Streamable HTTP MCP endpoint (`/mcp`, spec 2025-06-18) on `127.0.0.1:<CFT_REMOTE_PORT>` (default 3000), next to the unchanged tab face. The JSON-RPC
+handling is `createMcpHandler` (`handle(msg, send, ctx)`), shared by stdio and HTTP; `createRemote` is the HTTP half. Rules, each with a test in
+`test/unit/connector-remote.test.js`: every request needs `Authorization: Bearer <CFT_REMOTE_KEY>` (constant time through `sameToken`; a bare 401 with
+`WWW-Authenticate: Bearer`, no reason, **no lockout** for the reason given above); the key is 32+ characters and differs from the pairing code, and remote
+mode refuses to start (stderr sentence, exit 1) without a usable key and pairing code, or when the tab port is taken (Claude Desktop's own copy); neither
+secret is ever logged or put in a response (`[removed]`); an `Origin` outside `CFT_REMOTE_ORIGINS` is 403 and no CORS header is sent; sessions are
+`Mcp-Session-Id` (50 at most, idle 24 h); a client that closes the connection mid-call withdraws it like `notifications/cancelled`. **There is no remote
+Allow: every change still waits for the approval dialog at the PC**, contact details stay hidden by default, and nothing in remote mode changes what
+`Commands.runExternal` believes. Settings come from the environment or `connector/remote/.env` (git-ignored; `.env.example` has placeholders);
+`connector/remote/start-remote.ps1` starts the helper and the tunnel on Windows. The bundle holds only `server.js`, `tools.json`, the manifest and the
+readme, never `connector/remote/`. What claude.ai's UI accepts and how long it waits for a result are UNVERIFIED (`connector/README.md`).
+
+**Several copies, one port (1.19.1).** Claude Desktop starts more than one copy of the helper (a background copy, one for a Desktop chat, one for a chat
+reached from another device; seen on Windows) and only one process can hold the tab port; until 1.19.1 a later copy said "already in use", reported
+`helperListening: false` and never tried again. Now the copy that holds the port serves the tab as before, and a copy that finds it taken keeps running and
+**passes each tool call on to the holder**, so every copy reaches the one paired tab. It lives in `connector/server.js` only (`js/bridge.js` and
+`Commands.runExternal` are unchanged, and the tab cannot tell which copy a request came through): `createPeerClient` (the asking side: `hello`, `status`,
+`call`), `createPortShare` (who holds the port; its `call` / `status` are the `link` the MCP face uses, so `createMcpHandler` does not know which case it is
+in) and `POST /peer/call` / `POST /peer/status` in `createHttp`. The rules that keep it safe, each with a test in the `describe('several copies, one port')`
+block of `test/unit/connector-server.test.js` (and one in `connector-remote.test.js`): **proof before anything derived from the code is sent** (the copy does
+the tab's first two steps, `GET /hello?nonce`, and checks `helperProof` before it makes a token); **a label of its own**, `P = HMAC(code,
+'cft-peer-v1|<port>|C')` in `Authorization: Bearer C.P`, so a tab token never opens `/peer/*` and a peer token never opens `/events` or `/result`; **a
+one-use challenge** (each token is spent on its one request); **a request with an `Origin` header is refused 403 even with a good token** and no `/peer/*`
+answer carries a CORS header (an `OPTIONS` to any `/peer/` path is a bare 403), so no web page can use it; **only a command in the holder's own `tools.json`** is accepted (400 otherwise; `dryRun` only for a
+change); the holder makes the answer text and scrubs the pairing code and remote key from it (`createScrub`), and the passing copy scrubs again; **a call is
+never sent twice**: while nothing was sent (`unsent`: the holder is gone or foreign) the copy may take the port and serve the call itself or pass it to the
+new holder once, but once it has left, a broken connection is `lost` (the `LOST` sentence), because the tab may have made the change; a withdrawn call
+destroys the request and the holder withdraws it at the tab, and a withdrawn call is answered `cancelled` at once even mid-`hello` (the id is free
+again). **No deadline on a passed-on call, a keep-alive instead:** the holder answers `/peer/call` 200 at once (after its 400/403/413 checks) and writes
+one space every `PEER_KEEPALIVE_MS` (15 s) while the call waits; the copy gives up only after `3 * PEER_KEEPALIVE_MS` of silence (`lost`), so a call
+queued behind others waits as with one copy. **`hello` and `/peer/status` have a whole-exchange deadline** (`deadlineMs: PEER_PROBE_MS`, 3 s), not
+an idle timeout, so a program that drips bytes cannot hang a call or `connector_status`. **A 401 straight after a fresh proof is asked once more** (hello
+and POST again: the holder may have changed in between; a 401 comes before the body is read, so nothing ran); only a second 401 is `older`, a 404 is
+`older` at once, and nothing is re-sent after a 200 or a broken connection. Tests a to f of the block guard these (the dripping holder, the reused id,
+the queued call and the leading spaces, the silent holder, the 401 retry, one log line each). **A copy without the port tries it again every 2 s**
+(`REBIND_MS`, also after a `listen` that threw at once), so another copy takes over when the holder exits and the tab reconnects on its usual backoff
+(2 s up to 30 s). When sharing is impossible the answer is one plain sentence
+(`portForeign` for a program that answers and is not this helper; a holder that accepts and then says nothing within the probe limit or drops the connection is `portNotReached`, not `portForeign`; a passed-on call whose POST is refused (ECONNREFUSED) was never sent and is `unsent`/`gone`, any other failure after the proof is `lost`; `portOtherCode`, `portOlder` for a holder from before 1.19.1 that answers 401/404, `PEER_REFUSED`, `PEER_TOO_LARGE`, `portNotReached`);
+`connector_status` from a passing copy says `helperListening: true` (now "a helper holds the port and this copy can use it") and `viaAnotherCopy: true`.
+**Which copy holds the port (for debugging):** `connector_status` adds `thisCopy` (`{ pid, startedAt, client, mode, holdsPort }`; `client` is the stdio
+client's `clientInfo` name and version, '' in remote mode), `portHolder` (left out when unknown: a pre-feature holder, a foreign program) and `otherCopies`
+(left out when empty). A passing copy sends `from: <identity>` in the body of `/peer/call` and `/peer/status` (so only after the holder's proof); the holder
+keeps a Map by pid (at most 20, dropping the one seen longest ago; one not seen for 10 min is pruned and not listed; `calls` counts `/peer/call`) and
+`/peer/status` answers `holder` and `copies`. EVERY identity, own or received in either direction, goes through `cleanIdentity` (pid an integer 1..4294967295,
+client only `[A-Za-z0-9 ._-]` cut at 60, `startedAt` a plain UTC timestamp, `mode` stdio or remote, any other key dropped) before it is kept, logged or shown,
+and the status text, the `/peer/status` answer and the log line ("... (version X, process N, started by C)") go through `scrub`. The helper cannot know which
+chat a copy serves; a pid and a client name reach the assistant. Tests: the last six of the block (one copy, two copies and takeover, hostile `from` sent
+directly, a stand-in holder answering hostile `holder` and 500 `copies`, a pre-feature holder, the 20 cap) and `portHolder.mode` in `connector-remote.test.js`.
+**Remote mode still refuses to start when the tab port is taken** (`onBusy`: it would be a public address in front of a connection it does not hold); a
+remote-mode helper that holds the port does accept peers. The stated cost (`connector/README.md`): a program on the computer that knows the pairing code
+can now send requests through a running helper (with the code it could already pose as the helper or the tab); every change still waits for Allow,
+lookups run without it and contact details stay hidden, as before. UNVERIFIED on Windows and against the real Claude Desktop (tested with copies the suite
+starts on Linux); after updating, the person reinstalls the `.mcpb` and quits Claude Desktop completely, or a pre-1.19.1 copy keeps the port and cannot share.
+
+### Device Sync (1.20.0): the whole database as one encrypted file, never record by record
 
 One cloud adapter exists, Google Drive (`js/sync-gdrive.js`, below), **proven only against a stand-in of Google written
 from its documentation; no real account has been used yet**. The card is drawn in production, set-up needs a Google
@@ -1048,7 +1155,7 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   (`ADMIN_ACTS`, `requireAdmin`, `gate`); Sync Now, Reconnect, Reload and turning off are open. **Clear All Data
   turns Device Sync off on that device first** (a default the owner can reverse), so a clear does not travel;
   Restore Backup travels and its confirmation says so. From `Sync.onApplying` until `Sync.onApplied` the page
-  takes no action. A passphrase is never logged, toasted, stored or put in an attribute; a new one needs 12
+  takes no action (see the second review below for the overlay's failsafe). A passphrase is never logged, toasted, stored or put in an attribute; a new one needs 12
   characters, a rule held in the engine. Device names and messages come from other devices and are escaped.
 - **Progress and the time estimate are display only.** While files move, `status().progress` is `{ direction,
   filesDone, filesTotal, bytesDone, bytesTotal, secondsLeft }` and no decision reads it (a unit test runs the same
@@ -1068,6 +1175,34 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   a shorter list; `put` is multipart up to 5,000,000 bytes and resumable above, and fails `cannot-resume` rather than
   leave a partial file. Text from Google is capped and escaped. Tests: `sync-gdrive.test.js`, `sync-gdrive.spec.js`
   (a strict in-test Google). What only a real account can show is listed in the plan, section 16.
+- **What a second independent review changed (1.20.0), each with a test.** (1) **Using another device's data**
+  (`syncUseTheirs` in `js/app.js`): the page is blocked from the click until the replace ends ("Replacing this device's
+  data…", lifted in a `finally`, never by a timer); the backup is taken AFTER the block; a danger dialog says the file
+  was sent to the downloads and that the app cannot know whether the browser saved it (`Download Again`, `Replace This
+  Device's Data`, Cancel), and nothing is replaced without that yes; the engine reads the counter when the choice is made
+  and the swap refuses (`changed-since-choice`, `not-now`, `cannot-save-now`) if anything moved, so this path too has
+  `expectRev` and `allow`. (2) **One attachment never blocks the rest:** a `put` or `get` of an attachment that fails
+  with kind `other` is skipped, the copy and the other files still move, the file is retried by timer (2 minutes, then
+  doubling, at most an hour, in memory), and the card shows a NOTE from `status().files`, not an error; only `auth` and
+  `offline` stop a check. (3) **The account is pinned** where the adapter offers `accountKey()`: `accountKey` /
+  `accountName` in the stored state, a different account after a sign-in refused before any listing (`wrong-account`,
+  state `needs-sign-in`); a device that WAS syncing and finds no key file is told to check the account first and is
+  never offered Set Up (a new history from such a device goes through Reset Cloud Copy). (4) **Nothing waits for ever:**
+  `wholeDatabaseTurn` gives up after 6 seconds (`busy` / `wholeBusy`), each attachment step of a replace or clear has a
+  15-second deadline with everything put back, and a turn is never handed on while the first operation may still write;
+  the applying overlay lasts until `onApplied`, and its 10-minute failsafe RELOADS the page, it never just lifts.
+  (5) **A stopped engine is inert** (`stop()`, `idle()`; `Sync.start()` waits for the old one), Turn Off and `stop()`
+  abort transfers in flight through an `AbortSignal`, and a click while another action runs always gets a toast.
+  (6) An own upload whose answer was lost is looked for again after 10 seconds before another copy is sent. The adapter
+  contract gained `accountKey()`, `get(ref, { expectedSize, signal })`, `put(name, bytes, { resumeByName, signal })`.
+  Test hooks: `window.__CFT_DB_TIMING__`, `window.__CFT_SYNC_FAILSAFE_MS__` (only with `__CFT_TEST_HOOKS__`).
+- **The Google Drive adapter after that review.** Every upload ends (5 attempts in a row that move nothing, 20 in all,
+  waits doubling from 1 to 32 seconds, 2 hours at most per file; then `upload-keeps-failing` / `upload-too-long` and no
+  file); an upload interrupted by the sign-in running out carries on after Reconnect (the session is remembered in
+  memory, never in storage); every response body has a time limit; a sign-in answer that arrives late or after
+  `signOut` is thrown away; a download is checked against the listed size (`short-download`) and its host
+  (`not-from-drive`). The in-test Google fails the way networks do (lost pieces, lost answers, stalls, a sign-in that
+  expires by time, one folder per account): a new adapter test must use those, not only the happy path.
 - **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
   auto-backup folder.
 - **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`

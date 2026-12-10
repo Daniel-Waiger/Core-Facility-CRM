@@ -688,19 +688,19 @@
   const managed = (category) => (h) => h.vocabOrder(category, DB.vocabList(category).filter((t) => t !== 'Other'));
   const fixed = (key) => () => (global.CONST[key] || []).filter((t) => t !== 'Other');
   const LISTS = {
-    'project-status': { about: 'Status of a project. Enforced: projects.create, projects.update and projects.setStatus refuse a value not on this list.', get: managed('STATUS') },
+    'project-status': { about: 'Status of a project. Enforced: projects.create, projects.update and projects.setStatus refuse a value not on this list. Add a term with lists.add (needs Admin Mode).', get: managed('STATUS') },
     'priority': { about: 'Priority of a project. Enforced by projects.create and projects.update.', get: fixed('PRIORITY') },
-    'funding': { about: 'Funding source of a project. Enforced by projects.create and projects.update.', get: managed('FUNDING') },
-    'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role.', get: (h) => managed('ROLE')(h).filter((t) => t !== 'Principal Investigator') },
-    'modality': { about: 'Modality / technique of a project or an instrument. Enforced by projects.create, projects.update, instruments.create and instruments.update.', get: managed('MODALITY') },
-    'sample-type': { about: 'Sample type of a project. Enforced by projects.create and projects.update.', get: managed('SAMPLE') },
+    'funding': { about: 'Funding source of a project. Enforced by projects.create and projects.update. Add a term with lists.add (needs Admin Mode).', get: managed('FUNDING') },
+    'project-role': { about: 'Role of a person on a project team. Enforced by projects.addMember. "Principal Investigator" is not offered here: the PI is set with the PI field of projects.create or projects.update, and projects.addMember refuses that role. Add a term with lists.add (needs Admin Mode).', get: (h) => managed('ROLE')(h).filter((t) => t !== 'Principal Investigator') },
+    'modality': { about: 'Modality / technique of a project or an instrument. Enforced by projects.create, projects.update, instruments.create and instruments.update. Add a term with lists.add (needs Admin Mode).', get: managed('MODALITY') },
+    'sample-type': { about: 'Sample type of a project. Enforced by projects.create and projects.update. Add a term with lists.add (needs Admin Mode).', get: managed('SAMPLE') },
     'project-flags': { about: 'Flags a project can carry. Enforced by projects.create and projects.update (a flag the project already holds may stay).', get: fixed('FLAGS') },
-    'person-position': { about: 'Position / Role of a person (the type field). Enforced by people.create and people.update.', get: managed('PERSON_TYPES') },
+    'person-position': { about: 'Position / Role of a person (the type field). Enforced by people.create and people.update. Add a term with lists.add (needs Admin Mode).', get: managed('PERSON_TYPES') },
     'instrument-status': { about: 'Status of an instrument. Enforced by instruments.create and instruments.update.', get: fixed('INSTRUMENT_STATUS') },
-    'cost-unit': { about: 'What an instrument is billed per. "time" is per hour; the others are per amount typed on the booking. Enforced by instruments.create and instruments.update.', get: managed('UNIT') },
-    'booking-category': { about: 'Category of a booking. Enforced by bookings.create and bookings.update.', get: managed('BOOKING_CATEGORY') },
-    'service-unit': { about: 'Unit of a service entry. Enforced by serviceEntries.create and serviceEntries.update.', get: managed('SERVICE_UNIT') },
-    'output-type': { about: 'Type of a research output. Enforced by outputs.create and outputs.update.', get: managed('OUTPUT_TYPE') },
+    'cost-unit': { about: 'What an instrument is billed per. "time" is per hour; the others are per amount typed on the booking. Enforced by instruments.create and instruments.update. Add a term with lists.add (needs Admin Mode).', get: managed('UNIT') },
+    'booking-category': { about: 'Category of a booking. Enforced by bookings.create and bookings.update. Add a term with lists.add (needs Admin Mode).', get: managed('BOOKING_CATEGORY') },
+    'service-unit': { about: 'Unit of a service entry. Enforced by serviceEntries.create and serviceEntries.update. Add a term with lists.add (needs Admin Mode).', get: managed('SERVICE_UNIT') },
+    'output-type': { about: 'Type of a research output. Enforced by outputs.create and outputs.update. Add a term with lists.add (needs Admin Mode).', get: managed('OUTPUT_TYPE') },
     'milestone-status': { about: 'Status of a milestone. Enforced by milestones.create, milestones.update and milestones.setStatus.', get: fixed('MS_STATUS') },
     'training-level': { about: 'Level of an instrument training record. Enforced by training.create and training.update.', get: fixed('TRAINING_LEVELS') },
     'pricing-tiers': { about: 'Pricing tiers. Not enforced as a stored value: the id is what a per-tier rate refers to, overheadPct is added to a booking of a lab on that tier. Not a value to store as text; see instruments.get for an instrument\'s per-tier rates.', get: () => DB.rows('SELECT name FROM pricing_tiers ORDER BY name COLLATE NOCASE, id').map((t) => t.name),
@@ -724,7 +724,7 @@
     title: 'Get Allowed Values',
     // What a list is called and what it says about itself are the code's own words (the values and the details are the facility's).
     assistantFixed: { about: () => LIST_NAMES.map((n) => LISTS[n].about), '^name': () => LIST_NAMES, 'lists.name': () => LIST_NAMES },
-    description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its "about" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text).',
+    description: 'The values a field accepts, so you can send a valid one instead of guessing: statuses, priorities, roles, positions, modalities, booking categories, cost units, training levels, output types, the labs the facility knows, and so on. Send a name to get that list; send nothing to get the names of all lists. Every list says in its "about" whether the command that stores the value enforces it (most do; labs on a person, departments and booking tags are free text). A term missing from a managed list can be added with lists.add (it needs Admin Mode and a person\'s Allow).',
     readOnly: true,
     input: {
       type: 'object',
