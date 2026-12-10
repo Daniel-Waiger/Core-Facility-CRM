@@ -1,0 +1,1132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Folder Access Test — Core Facility Tracker</title>
+<style>
+:root{
+  color-scheme: light dark;
+  --bg:#f6f7fb; --surface:#ffffff; --surface-2:#f1f3f9; --border:#e4e7ef;
+  --text:#1f2430; --muted:#5b6472; --faint:#8a93a4;
+  --primary:#4f46e5; --primary-soft:#eef2ff; --on-primary:#ffffff;
+  --mint:#047857; --mint-soft:#d1fae5;
+  --amber:#b45309; --amber-soft:#fef3c7;
+  --bad:#b91c1c; --bad-soft:#fee2e2;
+  --shadow:0 1px 3px rgba(17,24,39,.06), 0 8px 24px rgba(17,24,39,.06);
+  --radius:14px;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#0b0f17; --surface:#121826; --surface-2:#0f1420; --border:#222b3b;
+    --text:#e9edf5; --muted:#a3adbf; --faint:#71809a;
+    --primary:#818cf8; --primary-soft:#1e1b4b; --on-primary:#0b0f17;
+    --mint:#34d399; --mint-soft:#04302c;
+    --amber:#fbbf24; --amber-soft:#3a2a08;
+    --bad:#f87171; --bad-soft:#3b1212;
+    --shadow:0 1px 3px rgba(0,0,0,.4), 0 10px 30px rgba(0,0,0,.35);
+  }
+}
+*{box-sizing:border-box}
+[hidden]{display:none !important}
+html,body{margin:0;padding:0}
+body{
+  background:var(--bg); color:var(--text);
+  font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  font-size:17px; line-height:1.55; -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:780px; margin:0 auto; padding:24px 16px 70px}
+h1{font-size:clamp(28px,6vw,38px); line-height:1.15; letter-spacing:-.02em; margin:0 0 14px}
+h2{font-size:clamp(20px,4vw,25px); letter-spacing:-.01em; margin:0 0 12px; line-height:1.25}
+p{margin:0 0 12px}
+ol,ul{margin:0 0 14px; padding-left:24px}
+li{margin:7px 0}
+.kicker{font-size:13px; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--primary); margin:0 0 8px}
+code,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.88em}
+code{background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:1px 6px; overflow-wrap:anywhere}
+
+.card{background:var(--surface); border:1px solid var(--border); border-radius:var(--radius);
+  box-shadow:var(--shadow); padding:20px 18px; margin:0 0 20px}
+.notice{border-left:5px solid var(--mint); background:var(--mint-soft); color:var(--text);
+  border-radius:12px; padding:14px 18px; margin:0 0 18px}
+.notice p{margin:0 0 4px; font-weight:600}
+.notice p:last-child{margin:0}
+.banner{border-radius:12px; padding:14px 18px; margin:0 0 18px; border:1px solid var(--border)}
+.banner.selftest{background:var(--amber-soft); border-color:var(--amber); font-weight:600}
+.banner.problem{background:var(--bad-soft); border-color:var(--bad)}
+.banner.info{background:var(--amber-soft); border-color:var(--amber)}
+.banner p:last-child{margin-bottom:0}
+
+button{
+  font:inherit; font-weight:700; font-size:17px; min-height:54px; padding:12px 20px;
+  border-radius:12px; border:2px solid var(--primary); background:var(--primary); color:var(--on-primary);
+  cursor:pointer; touch-action:manipulation; margin:4px 8px 4px 0;
+}
+button.secondary{background:var(--surface); color:var(--primary)}
+button:disabled{opacity:.45; cursor:not-allowed}
+button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--primary); outline-offset:2px}
+.btnrow{margin:8px 0 4px}
+label.opt{display:flex; align-items:center; gap:12px; min-height:52px; padding:6px 12px; margin:6px 0;
+  border:1px solid var(--border); border-radius:12px; background:var(--surface-2); cursor:pointer}
+label.opt input{width:26px; height:26px; flex:0 0 auto; accent-color:var(--primary); margin:0}
+fieldset{border:0; padding:0; margin:14px 0 0}
+legend{font-weight:700; padding:0; margin:0 0 4px}
+input[type=text],textarea{
+  font:inherit; width:100%; padding:12px 14px; border-radius:12px; border:2px solid var(--border);
+  background:var(--surface); color:var(--text); min-height:52px;
+}
+textarea{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:14px; line-height:1.45; min-height:300px; resize:vertical}
+textarea.notes{font-family:inherit; font-size:17px; min-height:90px}
+.field-label{display:block; font-weight:700; margin:14px 0 4px}
+
+dl.facts{display:grid; grid-template-columns:minmax(0,10.5em) minmax(0,1fr); gap:0; margin:0}
+dl.facts dt{font-weight:700; padding:9px 12px 9px 0; border-top:1px solid var(--border); color:var(--muted)}
+dl.facts dd{margin:0; padding:9px 0; border-top:1px solid var(--border); overflow-wrap:anywhere}
+dl.facts dt:first-of-type,dl.facts dd:first-of-type{border-top:0}
+@media (max-width:520px){
+  dl.facts{grid-template-columns:1fr}
+  dl.facts dt{padding-bottom:0; border-top:1px solid var(--border)}
+  dl.facts dd{border-top:0; padding-top:2px}
+}
+details summary{cursor:pointer; font-weight:700; min-height:48px; display:flex; align-items:center}
+pre{white-space:pre-wrap; overflow-wrap:anywhere; background:var(--surface-2); border:1px solid var(--border);
+  border-radius:10px; padding:10px 12px; margin:0 0 10px; font-size:13px}
+
+.badge{display:inline-block; font-weight:700; font-size:14px; padding:3px 12px; border-radius:999px;
+  border:1px solid var(--border); background:var(--surface-2); color:var(--muted); white-space:nowrap}
+.badge.pass{background:var(--mint-soft); color:var(--mint); border-color:var(--mint)}
+.badge.fail{background:var(--bad-soft); color:var(--bad); border-color:var(--bad)}
+.badge.na{background:var(--amber-soft); color:var(--amber); border-color:var(--amber)}
+.badge.run{background:var(--primary-soft); color:var(--primary); border-color:var(--primary)}
+.badge.self,.badge.other{font-size:13px}
+.badge.other{background:var(--primary-soft); color:var(--primary); border-color:var(--primary)}
+
+.crow{border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin:0 0 8px; background:var(--surface-2)}
+.crow .head{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px}
+.crow .cid{font-weight:800; width:1.6em; color:var(--primary)}
+.crow .cname{flex:1 1 12em; font-weight:600; min-width:0}
+.crow .meta,.crow .note{font-size:15px; color:var(--muted); margin:4px 0 0 0; overflow-wrap:anywhere}
+.crow .err{font-size:15px; margin:4px 0 0 0; color:var(--bad); overflow-wrap:anywhere}
+.crow .err:empty,.crow .meta:empty,.crow .note:empty{display:none}
+
+.status-line{font-weight:600; margin:10px 0 0; overflow-wrap:anywhere}
+.msg{margin:10px 0 0; overflow-wrap:anywhere}
+.msg.bad{color:var(--bad); font-weight:600}
+.small{font-size:15px; color:var(--muted)}
+#busy-bar{position:sticky; top:0; z-index:5; background:var(--primary); color:var(--on-primary);
+  font-weight:700; padding:12px 16px; border-radius:0 0 12px 12px; margin:-24px -16px 16px; text-align:center}
+.mrow{border:1px solid var(--border); border-radius:12px; padding:10px 12px; margin:0 0 8px; background:var(--surface-2); overflow-wrap:anywhere}
+.mrow .mhead{display:flex; flex-wrap:wrap; gap:6px 10px; align-items:center; font-weight:700}
+.mrow div{margin-top:3px}
+.visit{border-top:1px solid var(--border); padding:9px 0; overflow-wrap:anywhere}
+.visit:first-child{border-top:0}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="busy-bar" role="status" hidden></div>
+  <header>
+    <p class="kicker">Core Facility Tracker</p>
+    <h1>Folder Access Test</h1>
+    <div class="notice">
+      <p>This page changes nothing in Core Facility Tracker and sends nothing anywhere.</p>
+      <p>It only creates and removes small test files in the folder you pick.</p>
+    </div>
+    <div id="selftest-banner" class="banner selftest" hidden>
+      <p>Self-test mode is on.</p>
+      <p class="small">This page uses a private folder inside the browser. It does not use a folder on the device. The results say nothing about Google Drive.</p>
+    </div>
+    <p id="js-warning" class="banner info">If this line stays on the screen, this browser cannot run this page. Open the page in Chrome.</p>
+    <div id="fatal" class="banner problem" role="alert" hidden></div>
+    <noscript><p class="banner info">This page needs JavaScript. Turn it on in the browser, then open the page again.</p></noscript>
+  </header>
+
+  <section class="card" id="sec-browser">
+    <h2>About This Browser</h2>
+    <dl class="facts" id="facts"></dl>
+    <div id="no-picker" class="banner info" hidden></div>
+    <details>
+      <summary>What the browser says about itself</summary>
+      <pre id="ua-text"></pre>
+    </details>
+  </section>
+
+  <section class="card" id="sec-pick">
+    <h2>Step 1: Pick a Folder</h2>
+    <ol>
+      <li>Make a new, empty folder for this test. Name it <strong>CFT Sync Test</strong>. On the PC, make it inside your Google Drive folder. On the tablet, make it in the Google Drive app if you can.</li>
+      <li>Press <strong>Pick a Folder</strong> below.</li>
+      <li>On the tablet: open the menu at the side of the picker. Look for <strong>Google Drive</strong>. If you see it, open the folder <strong>CFT Sync Test</strong> there.</li>
+      <li>If Google Drive is not in the menu, or you cannot press the button that uses the folder, pick a folder on the tablet itself. For example, make a new folder in Documents.</li>
+      <li>Press the button that uses the folder. When the browser asks, allow it to see and change files in the folder.</li>
+      <li>Say below what you picked.</li>
+    </ol>
+    <div class="btnrow"><button type="button" id="btn-pick">Pick a Folder</button></div>
+    <p class="msg" id="pick-msg" role="status"></p>
+    <fieldset>
+      <legend>What kind of folder did you pick?</legend>
+      <label class="opt"><input type="radio" name="kind" value="drive" id="kind-drive"><span>A folder in Google Drive</span></label>
+      <label class="opt"><input type="radio" name="kind" value="device" id="kind-device"><span>A folder on this device</span></label>
+      <label class="opt"><input type="checkbox" id="drive-fail"><span>I could not pick a folder in Google Drive</span></label>
+    </fieldset>
+  </section>
+
+  <section class="card" id="sec-checks">
+    <h2>Step 2: Run the Checks</h2>
+    <p>The checks start by themselves after you pick a folder. They take a short time. Do not close this page while they run.</p>
+    <p>The page only touches files whose names start with <code>cft-test-</code> or <code>cft-marker-</code>.</p>
+    <div class="btnrow"><button type="button" id="btn-run" class="secondary">Run the Checks</button></div>
+    <p class="status-line" id="run-status" role="status">No checks have run yet.</p>
+    <div id="check-rows"></div>
+  </section>
+
+  <section class="card" id="sec-again">
+    <h2>Step 3: Check Again After Closing</h2>
+    <p>The page remembers the folder in the browser. This step shows if the browser still lets the page use it.</p>
+    <ol>
+      <li>Close every tab of this site. Or close the browser completely.</li>
+      <li>Open this page again. Look at this step.</li>
+      <li>Read the lines below. They say if the saved folder was found and if access is still granted.</li>
+      <li>Press <strong>Use the Saved Folder</strong>. If the browser asks, allow access.</li>
+      <li>Do the same once more after you restart the tablet.</li>
+    </ol>
+    <dl class="facts" id="saved-facts"></dl>
+    <div class="btnrow"><button type="button" id="btn-saved" class="secondary">Use the Saved Folder</button></div>
+    <p class="msg" id="saved-msg" role="status"></p>
+    <div id="recheck-rows"></div>
+    <h3 style="font-size:18px;margin:18px 0 6px">Your Last 10 Visits</h3>
+    <div id="visit-list"></div>
+  </section>
+
+  <section class="card" id="sec-marker">
+    <h2>Step 4: Does a File Travel Between Devices?</h2>
+    <p>Use the same Google Drive folder on both devices. The PC and the tablet must pick the same folder.</p>
+    <ol>
+      <li>On the PC, pick the Drive folder. Type a device name. Press <strong>Write a Marker File</strong>.</li>
+      <li>Wait. Note the time.</li>
+      <li>On the tablet, pick the same folder, or use the saved folder. Press <strong>Look for Marker Files</strong>. If the PC file is not there, wait and press the button again. Note how long it took.</li>
+      <li>Now do it the other way round. Write a marker on the tablet. Look for it on the PC.</li>
+      <li>When you finish, press <strong>Remove Marker Files</strong> on one device. This removes the markers of all devices.</li>
+    </ol>
+    <label class="field-label" for="device-name">Device name</label>
+    <input type="text" id="device-name" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <div class="btnrow">
+      <button type="button" id="btn-mwrite">Write a Marker File</button>
+      <button type="button" id="btn-mlook" class="secondary">Look for Marker Files</button>
+      <button type="button" id="btn-mremove" class="secondary">Remove Marker Files</button>
+    </div>
+    <p class="msg" id="marker-msg" role="status"></p>
+    <p class="status-line" id="marker-summary"></p>
+    <div id="marker-list"></div>
+  </section>
+
+  <section class="card" id="sec-report">
+    <h2>The Report</h2>
+    <label class="field-label" for="notes">Your notes (optional)</label>
+    <textarea id="notes" class="notes" placeholder="For example: how long a file took to arrive."></textarea>
+    <label class="field-label" for="report">Report</label>
+    <textarea id="report" readonly spellcheck="false" rows="18"></textarea>
+    <div class="btnrow">
+      <button type="button" id="btn-copy">Copy Report</button>
+      <button type="button" id="btn-forget" class="secondary">Forget the Saved Folder</button>
+    </div>
+    <p class="msg" id="copy-msg" role="status"></p>
+    <p>Paste the report into a message to the person who asked you to run this test.</p>
+    <p class="small">The report holds the name of the folder you picked and the names of files that start with <code>cft-</code>. It holds no other file names. <strong>Forget the Saved Folder</strong> clears what this page stored in the browser. It does not remove files from the folder.</p>
+  </section>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var warn = document.getElementById('js-warning');
+  if (warn) warn.hidden = true;
+
+  /* ------------------------------------------------------------------ basics */
+  var qs = new URLSearchParams(location.search);
+  var SELFTEST = qs.get('selftest') === '1';
+  var NS = SELFTEST ? 'cft-ft-self-' : 'cft-ft-';
+  var OURS = ['cft-test-', 'cft-marker-'];
+  var MB = 1024 * 1024;
+
+  function $(id) { return document.getElementById(id); }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function mk(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function fmtLocal(d) {
+    if (!(d instanceof Date) || isNaN(d.getTime())) return 'unknown';
+    var off = -d.getTimezoneOffset(), sign = off < 0 ? '-' : '+'; off = Math.abs(off);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds()) +
+      ' (UTC' + sign + pad(Math.floor(off / 60)) + ':' + pad(off % 60) + ')';
+  }
+  function agoText(ms) {
+    if (ms < 0) return 'in the future (the two clocks differ)';
+    var s = Math.round(ms / 1000);
+    if (s < 5) return 'just now';
+    if (s < 60) return plural(s, 'second') + ' ago';
+    var m = Math.round(s / 60);
+    if (m < 60) return plural(m, 'minute') + ' ago';
+    var h = Math.floor(m / 60), rm = m % 60;
+    if (h < 48) return plural(h, 'hour') + (rm ? ' ' + plural(rm, 'minute') : '') + ' ago';
+    return plural(Math.round(h / 24), 'day') + ' ago';
+  }
+  function errParts(e) {
+    var name = e && e.name ? String(e.name) : 'Error';
+    var msg = e && e.message ? String(e.message) : (e === undefined || e === null ? '' : String(e));
+    return { name: name.slice(0, 80), msg: msg.slice(0, 400) };
+  }
+  function errLine(e) { var p = errParts(e); return p.name + (p.msg ? ': ' + p.msg : ''); }
+  function isOurs(name) {
+    for (var i = 0; i < OURS.length; i++) if (name.indexOf(OURS[i]) === 0) return true;
+    return false;
+  }
+  function lsGet(k) { try { return localStorage.getItem(NS + k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(NS + k, v); return true; } catch (e) { return false; } }
+  function lsDel(k) { try { localStorage.removeItem(NS + k); } catch (e) { /* ignore */ } }
+
+  function showFatal(text) {
+    var f = $('fatal');
+    if (!f) return;
+    f.hidden = false;
+    f.textContent = text;
+  }
+
+  /* ----------------------------------------------------------- browser facts */
+  function readBrowser() {
+    var ua = (navigator.userAgent || '');
+    var m, name = 'Other', ver = '';
+    if ((m = /SamsungBrowser\/([\d.]+)/.exec(ua))) { name = 'Samsung Internet'; ver = m[1]; }
+    else if ((m = /(?:Edg|EdgA|EdgiOS)\/([\d.]+)/.exec(ua))) { name = 'Edge'; ver = m[1]; }
+    else if ((m = /OPR\/([\d.]+)/.exec(ua))) { name = 'Opera'; ver = m[1]; }
+    else if ((m = /(?:Firefox|FxiOS)\/([\d.]+)/.exec(ua))) { name = 'Firefox'; ver = m[1]; }
+    else if ((m = /(?:Chrome|CriOS)\/([\d.]+)/.exec(ua))) { name = 'Chrome'; ver = m[1]; }
+    else if ((m = /Version\/([\d.]+).*Safari/.exec(ua))) { name = 'Safari'; ver = m[1]; }
+    var android = /Android/i.test(ua);
+    var ios = /iPhone|iPad|iPod/i.test(ua);
+    var os = android ? 'Android' : ios ? 'iPhone or iPad' : /Windows/i.test(ua) ? 'Windows' :
+      /CrOS/i.test(ua) ? 'ChromeOS' : /Mac OS X|Macintosh/i.test(ua) ? 'Mac' : /Linux/i.test(ua) ? 'Linux' : 'unknown';
+    var standalone = false;
+    try {
+      standalone = !!(navigator.standalone) ||
+        (window.matchMedia && (matchMedia('(display-mode: standalone)').matches ||
+          matchMedia('(display-mode: fullscreen)').matches || matchMedia('(display-mode: minimal-ui)').matches));
+    } catch (e) { standalone = false; }
+    var FH = window.FileSystemFileHandle, DH = window.FileSystemDirectoryHandle;
+    return {
+      ua: ua, name: name, version: ver, major: parseInt(ver, 10) || 0, os: os, android: android,
+      kind: android ? 'Android' : ios ? 'iPhone or iPad' : 'Desktop',
+      standalone: standalone, secure: !!window.isSecureContext,
+      hasPicker: typeof window.showDirectoryPicker === 'function',
+      hasWrite: !!(FH && FH.prototype && 'createWritable' in FH.prototype),
+      hasMove: !!(FH && FH.prototype && 'move' in FH.prototype),
+      hasPerm: !!(DH && DH.prototype && 'queryPermission' in DH.prototype && 'requestPermission' in DH.prototype),
+      hasStore: !!window.indexedDB,
+      hasPrivate: !!(navigator.storage && typeof navigator.storage.getDirectory === 'function')
+    };
+  }
+  var B = readBrowser();
+  function yesno(b) { return b ? 'Yes' : 'No'; }
+
+  /* ------------------------------------------------------------------- state */
+  var S = {
+    busy: false,
+    dir: null, dirFrom: '', pickedName: '', pickError: '',
+    kind: '', driveFail: false,
+    saved: null, savedName: '', saveResult: '',           // the handle found or stored in the browser
+    openState: 'none', openError: '',
+    full: null,                                          // {at, results}
+    recheck: null,                                       // {at, results, outcome}
+    visits: [], visit: null,
+    markersWritten: [], markers: null, markerLookAt: null, markerNote: '',
+    deviceId: '', notes: ''
+  };
+
+  /* -------------------------------------------------------- remembered folder */
+  var dbPromise = null;
+  function idb() {
+    if (!dbPromise) {
+      dbPromise = new Promise(function (resolve, reject) {
+        if (!window.indexedDB) { reject(new Error('This browser has no place to keep a saved folder.')); return; }
+        var r = indexedDB.open('cft-folder-test' + (SELFTEST ? '-self' : ''), 1);
+        r.onupgradeneeded = function () { r.result.createObjectStore('kv'); };
+        r.onsuccess = function () { resolve(r.result); };
+        r.onerror = function () { reject(r.error || new Error('The saved-folder store could not be opened.')); };
+        r.onblocked = function () { reject(new Error('The saved-folder store is blocked by another tab.')); };
+      });
+    }
+    return dbPromise;
+  }
+  function idbDo(mode, fn) {
+    return idb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction('kv', mode), out;
+        try { out = fn(tx.objectStore('kv')); } catch (e) { reject(e); return; }
+        tx.oncomplete = function () { resolve(out && 'result' in out ? out.result : undefined); };
+        tx.onerror = function () { reject(tx.error || new Error('Storage failed.')); };
+        tx.onabort = function () { reject(tx.error || new Error('Storage was stopped.')); };
+      });
+    });
+  }
+  function idbGet(k) { return idbDo('readonly', function (s) { return s.get(k); }); }
+  function idbSet(k, v) { return idbDo('readwrite', function (s) { return s.put(v, k); }); }
+  function idbClear() { return idbDo('readwrite', function (s) { return s.clear(); }); }
+
+  /* ------------------------------------------------------------- folder helpers */
+  function listNames(dir) {
+    var out = [];
+    var it;
+    if (typeof dir.entries === 'function') it = dir.entries();
+    else if (typeof dir.values === 'function') it = dir.values();
+    else return Promise.reject(new Error('This browser cannot list a folder.'));
+    var isPair = typeof dir.entries === 'function';
+    function next() {
+      return it.next().then(function (r) {
+        if (r.done) return out;
+        var v = r.value;
+        out.push(isPair ? { name: v[0], kind: v[1].kind, handle: v[1] } : { name: v.name, kind: v.kind, handle: v });
+        return next();
+      });
+    }
+    return next();
+  }
+  async function writeAll(fh, data) {
+    var w = await fh.createWritable();
+    try { await w.write(data); await w.close(); }
+    catch (e) { try { await w.abort(); } catch (_) { /* ignore */ } throw e; }
+  }
+  async function readBytes(fh) {
+    var f = await fh.getFile();
+    return new Uint8Array(await f.arrayBuffer());
+  }
+  function sameBytes(a, b) {
+    if (a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function firstDiff(a, b) {
+    var n = Math.min(a.length, b.length);
+    for (var i = 0; i < n; i++) if (a[i] !== b[i]) return i;
+    return n;
+  }
+  function patterned(len, seed) {
+    var a = new Uint8Array(len);
+    for (var i = 0; i < len; i++) a[i] = (i * 31 + (i >>> 8) * 7 + seed) & 255;
+    return a;
+  }
+  function enc(text) { return new TextEncoder().encode(text); }
+  async function safeRemove(dir, name) {
+    if (!isOurs(name)) throw new Error('Refused to remove a file that is not a test file.');
+    await dir.removeEntry(name, { recursive: true });
+  }
+  async function peek(dir, name, total) {
+    try {
+      var fh = await dir.getFileHandle(name);
+      var f = await fh.getFile();
+      if (f.size === 0) return { word: 'empty', size: 0 };
+      if (f.size < total) return { word: 'partial', size: f.size };
+      return { word: 'whole', size: f.size };
+    } catch (e) {
+      if (e && e.name === 'NotFoundError') return { word: 'absent', size: 0 };
+      throw e;
+    }
+  }
+  function stampNow() {
+    var d = new Date();
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + 'T' + pad(d.getHours()) +
+      pad(d.getMinutes()) + pad(d.getSeconds()) + '-' + Math.floor(Math.random() * 65536).toString(16);
+  }
+
+  /* ------------------------------------------------------------------- checks */
+  var SMALL_PREFIX = 'Core Facility Tracker folder test\nWritten: ';
+  var CHECKS = [
+    { id: 'a', name: 'List the folder', run: async function (c) {
+      var items = await listNames(c.dir);
+      var other = 0;
+      for (var i = 0; i < items.length; i++) if (!isOurs(items[i].name)) other++;
+      return { status: 'pass', note: plural(items.length, 'item') + ' found in the folder.' +
+        (other ? ' ' + plural(other, 'item') + (other === 1 ? ' is' : ' are') + ' not a test file. This page does not touch ' + (other === 1 ? 'it.' : 'them.') : '') };
+    } },
+    { id: 'b', name: 'Make a small file and write to it', run: async function (c) {
+      var name = c.stamp.prefix + '-small.txt';
+      var text = SMALL_PREFIX + new Date().toISOString() + '\n';
+      var fh = await c.dir.getFileHandle(name, { create: true });
+      await writeAll(fh, text);
+      c.sh.small = name; c.sh.smallText = text; c.sh.bOk = true;
+      return { status: 'pass', note: 'Wrote ' + plural(enc(text).length, 'byte') + ' to ' + name };
+    } },
+    { id: 'c', name: 'Read the small file back', run: async function (c) {
+      if (!c.sh.bOk) return { status: 'na', note: 'Not run. Check b did not make the file.' };
+      var fh = await c.dir.getFileHandle(c.sh.small);
+      var got = await readBytes(fh), want = enc(c.sh.smallText);
+      if (!sameBytes(got, want)) return { status: 'fail', note: 'The bytes read back are not the bytes written. Written ' + want.length + ', read ' + got.length + '.' };
+      return { status: 'pass', note: 'All ' + plural(got.length, 'byte') + ' are the same.' };
+    } },
+    { id: 'd', name: 'See the new file in a new list, with the right size', run: async function (c) {
+      if (!c.sh.bOk) return { status: 'na', note: 'Not run. Check b did not make the file.' };
+      var items = await listNames(c.dir), want = enc(c.sh.smallText).length, found = null;
+      for (var i = 0; i < items.length; i++) if (items[i].name === c.sh.small) found = items[i];
+      if (!found) return { status: 'fail', note: 'The file is not in the new list. The list has ' + plural(items.length, 'item') + '.' };
+      var f = await found.handle.getFile();
+      if (f.size !== want) return { status: 'fail', note: 'The file is in the list, but its size is ' + f.size + ' instead of ' + want + '.' };
+      return { status: 'pass', note: 'The file is in the list. Its size is ' + plural(f.size, 'byte') + '.' };
+    } },
+    { id: 'e', name: 'Write and read a 6 MB file', run: async function (c) {
+      var name = c.stamp.prefix + '-big.bin', data = patterned(6 * MB, 3);
+      var fh = await c.dir.getFileHandle(name, { create: true });
+      var t0 = performance.now();
+      await writeAll(fh, data);
+      var t1 = performance.now();
+      var back = await readBytes(await c.dir.getFileHandle(name));
+      var t2 = performance.now();
+      var times = 'Write ' + Math.round(t1 - t0) + ' ms. Read ' + Math.round(t2 - t1) + ' ms.';
+      if (!sameBytes(back, data)) return { status: 'fail', note: times + ' The bytes read back are not the bytes written. Written ' + data.length + ', read ' + back.length + ', first difference at byte ' + firstDiff(back, data) + '.' };
+      return { status: 'pass', note: times + ' All ' + plural(back.length, 'byte') + ' are the same.' };
+    } },
+    { id: 'f', name: 'Write a file in pieces: can a half-written file be seen?', run: async function (c) {
+      var name = c.stamp.prefix + '-pieces.bin', pieceLen = 512 * 1024, pieces = 4, total = pieceLen * pieces;
+      var fh = await c.dir.getFileHandle(name, { create: true });
+      var w = await fh.createWritable(), closed = false, before, after, extra = [];
+      try {
+        for (var i = 0; i < pieces; i++) await w.write(patterned(pieceLen, 11 + i));
+        before = await peek(c.dir, name, total);
+        var mid = await listNames(c.dir);
+        var base = name.slice(0, -4);
+        for (var j = 0; j < mid.length; j++) if (mid[j].name !== name && mid[j].name.indexOf(base) === 0) extra.push(mid[j].name);
+        await w.close(); closed = true;
+      } finally {
+        if (!closed) { try { await w.abort(); } catch (_) { /* ignore */ } }
+      }
+      after = await peek(c.dir, name, total);
+      var note = 'Before closing, a reader saw: ' + before.word + (before.size ? ' (' + before.size + ' bytes)' : '') +
+        '. After closing, a reader saw: ' + after.word + ' (' + after.size + ' bytes).' +
+        (extra.length ? ' Extra temporary files were visible before closing: ' + extra.join(', ') + '.' : '');
+      var okBefore = before.word === 'absent' || before.word === 'empty';
+      if (after.word !== 'whole') return { status: 'fail', note: note + ' The finished file is not whole.' };
+      if (!okBefore) return { status: 'fail', note: note + ' A half-written file can be seen under its real name.' };
+      return { status: 'pass', note: note };
+    } },
+    { id: 'g', name: 'Replace the content of the small file', run: async function (c) {
+      if (!c.sh.bOk) return { status: 'na', note: 'Not run. Check b did not make the file.' };
+      var text = 'Replaced content\nWritten: ' + new Date().toISOString() + '\n';
+      var fh = await c.dir.getFileHandle(c.sh.small);
+      await writeAll(fh, text);
+      var got = await readBytes(await c.dir.getFileHandle(c.sh.small)), want = enc(text);
+      if (!sameBytes(got, want)) return { status: 'fail', note: 'The file does not hold the new content. Wanted ' + want.length + ' bytes, read ' + got.length + '.' };
+      return { status: 'pass', note: 'The file holds only the new content (' + plural(got.length, 'byte') + ').' };
+    } },
+    { id: 'h', name: 'Rename a file', run: async function (c) {
+      var from = c.stamp.prefix + '-rename-from.txt', to = c.stamp.prefix + '-rename-to.txt';
+      var fh = await c.dir.getFileHandle(from, { create: true });
+      if (typeof fh.move !== 'function') {
+        await writeAll(fh, 'x');
+        return { status: 'na', note: 'This browser has no way to rename a file in a folder.' };
+      }
+      await writeAll(fh, 'Rename test\n');
+      try { await fh.move(to); }
+      catch (e) {
+        if (e && (e.name === 'NotSupportedError' || e.name === 'TypeError')) return { status: 'na', note: 'The browser refused to rename here: ' + errLine(e) };
+        throw e;
+      }
+      var items = await listNames(c.dir), hasOld = false, hasNew = false;
+      for (var i = 0; i < items.length; i++) { if (items[i].name === from) hasOld = true; if (items[i].name === to) hasNew = true; }
+      if (hasOld || !hasNew) return { status: 'fail', note: 'After the rename, the old name ' + (hasOld ? 'is still' : 'is no longer') + ' in the list and the new name ' + (hasNew ? 'is' : 'is not') + ' there.' };
+      var got = await readBytes(await c.dir.getFileHandle(to));
+      if (!sameBytes(got, enc('Rename test\n'))) return { status: 'fail', note: 'The renamed file does not hold the same content.' };
+      return { status: 'pass', note: 'The file has its new name and the same content.' };
+    } },
+    { id: 'i', name: 'Remove the test files', run: async function (c) {
+      var items = await listNames(c.dir), mine = [], i;
+      for (i = 0; i < items.length; i++) if (items[i].name.indexOf('cft-test-') === 0) mine.push(items[i].name);
+      var failed = [];
+      for (i = 0; i < mine.length; i++) {
+        try { await safeRemove(c.dir, mine[i]); } catch (e) { failed.push(mine[i] + ' (' + errLine(e) + ')'); }
+      }
+      var left = await listNames(c.dir), still = [];
+      for (i = 0; i < left.length; i++) if (left[i].name.indexOf('cft-test-') === 0) still.push(left[i].name);
+      if (still.length) return { status: 'fail', note: 'Removed ' + (mine.length - failed.length) + ' of ' + mine.length + '. Still in the folder: ' + still.join(', ') + '.' + (failed.length ? ' Problems: ' + failed.join('; ') : '') };
+      return { status: 'pass', note: 'Removed ' + plural(mine.length, 'test file') + '. A new list shows no test files.' };
+    } },
+    { id: 'j', name: 'Make a folder, write a file in it, remove both', run: async function (c) {
+      var sub = c.stamp.prefix + '-folder', file = 'cft-test-inside.txt';
+      var sd = await c.dir.getDirectoryHandle(sub, { create: true });
+      var fh = await sd.getFileHandle(file, { create: true });
+      await writeAll(fh, 'Inside the test folder\n');
+      var got = await readBytes(await sd.getFileHandle(file));
+      if (!sameBytes(got, enc('Inside the test folder\n'))) return { status: 'fail', note: 'The file in the new folder does not hold what was written.' };
+      await sd.removeEntry(file);
+      await c.dir.removeEntry(sub);
+      var items = await listNames(c.dir);
+      for (var i = 0; i < items.length; i++) if (items[i].name === sub) return { status: 'fail', note: 'The folder is still in the list after it was removed.' };
+      return { status: 'pass', note: 'The folder and the file in it were made, read and removed.' };
+    } }
+  ];
+  var CHECK_BY_ID = {};
+  CHECKS.forEach(function (c) { CHECK_BY_ID[c.id] = c; });
+
+  var STATUS_WORD = { pass: 'Passed', fail: 'Failed', na: 'Not available', run: 'Running', none: 'Not run yet' };
+
+  async function runOne(check, ctx) {
+    var t0 = performance.now(), r;
+    try { r = await check.run(ctx); }
+    catch (e) { var p = errParts(e); r = { status: 'fail', errName: p.name, errMsg: p.msg, note: '' }; }
+    if (!r || !STATUS_WORD[r.status]) r = { status: 'fail', note: 'The check gave no answer.' };
+    r.ms = Math.round(performance.now() - t0);
+    return r;
+  }
+
+  /* ----------------------------------------------------------------- rendering */
+  function makeRows(container, ids, prefix) {
+    clear(container);
+    ids.forEach(function (id) {
+      var row = mk('div', 'crow'); row.id = prefix + id; row.setAttribute('data-check', id); row.setAttribute('data-status', 'none');
+      var head = mk('div', 'head');
+      head.appendChild(mk('span', 'cid', id + '.'));
+      head.appendChild(mk('span', 'cname', CHECK_BY_ID[id].name));
+      head.appendChild(mk('span', 'badge', STATUS_WORD.none));
+      row.appendChild(head);
+      row.appendChild(mk('div', 'meta'));
+      row.appendChild(mk('div', 'note'));
+      row.appendChild(mk('div', 'err'));
+      container.appendChild(row);
+    });
+  }
+  function paintRow(prefix, id, res, running) {
+    var row = $(prefix + id); if (!row) return;
+    var st = running ? 'run' : (res ? res.status : 'none');
+    row.setAttribute('data-status', st);
+    var b = row.querySelector('.badge');
+    b.className = 'badge' + (st === 'none' ? '' : ' ' + st);
+    b.textContent = STATUS_WORD[st];
+    row.querySelector('.meta').textContent = res && !running ? res.ms + ' ms' : '';
+    row.querySelector('.note').textContent = res && !running ? (res.note || '') : '';
+    row.querySelector('.err').textContent = res && !running && res.errName ? 'Browser error: ' + res.errName + (res.errMsg ? ': ' + res.errMsg : '') : '';
+  }
+  function paintResults(prefix, ids, results) {
+    ids.forEach(function (id) { paintRow(prefix, id, results ? results[id] : null, false); });
+  }
+  var ALL_IDS = CHECKS.map(function (c) { return c.id; });
+  var RECHECK_IDS = ['a', 'b', 'c', 'd', 'i'];
+
+  function summaryOf(results, ids) {
+    var parts = [];
+    ids.forEach(function (id) {
+      var r = results && results[id];
+      parts.push(id + ' ' + (r ? STATUS_WORD[r.status] : 'not run'));
+    });
+    return parts.join(', ');
+  }
+  function countOf(results, ids) {
+    var c = { pass: 0, fail: 0, na: 0 };
+    ids.forEach(function (id) { var r = results && results[id]; if (r && c[r.status] !== undefined) c[r.status]++; });
+    return c;
+  }
+
+  function addFact(dl, k, v) { dl.appendChild(mk('dt', '', k)); dl.appendChild(mk('dd', '', v)); }
+
+  function renderBrowser() {
+    var dl = $('facts'); clear(dl);
+    addFact(dl, 'Browser', B.name);
+    addFact(dl, 'Version', B.version || 'unknown');
+    addFact(dl, 'Device', B.kind + (B.os !== B.kind && B.os !== 'unknown' ? ' (' + B.os + ')' : ''));
+    addFact(dl, 'Installed as an app', yesno(B.standalone));
+    addFact(dl, 'Page address is secure', yesno(B.secure));
+    addFact(dl, 'Folder access', yesno(B.hasPicker));
+    addFact(dl, 'Saving files in a folder', yesno(B.hasWrite));
+    addFact(dl, 'Renaming files', yesno(B.hasMove));
+    addFact(dl, 'Asking for access again', yesno(B.hasPerm));
+    addFact(dl, 'Remembering a folder', yesno(B.hasStore));
+    addFact(dl, 'Mode', SELFTEST ? 'Self-test mode (private browser folder)' : 'Real folder');
+    $('ua-text').textContent = B.ua || '(nothing)';
+    var np = $('no-picker');
+    if (!B.hasPicker && !SELFTEST) {
+      np.hidden = false; clear(np);
+      np.appendChild(mk('p', '', 'This browser cannot open a folder for this test.'));
+      np.appendChild(mk('p', '', B.android
+        ? 'On a Samsung tablet, open this page in Chrome. Do not use Samsung Internet.'
+        : 'Open this page in Chrome or Edge on a PC.'));
+      if (B.android && B.name === 'Chrome' && B.major && B.major < 132) {
+        np.appendChild(mk('p', '', 'This Chrome is older than version 132. Update Chrome, then open this page again.'));
+      }
+      np.appendChild(mk('p', '', 'You can still copy the report at the bottom of this page.'));
+    } else { np.hidden = true; }
+  }
+
+  function dirLabel(h) { return h ? (h.name === '' ? '(no name)' : h.name) : ''; }
+  var STATE_WORD = {
+    granted: 'Granted. The browser lets this page use the folder.',
+    prompt: 'The browser must ask you again.',
+    denied: 'Refused. The browser does not let this page use the folder.',
+    unknown: 'The browser could not say.',
+    error: 'The browser could not say (an error came back).',
+    none: 'There is no saved folder.'
+  };
+  var STATE_SHORT = { granted: 'granted', prompt: 'must be asked again', denied: 'refused', unknown: 'could not be read', error: 'error', none: 'no saved folder' };
+
+  function renderStep1() {
+    var pm = $('pick-msg');
+    pm.className = 'msg';
+    if (S.pickError) { pm.textContent = S.pickError; pm.className = 'msg bad'; }
+    else if (S.dir) pm.textContent = 'Folder in use: ' + dirLabel(S.dir) + (S.dirFrom === 'saved' ? ' (the saved folder)' : '');
+    else pm.textContent = '';
+    $('kind-drive').checked = S.kind === 'drive';
+    $('kind-device').checked = S.kind === 'device';
+    $('drive-fail').checked = S.driveFail;
+    $('btn-pick').textContent = SELFTEST ? 'Use the Self-Test Folder' : 'Pick a Folder';
+  }
+
+  function renderStep3() {
+    var dl = $('saved-facts'); clear(dl);
+    addFact(dl, 'Saved folder', S.saved ? 'Found: ' + dirLabel(S.saved) : (S.openError ? 'Could not look: ' + S.openError : 'None found'));
+    addFact(dl, 'Access now', S.saved ? (STATE_WORD[S.openState] || S.openState) : STATE_WORD.none);
+    addFact(dl, 'Saving the folder', S.saveResult || 'Nothing saved yet in this browser.');
+    var list = $('visit-list'); clear(list);
+    var vs = S.visits.slice().reverse();
+    if (!vs.length) list.appendChild(mk('p', 'small', 'No visits recorded yet.'));
+    vs.forEach(function (v, i) {
+      var d = mk('div', 'visit');
+      d.appendChild(mk('div', '', (i === 0 ? 'This visit: ' : '') + fmtLocal(new Date(v.at))));
+      d.appendChild(mk('div', 'small', 'Saved folder: ' + (v.saved ? 'found (' + v.name + ')' : 'not found') +
+        '. Access when the page opened: ' + (STATE_SHORT[v.onOpen] || v.onOpen) + '.'));
+      if (v.press) d.appendChild(mk('div', 'small', 'After the button at ' + fmtLocal(new Date(v.press.at)) + ': ' + v.press.outcome +
+        (v.press.err ? ' (' + v.press.err + ')' : '') + '. ' + (v.press.summary || '')));
+      else d.appendChild(mk('div', 'small', 'The button was not pressed.'));
+      list.appendChild(d);
+    });
+    if (S.recheck) paintResults('rc-', RECHECK_IDS, S.recheck.results);
+  }
+
+  function renderMarkers() {
+    var list = $('marker-list'); clear(list);
+    var sum = $('marker-summary');
+    if (!S.markers) { sum.textContent = ''; return; }
+    var other = S.markers.filter(function (m) { return m.other; }).length;
+    sum.textContent = S.markers.length === 0
+      ? 'No marker files in the folder.'
+      : 'Found ' + plural(S.markers.length, 'marker file') + '. ' + (other
+        ? plural(other, 'marker') + (other === 1 ? ' was' : 's were') + ' written by ANOTHER device.'
+        : 'None was written by another device.');
+    S.markers.forEach(function (m) {
+      var r = mk('div', 'mrow');
+      var head = mk('div', 'mhead');
+      head.appendChild(mk('span', '', 'Device: ' + m.device));
+      head.appendChild(mk('span', 'badge ' + (m.other ? 'other' : 'self'), m.other ? 'Written by another device' : 'Written by this device'));
+      r.appendChild(head);
+      r.appendChild(mk('div', '', 'Time written: ' + (m.written ? fmtLocal(m.written) : 'not readable') +
+        (m.written && S.markerLookAt ? ' — ' + agoText(S.markerLookAt.getTime() - m.written.getTime()) : '')));
+      r.appendChild(mk('div', 'small', 'File time stamp: ' + (m.modified ? fmtLocal(m.modified) : 'unknown') + '. Size: ' + m.size + ' bytes.'));
+      r.appendChild(mk('div', 'small', 'File name: ' + m.name));
+      list.appendChild(r);
+    });
+  }
+
+  function refreshButtons() {
+    var busy = S.busy;
+    $('btn-pick').disabled = busy || (!SELFTEST && !B.hasPicker);
+    $('btn-run').disabled = busy || !S.dir;
+    $('btn-run').textContent = S.full ? 'Run the Checks Again' : 'Run the Checks';
+    $('btn-saved').disabled = busy || !S.saved;
+    $('btn-mwrite').disabled = busy || !S.dir;
+    $('btn-mlook').disabled = busy || !S.dir;
+    $('btn-mremove').disabled = busy || !S.dir;
+    $('btn-forget').disabled = busy;
+  }
+
+  /* ------------------------------------------------------------------- report */
+  function line(s) { return s === undefined ? '' : s; }
+  function buildReport() {
+    var L = [];
+    L.push('CORE FACILITY TRACKER - FOLDER ACCESS TEST REPORT');
+    L.push('Made: ' + fmtLocal(new Date()));
+    L.push('Mode: ' + (SELFTEST ? 'SELF-TEST MODE (private browser folder, not a real device folder)' : 'Real folder'));
+    L.push('');
+    L.push('ABOUT THIS BROWSER');
+    L.push('Browser: ' + B.name + ' ' + (B.version || '(version unknown)'));
+    L.push('Device: ' + B.kind + (B.os !== B.kind ? ' / ' + B.os : ''));
+    L.push('Installed as an app: ' + yesno(B.standalone));
+    L.push('Page address is secure: ' + yesno(B.secure));
+    L.push('Folder access exists: ' + yesno(B.hasPicker));
+    L.push('Saving files in a folder exists: ' + yesno(B.hasWrite));
+    L.push('Renaming files exists: ' + yesno(B.hasMove));
+    L.push('Asking for access again exists: ' + yesno(B.hasPerm));
+    L.push('Remembering a folder exists: ' + yesno(B.hasStore));
+    L.push('Browser description: ' + (B.ua || '(nothing)'));
+    L.push('');
+    L.push('STEP 1: THE FOLDER');
+    L.push('Folder name: ' + (S.dir ? dirLabel(S.dir) : '(no folder picked in this visit)'));
+    if (S.dir) L.push('Folder came from: ' + (S.dirFrom === 'saved' ? 'the saved folder' : SELFTEST ? 'the self-test folder' : 'the picker'));
+    L.push('Person says it is: ' + (S.kind === 'drive' ? 'A folder in Google Drive' : S.kind === 'device' ? 'A folder on this device' : '(not said)'));
+    L.push('Person could not pick a folder in Google Drive: ' + yesno(S.driveFail));
+    if (S.pickError) L.push('Picker problem: ' + S.pickError);
+    L.push('Folder kept in the browser: ' + (S.saveResult || 'not tried'));
+    L.push('');
+    L.push('STEP 2: THE CHECKS' + (S.full ? ' (run at ' + fmtLocal(S.full.at) + (S.full.earlier ? ', in an earlier visit' : '') + ')' : ''));
+    if (!S.full) L.push('Not run yet.');
+    else ALL_IDS.forEach(function (id) { L.push(checkLine(id, S.full.results[id])); });
+    L.push('');
+    L.push('STEP 3: AFTER CLOSING');
+    L.push('Saved folder: ' + (S.saved ? 'found (' + dirLabel(S.saved) + ')' : 'none found'));
+    L.push('Access now: ' + (S.saved ? (STATE_SHORT[S.openState] || S.openState) : 'no saved folder'));
+    if (S.recheck) {
+      L.push('Checks after pressing Use the Saved Folder (' + fmtLocal(S.recheck.at) + (S.recheck.earlier ? ', in an earlier visit' : '') + '; ' + S.recheck.outcome + '):');
+      RECHECK_IDS.forEach(function (id) { L.push(checkLine(id, S.recheck.results[id])); });
+    }
+    L.push('Visits (newest first, last 10):');
+    if (!S.visits.length) L.push('  none');
+    S.visits.slice().reverse().forEach(function (v, i) {
+      L.push('  ' + (i + 1) + '. ' + fmtLocal(new Date(v.at)) + ' | saved folder: ' + (v.saved ? 'found (' + v.name + ')' : 'not found') +
+        ' | access on opening: ' + (STATE_SHORT[v.onOpen] || v.onOpen) +
+        (v.press ? ' | button at ' + fmtLocal(new Date(v.press.at)) + ': ' + v.press.outcome + (v.press.err ? ' (' + v.press.err + ')' : '') +
+          (v.press.summary ? ' | ' + v.press.summary : '') : ' | button not pressed'));
+    });
+    L.push('');
+    L.push('STEP 4: MARKER FILES');
+    L.push('Device name: ' + deviceName());
+    L.push('Written by this device in this visit: ' + (S.markersWritten.length ? '' : 'none'));
+    S.markersWritten.forEach(function (m) { L.push('  ' + m.name + ' at ' + fmtLocal(m.at) + (m.error ? ' - FAILED: ' + m.error : '')); });
+    if (!S.markers) L.push('Last look: not done yet.');
+    else {
+      L.push('Last look at ' + fmtLocal(S.markerLookAt) + ': ' + plural(S.markers.length, 'marker file') + ', ' +
+        S.markers.filter(function (m) { return m.other; }).length + ' written by another device.');
+      S.markers.forEach(function (m) {
+        L.push('  ' + m.name + ' | device: ' + m.device + ' | ' + (m.other ? 'ANOTHER device' : 'this device') +
+          ' | written: ' + (m.written ? fmtLocal(m.written) + ', ' + agoText(S.markerLookAt.getTime() - m.written.getTime()) : 'not readable') +
+          ' | file time stamp: ' + (m.modified ? fmtLocal(m.modified) : 'unknown') + ' | ' + m.size + ' bytes');
+      });
+    }
+    if (S.markerNote) L.push('Marker note: ' + S.markerNote);
+    if (S.notes.trim()) { L.push(''); L.push('NOTES FROM THE PERSON'); L.push(S.notes.trim()); }
+    return L.join('\n');
+  }
+  function checkLine(id, r) {
+    var c = CHECK_BY_ID[id];
+    if (!r) return id + '. ' + c.name + ': not run';
+    return id + '. ' + c.name + ': ' + STATUS_WORD[r.status] + ' (' + r.ms + ' ms)' + (r.note ? ' - ' + r.note : '') +
+      (r.errName ? ' - Browser error: ' + r.errName + (r.errMsg ? ': ' + r.errMsg : '') : '');
+  }
+  function renderReport() {
+    try { $('report').value = buildReport(); } catch (e) { $('report').value = 'The report could not be built: ' + errLine(e); }
+  }
+  function renderAll() {
+    renderStep1(); renderStep3(); renderMarkers(); refreshButtons(); renderReport();
+  }
+
+  /* ------------------------------------------------------------------- actions */
+  function setBusy(text) {
+    var bar = $('busy-bar');
+    if (text) { bar.hidden = false; bar.textContent = text; } else { bar.hidden = true; bar.textContent = ''; }
+  }
+  function act(fn) {
+    return function (ev) {
+      if (S.busy) return;
+      S.busy = true; setBusy('Working. Please wait.'); refreshButtons();
+      var p;
+      try { p = fn(ev); } catch (e) { p = Promise.reject(e); }
+      Promise.resolve(p).catch(function (e) {
+        showFatal('Something went wrong: ' + errLine(e));
+      }).then(function () {
+        S.busy = false; setBusy(''); renderAll();
+      });
+    };
+  }
+
+  async function queryPerm(h) {
+    if (!h || typeof h.queryPermission !== 'function') return 'unknown';
+    try { return await h.queryPermission({ mode: 'readwrite' }); } catch (e) { return 'error'; }
+  }
+
+  async function runChecks(ids, prefix, label) {
+    var ctx = { dir: S.dir, sh: {}, stamp: { prefix: 'cft-test-' + stampNow() } };
+    var results = {};
+    paintResults(prefix, ids, null);
+    for (var i = 0; i < ids.length; i++) {
+      var ch = CHECK_BY_ID[ids[i]];
+      setBusy(label + '. Check ' + ch.id + ': ' + ch.name);
+      paintRow(prefix, ch.id, null, true);
+      results[ch.id] = await runOne(ch, ctx);
+      paintRow(prefix, ch.id, results[ch.id], false);
+    }
+    return results;
+  }
+
+  function runStatusText(results, ids) {
+    var c = countOf(results, ids);
+    return 'Done. ' + c.pass + ' passed, ' + c.fail + ' failed, ' + c.na + ' not available.';
+  }
+
+  async function doFullRun() {
+    $('run-status').textContent = 'Running the checks…';
+    var results = await runChecks(ALL_IDS, 'ck-', 'Running the checks');
+    S.full = { at: new Date(), results: results };
+    idbSet('full', S.full).catch(function () { /* ignore */ });
+    $('run-status').textContent = runStatusText(results, ALL_IDS);
+  }
+
+  async function onPick() {
+    S.pickError = '';
+    var h;
+    try {
+      if (SELFTEST) {
+        if (!B.hasPrivate) throw new Error('This browser has no private folder for the self-test.');
+        var root = await navigator.storage.getDirectory();
+        var nm = qs.get('selftestname') || 'CFT Self-Test Folder';
+        try { h = await root.getDirectoryHandle(nm, { create: true }); } catch (e) { h = root; }
+      } else {
+        if (!B.hasPicker) throw new Error('This browser cannot open a folder.');
+        h = await window.showDirectoryPicker({ mode: 'readwrite', id: 'cft-sync-test' });
+      }
+    } catch (e) {
+      if (e && e.name === 'AbortError') { S.pickError = 'No folder was picked. Press Pick a Folder to try again.'; return; }
+      S.pickError = 'The browser did not give a folder. Browser error: ' + errLine(e);
+      return;
+    }
+    var perm = await queryPerm(h);
+    if (perm !== 'granted' && typeof h.requestPermission === 'function') {
+      try { perm = await h.requestPermission({ mode: 'readwrite' }); } catch (e) { perm = 'error'; }
+    }
+    S.dir = h; S.dirFrom = SELFTEST ? 'selftest' : 'picker'; S.saved = h; S.openState = perm;
+    if (perm === 'denied') { S.pickError = 'The browser did not give read and write access to this folder.'; }
+    try { await idbSet('folder', h); S.saveResult = 'Saved in the browser.'; }
+    catch (e) { S.saveResult = 'NOT saved. Browser error: ' + errLine(e); }
+    saveChoice();
+    S.markers = null;
+    try { $('sec-checks').scrollIntoView({ block: 'start' }); } catch (e) { /* ignore */ }
+    await doFullRun();
+  }
+
+  async function onRun() {
+    if (!S.dir) return;
+    await doFullRun();
+  }
+
+  async function onUseSaved() {
+    var h = S.saved; if (!h) return;
+    var before = await queryPerm(h), outcome, err = '';
+    if (before === 'granted') outcome = 'granted at once';
+    else if (typeof h.requestPermission !== 'function') { outcome = 'error'; err = 'This browser has no way to ask again.'; }
+    else {
+      try {
+        var r = await h.requestPermission({ mode: 'readwrite' });
+        outcome = r === 'granted' ? 'asked and granted' : 'refused';
+      } catch (e) { outcome = 'error'; err = errLine(e); }
+    }
+    var press = { at: new Date().toISOString(), outcome: outcome, err: err, summary: '' };
+    if (S.visit) S.visit.press = press;
+    var msg = $('saved-msg'); msg.className = 'msg';
+    if (outcome === 'granted at once' || outcome === 'asked and granted') {
+      S.dir = h; S.dirFrom = 'saved'; S.pickedName = dirLabel(h); S.openState = 'granted';
+      msg.textContent = 'Access: ' + outcome + '. Running checks a, b, c, d and the clean-up.';
+      var results = await runChecks(RECHECK_IDS, 'rc-', 'Checking the saved folder');
+      S.recheck = { at: new Date(), results: results, outcome: outcome };
+      idbSet('recheck', S.recheck).catch(function () { /* ignore */ });
+      press.summary = 'Checks: ' + summaryOf(results, RECHECK_IDS);
+      msg.textContent = 'Access: ' + outcome + '. ' + runStatusText(results, RECHECK_IDS);
+    } else {
+      S.openState = outcome === 'refused' ? 'denied' : 'error';
+      msg.className = 'msg bad';
+      msg.textContent = 'Access: ' + outcome + (err ? '. ' + err : '. The browser did not let this page use the folder.') + ' Pick the folder again in Step 1.';
+    }
+    saveVisits();
+  }
+
+  function deviceName() {
+    var v = ($('device-name').value || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 40);
+    return v || (B.android ? 'Tablet' : 'PC');
+  }
+  async function onMarkerWrite() {
+    var dev = deviceName(), now = new Date(), msg = $('marker-msg');
+    msg.className = 'msg';
+    var safe = dev.replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 20) || 'device';
+    var name = 'cft-marker-' + safe + '-' + now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z') + '.txt';
+    var text = 'Core Facility Tracker folder test marker\ndevice: ' + dev + '\nid: ' + S.deviceId + '\nwritten: ' + now.toISOString() + '\n';
+    var rec = { name: name, at: now };
+    try {
+      var fh = await S.dir.getFileHandle(name, { create: true });
+      await writeAll(fh, text);
+      msg.textContent = 'Marker written: ' + name + ' at ' + fmtLocal(now) + '. Wait, then look for it on the other device.';
+    } catch (e) {
+      rec.error = errLine(e);
+      msg.className = 'msg bad';
+      msg.textContent = 'The marker was not written. Browser error: ' + rec.error;
+    }
+    S.markersWritten.push(rec);
+  }
+  function parseMarker(text) {
+    var out = { device: '', id: '', written: null }, lines = text.split(/\r?\n/);
+    lines.forEach(function (l) {
+      if (l.indexOf('device: ') === 0) out.device = l.slice(8);
+      else if (l.indexOf('id: ') === 0) out.id = l.slice(4).trim();
+      else if (l.indexOf('written: ') === 0) { var d = new Date(l.slice(9).trim()); if (!isNaN(d.getTime())) out.written = d; }
+    });
+    return out;
+  }
+  async function onMarkerLook() {
+    var msg = $('marker-msg'); msg.className = 'msg'; msg.textContent = '';
+    var items;
+    try { items = await listNames(S.dir); }
+    catch (e) { msg.className = 'msg bad'; msg.textContent = 'The folder could not be listed. Browser error: ' + errLine(e); return; }
+    var found = [];
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.name.indexOf('cft-marker-') !== 0 || it.kind !== 'file') continue;
+      var m = { name: it.name, device: 'unknown', id: '', written: null, modified: null, size: 0, other: true };
+      try {
+        var f = await it.handle.getFile();
+        m.size = f.size; m.modified = new Date(f.lastModified);
+        var p = parseMarker(await f.slice(0, 4096).text());
+        m.device = p.device || 'unknown'; m.id = p.id; m.written = p.written;
+        m.other = !(p.id && p.id === S.deviceId);
+      } catch (e) { m.device = 'not readable (' + errLine(e) + ')'; }
+      found.push(m);
+    }
+    found.sort(function (a, b) { return (b.written ? b.written.getTime() : 0) - (a.written ? a.written.getTime() : 0); });
+    S.markers = found; S.markerLookAt = new Date();
+    msg.textContent = 'Looked at ' + fmtLocal(S.markerLookAt) + '.';
+    S.markerNote = '';
+  }
+  async function onMarkerRemove() {
+    var msg = $('marker-msg'); msg.className = 'msg';
+    var items;
+    try { items = await listNames(S.dir); }
+    catch (e) { msg.className = 'msg bad'; msg.textContent = 'The folder could not be listed. Browser error: ' + errLine(e); return; }
+    var n = 0, bad = [];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i].name.indexOf('cft-marker-') !== 0) continue;
+      try { await safeRemove(S.dir, items[i].name); n++; } catch (e) { bad.push(items[i].name + ' (' + errLine(e) + ')'); }
+    }
+    S.markers = []; S.markerLookAt = new Date();
+    msg.className = bad.length ? 'msg bad' : 'msg';
+    msg.textContent = 'Removed ' + plural(n, 'marker file') + '.' + (bad.length ? ' Not removed: ' + bad.join('; ') : '');
+  }
+
+  async function onCopy() {
+    var ta = $('report'), msg = $('copy-msg'), text = ta.value, ok = false;
+    msg.className = 'msg';
+    try { if (navigator.clipboard && navigator.clipboard.writeText) { await navigator.clipboard.writeText(text); ok = true; } } catch (e) { ok = false; }
+    if (!ok) {
+      try { ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    }
+    if (ok) msg.textContent = 'Copied. Paste the report into your message.';
+    else {
+      try { ta.focus(); ta.select(); ta.setSelectionRange(0, text.length); } catch (e) { /* ignore */ }
+      msg.className = 'msg bad';
+      msg.textContent = 'Copying was refused. The report is selected. Press and hold the text, then choose Copy.';
+    }
+  }
+
+  async function onForget() {
+    var msg = $('copy-msg'); msg.className = 'msg';
+    var problem = '';
+    try { await idbClear(); } catch (e) { problem = errLine(e); }
+    ['visits', 'device'].forEach(lsDel);
+    S.saved = null; S.dir = null; S.dirFrom = ''; S.openState = 'none'; S.saveResult = ''; S.visits = []; S.visit = null;
+    S.full = null; S.recheck = null; S.markers = null; S.markersWritten = []; S.pickError = ''; S.kind = ''; S.driveFail = false;
+    $('device-name').value = '';
+    makeRows($('check-rows'), ALL_IDS, 'ck-'); makeRows($('recheck-rows'), RECHECK_IDS, 'rc-');
+    $('run-status').textContent = 'No checks have run yet.'; $('saved-msg').textContent = '';
+    await ensureDeviceId();
+    msg.textContent = problem ? 'Some saved data could not be cleared: ' + problem : 'Done. The saved folder and the visit list are gone. Files in the folder were not touched.';
+  }
+
+  function saveChoice() {
+    idbSet('choice', { kind: S.kind, driveFail: S.driveFail }).catch(function () { /* ignore */ });
+  }
+  function saveVisits() {
+    S.visits = S.visits.slice(-10);
+    lsSet('visits', JSON.stringify(S.visits));
+  }
+  async function ensureDeviceId() {
+    try {
+      var id = await idbGet('device-id');
+      if (!id) { id = randomId(); await idbSet('device-id', id); }
+      S.deviceId = id;
+    } catch (e) { S.deviceId = S.deviceId || randomId(); }
+  }
+  function randomId() {
+    try {
+      var a = new Uint8Array(8); crypto.getRandomValues(a);
+      return Array.prototype.map.call(a, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join('');
+    } catch (e) { return Math.random().toString(16).slice(2, 18); }
+  }
+
+  /* ------------------------------------------------------------------- startup */
+  async function startup() {
+    renderBrowser();
+    $('selftest-banner').hidden = !SELFTEST;
+    makeRows($('check-rows'), ALL_IDS, 'ck-');
+    makeRows($('recheck-rows'), RECHECK_IDS, 'rc-');
+    var dn = lsGet('device');
+    $('device-name').value = dn || (B.android ? 'Tablet' : 'PC');
+    $('device-name').addEventListener('input', function () { lsSet('device', $('device-name').value); renderReport(); });
+    $('notes').addEventListener('input', function () { S.notes = $('notes').value; renderReport(); });
+    $('kind-drive').addEventListener('change', function () { S.kind = 'drive'; saveChoice(); renderReport(); });
+    $('kind-device').addEventListener('change', function () { S.kind = 'device'; saveChoice(); renderReport(); });
+    $('drive-fail').addEventListener('change', function () { S.driveFail = $('drive-fail').checked; saveChoice(); renderReport(); });
+    $('btn-pick').addEventListener('click', act(onPick));
+    $('btn-run').addEventListener('click', act(onRun));
+    $('btn-saved').addEventListener('click', act(onUseSaved));
+    $('btn-mwrite').addEventListener('click', act(onMarkerWrite));
+    $('btn-mlook').addEventListener('click', act(onMarkerLook));
+    $('btn-mremove').addEventListener('click', act(onMarkerRemove));
+    $('btn-copy').addEventListener('click', function () { onCopy().catch(function () { /* ignore */ }); });
+    $('btn-forget').addEventListener('click', act(onForget));
+
+    try { S.visits = JSON.parse(lsGet('visits') || '[]'); if (!Array.isArray(S.visits)) S.visits = []; } catch (e) { S.visits = []; }
+    await ensureDeviceId();
+    try {
+      var ch = await idbGet('choice');
+      if (ch) { S.kind = ch.kind === 'drive' || ch.kind === 'device' ? ch.kind : ''; S.driveFail = !!ch.driveFail; }
+    } catch (e) { /* ignore */ }
+
+    S.openState = 'none';
+    try {
+      var h = await idbGet('folder');
+      if (h && typeof h === 'object' && h.kind === 'directory') {
+        S.saved = h;
+        S.openState = await queryPerm(h);
+        if (S.openState === 'granted') { S.dir = h; S.dirFrom = 'saved'; }
+      }
+    } catch (e) { S.openError = errLine(e); S.openState = 'error'; }
+
+    try {
+      var pf = await idbGet('full');
+      if (pf && pf.results && pf.at) { pf.earlier = true; S.full = pf; paintResults('ck-', ALL_IDS, pf.results); $('run-status').textContent = 'Results from an earlier visit (' + fmtLocal(pf.at) + '). ' + runStatusText(pf.results, ALL_IDS); }
+      var pr = await idbGet('recheck');
+      if (pr && pr.results && pr.at) { pr.earlier = true; S.recheck = pr; }
+    } catch (e) { /* ignore */ }
+    if (S.saved) S.saveResult = 'Found in the browser from an earlier visit.';
+
+    S.visit = { at: new Date().toISOString(), saved: !!S.saved, name: S.saved ? dirLabel(S.saved) : '', onOpen: S.saved ? S.openState : 'none', press: null };
+    if (S.openError) S.visit.onOpen = 'error';
+    S.visits.push(S.visit);
+    saveVisits();
+    renderAll();
+  }
+
+  window.addEventListener('error', function (ev) {
+    showFatal('Something went wrong: ' + (ev && ev.message ? String(ev.message).slice(0, 300) : 'unknown problem'));
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    showFatal('Something went wrong: ' + errLine(ev && ev.reason));
+    if (ev && ev.preventDefault) ev.preventDefault();
+  });
+
+  try {
+    startup().catch(function (e) {
+      showFatal('The page could not start fully: ' + errLine(e) + '. You can still copy the report.');
+      try { renderAll(); } catch (e2) { /* ignore */ }
+    });
+  } catch (e) {
+    showFatal('The page could not start: ' + errLine(e));
+  }
+})();
+</script>
+</body>
+</html>
