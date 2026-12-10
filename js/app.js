@@ -3766,6 +3766,11 @@
         <span class="row" style="gap:8px;align-items:center">${categoryControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
       </div>`
       : '');
+    // D-o (rulings §7): this edit raises the instruments' charge on a booking whose instruments an admin had approved, and Admin Mode is
+    // off, so Save drops the approval and charges them in full. bookings.price says so (`categoryInstrumentsDropped`), the same answer as Save.
+    const droppedNote = d.categoryInstrumentsDropped
+      ? `<div class="faint small" data-category-approval-dropped>The Admin Mode approval of the category discount on instruments no longer applies: the instrument charge went up, so the instruments are charged in full.</div>`
+      : '';
     // The instruments' line: approved (what it takes off them) or charged in full (and who can approve it).
     const instrumentsRow = (amount) => (splitShown
       ? `<div class="row" id="${p}-bom-category-instruments" style="justify-content:space-between;gap:8px">
@@ -3773,8 +3778,8 @@
           ? 'Category discount on instruments (approved in Admin Mode)'
           : 'Instruments charged in full: the category discount covers staff time only' + (adminOn ? '' : ' (only Admin Mode can approve it for instruments)')}</span>
         <span class="row" style="gap:8px;align-items:center">${instrControl}${d.categoryInstruments && amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
-      </div>`
-      : '');
+      </div>${droppedNote}`
+      : droppedNote);
 
     if (keepsOther) {
       summaryEl.innerHTML =

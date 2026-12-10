@@ -3,10 +3,11 @@
  * The rules and the figures are proven in test/unit/commands-category-discount.test.js. What only a browser shows: the New and Edit
  * Booking dialogs paint the category discount as its own line of the Cost & Time Breakdown (from bookings.price) and the total the save
  * stores; Revoke and Apply are offered in Admin Mode only and hand the command `categoryDiscount`; the Settings Category Billing card
- * saves a category's Default Discount % through categories.update. The owner's ruling on Q1: a consult's instrument is charged in full, the
- * dialog says so, and Include / Exclude Instruments (Admin Mode only) hands the command `categoryDiscountInstruments`; it (logged as a change by the person), refuses a value outside 0-100
- * with the field marked and nothing stored, and is disabled without Admin Mode; and the project's Project Costs card shows the value
- * given free.
+ * saves a category's Default Discount % through categories.update (logged as a change by the person), refuses a value outside 0-100 with
+ * the field marked and nothing stored, and is disabled without Admin Mode; and the project's Project Costs card shows the value given free.
+ * The owner's ruling on Q1: a consult's instrument is charged in full, the dialog says so, and Include / Exclude Instruments (Admin Mode
+ * only) hands the command `categoryDiscountInstruments`. D-o: without Admin Mode, lengthening a booking whose instruments an admin approved
+ * drops the approval; the dialog says so before Save, and the save stores the instruments charged in full.
  */
 'use strict';
 
@@ -213,6 +214,30 @@ describe('Category default discount (issue #71) in the booking dialogs and the S
     assert.deepEqual([after.category, after.category_discount_instruments], ['sync', 0]);
     const log2 = await page.evaluate((id) => DB.row("SELECT input FROM change_log WHERE command='bookings.update' AND entity_id=? ORDER BY id DESC LIMIT 1", [id]), m.id);
     assert.equal('categoryDiscountInstruments' in JSON.parse(log2.input), false);
+  });
+
+  test('D-o: without Admin Mode, lengthening a booking whose instruments an admin approved drops the approval; the dialog says so before Save', async () => {
+    const id = await page.evaluate((f) => {
+      const r = Commands.run('bookings.create', { title: 'Spec Approved Then Longer', date: UI.todayPlusDays(46), start: '09:00', end: '09:20', category: 'consult',
+        staff: [{ id: f.staff }], instruments: [{ id: f.scope }], categoryDiscountInstruments: true }, { actor: 'ui', admin: true });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r.id;
+    }, F);
+    assert.equal((await meetingByTitle('Spec Approved Then Longer')).total_cost, 0);
+    await admin(false);
+    await openEdit(id);
+    assert.equal(await page.locator(`${T} [data-category-approval-dropped]`).count(), 0, 'untouched: the approval stands');
+    await page.fill(`${T} #bke-end`, '10:00');
+    await page.dispatchEvent(`${T} #bke-end`, 'input');
+    await page.waitForTimeout(300);
+    assert.equal(await text(`${T} [data-category-approval-dropped]`),
+      'The Admin Mode approval of the category discount on instruments no longer applies: the instrument charge went up, so the instruments are charged in full.');
+    assert.match(await text(`${T} #bke-bom-category-instruments`), /^Instruments charged in full: the category discount covers staff time only \(only Admin Mode can approve it for instruments\)/);
+    const shown = await text(`${T} #bke-bom-total`);
+    assert.notEqual(shown, await money(0));
+    await save('bke');
+    const after = await meetingByTitle('Spec Approved Then Longer');
+    assert.deepEqual([after.end_time, after.category_discount_instruments, after.category_discount_amt, await money(after.total_cost)], ['10:00', 0, 100, shown]);
   });
 
   test('Project Costs shows the value given free and a Category Discount column', async () => {

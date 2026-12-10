@@ -81,7 +81,7 @@
     manualDiscountPct: { type: 'number', description: 'Manual discount percent on instrument time, 0–100 (anything outside is refused). Only Admin Mode can set or change it.' },
     groupDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the lab\'s group discount from this booking; "apply" puts the lab\'s current standing discount back. Omit to keep the usual rule: a new booking gets the lab\'s standing discount, an edit keeps the discount it was saved with unless the lab changes.' },
     categoryDiscount: { type: 'string', enum: ['apply', 'revoke'], description: 'Admin Mode only. "revoke" removes the booking category\'s default discount from this booking, so it bills normally (say why in the note); "apply" puts the category\'s current default discount back. Omit to keep the usual rule: a new booking gets its category\'s default discount (categories.get), an edit keeps the category discount it was saved with unless the category changes. The category discount is taken off the staff lines only, after the lab\'s and the manual discount; instruments are charged in full unless Admin Mode approves the discount for them too (categoryDiscountInstruments). Overhead and tax follow it, so a staff-only booking discounted 100 percent totals 0. "revoke" also withdraws an approval for the instruments.' },
-    categoryDiscountInstruments: { type: 'boolean', description: 'Admin Mode only, to change it. true approves the booking category\'s discount on this booking\'s instrument lines too (time-billed and per-unit, after the lab\'s and the manual discount); false withdraws that approval, so the instruments are charged in full. Without an approval, which is the usual case, the category discount covers staff time only. The approval is kept with the booking; it is dropped when the category changes (send true again, in Admin Mode, in the same request to keep it) and by categoryDiscount "revoke" (sending true together with "revoke" is refused). Omit to keep what the booking holds.' }
+    categoryDiscountInstruments: { type: 'boolean', description: 'Admin Mode only, to change it. true approves the booking category\'s discount on this booking\'s instrument lines too (time-billed and per-unit, after the lab\'s and the manual discount); false withdraws that approval, so the instruments are charged in full. Without an approval, which is the usual case, the category discount covers staff time only. The approval is kept with the booking and covers the instruments\' charge as it stood when it was given: an edit that raises that charge (an instrument added, a longer booking, a larger amount, a lab with a smaller discount) drops it, so the instruments are charged in full, unless Admin Mode keeps it (sending true again without Admin Mode is refused); an edit that leaves that charge the same or lowers it keeps it. It is also dropped when the category changes (send true again, in Admin Mode, in the same request to keep it) and by categoryDiscount "revoke" (sending true together with "revoke" is refused). Omit to keep what the booking holds.' }
   };
   const REPEAT_FIELDS = {
     repeatWeeks: { type: 'integer', description: 'Repeat every N weeks, at least 1 (default 1). Used only with repeatUntil.' },
@@ -512,7 +512,7 @@
      lab's standing discount (BK-27, PC-09); on an edit the stored snapshot is kept unless the lab
      changes (BK-28, CE-08, CE-12). Admin Mode can revoke it or put the standing one back
      (BK-38/39). Gating happens in gateAdmin, after the cancelled-lock check. */
-  function derivePercents(v, input, cur, h) {
+  function derivePercents(v, input, cur, h, opts) {
     const s = cur ? cur.row : null;
     let groupPct;
     if (v.groupDiscount === 'revoke') groupPct = 0;
@@ -537,12 +537,52 @@
        sent that differs from `base` is a billing decision (gateAdmin asks for Admin Mode); one equal to it changes nothing. */
     const revoke = v.categoryDiscount === 'revoke';
     if (revoke && input.categoryDiscountInstruments === true) {
+      // Revoking is Admin Mode in itself (gateAdmin): a person without it is told that first, not asked to fix the pair (`gate`: Save only;
+      // bookings.price does not check Admin Mode).
+      if (opts && opts.gate && h.ctx.admin !== true) h.admin('Only Admin Mode can revoke or re-apply a booking category\'s discount');
       h.fail('invalid-value', 'A revoked category discount cannot cover the instruments: leave out the approval, or do not revoke', 'categoryDiscountInstruments');
     }
     const base = !s || revoke || v.category !== (s.category || '') ? false : Number(s.category_discount_instruments) === 1;
-    const sent = has(input, 'categoryDiscountInstruments') ? input.categoryDiscountInstruments === true : base;
+    const sentIt = has(input, 'categoryDiscountInstruments');
+    let sent = sentIt ? input.categoryDiscountInstruments === true : base;
+    /* D-o (rulings §7): an approval covers the instrument charge AS IT STOOD when Admin Mode approved it, or last kept it. When an edit of an
+       approved booking re-prices it and the instruments' charge the approval discounts (instrument time plus per-unit amounts, less the lab's
+       and the manual discount) comes out HIGHER than the stored one (an instrument added, a longer booking, a larger amount, a lab with a
+       smaller discount, a rate that rose since), keeping the approval is an Admin Mode decision: with Admin Mode it is kept (and the
+       assistant's request says it needs Admin Mode); without it the approval is DROPPED and the instruments are charged in full (not refused:
+       the edit is still made, and dropping only ever raises the total, so B17 has nothing to say). Sending `true` again without Admin Mode does
+       not keep it: that is `admin-required`. An edit that leaves that charge the same or lower keeps the approval for anyone. */
+    v.categoryInstrumentsDropped = false;
+    v.categoryInstrumentsRaised = false;
+    if (base && sent && !s.is_cancelled && approvedChargeRises(v, cur)) {
+      if (h.ctx.admin === true || sentIt) v.categoryInstrumentsRaised = true;
+      else { sent = false; v.categoryInstrumentsDropped = true; }
+    }
     v.categoryInstruments = sent;
-    v.categoryInstrumentsDecided = sent !== base;
+    // A drop is the rule's, not a decision (like D-k's).
+    v.categoryInstrumentsDecided = !v.categoryInstrumentsDropped && sent !== base;
+  }
+
+  /* What an approval for the instruments discounts (D-o): the instrument lines' charge before any category discount, less the lab's and the
+     manual discount on instrument time — `instrTime + instrAmount - discountAmt` of computeBookingBOM. For the stored booking it is read from
+     its saved lines and its saved percents, by the same arithmetic (each line as saved, the instrument-time discount rounded to cents). */
+  function approvedInstrumentCharge(time, other, groupPct, manualPct) {
+    const pct = (n) => Math.min(100, Math.max(0, Number(n) || 0));
+    const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
+    return cents(time) + cents(other) - cents(time * Math.min(100, pct(groupPct) + pct(manualPct)) / 100);
+  }
+  // True when the edit re-prices the booking (B12) and that charge would rise above the stored booking's, the approval kept.
+  function approvedChargeRises(v, cur) {
+    v.categoryInstruments = true;
+    if (!pricedInputsChanged(cur, v)) return false;
+    const bom = priceBooking(v);
+    const after = approvedInstrumentCharge(bom.instrTime, bom.instrAmount, bom.groupPct, bom.manualPct);
+    const s = cur.row;
+    let time = 0; let other = 0;
+    DB.rows('SELECT mi.line_cost AS line, i.cost_unit FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.meeting_id=?', [s.id])
+      .forEach((r) => { if (isTimeBilled(r)) time += Number(r.line) || 0; else other += Number(r.line) || 0; });
+    const before = approvedInstrumentCharge(time, other, s.group_discount_pct, s.discount_pct);
+    return after - before > 0.001;
   }
 
   // Worded here, in the dialog's voice, rather than by the schema's generic "must be at most 100"
@@ -569,6 +609,7 @@
     if (v.groupDiscount) h.admin('Only Admin Mode can revoke or re-apply a lab\'s group discount');
     if (v.categoryDiscount) h.admin('Only Admin Mode can revoke or re-apply a booking category\'s discount');
     if (v.categoryInstrumentsDecided) h.admin('Only Admin Mode can approve or withdraw the category discount on a booking\'s instruments');
+    if (v.categoryInstrumentsRaised) h.admin('Only Admin Mode can keep the category discount on a booking\'s instruments when their charge goes up');
     if (!cur) {
       if (v.manualPct !== 0) h.admin('Only Admin Mode can set a manual discount');
     } else if (v.manualPct !== (Number(cur.row.discount_pct) || 0)) {
@@ -1007,6 +1048,8 @@
       if (cur && cur.row.is_cancelled) return lockedQuote(cur, v, input.id, h.now());
       const bom = priceBooking(v);
       const out = breakdown(bom, v.groupOrg, v.category);
+      // D-o: the approval for the instruments was dropped by this edit because their charge went up and Admin Mode is off (what Save will do).
+      out.categoryInstrumentsDropped = v.categoryInstrumentsDropped === true;
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
       const frozen = !!cur && !pricedInputsChanged(cur, v);
       // The same refusal bookings.update makes when something else re-prices a booking that
@@ -1156,7 +1199,7 @@
       if (!v.date) h.fail('required', 'Date is required', 'date');
       checkValues(v, h, null, false);
       checkTimes(v, h);
-      derivePercents(v, input, null, h);
+      derivePercents(v, input, null, h, { gate: true });
       gateAdmin(v, h, null);
       // BK-19 / FB-29: before the repeat is even expanded, so every occurrence inherits it.
       if (DB.categoryPolicy(v.category).requires_staff && !v.staff.length) {
@@ -1218,7 +1261,7 @@
       // its times, instruments or staff are touched, and then the whole result must satisfy them.
       const parts = changedParts(cur, v);
       checkValues(v, h, cur, locked || !parts.instruments);
-      derivePercents(v, input, cur, h);
+      derivePercents(v, input, cur, h, { gate: true });
 
       const changed = pricedInputsChanged(cur, v);
       // B11: a cancelled booking is locked for money.

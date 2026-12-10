@@ -1299,8 +1299,16 @@ so an unrelated re-price never makes an old consult free. `bookings.price` retur
 `standingCategoryPct`; the dialog draws the "Category discount" line and Revoke / Apply (`bom-category-revoke` / `bom-category-apply`, shown in
 Admin Mode only). Reports (`computeProjectRows`: `gross`, `givenFree`; `computeBookingRows`: `gross`, `categoryDiscount`), the exports and
 Project Costs show the gross value and what was given free (stored amounts, under the money rule). Gross and given free are BEFORE overhead and tax (the headings say so).
-Q1 is answered (C5 and the DEFAULTs D-k to D-n in section 7 of `rulings.md`): without Admin Mode no sequence of create, category change and edit
-discounts an instrument line through the category (a test). The rulings and their DEFAULTs are section 7
+Q1 is answered (C5 and the DEFAULTs D-k to D-o in section 7 of `rulings.md`): without Admin Mode no sequence of create, category change and edit
+discounts an instrument line through the category (a test). **An approval covers the instruments' charge as it stood when Admin Mode approved or last
+kept it (D-o):** on an edit that re-prices an approved booking, `derivePercents` / `approvedChargeRises` in `js/commands-bookings.js` compare what the
+approval discounts (`instrTime + instrAmount - discountAmt`: the instrument lines less the lab's and the manual discount, at today's rates for the
+edit, from the saved lines and percents for the stored booking); if it RISES, Admin Mode keeps the approval as an `h.admin` decision ("Only Admin Mode
+can keep the category discount on a booking's instruments when their charge goes up"), and without Admin Mode the approval is DROPPED (stored 0,
+instruments charged in full; not refused, and a `true` sent again is then `admin-required`, not an echo). The same or a lower charge keeps it for
+anyone. `bookings.price` returns `categoryInstrumentsDropped` (the dialog's `data-category-approval-dropped` sentence) and the approval dialog shows the
+drop under Also Changes. So, from a booking an admin approved, no edit without Admin Mode discounts more instrument charge than was approved (a test).
+`categoryDiscount: 'revoke'` with `categoryDiscountInstruments: true` is `admin-required` first without Admin Mode, `invalid-value` with it. The rulings and their DEFAULTs are section 7
 of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20; a consult with a charged instrument,
 74.52 unapproved and 0 approved).
 

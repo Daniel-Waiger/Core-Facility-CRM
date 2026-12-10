@@ -717,6 +717,26 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await no();
       assert.equal((await answer(f, id2)).errors[0].code, 'declined');
       assert.equal((await rowOf('SELECT category_discount_instruments AS a FROM meetings WHERE id=1')).a, 1, 'denied: the approval stands');
+      // D-o: a longer booking raises the instruments' charge the approval covers. With the grant, keeping the approval is an Admin Mode decision.
+      const id3 = send(f, 'bookings.update', { id: 1, end: '12:00' });
+      await dialog();
+      let d3 = await view();
+      assert.equal(d3.adminLine, 'This change needs Admin Mode.');
+      assert.ok(d3.questions.some((x) => x.title === 'Admin Mode Decision' && /keep the category discount on a booking's instruments when their charge goes up/.test(x.text)), JSON.stringify(d3.questions));
+      await no();
+      assert.equal((await answer(f, id3)).errors[0].code, 'declined');
+      // Without Admin Mode the same request drops the approval: no Admin Mode line, and Also Changes says the approval goes.
+      await admin(false);
+      const id4 = send(f, 'bookings.update', { id: 1, end: '12:00' });
+      await dialog();
+      d3 = await view();
+      assert.equal(d3.adminLine, null);
+      const also4 = await page.evaluate(() => [...document.querySelectorAll('.modal-dim:last-of-type .modal [data-ar="also"] .ar-row')].map((r) => r.querySelector('.ar-val').textContent).join('\n'));
+      assert.match(also4, /Category Discount on Instruments/, also4);
+      await yes();
+      assert.equal((await answer(f, id4)).ok, true);
+      const after4 = await rowOf('SELECT category_discount_instruments AS a, total_cost AS t, end_time AS e FROM meetings WHERE id=1');
+      assert.deepEqual([after4.a, after4.e, after4.t > 0], [0, '12:00', true]);
     });
   });
 

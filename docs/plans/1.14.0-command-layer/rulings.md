@@ -1009,9 +1009,10 @@ C5 (OWNER, 2026-12-10, answering Q1 below) "instruments are always charged, no d
      the manual discount on them work as before. Admin Mode can approve the category discount on the instrument lines of ONE booking:
      `bookings.create` / `bookings.update` take `categoryDiscountInstruments: true | false` (`h.admin` whenever it differs from what the
      booking would otherwise hold, either way), stored as `meetings.category_discount_instruments` (1 = approved; 0 or NULL = not approved,
-     which is what every booking saved before reads as). It is a priced input (B12): an unrelated edit or a re-price never changes it, a
-     change of it re-prices the booking, B11 locks it on a cancelled booking and B17 still applies. The approved part is a percent of what
-     the lab's and the manual discount left of the instrument lines.
+     which is what every booking saved before reads as). It is a priced input (B12): an unrelated edit never changes it, a change of it
+     re-prices the booking, B11 locks it on a cancelled booking and B17 still applies. The approved part is a percent of what the lab's and
+     the manual discount left of the instrument lines. An approval covers that instrument charge as it stood when Admin Mode approved it
+     (or last kept it): a re-price that RAISES it drops the approval unless Admin Mode keeps it (D-o); one that keeps it or lowers it does not.
 C4 (OWNER) The Reports screen, the exports and the project's Project Costs card show the gross value and the category discount, so the value of
      facility time given free can be reported per lab and per project.
 
@@ -1046,6 +1047,25 @@ DEFAULT (the owner may reverse each):
       clicked; a change of category in the dialog forgets the click.
   D-n (C5) Reports, exports and Project Costs are unchanged in meaning: "Given free" and the Category Discount columns are the stored
       category discount amount, which is now usually staff time only (staff and instruments where an admin approved it).
+  D-o (C5, review of 8881463) An approval covers the instruments' charge AS IT STOOD when Admin Mode approved it or last kept it. The charge
+      compared is the one the approval discounts: instrument time plus per-unit amounts, less the lab's and the manual discount on instrument
+      time (`instrTime + instrAmount - discountAmt`), worked out for the edit at today's rates and, for the stored booking, from its saved lines
+      and saved percents. On an edit of a booking that holds an approval and would otherwise keep it (same category, no "revoke"), when the edit
+      re-prices the booking (B12) and that charge RISES (an instrument added, a longer booking with a time-billed instrument, a larger per-unit
+      amount, a lab with a smaller discount, a rate or tier rate that went up since it was saved):
+        - with Admin Mode the approval is kept, and keeping it is an Admin Mode decision (`h.admin`: the assistant's request is marked as
+          needing Admin Mode and the person is asked "Only Admin Mode can keep the category discount on a booking's instruments when their
+          charge goes up");
+        - without Admin Mode it is DROPPED (stored 0) and the instruments are charged in full. The edit is not refused, so a person without
+          Admin Mode can still lengthen a booking; dropping only ever raises the total, so B17 (lowering a started booking's total needs
+          Admin Mode) has nothing to say, and B11 already locks a cancelled booking's money. Sending `categoryDiscountInstruments: true`
+          again without Admin Mode on such an edit is NOT an echo (D-m): it is `admin-required`, nothing written. The booking dialog sends
+          the value only after Include / Exclude Instruments, which are drawn in Admin Mode only, so it never sends that echo.
+      An edit that leaves that charge as it is or lowers it keeps the approval for anyone, and the approval then covers the lower charge (a
+      later rise is measured from it). `bookings.price` gives the same answer as Save (`categoryInstrumentsDropped`), and the booking dialog
+      says, under the instruments' line, that the approval no longer applies because the instrument charge went up. The approval dialog shows
+      the drop under Also Changes, as it shows D-k's. Without Admin Mode no edit or sequence of edits discounts more instrument charge than an
+      admin approved (a test).
   D-f "Same as assisted session" (`follow_assisted`, training only) links the staff percent and not the default discount.
   D-g `categories.update` checks a percent's range (0-100) only when it changes, so a policy stored by an older version stays editable; it
       refuses `followAssisted: true` for any category but training. The Settings card saves every changed row in ONE command,
@@ -1067,6 +1087,7 @@ Q1 ANSWERED BY THE OWNER (2026-12-10): "instruments are always charged, no disco
   The question was: without Admin Mode anyone may pick a booking's category, and as first built the category's default discount covered
   instrument time too, so an 8-hour instrument booking at 180 an hour made as a "consult" totalled 0 while a manual discount of any size
   needed Admin Mode. The owner chose option (b) in this form: the default covers staff lines only, and the instrument lines of a booking are
-  discounted by the category only when Admin Mode approves it for that booking. Built as C5 with the DEFAULTs D-k to D-n above; pinned by
+  discounted by the category only when Admin Mode approves it for that booking. Built as C5 with the DEFAULTs D-k to D-o above; pinned by
   "THE OWNER'S RULING ON Q1" in test/unit/commands-category-discount.test.js (without Admin Mode no sequence of create, category change and
-  edit discounts an instrument line through the category).
+  edit discounts an instrument line through the category, and, from a booking an admin approved, none discounts more instrument charge than
+  was approved).
