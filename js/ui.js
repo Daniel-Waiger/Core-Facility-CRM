@@ -786,14 +786,20 @@
           apply ONLY to the time-billed instrument cost, never to staff time or to per-unit/
           per-weight instrument costs.
        4b. The booking category's discount (owner's issue #71: a consult is free but shows what the
-          facility's time is worth) comes AFTER the lab and manual discounts and applies to every
-          line: staff time, time-billed and per-unit instruments alike. It is a percent of what is
-          left once the lab and manual discounts are taken off:
-            categoryDiscountAmt = (subtotal - lab and manual discount) x categoryPct / 100
-          so at 100 percent nothing is left, and the overhead and the tax below are worked out on
-          nothing, which makes the whole booking 0. At 0 percent (every booking before this
-          existed, every category without a default discount, and a booking where an admin
-          revoked it) it takes nothing off and every figure is exactly what it was.
+          facility's time is worth) comes AFTER the lab and manual discounts. The owner's ruling on
+          Q1 (2026-12-10): "instruments are always charged, no discount, unless an admin approves
+          it." So it is taken off the STAFF lines only, unless Admin Mode approved it for this
+          booking's instruments too (categoryInstruments):
+            staff part      = staff total x categoryPct / 100
+            instrument part = (instrument time + per-unit instruments - lab and manual discount)
+                              x categoryPct / 100, and only when categoryInstruments is true (else 0)
+            categoryDiscountAmt = staff part + instrument part
+          (the lab and manual discounts only ever touch instrument time, so the staff part is a
+          plain percent of the staff lines.) A consult with staff only, at 100 percent, leaves
+          nothing, and the overhead and the tax below are worked out on nothing, so it totals 0;
+          an instrument on it is charged in full, with overhead and tax on it, unless approved.
+          At 0 percent (every booking before this existed, every category without a default
+          discount, and a booking where an admin revoked it) it takes nothing off.
        5. What's left after the discount then has ONE overhead percentage added on top of it — the
           lab/group's assigned pricing tier when it has one, or (no tier assigned) the legacy
           Internal+External overhead sum, resolved by the CALLER via DB.resolveOverheadForOrg
@@ -841,7 +847,7 @@
   // 100 to get this factor, but computeBookingBOM must never trust its inputs.
   function clampFactor(n) { return Math.min(1, Math.max(0, Number(n) || 0)); }
 
-  function computeBookingBOM({ start, end, instruments, staff, groupPct, manualPct, rates, staffPctFactor, categoryPct }) {
+  function computeBookingBOM({ start, end, instruments, staff, groupPct, manualPct, rates, staffPctFactor, categoryPct, categoryInstruments }) {
     const bookingHours = hoursBetween(start, end);
     // Item 8 (second review): overheadPct was floored at 0 but never capped — a corrupted/mistyped
     // overhead rate above 100% silently inflated every "before tax" figure with no ceiling. Capped
@@ -883,8 +889,12 @@
     const subtotal = instrTime + instrAmount + staffTotal;
     const discPct = Math.min(100, safeGroupPct + safeManualPct);
     const discountAmt = instrTime * (discPct / 100);
-    // 4b above: the category discount, on everything the lab and manual discounts left.
-    const categoryDiscountAmt = (subtotal - discountAmt) * (safeCategoryPct / 100);
+    // 4b above: the category discount, on the staff lines, and on what the lab and manual discounts left of the instrument lines
+    // only when an admin approved that for this booking. The two parts are rounded so that they add up to the stored amount.
+    const instrApproved = categoryInstruments === true;
+    const staffPart = staffTotal * (safeCategoryPct / 100);
+    const instrPart = instrApproved ? (instrTime + instrAmount - discountAmt) * (safeCategoryPct / 100) : 0;
+    const categoryDiscountAmt = staffPart + instrPart;
     const afterDiscount = subtotal - discountAmt - categoryDiscountAmt;
     const overheadAmt = afterDiscount * (overheadPct / 100);
     const beforeTax = afterDiscount + overheadAmt;
@@ -896,6 +906,8 @@
       instrTime: round2(instrTime), instrAmount: round2(instrAmount), staffTotal: round2(staffTotal), subtotal: round2(subtotal),
       groupPct: safeGroupPct, manualPct: safeManualPct, discPct, discountAmt: round2(discountAmt),
       categoryPct: safeCategoryPct, categoryDiscountAmt: round2(categoryDiscountAmt), afterDiscount: round2(afterDiscount),
+      categoryInstruments: instrApproved, categoryStaffDiscountAmt: round2(staffPart),
+      categoryInstrumentDiscountAmt: round2(round2(categoryDiscountAmt) - round2(staffPart)),
       overheadPct, overheadAmt: round2(overheadAmt), beforeTax: round2(beforeTax), taxPct, taxAmt: round2(taxAmt), total: round2(total), staffPctFactor: pctFactor
     };
   }
@@ -904,7 +916,7 @@
      stays put unless a PRICED input actually changed). Pure and DOM-free on purpose — the real
      bookingEditSave in app.js reads its two DOM-bound snapshots and hands them here, so this exact
      decision is what test/unit exercises without needing a modal. `before`/`after` are plain
-     {start, end, manualPct, groupPct, categoryPct, category, groupOrg, instruments:[{id,amount}], staff:[{id,start,end}]}
+     {start, end, manualPct, groupPct, categoryPct, categoryInstruments, category, groupOrg, instruments:[{id,amount}], staff:[{id,start,end}]}
      objects; instrument/staff order never matters (both signatures sort by id first). */
   function instrumentsPriceSig(list) {
     return (list || []).slice().sort((a, b) => a.id - b.id)
@@ -921,6 +933,7 @@
     if (round2(before.manualPct) !== round2(after.manualPct)) return true;
     if (round2(before.groupPct) !== round2(after.groupPct)) return true;
     if (round2(before.categoryPct) !== round2(after.categoryPct)) return true;
+    if (!!before.categoryInstruments !== !!after.categoryInstruments) return true;
     if ((before.category || '') !== (after.category || '')) return true;
     if ((before.groupOrg || '') !== (after.groupOrg || '')) return true;
     if (instrumentsPriceSig(before.instruments) !== instrumentsPriceSig(after.instruments)) return true;

@@ -1,9 +1,11 @@
 /* commands-category-discount.test.js — a booking category's default discount (issue #71).
  *
- * A consult is free but shows what the facility's time is worth: the category's default discount is taken off every line of a booking
- * (staff time and instruments, after the lab's and the manual discount), overhead and tax follow it, and the percent is saved with the
- * booking like the group discount (B4's pattern): an edit keeps it unless the category changes, Admin Mode can revoke or re-apply it on
- * one booking (`categoryDiscount`). Rulings: docs/plans/1.14.0-command-layer/rulings.md §7.
+ * A consult is free but shows what the facility's time is worth: the category's default discount is taken off the STAFF lines of a
+ * booking, overhead and tax follow it, and the percent is saved with the booking like the group discount (B4's pattern): an edit keeps it
+ * unless the category changes, Admin Mode can revoke or re-apply it on one booking (`categoryDiscount`). The owner's ruling on Q1
+ * (2026-12-10): "instruments are always charged, no discount, unless an admin approves it." Instrument lines are charged in full unless
+ * Admin Mode approves the category discount on one booking's instruments (`categoryDiscountInstruments`), which is then taken off what the
+ * lab's and the manual discount left of them. Rulings: docs/plans/1.14.0-command-layer/rulings.md §7.
  *
  * The two acceptance figures of the issue are pinned exactly: a 20-minute consult with one staff member at 100 an hour prices as staff
  * 100, category discount -100, overhead 0, tax 0, total 0; revoked, the same booking is 124.20 (15 percent overhead, 8 percent tax).
@@ -80,21 +82,38 @@ describe('the money rule (UI.computeBookingBOM)', () => {
     const bom = UI.computeBookingBOM({ start: '09:00', end: '09:20', instruments: [], staff: [{ rate: 100 }], groupPct: 0, manualPct: 0, rates: { overheadPct: 15, taxPct: 8 }, staffPctFactor: 1, categoryPct: 0 });
     assert.deepEqual([bom.subtotal, bom.categoryDiscountAmt, bom.overheadAmt, bom.beforeTax, bom.taxAmt, bom.total], [100, 0, 15, 115, 9.2, 124.2]);
   });
-  test('it comes after the lab and manual discounts and takes its percent of what they left, on every line', () => {
+  const mixed = {
+    start: '09:00', end: '11:00', instruments: [{ cost: 180, cost_unit: 'time' }, { cost: 15, cost_unit: 'sample', amount: 4 }], staff: [{ rate: 100 }],
+    groupPct: 10, manualPct: 5, rates: { overheadPct: 15, taxPct: 8 }, staffPctFactor: 1, categoryPct: 50
+  };
+  test('the owner\'s ruling on Q1: it is taken off the staff lines only; the instruments are charged in full', () => {
     // 2 h of a 180/h instrument (360), 4 samples at 15 (60), 2 staff hours at 100 (200): 620. Lab 10 + manual 5 = 15 percent of the
-    // instrument TIME only = 54. Category 50 percent of 620 - 54 = 283. Left 283, overhead 15 percent 42.45, tax 8 percent of 325.45 = 26.036.
-    const bom = UI.computeBookingBOM({
-      start: '09:00', end: '11:00', instruments: [{ cost: 180, cost_unit: 'time' }, { cost: 15, cost_unit: 'sample', amount: 4 }], staff: [{ rate: 100 }],
-      groupPct: 10, manualPct: 5, rates: { overheadPct: 15, taxPct: 8 }, staffPctFactor: 1, categoryPct: 50
-    });
-    assert.deepEqual([bom.subtotal, bom.discountAmt, bom.categoryDiscountAmt, bom.afterDiscount, bom.overheadAmt, bom.beforeTax, bom.total], [620, 54, 283, 283, 42.45, 325.45, 351.49]);
+    // instrument TIME only = 54. Category 50 percent of the staff lines (200) = 100. Left 620 - 54 - 100 = 466, overhead 15 percent 69.90,
+    // tax 8 percent of 535.90 = 42.872.
+    const bom = UI.computeBookingBOM(mixed);
+    assert.deepEqual([bom.subtotal, bom.discountAmt, bom.categoryStaffDiscountAmt, bom.categoryInstrumentDiscountAmt, bom.categoryDiscountAmt, bom.afterDiscount, bom.overheadAmt, bom.beforeTax, bom.total],
+      [620, 54, 100, 0, 100, 466, 69.9, 535.9, 578.77]);
+    assert.equal(bom.categoryInstruments, false);
+    // Only the boolean true approves it: anything else is no approval.
+    assert.equal(UI.computeBookingBOM(Object.assign({}, mixed, { categoryInstruments: 'yes' })).total, 578.77);
+    assert.equal(UI.computeBookingBOM(Object.assign({}, mixed, { categoryInstruments: 1 })).total, 578.77);
+  });
+  test('with an admin\'s approval it covers the instruments too, after the lab and manual discounts, taking its percent of what they left', () => {
+    // Staff part 50 percent of 200 = 100; instrument part 50 percent of (360 + 60 - 54) = 183; together 283 = 50 percent of 620 - 54.
+    // Left 283, overhead 15 percent 42.45, tax 8 percent of 325.45 = 26.036.
+    const bom = UI.computeBookingBOM(Object.assign({}, mixed, { categoryInstruments: true }));
+    assert.deepEqual([bom.subtotal, bom.discountAmt, bom.categoryStaffDiscountAmt, bom.categoryInstrumentDiscountAmt, bom.categoryDiscountAmt, bom.afterDiscount, bom.overheadAmt, bom.beforeTax, bom.total],
+      [620, 54, 100, 183, 283, 283, 42.45, 325.45, 351.49]);
+    assert.equal(bom.categoryInstruments, true);
   });
   test('left out (every caller that predates it), a percent over 100 or a negative one is 0..100', () => {
     const base = { start: '09:00', end: '11:00', instruments: [{ cost: 150, cost_unit: 'time' }], staff: [{ rate: 95 }], groupPct: 5, manualPct: 0, rates: { overheadPct: 15, taxPct: 8 }, staffPctFactor: 1 };
     const none = UI.computeBookingBOM(base);
     assert.deepEqual([none.subtotal, none.beforeTax, none.total, none.categoryPct, none.categoryDiscountAmt], [490, 546.25, 589.95, 0, 0], 'the regression triple is untouched');
-    assert.equal(UI.computeBookingBOM(Object.assign({ categoryPct: 250 }, base)).total, 0);
-    assert.equal(UI.computeBookingBOM(Object.assign({ categoryPct: -20 }, base)).total, 589.95);
+    // 250 is 100: the whole staff line (190) is taken off, the instrument (300, less the lab's 15) is charged in full: 285 + 15 percent + 8 percent.
+    assert.equal(UI.computeBookingBOM(Object.assign({ categoryPct: 250 }, base)).total, 353.97);
+    assert.equal(UI.computeBookingBOM(Object.assign({ categoryPct: 250, categoryInstruments: true }, base)).total, 0);
+    assert.equal(UI.computeBookingBOM(Object.assign({ categoryPct: -20, categoryInstruments: true }, base)).total, 589.95);
   });
 });
 
@@ -172,17 +191,26 @@ describe('bookings.price, bookings.create and bookings.update', () => {
     assert.deepEqual([meeting(id).category_discount_pct, meeting(id).total_cost], [0, 124.2]);
   });
 
-  test('the discount applies to instrument lines too, after the lab discount', () => {
+  test('the discount covers the staff lines; the instruments only with an admin\'s approval, after the lab discount', () => {
     assert.ok(run('categories.update', { category: 'sync', defaultDiscountPct: 50 }, ADMIN).ok);
-    const res = run('bookings.create', {
+    const imaging = (extra) => Object.assign({
       title: 'Imaging', date: FUTURE, start: '09:00', end: '11:00', groupOrg: 'Bio Lab', category: 'sync',
       instruments: [{ id: ids.scope }, { id: ids.prep, amount: 4 }], staff: [{ id: ids.sam }]
-    });
+    }, extra || {});
+    const res = run('bookings.create', imaging());
     assert.ok(res.ok, JSON.stringify(res));
-    // 360 + 60 + 200 = 620; lab 10 percent of the instrument time 360 = 36; category 50 percent of 584 = 292; overhead 15 percent of 292 = 43.8 (Bio Lab
-    // has no tier, so the legacy 15 percent); tax 8 percent of 335.8 = 26.864.
-    const m = meeting(res.id);
-    assert.deepEqual([m.subtotal, m.category_discount_amt, m.total_before_tax, m.total_cost], [620, 292, 335.8, 362.66]);
+    // 360 + 60 + 200 = 620; lab 10 percent of the instrument time 360 = 36; category 50 percent of the staff 200 = 100; left 484; overhead 15
+    // percent 72.6 (Bio Lab has no tier, so the legacy 15 percent); tax 8 percent of 556.6 = 44.528.
+    let m = meeting(res.id);
+    assert.deepEqual([m.subtotal, m.category_discount_amt, m.category_discount_instruments, m.total_before_tax, m.total_cost], [620, 100, 0, 556.6, 601.13]);
+    assert.equal(res.data.categoryInstruments, false);
+    // Approved in Admin Mode: category 50 percent of the staff 200 and of the instruments' 420 - 36 = 384, so 100 + 192 = 292; overhead 15
+    // percent of 292 = 43.8; tax 8 percent of 335.8 = 26.864.
+    const ok = run('bookings.create', imaging({ start: '13:00', end: '15:00', categoryDiscountInstruments: true }), ADMIN);
+    assert.ok(ok.ok, JSON.stringify(ok));
+    m = meeting(ok.id);
+    assert.deepEqual([m.subtotal, m.category_discount_amt, m.category_discount_instruments, m.total_before_tax, m.total_cost], [620, 292, 1, 335.8, 362.66]);
+    assert.equal(ok.data.categoryInstruments, true);
   });
 
   test('a booking saved before the category discount existed keeps its total, and a re-price adds no discount it never had', () => {
@@ -305,21 +333,181 @@ describe('categories.updateAll (the Settings card\'s save): all or nothing', () 
   });
 });
 
-describe('OPEN QUESTION FOR THE OWNER (rulings.md section 7, Q1): the category discount covers instrument time, and the category is anyone\'s choice', () => {
-  test('as built: without Admin Mode, an 8-hour instrument booking made in a 100 percent category totals 0', () => {
-    // This pins the behaviour AS BUILT, which follows the issue's text ("apply to staff lines and instrument lines") and leaves the
-    // category a free choice. The owner may instead choose (b): without Admin Mode the default covers staff lines only, or a discounted
-    // category on a booking with a charged instrument needs Admin Mode. If so, this test changes with that ruling.
-    const res = run('bookings.create', { title: 'Long scope run', date: FUTURE, start: '08:00', end: '16:00', groupOrg: 'Plain Lab', category: 'consult', instruments: [{ id: ids.scope }] }, { admin: false });
-    assert.equal(res.ok, true, JSON.stringify(res));
+describe('THE OWNER\'S RULING ON Q1 (rulings.md section 7, 2026-12-10): "instruments are always charged, no discount, unless an admin approves it."', () => {
+  const scopeRun = (extra) => Object.assign({ title: 'Long scope run', date: FUTURE, start: '08:00', end: '16:00', groupOrg: 'Plain Lab', category: 'consult', instruments: [{ id: ids.scope }] }, extra || {});
+  const NOT_ADMIN = { admin: false };
+  const APPROVAL_REFUSED = 'Only Admin Mode can approve or withdraw the category discount on a booking\'s instruments';
+
+  test('acceptance 3: a consult with a staff member and a charged instrument, not approved: staff discounted, instrument charged in full with overhead and tax', () => {
+    // 20 minutes: staff 100 (the one-hour floor), instrument 180 x 1/3 = 60; subtotal 160. Category 100 percent of the staff 100. Left 60,
+    // overhead 15 percent 9, before tax 69, tax 8 percent 5.52, total 74.52.
+    const q = run('bookings.price', consult({ instruments: [{ id: ids.scope }] }));
+    assert.ok(q.ok, JSON.stringify(q));
+    const d = q.data;
+    assert.deepEqual([d.subtotal, d.categoryPct, d.categoryStaffDiscountAmt, d.categoryInstrumentDiscountAmt, d.categoryDiscountAmt, d.overheadAmt, d.beforeTax, d.taxAmt, d.total, d.categoryInstruments],
+      [160, 100, 100, 0, 100, 9, 69, 5.52, 74.52, false]);
+    const res = run('bookings.create', consult({ instruments: [{ id: ids.scope }] }));
+    assert.ok(res.ok, JSON.stringify(res));
     const m = meeting(res.id);
-    assert.deepEqual([m.subtotal, m.category_discount_pct, m.category_discount_amt, m.total_cost], [1440, 100, 1440, 0]);
-    // The same booking in a category with no discount bills 8 h x 180 with overhead and tax.
-    const paid = run('bookings.create', { title: 'Long scope run 2', date: '2026-07-02', start: '08:00', end: '16:00', groupOrg: 'Plain Lab', category: 'sync', instruments: [{ id: ids.scope }] }, { admin: false });
+    assert.deepEqual([m.subtotal, m.category_discount_pct, m.category_discount_amt, m.category_discount_instruments, m.total_before_tax, m.total_cost], [160, 100, 100, 0, 69, 74.52]);
+  });
+
+  test('acceptance 4: the same consult with an admin\'s approval totals 0, and the price check says what the approval takes off the instruments', () => {
+    const q = run('bookings.price', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN);
+    assert.deepEqual([q.data.categoryStaffDiscountAmt, q.data.categoryInstrumentDiscountAmt, q.data.categoryDiscountAmt, q.data.total, q.data.categoryInstruments], [100, 60, 160, 0, true]);
+    const res = run('bookings.create', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN);
+    assert.ok(res.ok, JSON.stringify(res));
+    const m = meeting(res.id);
+    assert.deepEqual([m.subtotal, m.category_discount_amt, m.category_discount_instruments, m.total_cost], [160, 160, 1, 0]);
+    // Approved on an existing booking (an edit), the same.
+    const id = run('bookings.create', consult({ start: '11:00', end: '11:20', instruments: [{ id: ids.scope }] })).id;
+    assert.equal(meeting(id).total_cost, 74.52);
+    const up = run('bookings.update', { id, categoryDiscountInstruments: true }, ADMIN);
+    assert.ok(up.ok, JSON.stringify(up));
+    assert.deepEqual([up.data.repriced, up.data.categoryInstruments, meeting(id).category_discount_instruments, meeting(id).total_cost], [true, true, 1, 0]);
+  });
+
+  test('without Admin Mode no sequence of create, category change and edit discounts an instrument line through the category', () => {
+    // An 8-hour instrument booking made in a 100 percent category: the instrument is charged in full, 8 h x 180 with overhead and tax.
+    const res = run('bookings.create', scopeRun(), NOT_ADMIN);
+    assert.equal(res.ok, true, JSON.stringify(res));
+    const id = res.id;
+    assert.deepEqual([meeting(id).subtotal, meeting(id).category_discount_pct, meeting(id).category_discount_amt, meeting(id).total_cost], [1440, 100, 0, 1788.48]);
+    // The same booking in a category with no discount bills exactly the same.
+    const paid = run('bookings.create', scopeRun({ title: 'Long scope run 2', date: '2026-07-02', category: 'sync' }), NOT_ADMIN);
     assert.equal(meeting(paid.id).total_cost, 1788.48);
-    // And a booking that has not started can be moved INTO the category without Admin Mode (B17 guards only a started booking).
-    const moved = run('bookings.update', { id: paid.id, category: 'consult' }, { admin: false });
-    assert.equal(moved.ok, true, JSON.stringify(moved));
-    assert.equal(meeting(paid.id).total_cost, 0);
+    // Moved into the category, back out, and in again; its times and instrument changed; a staff member added: never an instrument discount.
+    const steps = [
+      { id: paid.id, category: 'consult' },
+      { id: paid.id, category: 'sync' },
+      { id: paid.id, category: 'consult', end: '15:00' },
+      { id: paid.id, instruments: [{ id: ids.scope }, { id: ids.prep, amount: 3 }] },
+      { id: paid.id, staff: [{ id: ids.sam }] },
+      { id, title: 'Renamed', end: '17:00' }
+    ];
+    for (const step of steps) {
+      const r = run('bookings.update', step, NOT_ADMIN);
+      assert.equal(r.ok, true, JSON.stringify([step, r]));
+      for (const m of [meeting(id), meeting(paid.id)]) {
+        assert.equal(Number(m.category_discount_instruments) || 0, 0, JSON.stringify(step));
+        // Whatever the category takes off is the staff part only: no more than the staff lines.
+        const staff = DB.row('SELECT COALESCE(SUM(line_cost), 0) AS s FROM meeting_staff WHERE meeting_id=?', [m.id]).s;
+        assert.ok((Number(m.category_discount_amt) || 0) <= staff + 1e-9, JSON.stringify([step, m.category_discount_amt, staff]));
+      }
+    }
+    // 7 h x 180 = 1260, 3 samples at 15 = 45, staff 7 h at 100 = 700 discounted in full: 1305 + 15 percent + 8 percent.
+    assert.deepEqual([meeting(paid.id).subtotal, meeting(paid.id).category_discount_amt, meeting(paid.id).total_cost], [2005, 700, 1620.81]);
+    assert.equal(meeting(id).total_cost, 2012.04); // 9 h x 180 = 1620 + 15 percent + 8 percent
+  });
+
+  test('sending the approval without Admin Mode is admin-required, on create and update, either way, and nothing is written', () => {
+    const before = DB.row('SELECT COUNT(*) AS c FROM meetings').c;
+    const cr = run('bookings.create', scopeRun({ categoryDiscountInstruments: true }), NOT_ADMIN);
+    assert.deepEqual(cr.errors, [{ code: 'admin-required', message: APPROVAL_REFUSED }]);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM meetings').c, before);
+    const id = run('bookings.create', scopeRun()).id;
+    const approved = run('bookings.create', scopeRun({ date: '2026-07-03', categoryDiscountInstruments: true }), ADMIN).id;
+    const snap = () => JSON.stringify([meeting(id), meeting(approved), DB.rows('SELECT * FROM meeting_instruments ORDER BY rowid')]);
+    const was = snap();
+    const logs = DB.row('SELECT COUNT(*) AS c FROM change_log').c;
+    for (const [target, value] of [[id, true], [approved, false]]) {
+      const r = run('bookings.update', { id: target, categoryDiscountInstruments: value }, NOT_ADMIN);
+      assert.deepEqual(r.errors, [{ code: 'admin-required', message: APPROVAL_REFUSED }]);
+      // The same with the category or a discount changed too, and as a dry run.
+      assert.equal(run('bookings.update', { id: target, title: 'x', categoryDiscountInstruments: value }, { admin: false, dryRun: true }).errors[0].code, 'admin-required');
+    }
+    // A category change with the approval sent again is a new approval: Admin Mode.
+    assert.equal(run('bookings.update', { id: approved, category: 'sync', categoryDiscountInstruments: true }, NOT_ADMIN).errors[0].code, 'admin-required');
+    assert.equal(snap(), was);
+    assert.equal(DB.row('SELECT COUNT(*) AS c FROM change_log').c, logs);
+    // Sending what the booking already holds is no decision (an echo): no Admin Mode needed, nothing changes.
+    assert.ok(run('bookings.update', { id, title: 'Echo', categoryDiscountInstruments: false }, NOT_ADMIN).ok);
+    assert.ok(run('bookings.update', { id: approved, title: 'Echo 2', categoryDiscountInstruments: true }, NOT_ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(approved).category_discount_instruments, meeting(approved).total_cost], [0, 1, 0]);
+  });
+
+  test('an approval is kept like the booking\'s other priced inputs: an unrelated edit and a re-price by anyone keep it; the policy moving does not touch it', () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    assert.ok(run('categories.update', { category: 'consult', defaultDiscountPct: 50 }, ADMIN).ok);
+    const r1 = run('bookings.update', { id, title: 'Renamed' }, NOT_ADMIN);
+    assert.deepEqual([r1.data.repriced, meeting(id).category_discount_instruments, meeting(id).total_cost], [false, 1, 0]);
+    // A change of time re-prices: the booking keeps its own percent (100) and its approval, so it stays free.
+    assert.ok(run('bookings.update', { id, end: '10:00' }, NOT_ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_pct, meeting(id).category_discount_instruments, meeting(id).total_cost], [100, 1, 0]);
+  });
+
+  test('DEFAULT: a change of category drops the approval (it was for the old category\'s discount), unless the same Admin Mode request sets it again', () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    assert.ok(run('categories.update', { category: 'sync', defaultDiscountPct: 100 }, ADMIN).ok);
+    const r = run('bookings.update', { id, category: 'sync' }, NOT_ADMIN);
+    assert.ok(r.ok, JSON.stringify(r));
+    assert.deepEqual([r.data.categoryInstruments, meeting(id).category_discount_instruments, meeting(id).total_cost], [false, 0, 74.52]);
+    // Back to consult: still not approved.
+    assert.ok(run('bookings.update', { id, category: 'consult' }, NOT_ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).total_cost], [0, 74.52]);
+    // In Admin Mode, a change of category with the approval sent in the same request keeps the instruments discounted.
+    assert.ok(run('bookings.update', { id, category: 'sync', categoryDiscountInstruments: true }, ADMIN).ok);
+    assert.deepEqual([meeting(id).category, meeting(id).category_discount_instruments, meeting(id).total_cost], ['sync', 1, 0]);
+  });
+
+  test('DEFAULT: "revoke" removes the whole category discount, the approval with it; sending both is refused; "apply" does not bring the approval back', () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    const both = run('bookings.update', { id, categoryDiscount: 'revoke', categoryDiscountInstruments: true }, ADMIN);
+    assert.deepEqual(both.errors, [{ code: 'invalid-value', message: 'A revoked category discount cannot cover the instruments: leave out the approval, or do not revoke', field: 'categoryDiscountInstruments' }]);
+    assert.equal(meeting(id).category_discount_instruments, 1);
+    assert.ok(run('bookings.update', { id, categoryDiscount: 'revoke' }, ADMIN).ok);
+    // 160 + 15 percent + 8 percent.
+    assert.deepEqual([meeting(id).category_discount_pct, meeting(id).category_discount_instruments, meeting(id).total_cost], [0, 0, 198.72]);
+    assert.ok(run('bookings.update', { id, categoryDiscount: 'apply' }, ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_pct, meeting(id).category_discount_instruments, meeting(id).total_cost], [100, 0, 74.52]);
+  });
+
+  test('B11: a cancelled booking\'s approval is locked with the rest of its money', () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }] })).id;
+    assert.ok(run('bookings.cancel', { id }, { confirmed: ['cancel'] }).ok);
+    const before = JSON.stringify(meeting(id));
+    const res = run('bookings.update', { id, categoryDiscountInstruments: true }, ADMIN);
+    assert.equal(res.errors[0].code, 'cancelled-locked');
+    assert.equal(JSON.stringify(meeting(id)), before);
+    assert.equal(run('bookings.price', { id, categoryDiscountInstruments: true }, ADMIN).data.wouldBeRefused, true);
+  });
+
+  test('B17: approving the instruments of a booking that has started lowers its total, which is Admin Mode anyway', () => {
+    const id = run('bookings.create', consult({ date: PAST, instruments: [{ id: ids.scope }] })).id;
+    assert.equal(run('bookings.update', { id, categoryDiscountInstruments: true }).errors[0].code, 'admin-required');
+    assert.ok(run('bookings.update', { id, categoryDiscountInstruments: true }, ADMIN).ok);
+    assert.equal(meeting(id).total_cost, 0);
+  });
+
+  test('a booking saved before the ruling reads as not approved, and a re-price does not approve it', () => {
+    // An older shape: the column was never written (NULL), the consult's instrument discounted by the category as 1.20.0 drafts priced it.
+    DB.run(`INSERT INTO meetings (title, date, start_time, end_time, group_org, category, subtotal, total_before_tax, total_cost, category_staff_pct, category_discount_pct, category_discount_amt, category_discount_instruments)
+            VALUES ('Old consult', ?, '09:00', '09:20', 'Plain Lab', 'consult', 160, 0, 0, 100, 100, 160, NULL)`, [FUTURE]);
+    const id = DB.row('SELECT last_insert_rowid() AS id').id;
+    DB.run('INSERT INTO meeting_staff (meeting_id, person_id, start_time, end_time, line_cost) VALUES (?,?,?,?,?)', [id, ids.sam, '', '', 100]);
+    DB.run('INSERT INTO meeting_instruments (meeting_id, instrument_id, amount, line_cost) VALUES (?,?,?,?)', [id, ids.scope, 0, 60]);
+    // An unrelated edit keeps everything as stored, NULL included.
+    assert.ok(run('bookings.update', { id, title: 'Old consult, renamed' }).ok);
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).total_cost], [null, 0]);
+    // A re-price charges the instrument (the booking holds no approval) and leaves the column as it was.
+    assert.ok(run('bookings.update', { id, end: '09:40' }, ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).category_discount_amt, meeting(id).total_cost], [null, 100, 149.04]);
+  });
+
+  test('the assistant: without the Admin Mode grant the approval is refused at once; with it the change waits for a person and is then done', async () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }] })).id;
+    const before = JSON.stringify(meeting(id));
+    const refused = await Commands.runExternal('bookings.update', { id, categoryDiscountInstruments: true }, { now: NOW }, { approve: async () => true });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.errors[0].code, 'admin-required');
+    assert.equal(JSON.stringify(meeting(id)), before);
+    const dry = await Commands.runExternal('bookings.update', { id, categoryDiscountInstruments: true }, { now: NOW, dryRun: true }, { admin: true, approve: async () => true });
+    assert.ok(dry.ok && dry.dryRun, JSON.stringify(dry));
+    assert.equal(Commands.forPerson(dry).needsAdmin, true, 'the approval dialog says "This change needs Admin Mode."');
+    assert.equal(dry.data.categoryInstruments, true, 'the boolean reaches the assistant as a boolean');
+    assert.equal(JSON.stringify(meeting(id)), before);
+    const done = await Commands.runExternal('bookings.update', { id, categoryDiscountInstruments: true }, { now: NOW }, { admin: true, approve: async () => true });
+    assert.ok(done.ok, JSON.stringify(done));
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).total_cost], [1, 0]);
   });
 });

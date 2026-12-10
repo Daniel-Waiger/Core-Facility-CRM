@@ -187,7 +187,9 @@ const SIDE_EFFECTS = [
   ['lists.add', { name: 'service-unit', value: 'DAY' }],           // a built-in the facility hid is shown again, not added twice
   ['categories.update', { category: 'consult', defaultDiscountPct: 100, staffPct: 40 }],   // issue #71: a category's billing policy
   ['bookings.update', { id: 1, categoryDiscount: 'revoke' }],      // issue #71: the category discount taken off one booking
-  ['bookings.update', { id: 1, categoryDiscount: 'apply' }]
+  ['bookings.update', { id: 1, categoryDiscount: 'apply' }],
+  ['bookings.update', { id: 1, categoryDiscountInstruments: true }],   // the owner's ruling on Q1: the category discount approved on the instruments
+  ['bookings.update', { id: 1, category: 'sync', end: '10:30' }]       // a change of category (the approval, when there is one, is dropped)
 ];
 
 module.exports = { SEED, REQUEST, EXTRAS, TABLE, SIDE_SETUP, SIDE_EFFECTS, DAY };

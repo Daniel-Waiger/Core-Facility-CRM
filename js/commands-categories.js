@@ -6,8 +6,9 @@
  * A booking category (sync, consult, assisted session, training, or one the facility added) carries a billing policy, one row of
  * category_policies: what percent of a staff member's rate it bills (`staff_pct`), whether it needs a facility staff member
  * (`requires_staff`), whether training follows the assisted session's staff percent (`follow_assisted`), and, since issue #71, the
- * category's default discount (`default_discount_pct`): the percent taken off every line of a booking in that category, staff time
- * included, after the lab's and the manual discount (a consult is free but shows what the facility's time is worth). Until #71 the
+ * category's default discount (`default_discount_pct`): the percent taken off the STAFF lines of a booking in that category (a consult is
+ * free but shows what the facility's time is worth). The owner's ruling on Q1 (rulings.md section 7): instruments are always charged,
+ * unless Admin Mode approves the discount on one booking's instruments too (bookings.* `categoryDiscountInstruments`). Until #71 the
  * Settings card wrote the table directly; now the card and the assistant both go through `categories.update`, so its rules are written
  * once. A booking keeps the discount it was saved with (js/commands-bookings.js, derivePercents): changing a policy here changes
  * new bookings and bookings re-priced after a change of category, never a saved total.
@@ -40,7 +41,7 @@
   Commands.define({
     name: 'categories.get',
     title: 'Get Category Billing',
-    description: 'The billing policy of every booking category (the categories of lists.get "booking-category"), or of one when `category` is sent: `staffPct`, the percent of a facility staff member\'s hourly rate the category bills (`billedStaffPct` is the percent actually billed: training can follow the assisted session\'s percent, `followAssisted`); `requiresStaff`, whether a booking in it needs a facility staff member; and `defaultDiscountPct`, the category\'s default discount, which a new booking in that category gets on every line (staff time and instruments, after the lab\'s and the manual discount; overhead and tax follow it, so 100 means the booking is free while still showing what it is worth). A booking keeps the discount it was saved with; an admin can revoke it on one booking (bookings.update `categoryDiscount`). Change a policy with categories.update.',
+    description: 'The billing policy of every booking category (the categories of lists.get "booking-category"), or of one when `category` is sent: `staffPct`, the percent of a facility staff member\'s hourly rate the category bills (`billedStaffPct` is the percent actually billed: training can follow the assisted session\'s percent, `followAssisted`); `requiresStaff`, whether a booking in it needs a facility staff member; and `defaultDiscountPct`, the category\'s default discount, which a new booking in that category gets on its staff time (overhead and tax follow it, so 100 makes a staff-only booking free while still showing what it is worth). Instruments are charged in full: the discount covers a booking\'s instruments only when an admin approves that for the one booking (bookings.update `categoryDiscountInstruments`). A booking keeps the discount it was saved with; an admin can revoke it on one booking (bookings.update `categoryDiscount`). Change a policy with categories.update.',
     readOnly: true,
     input: {
       type: 'object',
@@ -69,7 +70,7 @@
     staffPct: { type: 'number', description: 'Percent of a facility staff member\'s hourly rate this category bills, 0-100.' },
     requiresStaff: { type: 'boolean', description: 'True when a booking in this category needs a facility staff member.' },
     followAssisted: { type: 'boolean', description: 'Training only: true to bill staff time at the assisted session\'s percent instead of its own.' },
-    defaultDiscountPct: { type: 'number', description: 'The category\'s default discount percent, 0-100, taken off every line of a new booking in it (after the lab\'s and the manual discount).' }
+    defaultDiscountPct: { type: 'number', description: 'The category\'s default discount percent, 0-100, taken off the staff time of a new booking in it (instruments are charged in full unless an admin approves the discount for one booking\'s instruments).' }
   };
 
   // Every rule of one category's change, written once: checks the change and returns what would be stored, writing nothing. `prefix`
@@ -103,7 +104,7 @@
   Commands.define({
     name: 'categories.update',
     title: 'Edit Category Billing',
-    description: 'Change one booking category\'s billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member\'s hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session\'s staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on every line, staff time and instruments alike; 100 makes it free while it still shows what it is worth). Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.',
+    description: 'Change one booking category\'s billing policy. Send the category and only what changes: `staffPct` (0-100, the percent of a facility staff member\'s hourly rate the category bills), `requiresStaff` (a booking in it needs a facility staff member), `followAssisted` (training only: bill at the assisted session\'s staff percent) and `defaultDiscountPct` (0-100, the discount a new booking in the category gets on its staff time; 100 makes a staff-only booking free while it still shows what it is worth). Instruments are charged in full: the discount covers a booking\'s instruments only when an admin approves that for the one booking. Applies to new bookings and to a booking that is re-priced after its category changes; a saved booking keeps the discount and the total it was saved with. See categories.get for the current policy. Needs Admin Mode.',
     input: { type: 'object', properties: POLICY_PROPERTIES, required: ['category'] },
     run(input, h) {
       h.admin('Only Admin Mode can change category billing');

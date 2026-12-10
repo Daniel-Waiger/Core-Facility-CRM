@@ -1785,7 +1785,7 @@
           </div>`}
         </div>
       </div>
-      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. Given Free is the category discount the bookings were saved with (a free consult's whole value), counted under the same rule; it is measured before overhead and tax, while Total Cost is after both, so Total Cost plus Given Free is not a booking's undiscounted price. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
+      <div class="faint small mt-8">Bookings/hours exclude cancelled bookings; Total Cost follows the same retained-charge rule as the cards above. Given Free is the category discount the bookings were saved with (a free consult's staff time, and instruments only where Admin Mode approved it for a booking), counted under the same rule; it is measured before overhead and tax, while Total Cost is after both, so Total Cost plus Given Free is not a booking's undiscounted price. A booking with no project is grouped as "Facility-wide"; a booking with no lab/group on file is omitted from the By Lab/Group table.</div>
     </div>
 
     <div class="card mb-16">

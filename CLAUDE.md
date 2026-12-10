@@ -470,8 +470,8 @@ Principal Investigator: the PI is the project's PI field, and the team entry wit
   caller must not be able to store a line break no dialog could.
 - `h.admin(message)` — mandatory as the FIRST line of every facility-side command (see "Admin
   Mode is the permission level") and for a billing decision inside an open one (a manual discount
-  that differs from the stored one, revoking or re-applying a lab's discount, and the booking
-  rule B17). Refuses `admin-required`. A command never reads browser storage.
+  that differs from the stored one, revoking or re-applying a lab's or a category's discount, approving or
+  withdrawing the category discount on a booking's instruments, and the booking rule B17). Refuses `admin-required`. A command never reads browser storage.
 - `h.vocab(category, value, …)` / `h.oneOf(value, list, …)` — a value from a managed list or a
   fixed list, with the record's own stored value always allowed (so a legacy value survives an
   edit of something else). `Other` is the list's "add a new term" escape, never storable.
@@ -823,7 +823,7 @@ are a courtesy to it.
   person allows it (`SAYS['admin-required']`).
 - **What it can then request**: every command in `Commands.list({ assistant: true })`. The gated ones (`people.*`,
   `instruments.*`, `training.*`, `grants.*`, `serviceEntries.*`, `categories.update`, `projects.create|archive|restore|duplicate`) and
-  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount or a category's (`categoryDiscount`),
+  the billing decisions inside open commands (a manual discount, revoking or re-applying a lab's discount or a category's (`categoryDiscount`), approving the category discount on a booking's instruments (`categoryDiscountInstruments`),
   waiving a started booking's charge through `billing`, B17 moves, lowering a started booking's total). What
   stays closed is everything that is not a command (Settings, Restore Backup, Clear All Data, list terms,
   renames, files) and `security.flags`, which `runExternal` answers as an unknown command even by name.
@@ -1280,9 +1280,18 @@ always drops and after-start always keeps; that was only the factory default.)
 
 `category_policies.default_discount_pct` (0-100, Settings Category Billing card, which saves every changed row in ONE command, `categories.updateAll` (internal, Admin Mode,
 all or nothing, each row a `categories.update` step); the assistant uses `categories.update`. Only a database this version CREATES seeds consult
-at 100: an upgraded one, an old backup and a database without the table get 0, and Clear All Data does not touch the policies) is applied by `UI.computeBookingBOM` as its own step AFTER the lab and manual discount: `categoryDiscountAmt =
-(subtotal - lab/manual discount) * categoryPct / 100`, on every line (staff, time and per-unit instruments), then overhead and tax on what is
-left, so a 100 percent consult totals 0. The booking stores the percent and the amount (`meetings.category_discount_pct`,
+at 100: an upgraded one, an old backup and a database without the table get 0, and Clear All Data does not touch the policies) is applied by `UI.computeBookingBOM` as its own step AFTER the lab and manual discount.
+**The owner's ruling on Q1 (2026-12-10): "instruments are always charged, no discount, unless an admin approves it."** So it covers the STAFF lines
+only: `categoryStaffDiscountAmt = staffTotal * categoryPct / 100`, plus, only when Admin Mode approved it for this booking (`categoryInstruments`, the
+boolean `true` alone), `(instrTime + instrAmount - lab/manual discount) * categoryPct / 100` (`categoryInstrumentDiscountAmt`); `categoryDiscountAmt`
+is their sum, then overhead and tax on what is left, so a staff-only 100 percent consult totals 0 and an instrument on it is charged in full. The
+approval is `bookings.create` / `bookings.update` `categoryDiscountInstruments` (boolean), stored as `meetings.category_discount_instruments` (1 approved,
+0 or NULL not), `h.admin` whenever it differs from what the booking would otherwise hold (`derivePercents`: nothing on a create, the stored value on
+an edit, but DROPPED by a change of category and by `categoryDiscount: 'revoke'`, which together with `true` is `invalid-value`); an echo of the stored
+value is no decision. It is a priced input (`priceSnapshot`, `UI.bookingPricedInputsChanged`), so B11 locks it and B17 applies; the dialog sends it
+only after Include / Exclude Instruments (`bom-category-instruments-include` / `-exclude`, in `ADMIN_ACTS`, drawn in Admin Mode only) and forgets the
+click on a change of category. `bookings.price` returns `categoryInstruments`, `categoryStaffDiscountAmt`, `categoryInstrumentDiscountAmt`; the approval
+dialog reads it with an `EDITS` bool column. The booking stores the percent and the amount (`meetings.category_discount_pct`,
 `category_discount_amt`; NULL on a booking saved before, read as 0) and keeps them like its other priced inputs (B12): `derivePercents` in
 `js/commands-bookings.js` takes the category's default on create and when the category changes, 0 for `categoryDiscount: 'revoke'`, the
 default for `'apply'` (both `h.admin`, the `groupDiscount` pattern; B11 locks them on a cancelled booking), and the stored percent otherwise,
@@ -1290,9 +1299,10 @@ so an unrelated re-price never makes an old consult free. `bookings.price` retur
 `standingCategoryPct`; the dialog draws the "Category discount" line and Revoke / Apply (`bom-category-revoke` / `bom-category-apply`, shown in
 Admin Mode only). Reports (`computeProjectRows`: `gross`, `givenFree`; `computeBookingRows`: `gross`, `categoryDiscount`), the exports and
 Project Costs show the gross value and what was given free (stored amounts, under the money rule). Gross and given free are BEFORE overhead and tax (the headings say so).
-Open question Q1 for the owner (section 7 of `rulings.md`, pinned as built by a test): without Admin Mode anyone can pick a discounted category
-for an instrument booking and its instrument time is discounted too. The rulings and their DEFAULTs are section 7
-of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20).
+Q1 is answered (C5 and the DEFAULTs D-k to D-n in section 7 of `rulings.md`): without Admin Mode no sequence of create, category change and edit
+discounts an instrument line through the category (a test). The rulings and their DEFAULTs are section 7
+of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20; a consult with a charged instrument,
+74.52 unapproved and 0 approved).
 
 ### Booking shapes an older version stored: the lab, the times and an overlap (1.16.1)
 

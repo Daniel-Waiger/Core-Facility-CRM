@@ -1469,6 +1469,9 @@
     'vocab-add': 'add a new list term', 'list-add': 'add a new list term', 'lists-add': 'add a term to a list',
     'restore': 'restore a backup', 'clear-data': 'clear all data', 'reset-demo-sandbox': 'reset the demo sandbox',
     'clear-security-flags': 'clear the security flags', 'keep-tag': 'keep a one-off tag in the list',
+    // The owner's ruling on Q1: the category discount covers a booking's instruments only when Admin Mode approves it for that booking.
+    'bom-category-instruments-include': 'approve the category discount on the instruments of a booking',
+    'bom-category-instruments-exclude': 'withdraw the category discount on the instruments of a booking',
     // Turning a switch OFF (assistant-off, assistant-contacts-off, assistant-admin-off) is open to everyone; only turning it on is gated.
     // The connection card is a Settings card like the others (ruling A1): turning the connection on, saving its port and code, and making or
     // copying the code need Admin Mode. Showing the code is checked in its own handler (hiding it again is never refused).
@@ -1766,6 +1769,8 @@
       case 'bom-group-apply': return handleGroupReapply(el.closest('.modal'), el.closest('.modal')._bomIds);
       case 'bom-category-revoke': return handleCategoryDiscount(el.closest('.modal'), el.closest('.modal')._bomIds, 'revoke');
       case 'bom-category-apply': return handleCategoryDiscount(el.closest('.modal'), el.closest('.modal')._bomIds, 'apply');
+      case 'bom-category-instruments-include': return handleCategoryInstruments(el.closest('.modal'), (el.closest('.modal') || {})._bomIds, true);
+      case 'bom-category-instruments-exclude': return handleCategoryInstruments(el.closest('.modal'), (el.closest('.modal') || {})._bomIds, false);
       case 'category-rename': return renameCategoryFromSettings(el.dataset.category);
       case 'category-remove': return removeCategoryFromSettings(el.dataset.category);
 
@@ -3552,7 +3557,19 @@
   // without it). A charge that is justified is explained in the booking's note, so the toast says so.
   function handleCategoryDiscount(m, ids, how) {
     m._bom.categoryDiscount = how;
+    // Revoke removes the whole category discount, the approval for the instruments with it (the command refuses the two together).
+    if (how === 'revoke') delete m._bom.categoryInstruments;
     UI.toast(how === 'revoke' ? 'Category discount removed for this booking. Say why in the booking\u2019s notes.' : 'Category discount applied to this booking');
+    recomputeBomTotals(m, ids);
+  }
+
+  // The owner's ruling on Q1 (2026-12-10): "instruments are always charged, no discount, unless an admin approves it." Include / Exclude
+  // Instruments approves or withdraws the category discount on this booking's instrument lines. Saved as categoryDiscountInstruments
+  // (bookings.create/update, Admin Mode: the command refuses without it; the two acts are in ADMIN_ACTS).
+  function handleCategoryInstruments(m, ids, include) {
+    if (!m || !m._bom) return;
+    m._bom.categoryInstruments = include;
+    UI.toast(include ? 'Category discount approved on this booking\u2019s instruments' : 'This booking\u2019s instruments are charged in full');
     recomputeBomTotals(m, ids);
   }
 
@@ -3672,7 +3689,7 @@
       d.staffLines.forEach((l) => set(cell('staff', 'bom-line', l.id), fmtMoney(l.line)));
       if (summaryEl) {
         summaryEl.innerHTML = row('Subtotal', fmtMoney(d.subtotal)) +
-          (d.categoryPct ? row(`Category discount (${esc(String(d.categoryPct))}%)`, '−' + fmtMoney(d.categoryDiscountAmt)) : '') +
+          (d.categoryPct ? row(`Category discount (${esc(String(d.categoryPct))}%${d.categoryInstruments ? ', staff time and instruments' : ''})`, '−' + fmtMoney(d.categoryDiscountAmt)) : '') +
           row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
           totalRow(d.total) + `<div class="faint small mt-8">${ic('archive')} ${esc(res.message)}.</div>`;
       }
@@ -3730,16 +3747,39 @@
     }
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
     const categoryName = categoryEl && categoryEl.value ? UI.visibleText(categoryEl.value, { edges: true }) : '';
-    const categoryRow = (amount) => (d.categoryPct > 0 || categoryControl
+    /* The owner's ruling on Q1: the category discount covers the STAFF lines; the instruments are charged in full unless Admin Mode
+       approved it for this booking (`categoryInstruments`). So when the booking has a charged instrument the line says it is on staff
+       time, and a second line says what happens to the instruments, with Include / Exclude Instruments for Admin Mode. Every figure is
+       bookings.price's: the staff part and the instrument part add up to the category discount the save stores. */
+    const instrCharge = (Number(d.instrTime) || 0) + (Number(d.instrAmount) || 0);
+    const splitShown = d.categoryPct > 0 && (instrCharge > 0 || d.categoryInstruments);
+    let instrControl = '';
+    if (adminOn && d.categoryPct > 0 && (instrCharge > 0 || d.categoryInstruments)) {
+      instrControl = d.categoryInstruments
+        ? `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-category-instruments-exclude" data-tooltip="Charge this booking's instruments in full">Exclude Instruments</button>`
+        : `<button type="button" class="btn btn-ghost btn-xs" data-act="bom-category-instruments-include" data-tooltip="Approve the category discount on this booking's instruments too">Include Instruments</button>`;
+    }
+    // `whole`: the amount is the booking's whole saved category discount (a kept price), not the staff part alone.
+    const categoryRow = (amount, whole) => (d.categoryPct > 0 || categoryControl
       ? `<div class="row" id="${p}-bom-category-discount" style="justify-content:space-between;gap:8px">
-        <span class="faint small">Category discount (${categoryName ? esc(categoryName) + ', ' : ''}${esc(String(d.categoryPct))}%)</span>
+        <span class="faint small">Category discount${splitShown ? (whole && d.categoryInstruments ? ' on staff time and instruments' : ' on staff time') : ''} (${categoryName ? esc(categoryName) + ', ' : ''}${esc(String(d.categoryPct))}%)</span>
         <span class="row" style="gap:8px;align-items:center">${categoryControl}${amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
+      </div>`
+      : '');
+    // The instruments' line: approved (what it takes off them) or charged in full (and who can approve it).
+    const instrumentsRow = (amount) => (splitShown
+      ? `<div class="row" id="${p}-bom-category-instruments" style="justify-content:space-between;gap:8px">
+        <span class="faint small">${d.categoryInstruments
+          ? 'Category discount on instruments (approved in Admin Mode)'
+          : 'Instruments charged in full: the category discount covers staff time only' + (adminOn ? '' : ' (only Admin Mode can approve it for instruments)')}</span>
+        <span class="row" style="gap:8px;align-items:center">${instrControl}${d.categoryInstruments && amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
       </div>`
       : '');
 
     if (keepsOther) {
       summaryEl.innerHTML =
-        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) + categoryRow(d.saved.categoryDiscountAmt != null ? d.saved.categoryDiscountAmt : null) +
+        row('Subtotal', fmtMoney(d.saved.subtotal)) + groupRow(null) + categoryRow(d.saved.categoryDiscountAmt != null ? d.saved.categoryDiscountAmt : null, true) +
+        instrumentsRow(null) +
         row('Before tax', fmtMoney(d.saved.totalBeforeTax), { strong: true }) +
         totalRow(d.saved.total) +
         `<div class="faint small mt-8">${ic('check')} ${esc(res.message)}: nothing that affects the price has changed, so it keeps the total it was saved with. Changing its times, instruments, staff, lab, category or a discount re-prices it at today's rates.</div>`;
@@ -3756,7 +3796,8 @@
       row('Subtotal', fmtMoney(d.subtotal)) +
       groupRow(d.groupDiscountAmt) +
       (d.manualPct ? row(`Manual discount (${d.manualPct}%)`, '−' + fmtMoney(d.manualDiscountAmt)) : '') +
-      categoryRow(d.categoryDiscountAmt) +
+      categoryRow(splitShown ? d.categoryStaffDiscountAmt : d.categoryDiscountAmt) +
+      instrumentsRow(d.categoryInstrumentDiscountAmt) +
       row(overheadLabel, '+' + fmtMoney(d.overheadAmt)) +
       row('Before tax', fmtMoney(d.beforeTax), { strong: true }) +
       row(`Tax (${d.taxPct}%)`, '+' + fmtMoney(d.taxAmt)) +
@@ -3843,7 +3884,8 @@
     // Category decides the staff billing percent and whether staff are required.
     const categoryEl = ids.category ? m.querySelector('#' + ids.category) : null;
     // A Revoke / Apply pressed for the previous category's discount no longer applies (as for the lab): the new category brings its own.
-    if (categoryEl) categoryEl.addEventListener('change', () => { delete m._bom.categoryDiscount; recalc(); recalcConflicts(); });
+    // A change of category drops a Revoke / Apply and an approval for the instruments: both were for the category the booking had.
+    if (categoryEl) categoryEl.addEventListener('change', () => { delete m._bom.categoryDiscount; delete m._bom.categoryInstruments; recalc(); recalcConflicts(); });
     // What is typed is what is priced — and what a save sends. An out-of-range value is refused
     // by the command (shown in place of the totals) rather than quietly clamped here.
     const discEl = m.querySelector('#' + ids.prefix + '-discount');
@@ -3986,6 +4028,8 @@
       });
       if (m._bom.groupDiscount) input.groupDiscount = m._bom.groupDiscount;
       if (m._bom.categoryDiscount) input.categoryDiscount = m._bom.categoryDiscount;
+      // Sent only when the person clicked Include / Exclude Instruments (never echoed: the command keeps what the booking holds).
+      if (typeof m._bom.categoryInstruments === 'boolean') input.categoryDiscountInstruments = m._bom.categoryInstruments;
       const disc = el('discount');
       if (disc && Number(disc.value) !== Number(disc.defaultValue)) input.manualDiscountPct = Number(disc.value);
     }

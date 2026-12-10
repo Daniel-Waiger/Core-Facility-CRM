@@ -3,7 +3,8 @@
  * The rules and the figures are proven in test/unit/commands-category-discount.test.js. What only a browser shows: the New and Edit
  * Booking dialogs paint the category discount as its own line of the Cost & Time Breakdown (from bookings.price) and the total the save
  * stores; Revoke and Apply are offered in Admin Mode only and hand the command `categoryDiscount`; the Settings Category Billing card
- * saves a category's Default Discount % through categories.update (logged as a change by the person), refuses a value outside 0-100
+ * saves a category's Default Discount % through categories.update. The owner's ruling on Q1: a consult's instrument is charged in full, the
+ * dialog says so, and Include / Exclude Instruments (Admin Mode only) hands the command `categoryDiscountInstruments`; it (logged as a change by the person), refuses a value outside 0-100
  * with the field marked and nothing stored, and is disabled without Admin Mode; and the project's Project Costs card shows the value
  * given free.
  */
@@ -38,7 +39,9 @@ describe('Category default discount (issue #71) in the booking dialogs and the S
       const staff = lastId();
       DB.run("INSERT INTO projects (code, title, status) VALUES ('CAT-1','Cat Spec Project','Active')");
       const project = lastId();
-      return { staff, project };
+      DB.run("INSERT INTO instruments (name, status, cost, cost_unit) VALUES ('Cat Scope','Available',180,'time')");
+      const scope = lastId();
+      return { staff, project, scope };
     });
   });
 
@@ -145,6 +148,71 @@ describe('Category default discount (issue #71) in the booking dialogs and the S
     assert.equal(await lastToast(), 'Booking updated');
     const kept = await page.evaluate((id) => DB.row('SELECT category_discount_pct, total_cost FROM meetings WHERE id=?', [id]), m.id);
     assert.deepEqual([kept.category_discount_pct, kept.total_cost], [100, 0]);
+  });
+
+  test('the owner\'s ruling on Q1: a consult\'s instrument is charged in full, and the dialog says so; without Admin Mode there is no Include Instruments', async () => {
+    await openNewFromCalendar();
+    await fillConsult('Spec Consult With Scope', 43);
+    await pick('inst', F.scope);
+    await page.waitForTimeout(150);
+    const summary = await text(`${T} #bk-bom-summary`);
+    assert.match(summary, new RegExp(`Category discount on staff time \\(consult, 100%\\)\\s*−${(await money(100)).replace(/[$.]/g, '\\$&')}`));
+    assert.match(await text(`${T} #bk-bom-category-instruments`), /^Instruments charged in full: the category discount covers staff time only \(only Admin Mode can approve it for instruments\)$/);
+    assert.equal(await page.$(`${T} [data-act="bom-category-instruments-include"]`), null, 'no Include Instruments without Admin Mode');
+    const shown = await text(`${T} #bk-bom-total`);
+    assert.notEqual(shown, await money(0));
+    await save('bk');
+    const m = await meetingByTitle('Spec Consult With Scope');
+    assert.deepEqual([m.category_discount_amt, m.category_discount_instruments], [100, 0]);
+    assert.equal(await money(m.total_cost), shown, 'the dialog showed the total the save stored');
+    // A control switched back on from the page does nothing without Admin Mode.
+    await openEdit(m.id);
+    await page.evaluate(() => { document.querySelector('.modal-dim:last-child #bke-bom-summary').insertAdjacentHTML('beforeend', '<button id="spec-inc" data-act="bom-category-instruments-include"></button>'); document.getElementById('spec-inc').click(); });
+    assert.match(await lastToast(), /^Turn on Admin Mode \(the switch in the top bar\) to approve the category discount on the instruments of a booking\.$/);
+    await save('bke');
+    assert.equal((await meetingByTitle('Spec Consult With Scope')).category_discount_instruments, 0);
+  });
+
+  test('Admin Mode: Include Instruments discounts the instruments too and the save stores the approval; Exclude takes it back; a change of category forgets the click', async () => {
+    await admin(true);
+    await openNewFromCalendar();
+    await fillConsult('Spec Approved Consult', 44);
+    await pick('inst', F.scope);
+    await page.waitForTimeout(150);
+    await page.click(`${T} [data-act="bom-category-instruments-include"]`);
+    assert.equal(await lastToast(), 'Category discount approved on this booking’s instruments');
+    await page.waitForTimeout(150);
+    assert.match(await text(`${T} #bk-bom-category-instruments`), new RegExp(`^Category discount on instruments \\(approved in Admin Mode\\)\\s*Exclude Instruments\\s*−${(await money(60)).replace(/[$.]/g, '\\$&')}$`));
+    assert.equal(await text(`${T} #bk-bom-total`), await money(0));
+    await save('bk');
+    const m = await meetingByTitle('Spec Approved Consult');
+    assert.deepEqual([m.category_discount_amt, m.category_discount_instruments, m.total_cost], [160, 1, 0]);
+    const log = await page.evaluate((id) => DB.row("SELECT input FROM change_log WHERE command='bookings.create' AND entity_id=? ORDER BY id DESC LIMIT 1", [id]), m.id);
+    assert.equal(JSON.parse(log.input).categoryDiscountInstruments, true);
+
+    // Edit: Exclude Instruments, then save: the instrument is charged in full again.
+    await page.evaluate(() => UI.closeAllModals());
+    await openEdit(m.id);
+    await page.click(`${T} [data-act="bom-category-instruments-exclude"]`);
+    await page.waitForTimeout(150);
+    const shown = await text(`${T} #bke-bom-total`);
+    assert.notEqual(shown, await money(0));
+    await save('bke');
+    let after = await meetingByTitle('Spec Approved Consult');
+    assert.deepEqual([after.category_discount_instruments, await money(after.total_cost)], [0, shown]);
+
+    // Include clicked, then the category changed: the click is forgotten (an approval is for the category it was given in).
+    await page.evaluate(() => UI.closeAllModals());
+    await openEdit(m.id);
+    await page.click(`${T} [data-act="bom-category-instruments-include"]`);
+    await page.waitForTimeout(100);
+    await page.selectOption(`${T} #bke-category`, 'sync');
+    await page.waitForTimeout(150);
+    await save('bke');
+    after = await meetingByTitle('Spec Approved Consult');
+    assert.deepEqual([after.category, after.category_discount_instruments], ['sync', 0]);
+    const log2 = await page.evaluate((id) => DB.row("SELECT input FROM change_log WHERE command='bookings.update' AND entity_id=? ORDER BY id DESC LIMIT 1", [id]), m.id);
+    assert.equal('categoryDiscountInstruments' in JSON.parse(log2.input), false);
   });
 
   test('Project Costs shows the value given free and a Category Discount column', async () => {

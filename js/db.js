@@ -141,6 +141,7 @@
     category_staff_pct REAL,
     category_discount_pct REAL,
     category_discount_amt REAL,
+    category_discount_instruments INTEGER DEFAULT 0,
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
@@ -792,6 +793,9 @@
     try { db.exec('ALTER TABLE category_policies ADD COLUMN default_discount_pct REAL DEFAULT 0'); } catch (_) {}
     try { db.exec('ALTER TABLE meetings ADD COLUMN category_discount_pct REAL'); } catch (_) {}
     try { db.exec('ALTER TABLE meetings ADD COLUMN category_discount_amt REAL'); } catch (_) {}
+    // The owner's ruling on Q1 (2026-12-10): the category discount covers the staff lines only unless Admin Mode approved it for this booking's
+    // instruments too. 1 = approved; 0 (every booking saved before, which the default gives) = not approved.
+    try { db.exec('ALTER TABLE meetings ADD COLUMN category_discount_instruments INTEGER DEFAULT 0'); } catch (_) {}
     // --- #71 end ---
   }
 
@@ -3164,7 +3168,8 @@
     // seedSampleData never does, which is exactly why its cost regression triple stays valid.
     const catPolicy = categoryPolicy(category);
     const staffPctFactor = (Number(catPolicy.staff_pct) || 0) / 100;
-    // Issue #71: the category's default discount, exactly as bookings.create applies it (a consult in the demo is free).
+    // Issue #71: the category's default discount, exactly as bookings.create applies it: on the staff lines only (the owner's ruling on Q1;
+    // no seeded booking has an admin's approval for its instruments), so a staff-only consult in the demo is free.
     const categoryPct = catPolicy.default_discount_pct || 0;
     const bom = global.UI.computeBookingBOM({ start, end, instruments: instrumentsForCalc, staff: staffForCalc, groupPct, manualPct: 0, rates, staffPctFactor, categoryPct });
 
@@ -3175,15 +3180,15 @@
     const isCancelled = !!(cancelled && cancelled.cancelled !== false);
     run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, note, actions,
           discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost,
-          is_cancelled, cancelled_at, billing_retained, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
+          is_cancelled, cancelled_at, billing_retained, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt, category_discount_instruments)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [
       projectId, grantId, title, date, start, end, attendees, note, actions,
       0, groupOrg, groupPct, bom.subtotal, bom.beforeTax, bom.total,
       isCancelled ? 1 : 0,
       // Full timestamp, not a calendar day — toISOString() is the right tool here (see CLAUDE.md).
       isCancelled ? new Date().toISOString() : '',
       isCancelled && cancelled.retained ? 1 : 0,
-      category, resolvedOverhead.tierId, resolvedOverhead.tierOverheadPct, catPolicy.staff_pct, bom.categoryPct, bom.categoryDiscountAmt
+      category, resolvedOverhead.tierId, resolvedOverhead.tierOverheadPct, catPolicy.staff_pct, bom.categoryPct, bom.categoryDiscountAmt, 0
     ]);
     const inserted = row('SELECT last_insert_rowid() as id');
     const mid = inserted ? inserted.id : null;

@@ -884,7 +884,9 @@
         // "apply" or "revoke" is not a number: what is stored beside it is the percent this booking was saved with.
         groupDiscount: col('group_discount_pct', 'groupPct'),
         // The same for the booking category's discount (issue #71): the percent this booking was saved with.
-        categoryDiscount: col('category_discount_pct', 'categoryPct')
+        categoryDiscount: col('category_discount_pct', 'categoryPct'),
+        // The owner's ruling on Q1: whether Admin Mode approved the category discount on this booking's instruments (Yes / No, as stored).
+        categoryDiscountInstruments: col('category_discount_instruments', 'bool')
       },
       lists: {
         attendeeIds: idList('SELECT person_id AS id FROM meeting_people WHERE meeting_id = ?', 'people'),
@@ -1414,12 +1416,13 @@
     billing_retained: 'Charge Kept', group_org: 'Lab', group_discount_pct: 'Group Discount', discount_pct: 'Manual Discount',
     tier_id: 'Pricing Tier', tier_overhead_pct: 'Tier Overhead', category_staff_pct: 'Category Staff Share', total_cost: 'Total',
     category_discount_pct: 'Category Discount', category_discount_amt: 'Category Discount Amount', default_discount_pct: 'Default Discount',
+    category_discount_instruments: 'Category Discount on Instruments',
     total_before_tax: 'Total Before Tax', acknowledges_facility: 'Acknowledges the Facility', rate_unit: 'Rate Unit', cost_unit: 'Cost Unit',
     min_duration_mins: 'Minimum Minutes', max_duration_mins: 'Maximum Minutes', min_gap_mins: 'Minimum Gap Minutes', min_notice_hours: 'Minimum Notice Hours',
     staff_pct: 'Staff Share', requires_staff: 'Needs Staff', follow_assisted: 'Follows Assisted', one_off: 'One-Off', overhead_pct: 'Overhead', qty: 'Quantity',
     pi: 'Principal Investigator'
   };
-  const BOOLEAN_COLUMN = /^(?:is_.+|billing_retained|acknowledges_facility|requires_staff|follow_assisted|one_off)$/;
+  const BOOLEAN_COLUMN = /^(?:is_.+|billing_retained|acknowledges_facility|requires_staff|follow_assisted|one_off|category_discount_instruments)$/;
   const PERCENT_COLUMN = /_pct$/;
   const titleCase = (s) => String(s).split('_').filter(Boolean).map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(' ');
   // A column that points at a record is called by what it points at: `trainer_id` is Trainer.

@@ -266,6 +266,40 @@ describe('bookings.update: a lab stored with a trailing space keeps its spelling
   });
 });
 
+describe('bookings.update: the category discount\'s approval for the instruments (the owner\'s ruling on Q1) in a shape no version wrote stays as stored', () => {
+  // The column is 1 (approved) or 0 / NULL (not). A value that is neither (2, text) reads as NOT approved, and an edit that does not re-price
+  // writes it back exactly as stored; an edit that does re-price writes 0, and only an approval sent in Admin Mode writes 1.
+  let id;
+  beforeEach(() => {
+    id = ok('bookings.create', { title: 'Old', date: '2027-03-01', start: '10:00', end: '12:00', instruments: [{ id: ids.scopeA }], category: 'consult' }).id;
+  });
+  for (const stored of [2, 'yes', null]) {
+    test(`a stored ${JSON.stringify(stored)}: an unrelated edit, by a person and by the assistant, keeps it and the price; a re-price reads it as not approved`, async () => {
+      DB.run('UPDATE meetings SET category_discount_instruments=?, total_cost=777 WHERE id=?', [stored, id]);
+      const res = ok('bookings.update', { id, title: 'Renamed' }, { actor: 'ui', admin: false });
+      assert.equal(res.data.repriced, false);
+      assert.deepEqual([row('meetings', id).category_discount_instruments, row('meetings', id).total_cost], [stored, 777]);
+      const a = await Commands.runExternal('bookings.update', { id, title: 'By assistant' }, { now: NOW }, { admin: false, approve: async () => true });
+      assert.equal(a.ok, true, JSON.stringify(a));
+      assert.deepEqual([row('meetings', id).category_discount_instruments, row('meetings', id).total_cost], [stored, 777]);
+      // Sending "not approved" is what it already reads as: no decision, no Admin Mode.
+      ok('bookings.update', { id, title: 'Echo', categoryDiscountInstruments: false }, { actor: 'ui', admin: false });
+      // A re-price charges the instrument in full.
+      ok('bookings.update', { id, end: '11:00' }, { actor: 'ui', admin: false });
+      const m = row('meetings', id);
+      assert.equal(m.category_discount_amt, 0);
+      assert.ok(m.total_cost > 0);
+      assert.equal(m.category_discount_instruments, stored === null ? null : 0);
+    });
+  }
+  test('a cancelled booking that holds an approval keeps it through an edit of its title', () => {
+    DB.run('UPDATE meetings SET category_discount_instruments=1 WHERE id=?', [id]);
+    ok('bookings.cancel', { id }, { confirmed: ['cancel'] });
+    ok('bookings.update', { id, title: 'Cancelled, renamed', categoryDiscountInstruments: true }, { actor: 'ui', admin: false });
+    assert.equal(row('meetings', id).category_discount_instruments, 1);
+  });
+});
+
 describe('projects.update: an old record is editable', () => {
   test('an end before the start, an unlisted status, flag and modality, a blank priority, and a grant and PI that no longer exist are sent back; nothing else moves', () => {
     const id = insert(`INSERT INTO projects (title, code, status, priority, pi_id, grant_id, modality, funding, sample, flags, start_date, end_date, tags, notes)

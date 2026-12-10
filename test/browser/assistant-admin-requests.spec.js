@@ -680,6 +680,44 @@ describe('the assistant and Admin Mode (ruling A2)', { skip }, () => {
       await no();
       assert.equal((await answer(f, id)).errors[0].code, 'declined');
     });
+
+    test('the owner\'s ruling on Q1: approving the category discount on a booking\'s instruments is refused without the grant; with it the dialog shows the decision, Now beside Will Be, and the total', async () => {
+      const f = await make({});
+      await connect(f);
+      await reseed();
+      // Meeting 1 is a consult with an instrument billed by time (09:00-10:00 on Seed Scope at 100 an hour). Price it first, so it has a charge.
+      // (It was saved before the category discount existed, so it is given the consult's percent first: on its staff time, of which it has none.)
+      await seedMore("UPDATE category_policies SET default_discount_pct=100 WHERE category='consult'; UPDATE meetings SET category_discount_pct=100 WHERE id=1");
+      assert.equal((await page.evaluate(() => Commands.run('bookings.update', { id: 1, end: '10:30' }, { actor: 'ui', admin: false }))).ok, true);
+      const before = await rowOf('SELECT category_discount_instruments AS a, total_cost AS t FROM meetings WHERE id=1');
+      assert.ok(before.t > 0, 'the instrument is charged in full');
+      // Without the grant: refused at once, with no dialog and nothing written.
+      const refused = await ask(f, 'bookings.update', { id: 1, categoryDiscountInstruments: true });
+      assert.equal(refused.errors[0].code, 'admin-required');
+      assert.equal(await modalCount(), 0);
+      assert.deepEqual(await rowOf('SELECT category_discount_instruments AS a, total_cost AS t FROM meetings WHERE id=1'), before);
+      // With it: the dialog.
+      await grant();
+      const id = send(f, 'bookings.update', { id: 1, categoryDiscountInstruments: true });
+      await dialog();
+      const d = await view();
+      assert.equal(d.adminLine, 'This change needs Admin Mode.');
+      assert.ok(d.questions.some((x) => x.title === 'Admin Mode Decision' && /approve or withdraw the category discount on a booking's instruments/.test(x.text)), JSON.stringify(d.questions));
+      assert.deepEqual(d.pairs.categoryDiscountInstruments, [['Will Be', 'Yes'], ['Now', 'No']]);
+      assert.ok(!/Current value not shown/.test(d.text), d.text);
+      assert.equal(d.pairs.Total[0][1], '$0.00', 'Will Be is the total with the instruments discounted');
+      await yes();
+      assert.equal((await answer(f, id)).ok, true);
+      assert.deepEqual(await rowOf('SELECT category_discount_instruments AS a, total_cost AS t FROM meetings WHERE id=1'), { a: 1, t: 0 });
+      // A change of category drops the approval (rulings section 7, D-k): the dialog says so under Also Changes, from the state the command leaves.
+      const id2 = send(f, 'bookings.update', { id: 1, category: 'sync' });
+      await dialog();
+      const also = await page.evaluate(() => [...document.querySelectorAll('.modal-dim:last-of-type .modal [data-ar="also"] .ar-row')].map((r) => r.querySelector('.ar-val').textContent).join('\n'));
+      assert.match(also, /Category Discount on Instruments/, also);
+      await no();
+      assert.equal((await answer(f, id2)).errors[0].code, 'declined');
+      assert.equal((await rowOf('SELECT category_discount_instruments AS a FROM meetings WHERE id=1')).a, 1, 'denied: the approval stands');
+    });
   });
 
   describe('what the person reads (second review of 1.16.0)', () => {
