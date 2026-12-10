@@ -3585,7 +3585,8 @@
 
   // Every open booking dialog's cost panel asked again, with the Admin Mode the tab has NOW: Admin Mode decides whether an approval for the
   // instruments is kept, dropped or refused (bookings.price answers as Save will), so the panel must not keep showing the answer for the
-  // Admin Mode it was drawn with. Called when the switch is flipped here and when another tab flips it (a storage event).
+  // Admin Mode it was drawn with. Called when another tab flips it (a storage event). The top-bar switch of THIS tab cannot be reached while a
+  // dialog is open (the dialog's overlay covers it), so toggleAdminMode has nothing open to repaint.
   function repaintOpenBookingCosts() {
     document.querySelectorAll('.modal').forEach((m) => {
       if (m._bom && m._bomIds && !m._bom.mounting) recomputeBomTotals(m, m._bomIds);
@@ -4907,7 +4908,6 @@
     UI.storage.setItem('admin-mode', on ? '0' : '1');
     paintAdminMode();
     refresh();
-    repaintOpenBookingCosts();
   }
 
   // Admin Mode switched in ANOTHER tab (localStorage is shared; a storage event never fires in the tab that made the change): the top-bar

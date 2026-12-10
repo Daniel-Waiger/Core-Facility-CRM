@@ -1417,6 +1417,7 @@
     tier_id: 'Pricing Tier', tier_overhead_pct: 'Tier Overhead', category_staff_pct: 'Category Staff Share', total_cost: 'Total',
     category_discount_pct: 'Category Discount', category_discount_amt: 'Category Discount Amount', default_discount_pct: 'Default Discount',
     category_discount_instruments: 'Category Discount on Instruments',
+    category_instrument_discount_amt: 'Category Discount Amount on Instruments',
     total_before_tax: 'Total Before Tax', acknowledges_facility: 'Acknowledges the Facility', rate_unit: 'Rate Unit', cost_unit: 'Cost Unit',
     min_duration_mins: 'Minimum Minutes', max_duration_mins: 'Maximum Minutes', min_gap_mins: 'Minimum Gap Minutes', min_notice_hours: 'Minimum Notice Hours',
     staff_pct: 'Staff Share', requires_staff: 'Needs Staff', follow_assisted: 'Follows Assisted', one_off: 'One-Off', overhead_pct: 'Overhead', qty: 'Quantity',

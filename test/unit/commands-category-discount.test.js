@@ -828,3 +828,161 @@ describe('THE OWNER\'S RULING ON Q1 (rulings.md section 7, 2026-12-10): "instrum
     assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).total_cost], [1, 0]);
   });
 });
+
+/* Third review of the Q1 ruling: the instrument part of the category discount was worked out as round2(whole) - round2(staff part), which moves
+   by a cent either way when only the staff lines change, and D-o's 0.001 tolerance then read a staff-only edit as a rise and dropped the
+   approval (only at a percent below 100). Now computeBookingBOM rounds each part to cents on its own, the booking stores the instrument part
+   (`category_instrument_discount_amt`) and D-o compares it with the stored one in whole cents. */
+describe('D-o in whole cents: the instrument part is its own figure, stored with the booking (third review of the Q1 ruling)', () => {
+  const NOT_ADMIN = { admin: false };
+  const cents = (n) => Math.round((Number(n) || 0) * 100);
+  const person = (rate) => { DB.run("INSERT INTO people (name, type, organization, is_staff, rate) VALUES ('Staff', '', 'Core', 1, ?)", [rate]); return DB.row('SELECT last_insert_rowid() AS id').id; };
+  const instrument = (cost, unit) => { DB.run("INSERT INTO instruments (name, status, cost, cost_unit) VALUES ('Inst', 'Available', ?, ?)", [cost, unit]); return DB.row('SELECT last_insert_rowid() AS id').id; };
+  const consultPct = (pct) => DB.run("UPDATE category_policies SET default_discount_pct=? WHERE category='consult'", [pct]);
+
+  test('the reproduction: consult at 50 percent, Sam swapped for Kim without Admin Mode keeps the approval and the instrument part to the cent', () => {
+    consultPct(50);
+    const sam = person(76.45); const kim = person(80.08); const scope = instrument(125.46, 'time');
+    DB.setGroupDiscount('Seven Lab', 7); DB.addVocab('ORG', 'Seven Lab');
+    const id = run('bookings.create', consult({ start: '09:00', end: '09:50', groupOrg: 'Seven Lab', staff: [{ id: sam }], instruments: [{ id: scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    // Scope 50 minutes at 125.46 = 104.55, less the lab's 7 percent (7.3185) = 97.2315; half of it = 48.61575 -> 48.62 off the instruments.
+    // Sam bills his one hour: 76.45; half = 38.225 -> 38.23 off staff time. Whole: 38.23 + 48.62 = 86.85.
+    let m = meeting(id);
+    assert.deepEqual([m.category_discount_instruments, m.category_instrument_discount_amt, m.category_discount_amt], [1, 48.62, 86.85]);
+    const edit = { id, staff: [{ id: kim }] };
+    const q = run('bookings.price', edit, NOT_ADMIN);
+    assert.deepEqual([q.data.categoryInstrumentsDropped, q.data.categoryInstrumentsNeedsAdmin, q.data.categoryInstruments, q.data.categoryInstrumentDiscountAmt, q.data.categoryStaffDiscountAmt],
+      [false, false, true, 48.62, 40.04]);
+    const r = run('bookings.update', edit, NOT_ADMIN);
+    assert.ok(r.ok, JSON.stringify(r));
+    m = meeting(id);
+    // Kim bills 80.08; half = 40.04. The instrument part is untouched: 48.62. Whole: 88.66.
+    assert.deepEqual([m.category_discount_instruments, m.category_instrument_discount_amt, m.category_discount_amt], [1, 48.62, 88.66]);
+    assert.equal(m.total_cost, q.data.total);
+  });
+
+  test('the part is computed on its own: a staff-only booking stores 0, an unapproved one 0, and an unrelated edit keeps the column as stored', () => {
+    const id = run('bookings.create', consult()).id;
+    assert.deepEqual([meeting(id).category_instrument_discount_amt, meeting(id).category_discount_amt], [0, 100]);
+    const approved = run('bookings.create', consult({ date: '2026-07-02', instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    assert.deepEqual([meeting(approved).category_instrument_discount_amt, meeting(approved).category_discount_amt], [60, 160]);
+    DB.run('UPDATE meetings SET category_instrument_discount_amt=59.99 WHERE id=?', [approved]);
+    assert.ok(run('bookings.update', { id: approved, title: 'Renamed' }, NOT_ADMIN).ok);
+    assert.equal(meeting(approved).category_instrument_discount_amt, 59.99, 'kept as stored: the price was not touched (B12)');
+    // Kept at 59.99, the same 60 again is a rise of one cent: dropped without Admin Mode. Compared in whole cents, nothing finer.
+    assert.ok(run('bookings.update', { id: approved, staff: [{ id: ids.sam, start: '09:00', end: '09:10' }] }, NOT_ADMIN).ok);
+    assert.deepEqual([meeting(approved).category_discount_instruments, meeting(approved).category_instrument_discount_amt], [0, 0]);
+  });
+
+  test('a booking an interim build approved without the column: the part is derived from what it holds, as those builds did', () => {
+    const id = run('bookings.create', consult({ instruments: [{ id: ids.scope }], categoryDiscountInstruments: true }), ADMIN).id;
+    DB.run('UPDATE meetings SET category_instrument_discount_amt=NULL WHERE id=?', [id]);
+    // 160 stored less 100 percent of the 100 staff line: 60. Shorter is lower: kept, and the save writes the column.
+    assert.ok(run('bookings.update', { id, end: '09:10' }, NOT_ADMIN).ok);
+    assert.deepEqual([meeting(id).category_discount_instruments, meeting(id).category_instrument_discount_amt], [1, 30]);
+  });
+
+  /* A seeded pseudo-random property (no Math.random). Percents 7, 12.5, 15, 25, 33.3, 50 and 100; random staff rates, instrument rates
+     (time-billed and per-unit), lab discounts and durations. */
+  test('property: staff-only edits never move the approval or the stored instrument part by a cent; no edit sequence without Admin Mode raises the part; the price check and Save agree', () => {
+    let seed = 20261210;
+    const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+    const pick = (list) => list[Math.floor(rnd() * list.length)];
+    const money = (max) => Math.round(rnd() * max * 100) / 100 + 1;
+    const PCTS = [7, 12.5, 15, 25, 33.3, 50, 100];
+    const hhmm = (mins) => String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+    let day = 0;
+    const nextDate = () => { const d = new Date(2026, 6, 1 + day++); return UI.ymd(d); };
+    let labs = 0;
+    // One approved booking: 1-3 staff, a time-billed instrument and maybe a per-unit one, a lab with a random discount.
+    const makeCase = () => {
+      const pct = pick(PCTS);
+      consultPct(pct);
+      const lab = 'Lab ' + (++labs);
+      DB.setGroupDiscount(lab, pick([0, 3, 7, 10, 12.5, 13, 33]));
+      DB.addVocab('ORG', lab);
+      const staffPool = [person(money(180)), person(money(180)), person(money(180)), person(money(180))];
+      const time = instrument(money(400), 'time');
+      const unit = instrument(money(60), 'sample');
+      const end = 9 * 60 + 10 + 5 * Math.floor(rnd() * 36);
+      const instruments = rnd() < 0.5 ? [{ id: time }] : [{ id: time }, { id: unit, amount: 1 + Math.floor(rnd() * 6) }];
+      const staff = staffPool.slice(0, 1 + Math.floor(rnd() * 3)).map((sid) => ({ id: sid }));
+      const res = run('bookings.create', consult({ date: nextDate(), start: '09:00', end: hhmm(end), groupOrg: lab, staff, instruments, categoryDiscountInstruments: true }), ADMIN);
+      assert.ok(res.ok, JSON.stringify(res));
+      return { id: res.id, pct, lab, staffPool, time, unit, end, instruments, staff };
+    };
+    // A staff-only edit: swap one, add one, remove one, or change a window (inside the booking).
+    const staffEdit = (c, cur) => {
+      const ids2 = cur.map((st) => st.id);
+      const kind = pick(['swap', 'add', 'remove', 'window']);
+      if (kind === 'add' && ids2.length < c.staffPool.length) return cur.concat([{ id: c.staffPool.find((x) => !ids2.includes(x)) }]);
+      if (kind === 'remove' && cur.length > 1) return cur.slice(1);
+      if (kind === 'swap') {
+        const spare = c.staffPool.filter((x) => !ids2.includes(x));
+        if (spare.length) return [{ id: pick(spare) }].concat(cur.slice(1));
+      }
+      const a = 9 * 60 + 5 * Math.floor(rnd() * ((c.end - 9 * 60) / 5));
+      const b = a + 5 + 5 * Math.floor(rnd() * ((c.end - a - 5) / 5 + 1));
+      return [{ id: cur[0].id, start: hhmm(a), end: hhmm(Math.min(b, c.end)) }].concat(cur.slice(1));
+    };
+    const storedStaff = (id) => DB.rows('SELECT person_id AS id, start_time AS s, end_time AS e FROM meeting_staff WHERE meeting_id=? ORDER BY rowid', [id])
+      .map((r) => (r.s && r.e ? { id: r.id, start: r.s, end: r.e } : { id: r.id }));
+    // (c) the price check answers what Save then stores.
+    const priceThenSave = (input, what) => {
+      const q = run('bookings.price', input, NOT_ADMIN);
+      const r = run('bookings.update', input, NOT_ADMIN);
+      if (!r.ok) { assert.equal(r.errors[0].code, 'admin-required', JSON.stringify([what, input, r])); return false; }
+      assert.ok(q.ok, JSON.stringify([what, q]));
+      const m = meeting(input.id);
+      if (q.data.frozen) assert.equal(cents(q.data.saved.total), cents(m.total_cost), JSON.stringify([what, input]));
+      else {
+        assert.deepEqual([cents(q.data.total), cents(q.data.categoryDiscountAmt), cents(q.data.categoryInstrumentDiscountAmt), q.data.categoryInstruments],
+          [cents(m.total_cost), cents(m.category_discount_amt), cents(m.category_instrument_discount_amt), m.category_discount_instruments === 1], JSON.stringify([what, input, q.data, m]));
+      }
+      return true;
+    };
+
+    // (a) 1,000 staff-only edits, each from a freshly approved booking.
+    let staffOnly = 0;
+    for (let i = 0; i < 1000; i++) {
+      const c = makeCase();
+      const before = meeting(c.id);
+      assert.equal(before.category_discount_instruments, 1);
+      const input = { id: c.id, staff: staffEdit(c, storedStaff(c.id)) };
+      assert.ok(priceThenSave(input, 'staff only'), JSON.stringify(input));
+      const after = meeting(c.id);
+      assert.deepEqual([after.category_discount_instruments, cents(after.category_instrument_discount_amt)], [1, cents(before.category_instrument_discount_amt)],
+        JSON.stringify([c.pct, input, before, after]));
+      staffOnly += 1;
+    }
+    assert.equal(staffOnly, 1000);
+
+    // (b) 300 sequences of six edits without Admin Mode (staff, times, instruments and amounts, the lab, the category and back, the approval
+    // sent again): the stored instrument part never rises above what it last held, in whole cents, and Save agrees with the price check.
+    for (let i = 0; i < 300; i++) {
+      const c = makeCase();
+      let held = cents(meeting(c.id).category_instrument_discount_amt);
+      const approvedAt = held;
+      for (let k = 0; k < 6; k++) {
+        const kind = pick(['staff', 'end', 'amount', 'instruments', 'lab', 'category', 'resend']);
+        const input = { id: c.id };
+        if (kind === 'staff') input.staff = staffEdit(c, storedStaff(c.id));
+        // (A new end with every staff window back to the whole booking, so no window falls outside it.)
+        else if (kind === 'end') { input.end = hhmm(9 * 60 + 10 + 5 * Math.floor(rnd() * 36)); input.staff = storedStaff(c.id).map((st) => ({ id: st.id, start: '', end: '' })); }
+        else if (kind === 'amount') input.instruments = [{ id: c.time }, { id: c.unit, amount: 1 + Math.floor(rnd() * 8) }];
+        else if (kind === 'instruments') input.instruments = pick([[{ id: c.time }], [{ id: c.unit, amount: 2 }], [{ id: c.time }, { id: c.unit, amount: 1 }]]);
+        else if (kind === 'lab') input.groupOrg = pick(['Plain Lab', 'Bio Lab', c.lab]);
+        else if (kind === 'category') input.category = pick(['sync', 'consult']);
+        else input.categoryDiscountInstruments = true;
+        priceThenSave(input, kind);
+        const m = meeting(c.id);
+        c.end = UI.timeToMinutes(m.end_time);
+        const now = cents(m.category_instrument_discount_amt);
+        assert.ok(now <= held, JSON.stringify([kind, input, held, m]));
+        assert.ok(now <= approvedAt);
+        if (m.category_discount_instruments !== 1) assert.equal(now, 0, JSON.stringify([kind, m]));
+        held = now;
+      }
+    }
+  });
+});

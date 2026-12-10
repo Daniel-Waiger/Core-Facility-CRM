@@ -794,6 +794,8 @@
             instrument part = (instrument time + per-unit instruments - lab and manual discount)
                               x categoryPct / 100, and only when categoryInstruments is true (else 0)
             categoryDiscountAmt = staff part + instrument part
+          (each part rounded to cents on its own before they are added, so the instrument part is never
+          moved by the staff lines),
           (the lab and manual discounts only ever touch instrument time, so the staff part is a
           plain percent of the staff lines.) A consult with staff only, at 100 percent, leaves
           nothing, and the overhead and the tax below are worked out on nothing, so it totals 0;
@@ -890,12 +892,17 @@
     const discPct = Math.min(100, safeGroupPct + safeManualPct);
     const discountAmt = instrTime * (discPct / 100);
     // 4b above: the category discount, on the staff lines, and on what the lab and manual discounts left of the instrument lines
-    // only when an admin approved that for this booking. The two parts are rounded so that they add up to the stored amount.
+    // only when an admin approved that for this booking. Each part is rounded to cents ON ITS OWN, from its own figures, and the stored
+    // amount is their sum: the instrument part never depends on the staff lines, so an edit that changes only the staff cannot move it by a
+    // cent (D-o compares it, in whole cents, with the part the booking was saved with; rulings §7). Taking it as "whole less staff part"
+    // did move it, by a cent either way, and an edit of the staff alone read as a rise (third review of the Q1 ruling). The total below is
+    // still worked out from the unrounded parts, as before, so no total moves; at 0 percent or unapproved both figures are what they were.
     const instrApproved = categoryInstruments === true;
     const staffPart = staffTotal * (safeCategoryPct / 100);
     const instrPart = instrApproved ? (instrTime + instrAmount - discountAmt) * (safeCategoryPct / 100) : 0;
-    const categoryDiscountAmt = staffPart + instrPart;
-    const afterDiscount = subtotal - discountAmt - categoryDiscountAmt;
+    const categoryStaffDiscountAmt = round2(staffPart);
+    const categoryInstrumentDiscountAmt = round2(instrPart);
+    const afterDiscount = subtotal - discountAmt - (staffPart + instrPart);
     const overheadAmt = afterDiscount * (overheadPct / 100);
     const beforeTax = afterDiscount + overheadAmt;
     const taxAmt = beforeTax * (taxPct / 100);
@@ -905,9 +912,8 @@
       bookingHours, instrumentLines, staffLines,
       instrTime: round2(instrTime), instrAmount: round2(instrAmount), staffTotal: round2(staffTotal), subtotal: round2(subtotal),
       groupPct: safeGroupPct, manualPct: safeManualPct, discPct, discountAmt: round2(discountAmt),
-      categoryPct: safeCategoryPct, categoryDiscountAmt: round2(categoryDiscountAmt), afterDiscount: round2(afterDiscount),
-      categoryInstruments: instrApproved, categoryStaffDiscountAmt: round2(staffPart),
-      categoryInstrumentDiscountAmt: round2(round2(categoryDiscountAmt) - round2(staffPart)),
+      categoryPct: safeCategoryPct, categoryDiscountAmt: round2(categoryStaffDiscountAmt + categoryInstrumentDiscountAmt), afterDiscount: round2(afterDiscount),
+      categoryInstruments: instrApproved, categoryStaffDiscountAmt, categoryInstrumentDiscountAmt,
       overheadPct, overheadAmt: round2(overheadAmt), beforeTax: round2(beforeTax), taxPct, taxAmt: round2(taxAmt), total: round2(total), staffPctFactor: pctFactor
     };
   }

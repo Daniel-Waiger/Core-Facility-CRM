@@ -1051,7 +1051,12 @@ DEFAULT (the owner may reverse each):
       compared is the one the approval discounts: instrument time plus per-unit amounts, less the lab's and the manual discount on instrument
       time (`instrTime + instrAmount - discountAmt`). It is compared through what the approval TAKES OFF it (the category percent of it): for
       the edit, the instrument part of the category discount at today's rates (`categoryInstrumentDiscountAmt`); for the stored booking, the
-      category discount it stored (`category_discount_amt`) less its staff part (its saved staff lines times its saved percent), so nothing
+      instrument part it was saved with (`meetings.category_instrument_discount_amt`, written on every priced save and kept with the price,
+      B12). The two are compared in WHOLE CENTS, as stored: a rise is "after, in cents, greater than before, in cents", nothing finer. Each part
+      of the category discount is rounded to cents on its own from its own figures, so the instrument part never depends on the staff lines and
+      an edit of the staff alone can never read as a rise (third review: the part had been derived as the whole less the staff part, which moved
+      by a cent either way when only the staff changed). A booking that holds an approval but no stored part (saved by an interim build of this
+      release) has it derived as those builds did, which can be a cent off: a known limit. Nothing
       on the stored side is re-worked from an instrument's CURRENT unit, rate or tier (second review of 1b39c11: re-sorting the saved
       instrument lines by today's unit read the stored charge too high after an admin moved an instrument from time to per-unit, and an edit
       without Admin Mode then doubled the instruments' discount). Comparing the amount taken off is comparing the charge, because the percent
@@ -1067,14 +1072,16 @@ DEFAULT (the owner may reverse each):
           Admin Mode) has nothing to say, and B11 already locks a cancelled booking's money. Sending `categoryDiscountInstruments: true`
           again without Admin Mode on such an edit is NOT an echo (D-m): it is `admin-required`, nothing written. The booking dialog sends
           the value only after Include / Exclude Instruments, which are drawn in Admin Mode only; it sends it without Admin Mode only when
-          Admin Mode was switched off after the click (in this tab or another). Then `bookings.price` says `categoryInstrumentsNeedsAdmin`
+          Admin Mode was switched off in another tab after the click. Then `bookings.price` says `categoryInstrumentsNeedsAdmin`
           and the dialog says, before Save, that saving needs Admin Mode, with Undo Instruments Choice (which forgets the click).
-      An edit that leaves that charge as it is or lowers it keeps the approval for anyone, and the approval then covers the lower charge (a
+      An edit that leaves that charge as it is or lowers it (the amount taken off the instruments, in whole cents as stored, not larger) keeps the
+      approval for anyone, and the approval then covers the lower charge (a
       later rise is measured from it). `bookings.price` gives the same answer as Save for the Admin Mode it is asked with
       (`categoryInstrumentsDropped`, `categoryInstrumentsNeedsAdmin`); the booking dialog asks it with the Admin Mode the tab has at that
-      moment and asks again whenever Admin Mode is switched, here or in another tab, so its panel shows what Save will do. It says, under the
+      moment and asks again whenever Admin Mode is switched in another tab (the same tab's switch cannot be reached while the dialog is open), so
+      its panel shows what Save will do. It says, under the
       instruments' line, that the approval no longer applies because the instrument charge went up. The approval dialog shows the drop under
-      Also Changes, as it shows D-k's. Without Admin Mode no edit or sequence of edits discounts more instrument charge than an admin approved,
+      Also Changes, as it shows D-k's. Without Admin Mode no edit or sequence of edits takes more off the instruments than an admin approved (in whole cents, as stored),
       whatever an admin changed in between (an instrument's unit or rate, a lab's standing discount, a tier or a tier rate) (a test).
   D-f "Same as assisted session" (`follow_assisted`, training only) links the staff percent and not the default discount.
   D-g `categories.update` checks a percent's range (0-100) only when it changes, so a policy stored by an older version stays editable; it

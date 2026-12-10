@@ -551,7 +551,7 @@
        smaller discount, a rate that rose since), keeping the approval is an Admin Mode decision: with Admin Mode it is kept (and the
        assistant's request says it needs Admin Mode); without it the approval is DROPPED and the instruments are charged in full (not refused:
        the edit is still made, and dropping only ever raises the total, so B17 has nothing to say). Sending `true` again without Admin Mode does
-       not keep it: that is `admin-required`. An edit that leaves that charge the same or lower keeps the approval for anyone. */
+       not keep it: that is `admin-required`. An edit that leaves that charge the same or lower (compared in whole cents, as stored) keeps the approval for anyone. */
     v.categoryInstrumentsDropped = false;
     v.categoryInstrumentsRaised = false;
     if (base && sent && !s.is_cancelled && approvedChargeRises(v, cur)) {
@@ -563,33 +563,37 @@
     v.categoryInstrumentsDecided = !v.categoryInstrumentsDropped && sent !== base;
   }
 
-  /* D-o compares what the approval TAKES OFF the instruments, never a charge re-worked from the instrument lines. The stored side is read from
-     figures the booking holds, not re-derived: the booking stored its whole category discount (`category_discount_amt`, staff part plus
-     instrument part, rounded to cents), its percent (`category_discount_pct`) and each staff line as billed (`meeting_staff.line_cost`). The
-     staff part is the percent of the staff lines, so the instrument part is the stored whole less that staff part, with the same rounding
-     computeBookingBOM gives `categoryInstrumentDiscountAmt`:
-       stored instrument part = round2( round2(category_discount_amt) - round2(sum of staff line_cost x category_discount_pct / 100) )
-     An earlier version rebuilt the stored instrument CHARGE from the saved instrument lines, sorting them into time-billed and per-unit by each
-     instrument's CURRENT unit to take the lab's discount off the time-billed part: after an admin moved an instrument from "time" to a per-unit
-     unit, the saved line lost its lab discount in that sum, the stored charge read too high, and an edit without Admin Mode kept the approval
-     while the instruments' discount grew (second review of 1b39c11). Nothing here reads an instrument's current unit, rate or tier.
+  /* D-o compares what the approval TAKES OFF the instruments, never a charge re-worked from the instrument lines. The stored side is the
+     figure the booking was saved with: `meetings.category_instrument_discount_amt`, the instrument part of its category discount, which
+     computeBookingBOM rounds to cents on its own (from the instrument figures alone, never as "whole less staff part"), and which every priced
+     save writes and every save that keeps the price keeps (B12). The two are compared in WHOLE CENTS, as stored: a rise is after > before in
+     cents, nothing else, so no float tolerance decides anything. Because neither side depends on the staff lines, an edit that changes only the
+     staff (a swap, an addition, a removal, a window) can never read as a rise (third review of the Q1 ruling: deriving the stored part as
+     round2(whole) - round2(staff part) moved it by a cent either way, and a staff-only edit at a percent below 100 dropped the approval).
+     Nothing here reads an instrument's current unit, rate or tier either (second review of 1b39c11).
      Comparing amounts is sound because the percent cannot move under an approval that is kept without Admin Mode: derivePercents keeps the
      stored percent unless the category changes (which drops the approval, D-k), or "apply" / "revoke" is sent (Admin Mode; "revoke" drops the
-     approval, D-l). With the percent fixed, a larger amount taken off is exactly a larger charge covered. A stored amount that is missing or
-     smaller than the staff part (no booking saved by this code holds one) reads as 0 covered, so any instrument discount is then a rise. */
+     approval, D-l). With the percent fixed, a larger amount taken off is exactly a larger charge covered.
+     The column is NULL only on a booking saved before it existed. One that holds no approval needs no figure (the rule applies only to an
+     approval). One that holds an approval can only have been saved by an interim build of this unreleased branch (commits 8881463, 1b39c11 and
+     773e9a2): for it the part is derived from what the booking holds, as those builds did (the stored whole less the percent of the saved staff
+     lines), and compared in cents as is. KNOWN LIMIT, accepted because no released version wrote such a row: that derived figure can be a cent
+     off, so a staff-only edit of such a booking can still drop its approval once; the save then writes the column and the rule is exact. */
   function storedInstrumentDiscount(s) {
+    if (s.category_instrument_discount_amt != null) return Number(s.category_instrument_discount_amt) || 0;
     const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
     const staff = DB.row('SELECT COALESCE(SUM(line_cost), 0) AS s FROM meeting_staff WHERE meeting_id=?', [s.id]).s;
     const pct = Math.min(100, Math.max(0, Number(s.category_discount_pct) || 0));
     return Math.max(0, cents(cents(s.category_discount_amt) - cents((Number(staff) || 0) * pct / 100)));
   }
-  // True when the edit re-prices the booking (B12) and, the approval kept, the category discount on the instruments would be larger than the
-  // one the stored booking holds.
+  const inCents = (n) => Math.round((Number(n) || 0) * 100);
+  // True when the edit re-prices the booking (B12) and, the approval kept, the category discount on the instruments would be larger, in whole
+  // cents, than the one the stored booking holds.
   function approvedChargeRises(v, cur) {
     v.categoryInstruments = true;
     if (!pricedInputsChanged(cur, v)) return false;
     const after = priceBooking(v).categoryInstrumentDiscountAmt;
-    return after - storedInstrumentDiscount(cur.row) > 0.001;
+    return inCents(after) > inCents(storedInstrumentDiscount(cur.row));
   }
 
   // Worded here, in the dialog's voice, rather than by the schema's generic "must be at most 100"
@@ -1230,10 +1234,10 @@
       const attendees = attendeeNames(v.attendeeIds);
       const tagPlan = planTags(v.tags, '', h);
       const ids = dates.map((d) => {
-        DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt, category_discount_instruments, tags)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        DB.run(`INSERT INTO meetings (project_id, grant_id, title, date, start_time, end_time, attendees, link, note, actions, discount_pct, group_org, group_discount_pct, subtotal, total_before_tax, total_cost, category, tier_id, tier_overhead_pct, category_staff_pct, category_discount_pct, category_discount_amt, category_instrument_discount_amt, category_discount_instruments, tags)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [v.projectId, v.grantId, v.title, d, v.start, v.end, attendees, '', v.note, v.actions, bom.manualPct, v.groupOrg, bom.groupPct,
-          bom.subtotal, bom.beforeTax, bom.total, v.category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, bom.categoryPct, bom.categoryDiscountAmt, bom.categoryInstruments ? 1 : 0, v.tags]);
+          bom.subtotal, bom.beforeTax, bom.total, v.category, bom.tierId, bom.tierOverheadPct, bom.categoryStaffPct, bom.categoryPct, bom.categoryDiscountAmt, bom.categoryInstrumentDiscountAmt, bom.categoryInstruments ? 1 : 0, v.tags]);
         const mid = h.lastId();
         v.attendeeIds.forEach((pid) => DB.run('INSERT INTO meeting_people (meeting_id, person_id) VALUES (?,?)', [mid, pid]));
         writeLines(mid, bom);
@@ -1338,7 +1342,7 @@
       const tagPlan = planTags(v.tags, s.tags, h);
       DB.run(`UPDATE meetings SET title=?, date=?, start_time=?, end_time=?, project_id=?, grant_id=?, attendees=?, note=?, actions=?,
                 discount_pct=?, group_org=?, group_discount_pct=?, subtotal=?, total_before_tax=?, total_cost=?, category=?,
-                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, category_discount_pct=?, category_discount_amt=?, category_discount_instruments=?, tags=?, updated_at=datetime('now') WHERE id=?`,
+                tier_id=?, tier_overhead_pct=?, category_staff_pct=?, category_discount_pct=?, category_discount_amt=?, category_instrument_discount_amt=?, category_discount_instruments=?, tags=?, updated_at=datetime('now') WHERE id=?`,
       // The percents are written as stored unless something priced changed: the pricing clamps them
       // to 0–100, and an old booking's untouched save must not move a column.
       [v.title, v.date, v.start, v.end, v.projectId, v.grantId, attendees, v.note, v.actions,
@@ -1353,6 +1357,8 @@
         // Issue #71: written as stored (NULL included, for a booking saved before the category discount existed) unless re-priced.
         changed ? bom.categoryPct : s.category_discount_pct,
         changed ? bom.categoryDiscountAmt : s.category_discount_amt,
+        // ...and its instrument part (D-o's baseline), on its own: written on every re-price, kept as stored otherwise.
+        changed ? bom.categoryInstrumentDiscountAmt : s.category_instrument_discount_amt,
         // The owner's ruling on Q1: the approval for the instruments, written as stored unless re-priced (an approval that changes always re-prices).
         changed ? (bom.categoryInstruments ? 1 : (s.category_discount_instruments == null ? null : 0)) : s.category_discount_instruments,
         v.tags, id]);
