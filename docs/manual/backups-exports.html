@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backups, Restore &amp; Exports — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=4">
+<link rel="stylesheet" href="manual.css?v=5">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -23,7 +23,7 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 14</p>
       <h1>Backups, Restore &amp; Exports</h1>
-      <p class="lede">Save your data to a file, bring the data back, move the data to a new computer, and hand out reports. The backup file protects the only copy of your data.</p>
+      <p class="lede">Save your data to a file, bring the data back, move the data to a new computer, and hand out reports. The backup file protects your data. To see the same data on two devices all the time, use <a href="device-sync.html">Device Sync</a> as well. Device Sync does not replace backups.</p>
     </header>
 
     <section class="learn-box" data-layer="explain">
@@ -41,7 +41,7 @@
     <section>
       <h2 id="json-backup">Exporting a backup</h2>
       <p>A backup is one file. The file contains your whole tracker: every project, person, instrument, milestone and booking. The file also contains the files that you uploaded to projects.</p>
-      <p>The backup file is the only way to move your data. It is also the only way to protect your data against a fault on this device.</p>
+      <p>The backup file is the way to move your data by hand. It is also the way to protect your data against a fault on this device. <a href="device-sync.html">Device Sync</a> is the other way to move data between your devices. Device Sync sends the data to your own Google Drive for you. It is optional, and it does not replace a backup.</p>
       <ol class="steps">
         <li>Click <strong>Settings</strong> in the sidebar.</li>
         <li>Find the <strong>Portable Data &amp; Backups</strong> card.</li>
@@ -112,9 +112,9 @@
 
     <section>
       <h2 id="move-computers">Move your data to a new computer</h2>
-      <p>Your data lives only in this browser. To move to a new computer, a new browser, or a new owner of the facility, you move the backup file. You do not log in anywhere.</p>
+      <p>Your data lives only in this browser, unless you set up <a href="device-sync.html">Device Sync</a>. To move to a new computer, a new browser, or a new owner of the facility, you can move the backup file. You do not log in anywhere. If you want the same data on a PC and a tablet all the time, set up Device Sync and do not move files by hand.</p>
 
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Enter new data on only one computer after the move. If you enter bookings on both computers, the two copies differ and neither backup is the real one. To change the computer for new data, export a backup on one computer and restore it on the other computer each time.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Enter new data on only one computer after the move. If you enter bookings on both computers, the two copies differ and neither backup is the real one. To change the computer for new data, export a backup on one computer and restore it on the other computer each time. Or use <a href="device-sync.html">Device Sync</a>, which sends the newest data to the other device for you.</p></div>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Make sure that the new computer holds no data that you need. If it does, the restore deletes that data. The restore replaces all data on the new computer.</p></div>
 
       <ol class="steps">
@@ -130,7 +130,7 @@
         <li>Open a project or two. Make sure that all data is there.</li>
       </ol>
 
-      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> There's no account and no server in the middle, so there's nothing to "sign into" on the new machine — the backup file <em>is</em> the entire transfer mechanism. See <a href="big-ideas.html#backups-are-not-sync">Backups are not sync</a> for why the two computers won't silently stay in step afterward.</p></div>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> There's no account and no server in the middle, so there's nothing to "sign into" on the new machine — the backup file <em>is</em> the entire transfer mechanism. See <a href="big-ideas.html#backups-are-not-sync">Backups are not sync</a> for why the two computers won't silently stay in step afterward. <a href="device-sync.html">Device Sync</a> is the optional way to keep them in step.</p></div>
     </section>
 
     <section>
@@ -177,6 +177,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=4"></script>
+<script src="manual.js?v=5"></script>
 </body>
 </html>

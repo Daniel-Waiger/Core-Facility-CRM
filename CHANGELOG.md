@@ -3,6 +3,22 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.20.0] — 2026-12-10
+
+### Added
+- **Device Sync through your own Google Drive (first version, not yet tried with a real Google account).** A new card in Settings keeps one facility's data the same on your devices, a PC and a tablet for example. Each device sends a scrambled copy of the data to a hidden folder in your own Google Drive and fetches the newest copy when it is opened. The passphrase that scrambles it is typed once on each device and never leaves it, so Google holds only data it cannot read. Each device still keeps its own full copy and works without a connection.
+- **Before it can be used, a Google Client ID must be saved on the card** (Admin Mode). It comes from Google Cloud Console; the manual chapter "Device Sync" has the steps. Until one is saved, set-up is not possible and the app never contacts Google.
+- **When two devices both changed the data while apart, the app asks which to keep.** It shows every device's side, and never combines or discards anything without an answer. Using another device's data first downloads a backup file of this device's.
+- **A progress line with a time estimate** in the top bar and on the card while a sync sends or receives.
+- **Things to know.** Sign-in is renewed with one click about once an hour and in each new tab ("Reconnect to Sync"); nothing is lost meanwhile. Clear All Data turns Device Sync off on that device first, so a clear does not reach the other devices; Restore Backup does reach them, and says so. Admin Mode, the theme and the assistant connection stay separate on each device. It is for one person's devices, not for several people editing at once.
+
+### Changed
+- **Saving keeps a count of a person's changes beside the database,** which Device Sync uses to tell "changed since the last sync" from "unchanged".
+- **Restore Backup, Clear All Data and the demo sandbox reset now take turns** when two of them are started at once.
+- **Requests to other sites no longer pass through the app's offline cache.**
+
+### Fixed
+- **Clear All Data counts as a change from its first step.**
 ## [1.19.1] — 2026-12-09
 
 ### Fixed

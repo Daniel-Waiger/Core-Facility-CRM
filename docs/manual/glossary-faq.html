@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Glossary &amp; FAQ — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=4">
+<link rel="stylesheet" href="manual.css?v=5">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -21,7 +21,7 @@
   <main class="content">
     <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Appendix B — Glossary &amp; FAQ</span></nav>
     <header class="ch-head">
-      <p class="ch-kicker">Chapter 18 · Appendix B</p>
+      <p class="ch-kicker">Chapter 19 · Appendix B</p>
       <h1>Glossary &amp; FAQ</h1>
       <p class="lede">Every term used in this manual in one short list, and quick answers to the questions people ask most — each one links to where it's explained in full.</p>
     </header>
@@ -66,6 +66,9 @@
           <tr id="t-admin-mode"><td><strong>Admin Mode</strong></td><td>The switch in the top bar that is the app's permission level. Off (the default), you can make and change bookings and work inside an existing project; on, you can also change the facility's side — people, instruments, grants, service entries, new projects, every setting (the Assistant Connection card too: you need Admin Mode to turn the connection on, to save its settings and to make, show or copy its code), backups — and make billing decisions such as discounts and waiving charges. It is not a login and has no password — anyone at this browser can turn it on. See <a href="settings-admin.html#admin-mode">Admin Mode</a>.</td></tr>
           <tr id="t-backup"><td><strong>Backup</strong></td><td>A single file holding your entire tracker — every project, person, booking, and uploaded file — that you export to protect or move your data. See <a href="backups-exports.html#json-backup">Exporting a backup</a>.</td></tr>
           <tr id="t-restore"><td><strong>Restore</strong></td><td>Loading a backup file back into the tracker. Restoring replaces everything currently in the tracker — there is no merge. See <a href="backups-exports.html#restore">Restoring a backup</a>.</td></tr>
+          <tr id="t-device-sync"><td><strong>Device Sync</strong></td><td>An optional feature that keeps the same data on the devices of one person, for example a PC and a tablet. Each device sends a scrambled copy of the data to a hidden folder in your own Google Drive and fetches the newest copy. It is not for several people who work at the same time. If two devices both change the data while they are apart, the app asks which data to keep. See <a href="device-sync.html">Device Sync</a>.</td></tr>
+          <tr id="t-passphrase"><td><strong>Passphrase</strong></td><td>The words that scramble the data of Device Sync. You type it one time on each device. The app never sends it. Nobody can recover it. It needs at least 12 characters. See <a href="device-sync.html#passphrase">Choose a passphrase</a>.</td></tr>
+          <tr id="t-google-client-id"><td><strong>Google Client ID</strong></td><td>A public name for this app that Google ties to the web address where you open the app. Device Sync needs one before it can sign in to Google. You make it one time in Google Cloud Console and save it on each device. It is not a password and not a secret. See <a href="device-sync.html#client-id">Get a Google Client ID</a>.</td></tr>
           <tr id="t-pwa"><td><strong>PWA (installable app)</strong></td><td>The tracker can be installed from your browser's own menu so it opens in its own window and keeps working offline once loaded. See <a href="getting-started.html#install-pwa">First things first: install it as an app</a>.</td></tr>
           <tr id="t-identifier"><td><strong>Identifier</strong></td><td>One of the five ways a person is told apart from someone with the same name: email address, mobile number, Work ID, ORCID iD or Other ID. Every person needs at least one. See <a href="people-labs.html#telling-people-apart">Telling two people apart</a>. An AI assistant does not see them unless you allow it: see <a href="ai-assistant.html#what-it-sees">What the Assistant Can See</a>.</td></tr>
           <tr id="t-one-off-tag"><td><strong>One-off tag</strong></td><td>A booking tag typed without Admin Mode (or sent by the assistant) that is not already on the tag list. It stays on that booking, no tag dropdown offers it, and it disappears when no booking uses it; with Admin Mode, Keep in List in Settings makes it an ordinary tag. See <a href="bookings.html#one-off-tags">One-off tags</a>.</td></tr>
@@ -82,9 +85,11 @@
     <section>
       <h2 id="faq">Frequently asked questions</h2>
 
-      <details class="quiz-q"><summary>I opened the app on another computer and my data is gone. What happened?</summary><p>Your data lives only in the browser on the device where you entered it — there's no account or server copy in between. Nothing is lost, but nothing followed you either. Move it across with a backup file: see <a href="backups-exports.html#move-computers">Move your data to a new computer</a> and <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>.</p></details>
+      <details class="quiz-q"><summary>I opened the app on another computer and my data is gone. What happened?</summary><p>Your data lives only in the browser on the device where you entered it — there's no account or server copy in between, unless you set up <a href="device-sync.html">Device Sync</a>. Nothing is lost, but nothing followed you either. Move it across with a backup file: see <a href="backups-exports.html#move-computers">Move your data to a new computer</a> and <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>.</p></details>
 
       <details class="quiz-q"><summary>Why did 10 minutes of staff help cost a full hour?</summary><p>Facility staff time bills with a one-hour minimum, always rounded up — so anything from a few minutes up to one hour bills as exactly one hour, and one hour five minutes bills as two. See the worked numbers in <a href="costs-math.html#staff-hours">Staff hours</a>.</p></details>
+
+      <details class="quiz-q"><summary>How do I see the same data on my PC and my tablet?</summary><p>Set up <a href="device-sync.html">Device Sync</a>. It keeps a scrambled copy of your data in a hidden folder in your own Google Drive. You set up the first device, and you join the other devices with the same passphrase. You need Admin Mode and a Google Client ID. See <a href="device-sync.html#set-up">Set up the first device</a>. Without Device Sync, move the data with a backup file: see <a href="backups-exports.html#move-computers">Move your data to a new computer</a>. Device Sync is for the devices of one person, not for several people who work at the same time.</p></details>
 
       <details class="quiz-q"><summary>Why does a cancelled booking still show a charge?</summary><p>By default, cancelling before the booking's start time drops the charge, because the slot was never actually held, and cancelling after it started keeps the charge standing, because the time was held whether or not it ran — unless an admin explicitly waives it. (Your facility can change either default in Settings → Cancellation Billing Rules.) See <a href="cancelling.html#decision-table">The decision table</a>.</p></details>
 
@@ -107,6 +112,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=4"></script>
+<script src="manual.js?v=5"></script>
 </body>
 </html>

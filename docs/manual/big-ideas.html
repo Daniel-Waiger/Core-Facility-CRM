@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>The Big Ideas — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=4">
+<link rel="stylesheet" href="manual.css?v=5">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -54,8 +54,8 @@
       <h2 id="backups-are-not-sync">A backup is a snapshot, not a sync</h2>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Before you restore a file onto a device, export a fresh backup of the data that is on the device. If you do not, the restore overwrites the newer work and you lose it (see <a href="rough-edges.html#restore-replaces">Restore replaces everything</a>).</p></div>
       <p>In Settings, click <strong>Export Backup (.json)</strong> to save a backup file. Click <strong>Restore from Backup</strong> to load a backup file (see <a href="backups-exports.html#json-backup">Backups, Restore &amp; Exports</a>).</p>
-      <p>A backup is not cloud sync. An export makes a snapshot of your data at that time. Nothing updates the file after that. A restore replaces the whole database with the contents of the file. A restore does not merge the two sets of data.</p>
-      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Because there's no server, the only way to move data between devices is a file you carry yourself — there's no automatic background sync happening anywhere.</p></div>
+      <p>A backup is not cloud sync. (The optional <a href="device-sync.html">Device Sync</a> is the sync. It is off until you set it up.) An export makes a snapshot of your data at that time. Nothing updates the file after that. A restore replaces the whole database with the contents of the file. A restore does not merge the two sets of data.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> Because there's no server, the way to move data between devices is a file you carry yourself — unless you set up the optional <a href="device-sync.html">Device Sync</a>, which sends a scrambled copy through your own Google Drive. Nothing syncs in the background unless you set it up.</p></div>
     </section>
 
     <section>
@@ -194,6 +194,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=4"></script>
+<script src="manual.js?v=5"></script>
 </body>
 </html>

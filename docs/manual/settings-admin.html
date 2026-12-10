@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Settings, Admin Mode &amp; Discounts — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=4">
+<link rel="stylesheet" href="manual.css?v=5">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -21,7 +21,7 @@
   <main class="content">
     <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Settings, Admin Mode &amp; Discounts</span></nav>
     <header class="ch-head">
-      <p class="ch-kicker">Chapter 15</p>
+      <p class="ch-kicker">Chapter 16</p>
       <h1>Settings, Admin Mode &amp; Discounts</h1>
       <p class="lede">Set your preferences. Decide how the app bills tax, overhead, staff time and cancellations. Track grants. Turn on Admin Mode to change these settings. Give labs a standing discount.</p>
     </header>
@@ -43,6 +43,7 @@
         <li>Add a term to one of your lists, such as a modality or a funding source, with the Lists card</li>
         <li>Find the Assistant Connection card, and know that you need Admin Mode to turn the connection on and to change its settings</li>
         <li>Decide whether the assistant may see people's contact details or ask for changes that need Admin Mode</li>
+        <li>Find the Device Sync card, and know which of its controls need Admin Mode</li>
         <li>Find the card that shows your version number</li>
       </ul>
     </section>
@@ -272,6 +273,7 @@
                 <li>Turn on the assistant connection, save its port and code, and make, show or copy its pairing code (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant see contact details (see <a href="#assistant-connection">Assistant Connection</a>).</li>
                 <li>Let the assistant ask for changes that need Admin Mode (see <a href="#assistant-connection">Assistant Connection</a>).</li>
+                <li>Save the Google Client ID, set up or join Device Sync, change its passphrase, reset the cloud copy and choose which synced data to keep (see <a href="#device-sync">Device Sync</a>).</li>
                 <li>Make the billing decisions inside a booking:
                   <ul>
                     <li>Set a manual discount.</li>
@@ -596,6 +598,18 @@
     </section>
 
     <section>
+      <h2 id="device-sync">Device Sync</h2>
+      <p>The <strong>Device Sync</strong> card keeps the same data on your PC and on your tablet through your own Google Drive. It is optional. Nothing is sent anywhere until you set it up. The card does not show in the demo sandbox. <a href="device-sync.html">Device Sync</a> has the steps, the status lines and the messages.</p>
+      <p>The card has these controls:</p>
+      <ul>
+        <li><strong>Google Client ID</strong> and <strong>Save</strong>. They show while Device Sync is not set up. Saving the ID needs Admin Mode.</li>
+        <li><strong>Set Up Device Sync</strong> (it also joins a device when the folder already holds a synced copy), <strong>Change Passphrase</strong>, <strong>Reset Cloud Copy</strong> and <strong>Resolve</strong> (which opens the question about which data to keep). They need Admin Mode. The app says <q data-app-text>Setting up, joining, changing the passphrase, resetting the cloud copy and choosing which data to keep need Admin Mode. Sync Now, Reconnect and turning sync off never do.</q></li>
+        <li><strong>Sync Now</strong>, <strong>Reconnect</strong>, <strong>Reload</strong> and <strong>Turn Off Device Sync</strong>. They never need Admin Mode.</li>
+      </ul>
+      <p>The card belongs to this browser. A backup does not carry the Google Client ID, the sign-in or the name of the device.</p>
+    </section>
+
+    <section>
       <h2 id="about">About</h2>
       <p>The last card of <strong>Settings</strong> is titled <strong>Core Facility Tracker</strong>. It shows the version of the app that you use. Use it when you report a problem or when you check for the newest release.</p>
       <ol class="steps">
@@ -617,6 +631,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=4"></script>
+<script src="manual.js?v=5"></script>
 </body>
 </html>

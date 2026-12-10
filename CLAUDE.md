@@ -74,7 +74,7 @@ that are stay true.
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
 `db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
-commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `views.js` (`Views`) → `reports.js`
+commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `sync.js` (`Sync`, Device Sync, see its section) → `views.js` (`Views`) → `reports.js`
 (`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
 use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
 what another has stops and moves the shared piece into `commands.js` (see "The command layer").
@@ -1111,6 +1111,102 @@ remote-mode helper that holds the port does accept peers. The stated cost (`conn
 can now send requests through a running helper (with the code it could already pose as the helper or the tab); every change still waits for Allow,
 lookups run without it and contact details stay hidden, as before. UNVERIFIED on Windows and against the real Claude Desktop (tested with copies the suite
 starts on Linux); after updating, the person reinstalls the `.mcpb` and quits Claude Desktop completely, or a pre-1.19.1 copy keeps the port and cannot share.
+
+### Device Sync (1.20.0): the whole database as one encrypted file, never record by record
+
+One cloud adapter exists, Google Drive (`js/sync-gdrive.js`, below), **proven only against a stand-in of Google written
+from its documentation; no real account has been used yet**. The card is drawn in production, set-up needs a Google
+Client ID saved on it, and nothing contacts Google before a person starts set-up. It never runs in the demo sandbox, in
+the in-memory session or in a read-only tab. The design and its limits are `docs/plans/device-sync-architecture.md`
+(section 15 lists what an independent review changed and what is still open). The rules to keep:
+
+- **The unit of sync is the whole database.** A device sends one encrypted copy of `core.db` to a folder where no
+  file is ever overwritten, and a pure function, `Sync.decide(names, state)`, reads the list of file names and
+  answers idle / push / pull / adopt / conflict. Two devices' changes are never merged: if both changed, a person
+  picks a side. Do not add record-level merging here; several people editing at once is the server track.
+- **Where things live.** `js/sync.js`: above the marker "The engine (phase 3)" the pure part (names, `decide`,
+  `prunable`, crypto), which `sync-names.test.js` scans for clocks, timers, random numbers, network and `DB.`;
+  below it the engine. The whole file touches no page and no storage: page events, the gate and the dialogs are
+  in `js/app.js`, the card in `js/views.js`. An adapter (sign in, `list`, `get`, `put`, `remove`) holds no rule.
+- **`js/db.js` is the only way the engine reaches the data**: `localRev()` (a counter stored in the `core.db`
+  record, moved once per save that holds a person's change and never by `migrate()` or other upgrade writes, which
+  run inside `asUpgrade`), `hasUnsavedChanges()`, `snapshot()`, `replaceDatabase(bytes, { uploadNames, addUploads,
+  alsoSet, expectRev, allow, onSwap, onRevert })`, `onPersisted`, `syncStore` (keys starting `sync:`),
+  `referencedUploadNames()`, `listUploadNames()`. `restoreBackup` and `replaceDatabase` share one body
+  (`swapInDatabaseNow`), and every whole-database operation (replace, restore, clear, seed, snapshot) takes a turn
+  through `wholeDatabaseTurn`. **A new code path that replaces or empties the database goes through that turn,
+  and marks the database changed in its first synchronous step**, before any `await` (Clear All Data did not, and
+  a receive could land in the gap).
+- **The four checks made at the instant of the swap**, in one synchronous block with no `await`: the tab may
+  write, the counter still equals `expectRev` (nothing was saved meanwhile), `allow()` returns true (the app's
+  gate: no dialog, no tour, no command, no file import, no assistant request, no whole-database action), and only
+  then the swap. A check made before an `await` proves nothing about the moment of the swap.
+- **A stored record with no counter never reads as 0.** An older version of the app saves without one; it reads
+  as a fresh number above `core.rev-reserved`, so sync sees "changed". 0 means only "an installation nobody has
+  touched", which is also part of what "empty" means for a device that joins.
+- **Attachments are listed by what the data refers to**, not by what is stored on the sending device, and a
+  receiver deletes only files the received data does not refer to. A device that merely lacks a file must never
+  cause another device to delete it. What is missing is worked out from truth at every check, not from a note.
+- **Never silently:** a base copy missing from the folder is taken for cleanup only when cleanup can explain it
+  (`Sync.KEEP_COPIES`), and is asked about only after a second listing agrees (a provider's listing may lag); an
+  interrupted upload is adopted only at its full size; a copy that would leave a device holding data with none is
+  a question (`would-empty`); a copy from a newer app version is not applied.
+- **The screen.** Setting up, joining, changing the passphrase, resetting and answering a conflict need Admin Mode
+  (`ADMIN_ACTS`, `requireAdmin`, `gate`); Sync Now, Reconnect, Reload and turning off are open. **Clear All Data
+  turns Device Sync off on that device first** (a default the owner can reverse), so a clear does not travel;
+  Restore Backup travels and its confirmation says so. From `Sync.onApplying` until `Sync.onApplied` the page
+  takes no action (see the second review below for the overlay's failsafe). A passphrase is never logged, toasted, stored or put in an attribute; a new one needs 12
+  characters, a rule held in the engine. Device names and messages come from other devices and are escaped.
+- **Progress and the time estimate are display only.** While files move, `status().progress` is `{ direction,
+  filesDone, filesTotal, bytesDone, bytesTotal, secondsLeft }` and no decision reads it (a unit test runs the same
+  seeded history with and without progress reports and requires identical results). The estimate is ONE pure
+  function, `Sync.estimateTimeLeft` (bytes still to go divided by a smoothed speed; nothing for the first 2 seconds,
+  at zero speed or above 6 hours), and the wording is ONE pure function, `Views.syncRoundTimeLeft`; each carries its
+  explanation in plain words. An adapter may call `onProgress(bytesSoFar)` inside `get` / `put`; without it progress
+  moves file by file. A progress change repaints only the indicator and `#sync-status-area`.
+- **The Google Drive adapter (`js/sync-gdrive.js`) holds no rule.** It registers one adapter (nothing in the demo, and
+  nothing when a test handed over a stand-in), and loading the file touches no network, page or storage. Google's sign-in
+  script is loaded from Google only on a person's click (it may not be self-hosted) and is never in `PRECACHE_URLS`;
+  `sw.js` returns early for every other origin. Sign-in without a window succeeds only with a token held in memory or
+  this tab's `sessionStorage` (never `localStorage`, a log, a toast or `status()`); otherwise the device shows
+  "Reconnect to Sync". Turning off never revokes (that would sign out the other devices). The client ID
+  (`UI.storage` `sync-gdrive-client-id`, per browser) is checked by ONE function, `Views.googleClientIdProblem`; saving
+  it is `sync-gdrive-client-save` (Admin Mode). `list` reads every page and treats an incomplete page as an error, never
+  a shorter list; `put` is multipart up to 5,000,000 bytes and resumable above, and fails `cannot-resume` rather than
+  leave a partial file. Text from Google is capped and escaped. Tests: `sync-gdrive.test.js`, `sync-gdrive.spec.js`
+  (a strict in-test Google). What only a real account can show is listed in the plan, section 16.
+- **What a second independent review changed (1.20.0), each with a test.** (1) **Using another device's data**
+  (`syncUseTheirs` in `js/app.js`): the page is blocked from the click until the replace ends ("Replacing this device's
+  data…", lifted in a `finally`, never by a timer); the backup is taken AFTER the block; a danger dialog says the file
+  was sent to the downloads and that the app cannot know whether the browser saved it (`Download Again`, `Replace This
+  Device's Data`, Cancel), and nothing is replaced without that yes; the engine reads the counter when the choice is made
+  and the swap refuses (`changed-since-choice`, `not-now`, `cannot-save-now`) if anything moved, so this path too has
+  `expectRev` and `allow`. (2) **One attachment never blocks the rest:** a `put` or `get` of an attachment that fails
+  with kind `other` is skipped, the copy and the other files still move, the file is retried by timer (2 minutes, then
+  doubling, at most an hour, in memory), and the card shows a NOTE from `status().files`, not an error; only `auth` and
+  `offline` stop a check. (3) **The account is pinned** where the adapter offers `accountKey()`: `accountKey` /
+  `accountName` in the stored state, a different account after a sign-in refused before any listing (`wrong-account`,
+  state `needs-sign-in`); a device that WAS syncing and finds no key file is told to check the account first and is
+  never offered Set Up (a new history from such a device goes through Reset Cloud Copy). (4) **Nothing waits for ever:**
+  `wholeDatabaseTurn` gives up after 6 seconds (`busy` / `wholeBusy`), each attachment step of a replace or clear has a
+  15-second deadline with everything put back, and a turn is never handed on while the first operation may still write;
+  the applying overlay lasts until `onApplied`, and its 10-minute failsafe RELOADS the page, it never just lifts.
+  (5) **A stopped engine is inert** (`stop()`, `idle()`; `Sync.start()` waits for the old one), Turn Off and `stop()`
+  abort transfers in flight through an `AbortSignal`, and a click while another action runs always gets a toast.
+  (6) An own upload whose answer was lost is looked for again after 10 seconds before another copy is sent. The adapter
+  contract gained `accountKey()`, `get(ref, { expectedSize, signal })`, `put(name, bytes, { resumeByName, signal })`.
+  Test hooks: `window.__CFT_DB_TIMING__`, `window.__CFT_SYNC_FAILSAFE_MS__` (only with `__CFT_TEST_HOOKS__`).
+- **The Google Drive adapter after that review.** Every upload ends (5 attempts in a row that move nothing, 20 in all,
+  waits doubling from 1 to 32 seconds, 2 hours at most per file; then `upload-keeps-failing` / `upload-too-long` and no
+  file); an upload interrupted by the sign-in running out carries on after Reconnect (the session is remembered in
+  memory, never in storage); every response body has a time limit; a sign-in answer that arrives late or after
+  `signOut` is thrown away; a download is checked against the listed size (`short-download`) and its host
+  (`not-from-drive`). The in-test Google fails the way networks do (lost pieces, lost answers, stalls, a sign-in that
+  expires by time, one folder per account): a new adapter test must use those, not only the happy path.
+- **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
+  auto-backup folder.
+- **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`
+  (`registerSyncTestAdapter` in `js/app.js`, the one caller of `Sync.registerAdapter`).
 
 ### The database is relational, but display strings are denormalized alongside it
 

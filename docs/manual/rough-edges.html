@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rough Edges &amp; Workarounds — Core Facility Tracker Manual</title>
-<link rel="stylesheet" href="manual.css?v=4">
+<link rel="stylesheet" href="manual.css?v=5">
 <script id="theme-fouc-guard">
   (function () {
     try {
@@ -21,7 +21,7 @@
   <main class="content">
     <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Appendix A — Rough Edges &amp; Workarounds</span></nav>
     <header class="ch-head">
-      <p class="ch-kicker">Chapter 17 · Appendix A</p>
+      <p class="ch-kicker">Chapter 18 · Appendix A</p>
       <h1>Rough Edges &amp; Workarounds</h1>
       <p class="lede">Every quirk in the app that's worth knowing about ahead of time, in one place — what you'll notice, why it happens, and what to do about it.</p>
     </header>
@@ -68,6 +68,13 @@
     </section>
 
     <section>
+      <h2 id="device-sync-limits">Device Sync is for one person, and its first version is untried</h2>
+      <p><strong>What you'll notice:</strong> if two devices both change the data while they are apart, the app does not combine the changes. It asks which data to keep, and the side that you do not keep is replaced. You also click <strong>Reconnect to Sync</strong> about once an hour and in each new tab.</p>
+      <p><strong>Why it happens:</strong> Device Sync sends the whole database as one scrambled file. It is built for the devices of one person. A browser app with no server cannot keep a Google sign-in for long. Nobody has tried this first version with a real Google account yet.</p>
+      <p><strong>Workaround:</strong> work on one device at a time. Keep exporting backups. Do not use Device Sync for several people who work at the same time. See <a href="device-sync.html#limits">Limits of this first version</a> and <a href="device-sync.html#which-data-to-keep">When the app asks which data to keep</a>.</p>
+    </section>
+
+    <section>
       <h2 id="silent-backup-regrant">The silent backup folder can lose permission after a restart</h2>
       <p><strong>What you'll notice:</strong> silent backups stop showing up in the folder you chose, with no error to explain why.</p>
       <p><strong>Why it happens:</strong> Chrome and Edge can forget the permission you granted to write into that folder once the browser itself restarts — this is a browser-level privacy protection, not something the tracker controls.</p>
@@ -98,6 +105,6 @@
     <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
   </main>
 </div>
-<script src="manual.js?v=4"></script>
+<script src="manual.js?v=5"></script>
 </body>
 </html>
