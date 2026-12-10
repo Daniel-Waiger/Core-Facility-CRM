@@ -563,26 +563,33 @@
     v.categoryInstrumentsDecided = !v.categoryInstrumentsDropped && sent !== base;
   }
 
-  /* What an approval for the instruments discounts (D-o): the instrument lines' charge before any category discount, less the lab's and the
-     manual discount on instrument time — `instrTime + instrAmount - discountAmt` of computeBookingBOM. For the stored booking it is read from
-     its saved lines and its saved percents, by the same arithmetic (each line as saved, the instrument-time discount rounded to cents). */
-  function approvedInstrumentCharge(time, other, groupPct, manualPct) {
-    const pct = (n) => Math.min(100, Math.max(0, Number(n) || 0));
+  /* D-o compares what the approval TAKES OFF the instruments, never a charge re-worked from the instrument lines. The stored side is read from
+     figures the booking holds, not re-derived: the booking stored its whole category discount (`category_discount_amt`, staff part plus
+     instrument part, rounded to cents), its percent (`category_discount_pct`) and each staff line as billed (`meeting_staff.line_cost`). The
+     staff part is the percent of the staff lines, so the instrument part is the stored whole less that staff part, with the same rounding
+     computeBookingBOM gives `categoryInstrumentDiscountAmt`:
+       stored instrument part = round2( round2(category_discount_amt) - round2(sum of staff line_cost x category_discount_pct / 100) )
+     An earlier version rebuilt the stored instrument CHARGE from the saved instrument lines, sorting them into time-billed and per-unit by each
+     instrument's CURRENT unit to take the lab's discount off the time-billed part: after an admin moved an instrument from "time" to a per-unit
+     unit, the saved line lost its lab discount in that sum, the stored charge read too high, and an edit without Admin Mode kept the approval
+     while the instruments' discount grew (second review of 1b39c11). Nothing here reads an instrument's current unit, rate or tier.
+     Comparing amounts is sound because the percent cannot move under an approval that is kept without Admin Mode: derivePercents keeps the
+     stored percent unless the category changes (which drops the approval, D-k), or "apply" / "revoke" is sent (Admin Mode; "revoke" drops the
+     approval, D-l). With the percent fixed, a larger amount taken off is exactly a larger charge covered. A stored amount that is missing or
+     smaller than the staff part (no booking saved by this code holds one) reads as 0 covered, so any instrument discount is then a rise. */
+  function storedInstrumentDiscount(s) {
     const cents = (n) => Math.round((Number(n) || 0) * 100) / 100;
-    return cents(time) + cents(other) - cents(time * Math.min(100, pct(groupPct) + pct(manualPct)) / 100);
+    const staff = DB.row('SELECT COALESCE(SUM(line_cost), 0) AS s FROM meeting_staff WHERE meeting_id=?', [s.id]).s;
+    const pct = Math.min(100, Math.max(0, Number(s.category_discount_pct) || 0));
+    return Math.max(0, cents(cents(s.category_discount_amt) - cents((Number(staff) || 0) * pct / 100)));
   }
-  // True when the edit re-prices the booking (B12) and that charge would rise above the stored booking's, the approval kept.
+  // True when the edit re-prices the booking (B12) and, the approval kept, the category discount on the instruments would be larger than the
+  // one the stored booking holds.
   function approvedChargeRises(v, cur) {
     v.categoryInstruments = true;
     if (!pricedInputsChanged(cur, v)) return false;
-    const bom = priceBooking(v);
-    const after = approvedInstrumentCharge(bom.instrTime, bom.instrAmount, bom.groupPct, bom.manualPct);
-    const s = cur.row;
-    let time = 0; let other = 0;
-    DB.rows('SELECT mi.line_cost AS line, i.cost_unit FROM meeting_instruments mi JOIN instruments i ON i.id = mi.instrument_id WHERE mi.meeting_id=?', [s.id])
-      .forEach((r) => { if (isTimeBilled(r)) time += Number(r.line) || 0; else other += Number(r.line) || 0; });
-    const before = approvedInstrumentCharge(time, other, s.group_discount_pct, s.discount_pct);
-    return after - before > 0.001;
+    const after = priceBooking(v).categoryInstrumentDiscountAmt;
+    return after - storedInstrumentDiscount(cur.row) > 0.001;
   }
 
   // Worded here, in the dialog's voice, rather than by the schema's generic "must be at most 100"
@@ -1032,7 +1039,7 @@
     // Text that comes from stored records only (an instrument's or a person's name, a unit, a tier's name): the lab, the
     // problems' wording and the like repeat the request and are not given to an assistant whose contacts are hidden.
     assistantKeep: ['name', 'costUnit', 'tierName'],
-    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal (the gross value of the session), the lab\'s group discount and any manual discount, the booking category\'s discount (`categoryPct`, `categoryDiscountAmt`; on staff time `categoryStaffDiscountAmt`, and on the instruments `categoryInstrumentDiscountAmt`, which is 0 unless Admin Mode approved the discount for this booking\'s instruments, `categoryInstruments`), overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts or Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.',
+    description: 'Work out what a booking costs without saving anything: every instrument and staff line (hours, billed hours with the one-hour minimum, rate, amount), the subtotal (the gross value of the session), the lab\'s group discount and any manual discount, the booking category\'s discount (`categoryPct`, `categoryDiscountAmt`; on staff time `categoryStaffDiscountAmt`, and on the instruments `categoryInstrumentDiscountAmt`, which is 0 unless Admin Mode approved the discount for this booking\'s instruments, `categoryInstruments`), overhead (from the lab\'s pricing tier), tax and the total. Takes the same fields as bookings.create. With `id`, the fields are changes to that existing booking, and the answer also says whether saving would keep the booking\'s saved total unchanged (nothing that affects price changed) or re-price it at today\'s rates, and whether the booking has already started (`started`, from its stored date and start time); whenever a saved total is kept, `saved` also holds the saved amount of every instrument line and the saved hours and amount of every staff line, which are the figures to show for it (today\'s rates may no longer produce them). Refuses unknown or retired records, and a negative amount, the same way create and update would; it does not check conflicts, and refuses nothing for Admin Mode. For a booking whose instruments an admin approved for the category discount, it answers as Save would with the Admin Mode the caller has now: `categoryInstrumentsDropped` is true when saving would drop that approval because the instruments\' charge went up, and `categoryInstrumentsNeedsAdmin` is true when saving would be refused because approving, withdrawing or keeping it needs Admin Mode. A half-filled form still gets a price: anything about the start and end times or a staff member\'s billed hours that saving would refuse (a start without an end, an instrument or staff member with no times, an end before the start, a staff window with one end, backwards or outside the booking) is listed in `problems`, each with the field and the same wording saving would use, instead of stopping the quote. When editing an existing booking, only what you changed is checked: an older booking saved in a shape the rules now refuse (for example an instrument with no times) shows no problem until its times, instruments or staff are changed, or anything else re-prices it (its lab, its category or a discount). A booking whose stored start or end is not a time (an older booking can hold such text) needs that time typed first when its times, instruments, staff or price change: it is listed in `problems` as `stored-time-invalid`, which names the time to type. For a CANCELLED booking it quotes nothing new: its money is locked until it is reinstated, so the answer is its saved total and saved lines, marked locked and frozen, with no problems listed, and says whether bookings.update would refuse the changes sent. While the person has not allowed the assistant to see contact details, the answer is terse: each problem gives only its field, and the lab is not repeated.',
     readOnly: true,
     input: { type: 'object', properties: Object.assign({ id: { type: 'integer', description: 'Optional: an existing booking to price an edit of.' } }, FIELDS, REPEAT_FIELDS) },
     run(input, h) {
@@ -1050,6 +1057,10 @@
       const out = breakdown(bom, v.groupOrg, v.category);
       // D-o: the approval for the instruments was dropped by this edit because their charge went up and Admin Mode is off (what Save will do).
       out.categoryInstrumentsDropped = v.categoryInstrumentsDropped === true;
+      // ...and the approval decision Save would refuse with the caller's Admin Mode (gateAdmin's two approval checks, read from the same flags):
+      // the dialog asked with the Admin Mode the tab has now, so it can say before Save that Save will refuse (an Include click made in
+      // Admin Mode, Admin Mode then switched off in another tab).
+      out.categoryInstrumentsNeedsAdmin = h.ctx.admin !== true && (v.categoryInstrumentsDecided === true || v.categoryInstrumentsRaised === true);
       // B12: on an edit with nothing priced changed, a save keeps the stored money untouched.
       const frozen = !!cur && !pricedInputsChanged(cur, v);
       // The same refusal bookings.update makes when something else re-prices a booking that

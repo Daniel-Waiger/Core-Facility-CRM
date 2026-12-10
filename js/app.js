@@ -1242,6 +1242,7 @@
     initRouting();
     startAssistantBridge();
     watchDemoDay();
+    watchAdminModeElsewhere();
 
     if (!status.persistent) showTemporarySessionBanner();
 
@@ -1771,6 +1772,7 @@
       case 'bom-category-apply': return handleCategoryDiscount(el.closest('.modal'), el.closest('.modal')._bomIds, 'apply');
       case 'bom-category-instruments-include': return handleCategoryInstruments(el.closest('.modal'), (el.closest('.modal') || {})._bomIds, true);
       case 'bom-category-instruments-exclude': return handleCategoryInstruments(el.closest('.modal'), (el.closest('.modal') || {})._bomIds, false);
+      case 'bom-category-instruments-forget': return forgetCategoryInstruments(el.closest('.modal'), (el.closest('.modal') || {})._bomIds);
       case 'category-rename': return renameCategoryFromSettings(el.dataset.category);
       case 'category-remove': return removeCategoryFromSettings(el.dataset.category);
 
@@ -3573,6 +3575,23 @@
     recomputeBomTotals(m, ids);
   }
 
+  // Undo an Include / Exclude Instruments click this dialog still holds (Admin Mode was switched off since, so Save would refuse it): the
+  // booking then keeps what it holds by the rule. Not a billing decision, so it needs no Admin Mode.
+  function forgetCategoryInstruments(m, ids) {
+    if (!m || !m._bom || !ids) return;
+    delete m._bom.categoryInstruments;
+    recomputeBomTotals(m, ids);
+  }
+
+  // Every open booking dialog's cost panel asked again, with the Admin Mode the tab has NOW: Admin Mode decides whether an approval for the
+  // instruments is kept, dropped or refused (bookings.price answers as Save will), so the panel must not keep showing the answer for the
+  // Admin Mode it was drawn with. Called when the switch is flipped here and when another tab flips it (a storage event).
+  function repaintOpenBookingCosts() {
+    document.querySelectorAll('.modal').forEach((m) => {
+      if (m._bom && m._bomIds && !m._bom.mounting) recomputeBomTotals(m, m._bomIds);
+    });
+  }
+
   // The rows of the breakdown: one per selected instrument (an amount input for a per-unit one)
   // and one per staff member (their billing window). Only the STRUCTURE is built here — every
   // rate, hour count and line cost cell is filled by recomputeBomTotals from bookings.price. On a
@@ -3768,6 +3787,11 @@
       : '');
     // D-o (rulings §7): this edit raises the instruments' charge on a booking whose instruments an admin had approved, and Admin Mode is
     // off, so Save drops the approval and charges them in full. bookings.price says so (`categoryInstrumentsDropped`), the same answer as Save.
+    // The click this dialog holds (Include / Exclude Instruments) needs Admin Mode, which is off now (switched off in another tab after the
+    // click, say): Save will refuse it, so the panel says so, and offers to forget the click (the figures above are what it would save).
+    const needsAdminNote = d.categoryInstrumentsNeedsAdmin
+      ? `<div class="action-items mt-8" data-category-approval-needs-admin><span class="badge warning font-medium">${ic('alert')} Saving needs Admin Mode: only Admin Mode can approve, withdraw or keep the category discount on this booking’s instruments. Turn Admin Mode on, or undo the choice.</span> <button type="button" class="btn btn-ghost btn-xs" data-act="bom-category-instruments-forget">Undo Instruments Choice</button></div>`
+      : '';
     const droppedNote = d.categoryInstrumentsDropped
       ? `<div class="faint small" data-category-approval-dropped>The Admin Mode approval of the category discount on instruments no longer applies: the instrument charge went up, so the instruments are charged in full.</div>`
       : '';
@@ -3778,8 +3802,8 @@
           ? 'Category discount on instruments (approved in Admin Mode)'
           : 'Instruments charged in full: the category discount covers staff time only' + (adminOn ? '' : ' (only Admin Mode can approve it for instruments)')}</span>
         <span class="row" style="gap:8px;align-items:center">${instrControl}${d.categoryInstruments && amount != null ? `<span class="mono">−${fmtMoney(amount)}</span>` : ''}</span>
-      </div>${droppedNote}`
-      : droppedNote);
+      </div>${droppedNote}${needsAdminNote}`
+      : droppedNote + needsAdminNote);
 
     if (keepsOther) {
       summaryEl.innerHTML =
@@ -4883,6 +4907,19 @@
     UI.storage.setItem('admin-mode', on ? '0' : '1');
     paintAdminMode();
     refresh();
+    repaintOpenBookingCosts();
+  }
+
+  // Admin Mode switched in ANOTHER tab (localStorage is shared; a storage event never fires in the tab that made the change): the top-bar
+  // switch and every open booking dialog's cost panel follow it, so a panel never shows what Save would do with an Admin Mode the tab no
+  // longer has. (The Assistant Connection card has its own listener, startAssistantBridge.)
+  function watchAdminModeElsewhere() {
+    const key = global.IS_DEMO ? 'demo:admin-mode' : 'admin-mode';
+    global.addEventListener('storage', (e) => {
+      if (e.key !== null && e.key !== key) return;
+      paintAdminMode();
+      repaintOpenBookingCosts();
+    });
   }
 
   // Overhead is no longer set here (roadmap 2.2 replaced the flat Internal/External pair with

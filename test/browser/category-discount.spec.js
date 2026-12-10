@@ -240,6 +240,84 @@ describe('Category default discount (issue #71) in the booking dialogs and the S
     assert.deepEqual([after.end_time, after.category_discount_instruments, after.category_discount_amt, await money(after.total_cost)], ['10:00', 0, 100, shown]);
   });
 
+  // Admin Mode switched in ANOTHER tab: localStorage changes and this tab gets a storage event (never fired in the tab that made the change),
+  // which is what this sends.
+  const adminElsewhere = (on) => page.evaluate((v) => {
+    UI.storage.setItem('admin-mode', v ? '1' : '0');
+    window.dispatchEvent(new StorageEvent('storage', { key: window.IS_DEMO ? 'demo:admin-mode' : 'admin-mode' }));
+  }, on);
+
+  test('second review (a): Include clicked, then Admin Mode switched off in another tab: the panel says Save needs Admin Mode before Save refuses; undoing the click saves what is shown', async () => {
+    const id = await page.evaluate((f) => {
+      const r = Commands.run('bookings.create', { title: 'Spec Include Then Off', date: UI.todayPlusDays(47), start: '09:00', end: '09:20', category: 'consult',
+        staff: [{ id: f.staff }], instruments: [{ id: f.scope }] }, { actor: 'ui', admin: true });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r.id;
+    }, F);
+    const was = await meetingByTitle('Spec Include Then Off');
+    assert.notEqual(was.total_cost, 0);
+    await admin(true);
+    await openEdit(id);
+    await page.click(`${T} [data-act="bom-category-instruments-include"]`);
+    await page.waitForTimeout(150);
+    assert.equal(await text(`${T} #bke-bom-total`), await money(0));
+    assert.equal(await page.locator(`${T} [data-category-approval-needs-admin]`).count(), 0);
+    await adminElsewhere(false);
+    await page.waitForTimeout(150);
+    await page.fill(`${T} #bke-end`, '10:00');
+    await page.dispatchEvent(`${T} #bke-end`, 'input');
+    await page.waitForTimeout(300);
+    // Before Save, the panel says Save will refuse, and why.
+    assert.match(await text(`${T} [data-category-approval-needs-admin]`), /^Saving needs Admin Mode: only Admin Mode can approve, withdraw or keep the category discount on this booking’s instruments\. Turn Admin Mode on, or undo the choice\.\s*Undo Instruments Choice$/);
+    await save('bke');
+    await page.waitForTimeout(200);
+    assert.match(await lastToast(), /Admin Mode/);
+    assert.equal(await page.locator(`${T} #bke-title`).count(), 1, 'the dialog stays open');
+    assert.equal(JSON.stringify(await meetingByTitle('Spec Include Then Off')), JSON.stringify(was), 'nothing stored');
+    // Undo the click: the note goes, the panel prices what Save will store, and Save stores exactly that.
+    await page.click(`${T} [data-act="bom-category-instruments-forget"]`);
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator(`${T} [data-category-approval-needs-admin]`).count(), 0);
+    const shown = await text(`${T} #bke-bom-total`);
+    assert.notEqual(shown, await money(0));
+    await save('bke');
+    await page.waitForTimeout(200);
+    const after = await meetingByTitle('Spec Include Then Off');
+    assert.deepEqual([after.end_time, after.category_discount_instruments, await money(after.total_cost)], ['10:00', 0, shown]);
+  });
+
+  test('second review (b): an approved booking lengthened in Admin Mode, then Admin Mode switched off in another tab: the panel repaints to what Save will store', async () => {
+    const id = await page.evaluate((f) => {
+      const r = Commands.run('bookings.create', { title: 'Spec Kept Then Off', date: UI.todayPlusDays(48), start: '09:00', end: '09:20', category: 'consult',
+        staff: [{ id: f.staff }], instruments: [{ id: f.scope }], categoryDiscountInstruments: true }, { actor: 'ui', admin: true });
+      if (!r.ok) throw new Error(JSON.stringify(r));
+      return r.id;
+    }, F);
+    await admin(true);
+    await openEdit(id);
+    await page.fill(`${T} #bke-end`, '10:00');
+    await page.dispatchEvent(`${T} #bke-end`, 'input');
+    await page.waitForTimeout(300);
+    // In Admin Mode the approval is kept: free.
+    assert.equal(await text(`${T} #bke-bom-total`), await money(0));
+    assert.equal(await page.locator(`${T} [data-category-approval-dropped]`).count(), 0);
+    await adminElsewhere(false);
+    await page.waitForTimeout(300);
+    // Without it Save drops the approval: the panel now says so and shows the charge.
+    assert.equal(await page.locator(`${T} [data-category-approval-dropped]`).count(), 1);
+    const shown = await text(`${T} #bke-bom-total`);
+    assert.notEqual(shown, await money(0));
+    await save('bke');
+    await page.waitForTimeout(200);
+    const after = await meetingByTitle('Spec Kept Then Off');
+    assert.deepEqual([after.end_time, after.category_discount_instruments, await money(after.total_cost)], ['10:00', 0, shown]);
+    // And back on in the other tab: an open dialog follows that too.
+    await openEdit(id);
+    await adminElsewhere(true);
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator(`${T} [data-act="bom-category-instruments-include"]`).count(), 1, 'Include is drawn again once Admin Mode is on');
+  });
+
   test('Project Costs shows the value given free and a Category Discount column', async () => {
     const id = await page.evaluate((f) => {
       const r = Commands.run('bookings.create', { title: 'Spec Given Free', date: UI.todayPlusDays(42), start: '09:00', end: '09:20', category: 'consult', projectId: f.project, staff: [{ id: f.staff }] }, { actor: 'ui', admin: false });

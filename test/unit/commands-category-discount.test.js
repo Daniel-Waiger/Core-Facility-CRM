@@ -595,6 +595,155 @@ describe('THE OWNER\'S RULING ON Q1 (rulings.md section 7, 2026-12-10): "instrum
       assert.deepEqual([meeting(id2).category_discount_instruments, meeting(id2).total_cost], [1, 0]);
     });
 
+    /* Second review of 1b39c11: the stored side of D-o was rebuilt from the saved instrument lines, sorted into time-billed and per-unit by
+       each instrument's CURRENT unit, and the lab's discount taken off the time-billed part. After an admin moved an instrument from "time"
+       to a per-unit unit the stored charge read too high (the saved line lost its lab discount in that sum), and an edit without Admin Mode
+       kept the approval while the instruments' discount doubled. The stored side is now what the booking stored: its category discount less
+       the staff part. */
+    describe('an admin-side change between the approval and the edit (second review of 1b39c11)', () => {
+      const halfLab = () => { DB.setGroupDiscount('Half Lab', 50); DB.addVocab('ORG', 'Half Lab'); };
+      // A one-hour consult in Half Lab (50 percent off instrument time) with Sam (100 an hour), approved in Admin Mode.
+      const hour = (extra) => run('bookings.create', consult(Object.assign({ start: '09:00', end: '10:00', groupOrg: 'Half Lab', categoryDiscountInstruments: true }, extra)), ADMIN).id;
+      const row = (id) => { const m = meeting(id); return [m.category_discount_instruments, m.category_discount_amt, m.total_cost]; };
+
+      test('the reproduction: Scope moved from time to per-unit; an edit without Admin Mode cannot take more than the 90 approved off it', () => {
+        halfLab();
+        const id = hour({ instruments: [{ id: ids.scope }] });
+        // Staff 100 off; Scope 180 - 90 (the lab) = 90 off: 190 taken off, total 0.
+        assert.deepEqual(row(id), [1, 190, 0]);
+        assert.ok(run('instruments.update', { id: ids.scope, costUnit: 'unit' }, ADMIN).ok);
+        // One sample at 180 is 180 of instrument charge: more than the 90 approved. Dropped, and the price check said so first.
+        const edit = { id, instruments: [{ id: ids.scope, amount: 1 }] };
+        const q = run('bookings.price', edit, NOT_ADMIN);
+        assert.deepEqual([q.data.categoryInstrumentsDropped, q.data.categoryInstrumentsNeedsAdmin, q.data.categoryInstrumentDiscountAmt, q.data.total], [true, false, 0, 223.56]);
+        assert.ok(run('bookings.update', edit, NOT_ADMIN).ok);
+        // Staff discounted (100); Scope 180 charged in full, + 15 percent overhead = 207, + 8 percent tax = 223.56.
+        assert.deepEqual(row(id), [0, 100, 223.56]);
+        // Half a sample is 90 of charge: what was approved, so kept, and 90 is still all it takes off the instruments.
+        const id2 = hour({ date: '2026-07-02', instruments: [{ id: ids.prep, amount: 1 }] });
+        assert.ok(run('instruments.update', { id: ids.prep, costUnit: 'time', cost: 180 }, ADMIN).ok);
+        // (A staff window re-prices it: a time-billed line's amount is not a priced input, so the instrument list alone would keep the saved total.)
+        assert.ok(run('bookings.update', { id: id2, instruments: [{ id: ids.prep }], staff: [{ id: ids.sam, start: '09:00', end: '09:30' }] }, NOT_ADMIN).ok);
+        // Prep was approved at one sample, 15 off. Now 180 an hour less the lab's 50 percent = 90: more than 15, dropped.
+        // 90 + 15 percent = 103.50, + 8 percent = 111.78.
+        assert.deepEqual(row(id2), [0, 100, 111.78]);
+        const id3 = hour({ date: '2026-07-03', instruments: [{ id: ids.scope, amount: 1 }] });
+        // Approved after the change: one sample at 180, all 180 off (no lab discount on a per-unit line); total 0.
+        assert.deepEqual(row(id3), [1, 280, 0]);
+        assert.ok(run('bookings.update', { id: id3, instruments: [{ id: ids.scope, amount: 0.5 }] }, NOT_ADMIN).ok);
+        assert.deepEqual(row(id3), [1, 190, 0]);
+      });
+
+      test('the reverse: an instrument moved from per-unit to time keeps the approval while it takes no more than was approved', () => {
+        halfLab();
+        // Prep: 4 samples at 15 = 60, approved: 60 off the instruments, 100 off staff: 160, total 0.
+        const id = hour({ instruments: [{ id: ids.prep, amount: 4 }] });
+        assert.deepEqual(row(id), [1, 160, 0]);
+        // Prep now bills 90 an hour: one hour, less the lab's 50 percent, is 45 of charge, under the 60 approved. Kept (the version that
+        // sorted saved lines by today's unit read the stored 60 as time, took the lab's half off, and dropped this approval for nothing).
+        assert.ok(run('instruments.update', { id: ids.prep, costUnit: 'time', cost: 90 }, ADMIN).ok);
+        // (A staff window re-prices it: a time-billed line's amount is not a priced input, so the instrument list alone would keep the saved total.)
+        const edit = { id, instruments: [{ id: ids.prep }], staff: [{ id: ids.sam, start: '09:00', end: '09:30' }] };
+        const q = run('bookings.price', edit, NOT_ADMIN);
+        assert.deepEqual([q.data.frozen, q.data.categoryInstrumentsDropped, q.data.categoryInstruments, q.data.total], [false, false, true, 0]);
+        assert.ok(run('bookings.update', edit, NOT_ADMIN).ok);
+        assert.deepEqual(row(id), [1, 145, 0]);
+        // At 150 an hour it is 75 of charge, over the 45 the approval now covers: dropped. 150 - 75 = 75, + 15 percent = 86.25, + 8 percent = 93.15.
+        assert.ok(run('instruments.update', { id: ids.prep, cost: 150 }, ADMIN).ok);
+        assert.ok(run('bookings.update', { id, end: '09:59' }, NOT_ADMIN).ok);
+        // 59 minutes: Prep 147.50 less half = 73.75, over 45: dropped. Staff still bills its one hour (100, discounted). 73.75 + 15 percent
+        // = 84.81, + 8 percent = 91.60.
+        assert.deepEqual(row(id), [0, 100, 91.6]);
+      });
+
+      test('property: whatever an admin changes in between (unit, rate, the lab\'s standing discount, a tier and its rate), no edit without Admin Mode takes more off the instruments than was approved', () => {
+        halfLab();
+        const instrumentPart = (id) => {
+          const m = meeting(id);
+          const staff = DB.row('SELECT COALESCE(SUM(line_cost), 0) AS s FROM meeting_staff WHERE meeting_id=?', [id]).s;
+          return Math.round(((Number(m.category_discount_amt) || 0) - staff * (Number(m.category_discount_pct) || 0) / 100) * 100) / 100;
+        };
+        DB.run("INSERT INTO pricing_tiers (name, overhead_pct) VALUES ('Dear', 20)");
+        const tier = DB.row('SELECT last_insert_rowid() AS id').id;
+        // Every case starts from the instruments, Half Lab's discount and its tier as seeded: the admin-side change of the case before is put back.
+        const restore = () => {
+          DB.run("UPDATE instruments SET cost=180, cost_unit='time' WHERE id=?", [ids.scope]);
+          DB.run("UPDATE instruments SET cost=15, cost_unit='sample' WHERE id=?", [ids.prep]);
+          DB.run('DELETE FROM instrument_tier_rates'); DB.setGroupTier('Half Lab', null); DB.setGroupDiscount('Half Lab', 50);
+        };
+        const ADMIN_CHANGES = [
+          ['Scope to per-unit', () => run('instruments.update', { id: ids.scope, costUnit: 'unit' }, ADMIN)],
+          ['Prep to time', () => run('instruments.update', { id: ids.prep, costUnit: 'time', cost: 120 }, ADMIN)],
+          ['Scope rate up', () => run('instruments.update', { id: ids.scope, cost: 400 }, ADMIN)],
+          ['Prep rate up', () => run('instruments.update', { id: ids.prep, cost: 60 }, ADMIN)],
+          ['Scope rate down', () => run('instruments.update', { id: ids.scope, cost: 20 }, ADMIN)],
+          ['the lab\'s standing discount to 0', () => { DB.setGroupDiscount('Half Lab', 0); return { ok: true }; }],
+          ['a tier with a higher rate', () => { DB.setGroupTier('Half Lab', tier); return run('instruments.update', { id: ids.scope, tierRates: [{ tierId: tier, rate: 500 }] }, ADMIN); }]
+        ];
+        const STEPS = [
+          { staff: [{ id: ids.sam, start: '09:00', end: '09:30' }] },
+          { end: '09:30' }, { end: '10:00' }, { end: '17:00' },
+          { instruments: [{ id: ids.scope, amount: 1 }, { id: ids.prep, amount: 4 }] },
+          { instruments: [{ id: ids.scope, amount: 3 }, { id: ids.prep, amount: 9 }] },
+          { instruments: [{ id: ids.prep, amount: 2 }] },
+          { groupOrg: 'Plain Lab' }, { groupOrg: 'Half Lab' },
+          { category: 'sync' }, { category: 'consult' },
+          { categoryDiscountInstruments: true },
+          { title: 'Renamed', end: '20:00', instruments: [{ id: ids.scope, amount: 2 }, { id: ids.prep, amount: 40 }] }
+        ];
+        let day = 0;
+        const approve = () => {
+          day += 1;
+          const date = `2026-${String(7 + Math.floor(day / 28)).padStart(2, '0')}-${String(1 + (day % 28)).padStart(2, '0')}`;
+          return hour({ date, instruments: [{ id: ids.scope }, { id: ids.prep, amount: 4 }] });
+        };
+        for (const [what, change] of ADMIN_CHANGES) {
+          // Each edit alone after the change...
+          for (const step of STEPS) {
+            restore();
+            const id = approve();
+            const approved = instrumentPart(id);
+            assert.equal(approved, 150, what); // Scope 180 - 90 + Prep 60
+            assert.ok(change().ok, what);
+            const q = run('bookings.price', Object.assign({ id }, step), NOT_ADMIN);
+            const r = run('bookings.update', Object.assign({ id }, step), NOT_ADMIN);
+            if (!r.ok) assert.equal(r.errors[0].code, 'admin-required', JSON.stringify([what, step, r]));
+            else assert.equal(q.data.frozen ? q.data.saved.total : q.data.total, meeting(id).total_cost, JSON.stringify([what, step, 'the price check and Save agree']));
+            assert.ok(instrumentPart(id) <= approved + 1e-9, JSON.stringify([what, step, instrumentPart(id), meeting(id)]));
+          }
+          // ...and all of them in a row, each measured against the least the approval has covered so far.
+          restore();
+          const id = approve();
+          let most = instrumentPart(id);
+          assert.ok(change().ok, what);
+          for (const step of STEPS) {
+            const r = run('bookings.update', Object.assign({ id }, step), NOT_ADMIN);
+            if (!r.ok) assert.equal(r.errors[0].code, 'admin-required', JSON.stringify([what, step, r]));
+            assert.ok(instrumentPart(id) <= most + 1e-9, JSON.stringify([what, step, instrumentPart(id), most, meeting(id)]));
+            most = Math.min(most, instrumentPart(id));
+          }
+        }
+      });
+    });
+
+    test('the price check says when Save would refuse the approval for lack of Admin Mode (categoryInstrumentsNeedsAdmin), with the caller\'s Admin Mode', () => {
+      const id = approved();
+      // Include clicked in Admin Mode, then the booking lengthened with Admin Mode off: keeping the approval needs Admin Mode.
+      const kept = { id, end: '10:00', categoryDiscountInstruments: true };
+      const off = run('bookings.price', kept, NOT_ADMIN);
+      assert.deepEqual([off.data.categoryInstrumentsNeedsAdmin, off.data.categoryInstrumentsDropped], [true, false]);
+      assert.equal(run('bookings.update', kept, NOT_ADMIN).errors[0].code, 'admin-required');
+      const on = run('bookings.price', kept, ADMIN);
+      assert.deepEqual([on.data.categoryInstrumentsNeedsAdmin, on.data.total], [false, 0]);
+      // Withdrawing (or approving) without Admin Mode: the same.
+      assert.equal(run('bookings.price', { id, categoryDiscountInstruments: false }, NOT_ADMIN).data.categoryInstrumentsNeedsAdmin, true);
+      // Lengthened with no click and Admin Mode off: dropped, which needs nothing (the price check agrees with Save).
+      const plain = run('bookings.price', { id, end: '10:00' }, NOT_ADMIN);
+      assert.deepEqual([plain.data.categoryInstrumentsNeedsAdmin, plain.data.categoryInstrumentsDropped, plain.data.total], [false, true, 223.56]);
+      // An echo of the stored approval with no rise needs nothing.
+      assert.equal(run('bookings.price', { id, title: 'x', categoryDiscountInstruments: true }, NOT_ADMIN).data.categoryInstrumentsNeedsAdmin, false);
+    });
+
     test('issue 5: "revoke" with the approval sent, without Admin Mode, is told about Admin Mode first', () => {
       const id = approved();
       const r = run('bookings.update', { id, categoryDiscount: 'revoke', categoryDiscountInstruments: true }, NOT_ADMIN);

@@ -494,6 +494,10 @@ Principal Investigator: the PI is the project's PI field, and the team entry wit
 read-only commands on every change and shows their answers, so each must be built from the code
 create/update refuse with, not from a second copy:
 
+- `bookings.price` answers for the Admin Mode it is asked with (the dialog passes the tab's, read again on every repaint, and repaints
+  when Admin Mode changes here or in another tab): whether Save would drop an approval for the instruments (`categoryInstrumentsDropped`)
+  or refuse the approval decision for lack of Admin Mode (`categoryInstrumentsNeedsAdmin`), from the same flags `derivePercents` sets for
+  Save. (The other Admin Mode refusals of a booking, a group or category Revoke / Apply or a manual discount, are not reported by it.)
 - `bookings.price` returns the figures and also `problems`: what a save would refuse about the
   times and staff hours, collected by `timeProblems` (the one place those rules are written;
   `checkTimes` throws the first of them). Pricing stays lenient, so a half-filled form still gets a
@@ -1302,12 +1306,21 @@ Project Costs show the gross value and what was given free (stored amounts, unde
 Q1 is answered (C5 and the DEFAULTs D-k to D-o in section 7 of `rulings.md`): without Admin Mode no sequence of create, category change and edit
 discounts an instrument line through the category (a test). **An approval covers the instruments' charge as it stood when Admin Mode approved or last
 kept it (D-o):** on an edit that re-prices an approved booking, `derivePercents` / `approvedChargeRises` in `js/commands-bookings.js` compare what the
-approval discounts (`instrTime + instrAmount - discountAmt`: the instrument lines less the lab's and the manual discount, at today's rates for the
-edit, from the saved lines and percents for the stored booking); if it RISES, Admin Mode keeps the approval as an `h.admin` decision ("Only Admin Mode
+approval TAKES OFF the instruments (the category percent of `instrTime + instrAmount - discountAmt`): for the edit `categoryInstrumentDiscountAmt` at
+today's rates, for the stored booking `storedInstrumentDiscount` (the stored `category_discount_amt` less the stored staff `line_cost` total times the
+stored percent, rounded as `computeBookingBOM` rounds). The stored side is never re-worked from the instrument lines: sorting them by an instrument's
+CURRENT unit read the stored charge too high after an admin moved one from time to per-unit (second review of 1b39c11). The amount is the charge at a
+fixed percent, and the percent cannot move under an approval kept without Admin Mode (only a change of category, which drops it, or `apply` / `revoke`,
+which are `h.admin`). If it RISES, Admin Mode keeps the approval as an `h.admin` decision ("Only Admin Mode
 can keep the category discount on a booking's instruments when their charge goes up"), and without Admin Mode the approval is DROPPED (stored 0,
 instruments charged in full; not refused, and a `true` sent again is then `admin-required`, not an echo). The same or a lower charge keeps it for
-anyone. `bookings.price` returns `categoryInstrumentsDropped` (the dialog's `data-category-approval-dropped` sentence) and the approval dialog shows the
-drop under Also Changes. So, from a booking an admin approved, no edit without Admin Mode discounts more instrument charge than was approved (a test).
+anyone. `bookings.price` returns `categoryInstrumentsDropped` (the dialog's `data-category-approval-dropped` sentence) and `categoryInstrumentsNeedsAdmin`
+(Save would refuse the approval decision for lack of Admin Mode: an Include / Exclude click made in Admin Mode that was then switched off; the dialog's
+`data-category-approval-needs-admin` line with Undo Instruments Choice, `bom-category-instruments-forget`, open), both for the Admin Mode the caller passes
+(`ctx.admin`, which the dialog reads from storage on every repaint). The dialog repaints every open booking's cost panel when Admin Mode is switched here
+(`toggleAdminMode`) or in another tab (`watchAdminModeElsewhere`, a `storage` event on `admin-mode`), so the panel never shows what Save would do with
+an Admin Mode the tab no longer has. The approval dialog shows the drop under Also Changes. So, from a booking an admin approved, no edit without Admin
+Mode discounts more instrument charge than was approved, whatever an admin changed in between (unit, rate, a lab's discount, a tier) (a property test).
 `categoryDiscount: 'revoke'` with `categoryDiscountInstruments: true` is `admin-required` first without Admin Mode, `invalid-value` with it. The rulings and their DEFAULTs are section 7
 of `rulings.md`; `test/unit/commands-category-discount.test.js` holds the acceptance figures (0 and 124.20; a consult with a charged instrument,
 74.52 unapproved and 0 approved).
