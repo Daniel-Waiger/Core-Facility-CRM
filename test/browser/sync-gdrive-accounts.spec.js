@@ -1,19 +1,14 @@
-/* review2-gdrive-sync.spec.js — WAITING TESTS. Two end-to-end tests from the independent review 2 of the Google Drive connection that
- * need a change in the sync ENGINE (js/sync.js, with js/app.js / js/views.js), not in js/sync-gdrive.js. They are expected to FAIL
- * until that change lands; then they move into test/browser/sync-gdrive.spec.js (whose stand-in of Google already carries this
- * file's two extensions: each Google account its own hidden folder, and a network that loses pieces) and this file is deleted.
+/* sync-gdrive-accounts.spec.js — Device Sync over Google Drive, end to end: what the second independent review found the engine got
+ * wrong, kept fixed.
  *
- *   1. "reconnecting with another Google account ..."  the engine must notice a different account at Reconnect; the adapter now
- *      offers adapter.accountKey() (a stable opaque string per Google account, or null) for it to compare.
- *   2. "one file that cannot be uploaded ..."          the engine must not let one attachment that keeps failing stop every other
- *      change from leaving the device.
- *
- * The review's third test here ("a large upload that cannot get its pieces through ends, and Turn Off still works") was about the
- * adapter; it passes now and lives in test/browser/sync-gdrive.spec.js.
- *
- * Written by a reviewer, not the author. The stand-in of Google is copied from test/browser/sync-gdrive.spec.js (as it stood at the
- * review) and extended in ONE way, marked REVIEW: each Google account has its own hidden app folder, as on real Google (drive.appdata
- * is per account), and the sign-in window can be answered with either of two accounts.
+ * The stand-in of Google is the reviewer's (copied from test/browser/sync-gdrive.spec.js, so as strict as it), extended in ONE
+ * way, marked REVIEW: each Google account has its own hidden app folder, as on real Google (drive.appdata is per account), and
+ * the sign-in window can be answered with either of two accounts.
+ *   1. Reconnecting with another Google account never leaves two devices both "Synced" on separate histories: the engine refuses
+ *      the other account before it looks at its (empty) folder. This needs the adapter's accountKey(): it is red until the Google
+ *      Drive connection offers it (a separate change to js/sync-gdrive.js).
+ *   2. One file that cannot be uploaded does not stop this device's other changes from reaching the other device.
+ *   3. A device that is set up but has lost its saved Google Client ID is shown the box to type it again.
  */
 'use strict';
 
@@ -289,7 +284,7 @@ function driveHandler(g, device) {
   };
 }
 
-describe('review: Google Drive device sync', { skip }, () => {
+describe('Device Sync over Google Drive: accounts, one stuck file, a lost Client ID', { skip }, () => {
   let browser; let srv; let google;
   const errors = [];
 
@@ -401,7 +396,7 @@ describe('review: Google Drive device sync', { skip }, () => {
 
   /* WHAT GOES WRONG: an attachment that the adapter cannot upload (here: over 8 MiB while the browser cannot read Google's Range
      header, the case the plan, section 16, says only "fails clearly"; equally a file that takes longer than one sign-in, see
-     test/unit/sync-gdrive.test.js, "a large upload carries on where it stopped") fails put() the same way at every check. The engine uploads attachments at the start of
+     test/unit/review2-gdrive-put.test.js) fails put() the same way at every check. The engine uploads attachments at the start of
      every check and before the database copy, so that one file stops EVERY other change on this device from leaving it, for good:
      the person keeps working, the other devices never see any of it, and the longer it lasts the bigger the eventual conflict.
      (The engine already tolerates a copy that refers to an attachment the folder lacks: "one that is in neither place blocks
@@ -425,6 +420,21 @@ describe('review: Google Drive device sync', { skip }, () => {
     const sa = await status(A);
     assert.equal(await titleOf(B, 'BETA'), 'Beta, renamed on the PC',
       `A's rename never left A (A: ${sa.state}${sa.error ? ' — ' + sa.error.message : ''}); every check stops at the one file`);
+    assert.deepEqual(errors, []);
+  });
+
+  test('a device that is set up but lost its saved Google Client ID is shown the box to type it again', async () => {
+    google = createGoogle();
+    const A = await device('A4');
+    await addProject(A, 'DELTA', 'Delta');
+    await setUp(A, 'Office PC');
+    await A.evaluate(() => { UI.storage.setItem('sync-gdrive-client-id', ''); App.route('settings'); App.refresh(); });
+    await A.waitForSelector('#device-sync-card #sync-gdrive-client-id');
+    assert.equal(await A.inputValue('#sync-gdrive-client-id'), '');
+    assert.equal((await status(A)).enabled, true, 'still set up');
+    await A.fill('#sync-gdrive-client-id', CLIENT_ID);
+    await A.click('#device-sync-card [data-act="sync-gdrive-client-save"]');
+    await A.waitForSelector('#device-sync-card #sync-gdrive-client-id', { state: 'detached' });
     assert.deepEqual(errors, []);
   });
 });

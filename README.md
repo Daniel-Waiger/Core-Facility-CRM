@@ -429,7 +429,8 @@ not available in the demo sandbox.
 
 - **For one person's devices, not for several people editing at once.** The app does not combine
   the changes of two devices. If both changed the data while apart, it asks which data to keep, and
-  the side you do not keep is replaced (using the other device's data first downloads a backup file).
+  the side you do not keep is replaced (using the other device's data first makes a backup file and
+  asks you to check that you have it before anything is replaced).
 - **Not yet tried with a real Google account.** It was built from Google's documentation and tested
   against a stand-in. Keep exporting backups.
 - **One click to reconnect** about once an hour and in each new tab (**Reconnect to Sync**). Nothing

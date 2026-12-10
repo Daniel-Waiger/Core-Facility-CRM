@@ -854,6 +854,11 @@
   //   'manual'      — user-initiated "Export Backup" in Settings
   //   'auto'        — the periodic background backup (silent-folder-eligible)
   //   'pre-restore' — the safety copy taken automatically just before a restore overwrites the DB
+  //   'pre-sync'    — the backup taken before "Use the Other Device's Data" replaces this device's data
+  //                   (silent-folder-eligible, and no toast: the confirmation that follows says what happened)
+  // Resolves to { filename, folder }: `folder` is the name of the backup folder when the file was WRITTEN
+  // there (the browser's folder access says the write finished, so that is verified), null when it was handed
+  // to the browser as a download (a page cannot learn whether the browser saved it).
   async function performBackupDownload(kind) {
     const data = await DB.buildBackup();
     const json = JSON.stringify(data);
@@ -881,8 +886,14 @@
         // why the fallback branch stamps at its own equivalent point instead of up here.
         UI.storage.setItem('last-auto-backup-at', new Date().toISOString());
         UI.toast('Automatic backup saved silently');
-        return;
+        return { filename, folder: autoBackupFolderStatus.name || 'backups' };
       }
+    }
+    // The backup before a sync replace goes to the backup folder too, when one is set up and still allowed: a
+    // write there is known to have finished, which a download is not.
+    if (kind === 'pre-sync' && await tryWriteSilentBackup(filename, json)) {
+      await refreshAutoBackupFolderStatus();
+      return { filename, folder: autoBackupFolderStatus.name || 'backups' };
     }
 
     const blob = new Blob([json], { type: 'application/json' });
@@ -900,10 +911,12 @@
     // clicked) is the closest this code can get to "the backup actually happened" — closer than
     // stamping it up front before any of that had run.
     if (kind === 'auto') UI.storage.setItem('last-auto-backup-at', new Date().toISOString());
-    UI.toast(kind === 'auto' ? 'Automatic backup downloaded (set a silent backup folder in Settings to skip the download prompt)'
-      : kind === 'pre-restore' ? 'Safety copy of current data downloaded before restoring'
-      : kind === 'pre-sync' ? 'Safety copy of this device\u2019s data downloaded'
-      : 'Complete backup exported');
+    if (kind !== 'pre-sync') {
+      UI.toast(kind === 'auto' ? 'Automatic backup downloaded (set a silent backup folder in Settings to skip the download prompt)'
+        : kind === 'pre-restore' ? 'Safety copy of current data downloaded before restoring'
+        : 'Complete backup exported');
+    }
+    return { filename, folder: null };
   }
 
   function maybeAutoBackup() {
@@ -1297,10 +1310,11 @@
       el.click();
     });
     document.addEventListener('click', (e) => {
-      // A copy from another device is being swapped in: nothing on the page may be acted on until it is done (see onSyncApplying).
-      if (syncApplying) {
+      // A copy from another device is being swapped in, or this device's data is being replaced at the person's choice: nothing on
+      // the page may be acted on until it is done (see onSyncApplying and beginSyncReplacing).
+      if (syncBlocked()) {
         const a = e.target.closest('[data-act]');
-        if (syncBlocks(a ? a.dataset.act : '')) { e.preventDefault(); e.stopPropagation(); return; }
+        if (syncBlocks(a ? a.dataset.act : '', e.target)) { e.preventDefault(); e.stopPropagation(); return; }
       }
       const goto = e.target.closest('[data-goto]');
       if (goto && !e.target.closest('[data-act]')) {
@@ -5064,7 +5078,13 @@
   let fileImports = 0;          // attachments being stored right now (their record is written before the file)
   let wholeDbActions = 0;       // Clear All Data, Restore Backup, Start Fresh, a sandbox reset running now
   let syncApplying = false;     // a received copy is being swapped in: the page takes no action until it is done (see onSyncApplying)
+  let syncReplacing = false;    // "Use the Other Device's Data" is being carried out: the page takes no action until it is done (beginSyncReplacing)
   let syncApplyingFailsafe = null;
+  // The last resort if a received copy never reports that it was stored or put back (it always does: every step of a replace has a
+  // deadline). The page is then reloaded, which shows what is stored; it is never simply unblocked, which would let a person edit data
+  // that a replace still running could put back.
+  // (A test page, window.__CFT_TEST_HOOKS__, may shorten it with window.__CFT_SYNC_FAILSAFE_MS__.)
+  const SYNC_APPLY_FAILSAFE_MS = (global.__CFT_TEST_HOOKS__ === true && Number(global.__CFT_SYNC_FAILSAFE_MS__) > 0) ? Number(global.__CFT_SYNC_FAILSAFE_MS__) : 10 * 60 * 1000;
   let syncPokeTimer = null;
   // A tab that has just opened can learn a moment later that another tab of the app was already open and is the one that saves (the
   // database's tab guard asks the other tabs). Sync waits that long before its first word to the cloud, so a second tab never syncs.
@@ -5176,9 +5196,12 @@
     syncWired = true;
     Sync.onChange(() => { paintSyncIndicator(); repaintSyncCard(); });
     if (typeof Sync.onApplying === 'function') Sync.onApplying(onSyncApplying);
-    // The keyboard too: while a copy is swapped in only Escape (closing a dialog) gets through.
+    // The keyboard too: while a copy is swapped in only Escape (closing a dialog) gets through, and while this device's data is being
+    // replaced at the person's choice only the keys of the one dialog that asks them about it (and Escape, which answers Cancel there).
     document.addEventListener('keydown', (e) => {
-      if (syncApplying && e.key !== 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (!syncBlocked() || e.key === 'Escape') return;
+      if (syncReplacing && !syncApplying && e.target && e.target.closest && e.target.closest('[data-sync-block-dialog]')) return;
+      e.preventDefault(); e.stopImmediatePropagation();
     }, true);
     Sync.onApplied(afterSyncApplied);
     if (global.Bridge && typeof Bridge.onIdle === 'function') Bridge.onIdle(pokeSync);
@@ -5205,6 +5228,8 @@
     if (!document.getElementById('view')) return;
     onHashChange();
     refreshTodayAgenda();
+    // The person's own "Use the Other Device's Data" says how it ended itself (syncUseTheirs).
+    if (syncReplacing) return;
     if (!info || info.ok !== true) {
       UI.toast('Changes from another device could not be stored on this device, so nothing was changed here. Sync tries again later.', 'error', 6000);
       return;
@@ -5215,25 +5240,57 @@
 
   /* From the instant a received copy is swapped in (Sync.onApplying, called inside the swap) until the engine says it is stored or was
      put back (onApplied), what the page shows is no longer what the database holds. A thin overlay takes every pointer, and the click
-     dispatcher and the keyboard ignore everything but closing a dialog, so nobody acts on it. Never left up: onApplied always follows, and a
-     failsafe takes it down after a minute regardless. */
+     dispatcher and the keyboard ignore everything but closing a dialog, so nobody acts on it. It lasts exactly as long as the replace:
+     onApplied always follows, because every step of a replace has a deadline (js/db.js). If it ever did not, the failsafe does NOT
+     simply take the overlay down (a person could then edit data that the replace, still running, may put back): it reloads the page,
+     which shows what is stored. */
   function onSyncApplying() {
     syncApplying = true;
-    if (!document.getElementById('sync-applying') && document.body) {
-      const wrap = document.createElement('div');
-      wrap.innerHTML = '<div class="sync-applying" id="sync-applying" role="status" aria-live="polite"><span class="sync-applying-msg">Updating with changes from another device\u2026</span></div>';
-      document.body.appendChild(wrap.firstElementChild);
-    }
+    paintSyncBlock();
     clearTimeout(syncApplyingFailsafe);
-    syncApplyingFailsafe = setTimeout(endSyncApplying, 60 * 1000);
+    syncApplyingFailsafe = setTimeout(syncApplyingTooLong, SYNC_APPLY_FAILSAFE_MS);
+  }
+  function syncApplyingTooLong() {
+    if (!syncApplying) return;
+    const msg = document.querySelector('#sync-applying .sync-applying-msg');
+    if (msg) msg.textContent = 'This is taking much longer than it should. The app reloads now to show what is stored on this device.';
+    setTimeout(() => location.reload(), 3000);
   }
   function endSyncApplying() {
     syncApplying = false;
     clearTimeout(syncApplyingFailsafe);
-    const el = document.getElementById('sync-applying');
-    if (el) el.remove();
+    paintSyncBlock();
   }
-  const syncBlocks = (act) => syncApplying && act !== 'close';
+  /* "Use the Other Device's Data": from the moment the person chooses it until the replace has finished or failed (whatever the outcome,
+     a refusal included), the page takes no action, exactly as while a received copy is swapped in, and says "Replacing this device's
+     data…". The one thing that can be answered meanwhile is the dialog about the backup file (marked data-sync-block-dialog, drawn above the
+     overlay). Lifted in a `finally`, so nothing can leave it up; there is no timer that lifts it while the replace may still be running. */
+  function beginSyncReplacing() { syncReplacing = true; paintSyncBlock(); }
+  function endSyncReplacing() { syncReplacing = false; paintSyncBlock(); }
+  function syncBlocked() { return syncApplying || syncReplacing; }
+  // The overlay, shown while either holds, with the words of the one that started it.
+  function paintSyncBlock() {
+    let el = document.getElementById('sync-applying');
+    if (!syncBlocked()) { if (el) el.remove(); return; }
+    if (!el && document.body) {
+      const wrap = document.createElement('div');
+      wrap.innerHTML = '<div class="sync-applying" id="sync-applying" role="status" aria-live="polite"><span class="sync-applying-msg"></span></div>';
+      el = wrap.firstElementChild;
+      document.body.appendChild(el);
+    }
+    if (!el) return;
+    el.dataset.reason = syncReplacing ? 'replacing' : 'applying';
+    const msg = el.querySelector('.sync-applying-msg');
+    const text = syncReplacing ? 'Replacing this device\u2019s data\u2026' : 'Updating with changes from another device\u2026';
+    if (msg && msg.textContent !== text && !/longer than it should/.test(msg.textContent)) msg.textContent = text;
+  }
+  // Whether a click is held back: while a copy is swapped in, everything but closing a dialog; while this device's data is being
+  // replaced at the person's choice, everything outside the backup dialog.
+  function syncBlocks(act, target) {
+    if (syncApplying) return act !== 'close';
+    if (syncReplacing) return !(target && target.closest && target.closest('[data-sync-block-dialog]'));
+    return false;
+  }
 
   /* The indicator beside the saved dot: drawn only while this tab syncs. It never flickers on the minute's check: a check that only
      looks keeps the state it had (the engine reports "syncing" only while it sends or receives). */
@@ -5334,9 +5391,11 @@
     return false;
   }
 
-  // Runs one engine action with the dialog's buttons disabled; resolves to its answer, or null when another is still running.
+  // Runs one engine action with the dialog's buttons disabled; resolves to its answer, or null when another is still running (and the
+  // person is told so: a click is never silently ignored).
+  const SYNC_BUSY_SAYS = 'Another Device Sync action is still running (a sign-in window may be open). Wait for it to finish, then try again.';
   async function syncAction(m, fn) {
-    if (syncActionBusy) return null;
+    if (syncActionBusy) { UI.toast(SYNC_BUSY_SAYS, 'error'); return null; }
     syncActionBusy = true;
     const buttons = m ? [...m.querySelectorAll('.foot .btn')] : [];
     const was = buttons.map((b) => b.disabled);
@@ -5380,9 +5439,11 @@
       'This device stops syncing. The data on this device stays as it is, and so does the copy in the cloud storage, which the other devices keep syncing with. To sync this device again later, join with the passphrase.',
       { confirmText: 'Turn Off' });
     if (!yes) return;
-    const r = await syncAction(null, () => Sync.turnOff());
-    if (!r) return;
-    if (!r.ok) { UI.toast(r.message || 'Device sync could not be turned off.', 'error'); return; }
+    // Turning off is never refused because another action is running (a sign-in window left open, say): the engine stops that action at
+    // its next step and turns off as soon as it has ended. The person is told why it may take a moment.
+    if (syncActionBusy) UI.toast('Device sync is turned off as soon as the action under way has ended. If a sign-in window is still open, close it.', 'success', 6000);
+    const r = await Sync.turnOff();
+    if (!r || !r.ok) { UI.toast((r && r.message) || 'Device sync could not be turned off.', 'error'); return; }
     UI.toast('Device sync is turned off on this device.');
     refresh();
   }
@@ -5435,13 +5496,29 @@
     const r = await syncAction(null, () => Sync.connect());
     if (!r) return;
     if (!r.ok) { UI.toast(r.message || 'Could not reach the cloud storage.', 'error'); return; }
-    if (r.vaultExists) openSyncJoinDialog(); else openSyncCreateDialog();
+    // A device that was already syncing and finds no synced copy is most likely signed in to another account (another account's
+    // folder is empty). Starting a copy here would begin a second history the other devices never see, so it is not offered: the
+    // person is told to check the account, and a new start from this device goes through Reset Cloud Copy, which asks first.
+    if (!r.vaultExists && syncStatus().enabled) {
+      UI.toast(SYNC_NO_COPY_SAYS + (r.account ? ' (Signed in now as ' + UI.visibleText(r.account) + '.)' : ''), 'error', 10000);
+      return;
+    }
+    if (r.vaultExists) openSyncJoinDialog(r.account); else openSyncCreateDialog(r.account);
+  }
+  const SYNC_NO_COPY_SAYS = 'This cloud storage holds no synced copy, so there is nothing to join. First check that you signed in with the same account as before: if not, click Reconnect and choose that account. To start the synced copy again from this device’s data, use Reset Cloud Copy.';
+  // The account the person signed in to, named in the Set Up and Join dialogs, so a wrong one is seen before anything is created.
+  function syncAccountLine(account) {
+    const where = esc(Views.syncStorageName(Sync.status()));
+    return account
+      ? `<p class="mt-0 mb-0" id="sync-signed-in-as">Signed in to ${where} as <strong>${esc(UI.visibleText(account))}</strong>. If that is not the account your devices are to share, click Cancel and sign in again with the right one.</p>`
+      : `<p class="mt-0 mb-0" id="sync-signed-in-as">The account you signed in to could not be read. Make sure it is the one your devices are to share before you go on.</p>`;
   }
 
-  function openSyncCreateDialog() {
+  function openSyncCreateDialog(account) {
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('layers')} Set Up Device Sync</span></div>
       <div class="body"><div class="stack" id="sync-setup-form">
+        ${syncAccountLine(account)}
         <p class="mt-0 mb-0">Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</p>
         ${syncNameField()}
         ${syncPassField('sync-pass', 'Passphrase')}
@@ -5473,10 +5550,11 @@
     afterSyncAction(r);
   }
 
-  function openSyncJoinDialog() {
+  function openSyncJoinDialog(account) {
     UI.openModal(`
       <div class="head"><span class="modal-title">${ic('layers')} Join Device Sync</span></div>
       <div class="body"><div class="stack" id="sync-join-form">
+        ${syncAccountLine(account)}
         <p class="mt-0 mb-0">Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</p>
         ${syncNameField()}
         ${syncPassField('sync-join-pass', 'Passphrase')}
@@ -5667,7 +5745,12 @@
     const r = await syncAction(m, () => Sync.resolveConflict('mine'));
     if (!r) return;
     if (m) { const dim = m.closest('.modal-dim'); if (dim && dim.isConnected) UI.closeDim(dim); }
-    afterSyncResolve(r, 'This device’s data is kept and sent to the other devices.');
+    // "Sent" only when the copy that keeps this device's data reached the cloud storage now; otherwise the answer is on record and the
+    // copy goes up later, and the person is told when.
+    const said = r.sent ? 'This device’s data is kept and sent to the other devices.'
+      : r.state === 'needs-sign-in' ? 'This device’s data is kept. It is sent to the other devices after you reconnect.'
+      : 'This device’s data is kept. It is sent to the other devices as soon as the cloud storage can be reached again.';
+    afterSyncResolve(r, said);
   }
 
   // "Use" on one of the other devices' copies (its id is on the button).
@@ -5682,27 +5765,96 @@
     if (!pick) { UI.toast('That copy is not one of the choices any more. Look at the choices again.', 'error'); openSyncConflictDialog(); return; }
     const blocked = syncCopyBlocked(pick);
     if (blocked) { UI.toast(blocked, 'error'); return; }
-    if (syncActionBusy) return;
-    // This device's data is about to be replaced: a backup file of it first. If it cannot be made, nothing is changed.
+    if (syncActionBusy) { UI.toast(SYNC_BUSY_SAYS, 'error'); return; }
+    syncActionBusy = true;
+    // From this click until the replace has finished or failed the page takes no action (beginSyncReplacing): a change made meanwhile
+    // would be in no backup, and a dialog opened meanwhile would have its data replaced under it. No dialog stays open over it.
+    UI.closeAllModals();
+    beginSyncReplacing();
+    let r = null;
     try {
-      await performBackupDownload('pre-sync');
-    } catch (e) {
+      r = await useTheirsNow(pick);
+    } finally {
+      endSyncReplacing();
+      syncActionBusy = false;
+      pokeSync();
+    }
+    if (r) afterSyncResolve(r, 'This device now holds the data of ' + (pick.deviceName ? UI.visibleText(pick.deviceName) : 'the other device') + '.');
+    else if (syncStatus().state === 'conflict') refresh();
+  }
+  /* The steps of "Use the Other Device's Data", with the page already blocked. Resolves to the engine's answer, or null when nothing was
+     done (the person is told why). In this order:
+       1. Save what is waiting, so the backup file and the save counter describe the same data.
+       2. Take the backup file of this device's data: exactly the data that is about to be replaced, since nothing can change it now.
+       3. Ask the person to make sure they have it (a page cannot learn whether the browser saved a download), with Download Again.
+          Nothing is replaced without their yes.
+       4. Ask the engine. It replaces the data only if the save counter is still what it was when it was asked (and the database checks
+          that again at the instant of the swap): anything saved after the backup was taken is never replaced silently. */
+  async function useTheirsNow(pick) {
+    try { await DB.snapshot(); }
+    catch (e) {
+      console.error('saving before a sync replace failed', e);
+      UI.toast('Nothing was replaced: this device could not save its own changes first. Try again in a moment.', 'error');
+      return null;
+    }
+    const counter = DB.localRev();
+    let backup = await takeSyncBackup();
+    for (;;) {
+      if (!backup) return null;
+      const answer = await askSyncBackupKept(backup);
+      if (answer === 'again') { backup = await takeSyncBackup(); continue; }
+      if (answer !== 'replace') { UI.toast('Nothing was replaced. This device keeps its data, and the choice is still open.'); return null; }
+      break;
+    }
+    if (!requireAdmin('choose which synced data to keep')) return null;
+    if (DB.localRev() !== counter) {
+      UI.toast('Nothing was replaced: this device’s data changed after the backup was taken. Look at both sides again and choose again.', 'error', 6000);
+      return null;
+    }
+    return Sync.resolveConflict({ use: pick.id });
+  }
+  // The backup file before a sync replace: { filename, folder }, or null (the person is told) when it could not be made.
+  async function takeSyncBackup() {
+    try { return await performBackupDownload('pre-sync'); }
+    catch (e) {
       console.error('pre-sync backup failed', e);
       UI.toast('The backup of this device’s data could not be saved, so nothing was changed: ' + (e && e.message ? e.message : String(e)), 'error');
-      return;
+      return null;
     }
-    // Replacing the database does not wait for dialogs to close (the person chose it), so none may stay open over the new data.
-    UI.closeAllModals();
-    const r = await syncAction(null, () => Sync.resolveConflict({ use: pick.id }));
-    if (!r) return;
-    afterSyncResolve(r, 'This device now holds the data of ' + (pick.deviceName ? UI.visibleText(pick.deviceName) : 'the other device') + '.');
+  }
+  /* The one dialog that can be answered while the page is blocked for a replace: it says where the backup file went and asks for a yes.
+     A danger dialog (the red button is Cancel). Resolves to 'replace', 'again' or 'cancel' (Escape and a click beside it are Cancel). */
+  function askSyncBackupKept(backup) {
+    const file = `<strong>${esc(backup.filename)}</strong>`;
+    const where = backup.folder
+      ? `A backup file of this device’s data, ${file}, was saved to the backup folder <strong>${esc(backup.folder)}</strong>.`
+      : `A backup file of this device’s data, ${file}, was sent to this browser’s downloads. The app cannot tell whether the browser saved it: check that the file is in your downloads folder before you go on.`;
+    return new Promise((resolve) => {
+      const m = UI.openModal(`
+        <div class="head"><span class="modal-title">${ic('alert')} Before Replacing This Device’s Data</span></div>
+        <div class="body"><div class="stack" id="sync-backup-check">
+          <p class="mt-0 mb-0" id="sync-backup-where">${where}</p>
+          <p class="mt-0 mb-0">Replacing this device’s data cannot be undone. The backup file is the only way back to it.</p>
+        </div></div>
+        <div class="foot">
+          <button class="btn btn-danger" data-sync-answer="cancel">Cancel</button>
+          <button class="btn btn-secondary" data-sync-answer="again">${ic('file')} Download Again</button>
+          <button class="btn btn-secondary" data-sync-answer="replace">Replace This Device’s Data</button>
+        </div>`, null, () => resolve('cancel'));
+      const dim = m.closest('.modal-dim');
+      dim.classList.add('sync-block-dim');
+      dim.setAttribute('data-sync-block-dialog', '');
+      m.querySelectorAll('[data-sync-answer]').forEach((b) => {
+        b.onclick = () => { UI.closeDim(dim); resolve(b.dataset.syncAnswer); };
+      });
+    });
   }
 
   function afterSyncResolve(r, said) {
     if (r.ok) { UI.toast(said); refresh(); return; }
     UI.toast(r.message || 'That could not be done.', 'error');
     // The choices changed while the person decided: show them the new situation.
-    if (['conflict-changed', 'not-offered', 'nothing-to-keep', 'cannot-use-theirs'].includes(r.code) && syncStatus().state === 'conflict') openSyncConflictDialog();
+    if (['conflict-changed', 'not-offered', 'nothing-to-keep', 'cannot-use-theirs', 'changed-since-choice', 'not-now', 'cannot-save-now'].includes(r.code) && syncStatus().state === 'conflict') openSyncConflictDialog();
     else refresh();
   }
 

@@ -176,6 +176,8 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
       'This copy cannot be opened on this device.',
       'There is no other copy to use.',
       'This device’s data is kept and sent to the other devices.',
+      'This device’s data is kept. It is sent to the other devices as soon as the cloud storage can be reached again.',
+      'This device’s data is kept. It is sent to the other devices after you reconnect.',
       'This device now holds the data of',
       'This device and another device both changed the data. Turn on Admin Mode to choose which to keep.',
       'The backup of this device’s data could not be saved, so nothing was changed:',
@@ -186,6 +188,21 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
     assert.match(app, /performBackupDownload\('pre-sync'\)/);
     assert.match(app, /kind === 'pre-sync' \? 'pre-sync-backup'/);
     assert.ok(chapterText.includes('core-facility-pre-sync-backup-'), 'the chapter names the backup file');
+    // The backup is not claimed to be saved: the dialog after it, its buttons and what Cancel says (review 2, item 5).
+    for (const text of [
+      'Before Replacing This Device’s Data', 'Download Again', 'Replace This Device’s Data',
+      'was sent to this browser’s downloads. The app cannot tell whether the browser saved it: check that the file is in your downloads folder before you go on.',
+      'was saved to the backup folder',
+      'Nothing was replaced. This device keeps its data, and the choice is still open.',
+      'Nothing was replaced: this device’s data changed after the backup was taken. Look at both sides again and choose again.',
+      'Nothing was replaced: this device could not save its own changes first. Try again in a moment.',
+      'Replacing this device’s data…',
+      'This is taking much longer than it should. The app reloads now to show what is stored on this device.',
+    ]) {
+      assert.ok(app.includes(text) || app.includes(text.replace('…', '\\u2026').replace(/’/g, '\\u2019')), 'the app no longer says: ' + text);
+      assert.ok(says(text), 'the chapter does not quote: ' + text);
+    }
+    assert.ok(!/Safety copy of this device/.test(app), 'no toast claims the backup was saved');
     for (const label of ['Projects', 'People', 'Instruments', 'Bookings', 'Milestones', 'Newest Booking', 'Other Device 1']) {
       assert.ok(app.includes(label) || app.includes('Other Device ${'), label);
       assert.ok(chapterText.includes(label), 'the chapter never says "' + label + '"');
@@ -233,6 +250,9 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
       'Changes from another device could not be stored on this device, so nothing was changed here. Sync tries again later.',
       'This tab is read-only because the database is open in another tab. Device sync runs in that tab.',
       'Device sync is not available here.',
+      'Another Device Sync action is still running (a sign-in window may be open). Wait for it to finish, then try again.',
+      'Device sync is turned off as soon as the action under way has ended. If a sign-in window is still open, close it.',
+      'This cloud storage holds no synced copy, so there is nothing to join. First check that you signed in with the same account as before: if not, click Reconnect and choose that account. To start the synced copy again from this device’s data, use Reset Cloud Copy.',
     ]) {
       assert.ok(app.includes(sentence), 'the app no longer says: ' + sentence);
       assert.ok(says(sentence), 'the chapter does not quote: ' + sentence);
@@ -246,7 +266,6 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
     for (const [code, sentence] of Object.entries(engineSays)) assert.ok(says(sentence), 'the chapter does not quote the engine\'s "' + code + '": ' + sentence);
     for (const [code, sentence] of Object.entries(driveSays)) assert.ok(says(sentence), 'the chapter does not quote Google Drive\'s "' + code + '": ' + sentence);
     for (const sentence of [
-      'The cloud folder no longer holds the synced copy this device was using. Join again, or set up sync again from the device with the right data.',
       'The cloud copy was reset from another device. Join it again on this device with the new passphrase.',
       'The key file in the cloud folder cannot be read.',
       'This is not a sync key file this app can read.',
@@ -262,6 +281,16 @@ describe('the chapter quotes the questions, the buttons and the confirmations', 
       assert.ok(engine.includes(sentence) || app.includes(sentence), 'the code no longer says: ' + sentence);
       assert.ok(says(sentence), 'the chapter does not quote: ' + sentence);
     }
+    // The sentence about a sign-in to another account is built around the two account names: its words are quoted.
+    for (const words of ['This device syncs through', 'but the sign-in was to another account', 'Nothing was changed. Click Reconnect and sign in as',
+      'The sign-in was to another account', 'than the one this device syncs through. Nothing was changed. Click Reconnect and sign in with the account this device was set up with.']) {
+      assert.ok(engine.includes(words), 'the engine no longer says: ' + words);
+      assert.ok(says(words), 'the chapter does not quote: ' + words);
+    }
+    // Neither does the database's own refusal when another whole-database operation is still running.
+    const busy = 'Another change to the whole database (a restore, a clear, or changes from another device) is still running on this device. Wait a moment and try again; if it does not finish, reload the app.';
+    assert.ok(read('js/db.js').includes(busy));
+    assert.ok(says(busy));
     const min = /const MIN_PASSPHRASE = (\d+);/.exec(engine)[1];
     assert.equal(min, '12');
     assert.ok(engineSays['weak-passphrase'].includes('at least ' + min + ' characters'));

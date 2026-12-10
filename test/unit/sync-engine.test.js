@@ -63,7 +63,7 @@ describe('first use', () => {
   test('the first device sets sync up: one key file and copy 1; the cloud holds no readable data', async () => {
     const w = createWorld(Sync);
     const a = w.device('Imaging-Suite-Desktop', { records: ['secret-record-one', 'secret-record-two'] });
-    assert.deepEqual(a.status(), { available: true, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: 'memory', lastSyncedAt: null, error: null, conflict: null, progress: null });
+    assert.deepEqual(a.status(), { available: true, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: 'memory', lastSyncedAt: null, error: null, conflict: null, progress: null, files: [] });
     assert.deepEqual(await a.engine.connect(), { ok: true, vaultExists: false, account: 'person@example.org' });
     assert.deepEqual(await a.setUp(), { ok: true, state: 'synced' });
 
@@ -89,7 +89,9 @@ describe('first use', () => {
     assert.match(copy.header.at, /^2026-12-07T08:\d\d:\d\d\.000Z$/);
 
     const st = a.stored();
-    assert.deepEqual(Object.keys(st).sort(), ['adapterId', 'base', 'baseSeq', 'deviceId', 'deviceName', 'enabled', 'keyName', 'lastSyncedAt', 'owed', 'pending', 'resetLeft', 'syncedRev', 'v', 'vaultId']);
+    assert.deepEqual(Object.keys(st).sort(), ['accountKey', 'accountName', 'adapterId', 'base', 'baseSeq', 'deviceId', 'deviceName', 'enabled', 'keyName', 'lastSyncedAt', 'owed', 'pending', 'resetLeft', 'syncedRev', 'v', 'vaultId']);
+    // The memory cloud cannot name its account (no accountKey): nothing is compared, the name is kept for the screen.
+    assert.equal(st.accountKey, null); assert.equal(st.accountName, 'person@example.org');
     assert.equal(st.v, 1); assert.equal(st.enabled, true); assert.equal(st.base, snap.id); assert.equal(st.baseSeq, 1);
     assert.equal(st.syncedRev, a.fake.stored.rev); assert.equal(st.pending, null); assert.equal(st.vaultId, keyFile.vaultId);
     const s = a.status();
@@ -146,11 +148,12 @@ describe('first use', () => {
       assert.deepEqual(b.records(), ['b0']);
       assert.equal(w.snapNames().length, 1);
 
-      assert.deepEqual(await b.engine.resolveConflict(choice), { ok: true, state: 'synced' });
+      assert.deepEqual(await b.engine.resolveConflict(choice), choice === 'mine' ? { ok: true, state: 'synced', sent: true } : { ok: true, state: 'synced' });
       if (choice === 'theirs') {
         assert.deepEqual(b.records(), ['a0', 'a1']);
         assert.equal(w.snapNames().length, 1, 'the only newest copy is now this device\'s base: nothing more to send');
-        assert.equal(b.fake.replaces[0].expectRev, null, 'the person chose to discard: no "unless nothing changed" condition');
+        // The person chose to discard this device's data as it was when they chose: nothing saved after that (review 2).
+        assert.equal(b.fake.replaces[0].expectRev, b.fake.stored.rev - 1, 'replaced only if nothing changed since the choice');
       } else {
         assert.deepEqual(b.records(), ['b0']);
         assert.equal(w.snapNames().length, 2);
@@ -547,7 +550,7 @@ describe('conflicts', () => {
     assert.equal(w.snapNames().length, copies, 'while the question stands nothing is sent');
     assert.deepEqual(b.records(), ['a0', 'b1']);
 
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal(b.status().conflict, null);
     assert.deepEqual(b.records(), ['a0', 'b1']);
     const tip = N.parseSnap(w.tips()[0]);
@@ -590,7 +593,7 @@ describe('conflicts', () => {
       assert.deepEqual(b.records(), ['a0', 'b1']);
       assert.equal(w.snapNames().length, copies);
       assert.equal(b.stored().owed, null);
-      assert.deepEqual(await b.engine.resolveConflict(choice), { ok: true, state: 'synced' });
+      assert.deepEqual(await b.engine.resolveConflict(choice), choice === 'mine' ? { ok: true, state: 'synced', sent: true } : { ok: true, state: 'synced' });
       await a.sync();
       assert.deepEqual(a.records(), choice === 'mine' ? ['a0', 'b1'] : ['a0', 'a1', 'a2']);
       assert.ok(w.converged());
@@ -618,7 +621,7 @@ describe('conflicts', () => {
       assert.deepEqual(a.records(), ['a0', 'a1']); assert.deepEqual(b.records(), ['a0', 'b1']);
       const tipsBefore = w.tips().map((n) => N.parseSnap(n).id).sort();
 
-      assert.deepEqual(await a.engine.resolveConflict(choice), { ok: true, state: 'synced' });
+      assert.deepEqual(await a.engine.resolveConflict(choice), choice === 'mine' ? { ok: true, state: 'synced', sent: true } : { ok: true, state: 'synced' });
       const kept = choice === 'mine' ? ['a0', 'a1'] : ['a0', 'b1'];
       assert.deepEqual(a.records(), kept);
       assert.equal(w.tips().length, 1);
@@ -654,7 +657,7 @@ describe('conflicts', () => {
       const s = await c.sync();
       assert.equal(s.conflict.reason, 'fork');
       const before = c.records();
-      assert.deepEqual(await c.engine.resolveConflict(choice), { ok: true, state: 'synced' });
+      assert.deepEqual(await c.engine.resolveConflict(choice), choice === 'mine' ? { ok: true, state: 'synced', sent: true } : { ok: true, state: 'synced' });
       assert.equal(w.tips().length, 1);
       assert.deepEqual(N.parseSnap(w.tips()[0]).parents.slice().sort(), ids, 'the settling copy names all three');
       if (choice === 'mine') assert.deepEqual(c.records(), before);
@@ -678,7 +681,7 @@ describe('conflicts', () => {
     const r = await b.engine.resolveConflict('theirs');
     assert.equal(r.ok, false); assert.equal(r.code, 'cannot-use-theirs');
     assert.deepEqual(b.records(), ['a0', 'b1']);
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.equal(cloud.removals.length, 0, 'the damaged copy is not deleted');
   });
 });
@@ -750,7 +753,10 @@ describe('this device\'s own interrupted upload', () => {
     assert.equal(w.snapNames().length, 1, 'nothing arrived');
     const noted = a.stored().pending.id;
     a.reopen();
-    assert.equal((await a.sync()).state, 'synced');
+    // The noted copy is not listed: it may still arrive (a listing can lag), so it is looked for again before another goes up.
+    await a.sync();
+    assert.equal(w.snapNames().length, 1, 'not sent again at once');
+    assert.equal((await a.syncLater()).state, 'synced');
     assert.equal(w.snapNames().length, 2);
     assert.notEqual(N.parseSnap(w.tips()[0]).id, noted, 'a new copy under a new name');
     assert.equal(a.stored().pending, null);
@@ -772,7 +778,10 @@ describe('this device\'s own interrupted upload', () => {
       assert.equal(a.stored().base, base);
       assert.equal(w.snapNames().length, arrived ? 2 : 1);
       const uploads = cloud.uploads.length;
+      // One that arrived is taken up at once. One that did not is looked for again CONFIRM_DELAY_MS later, and only then sent again.
       assert.equal((await a.sync()).state, 'synced');
+      assert.equal(cloud.uploads.length, uploads);
+      if (!arrived) assert.equal((await a.syncLater()).state, 'synced');
       assert.equal(cloud.uploads.length, arrived ? uploads : uploads + 1);
       assert.equal(w.snapNames().length, 2);
       assert.equal(a.stored().pending, null);
@@ -897,6 +906,10 @@ describe('the tab dies at every step', () => {
   };
   // Only the device that was asked may be asked again, and it gives the same answer.
   const sameAnswer = (w, choice) => (d) => { assert.equal(d.name, 'Tablet', 'the other device is never asked'); return choice; };
+  // The device that answered finishes first: when its settling copy was noted and is not listed, it looks again
+  // CONFIRM_DELAY_MS later before sending it again (review 2, item 9), so it is given that second look before the
+  // other device checks (a device that checked in between would see the two copies and be asked too).
+  const answeredFirst = async (d) => { await d.syncLater(); await d.syncLater(); };
 
   for (const [what, build] of [['both changed', bothChanged], ['two devices sent at once', forkOnTablet]]) {
     test(`of "Keep This Device's Data" (${what}): this device's data is never lost, and it wins`, async () => {
@@ -905,6 +918,7 @@ describe('the tab dies at every step', () => {
         operate: (w) => w.b.engine.resolveConflict('mine'),
         finish: async (w) => {
           assert.deepEqual(w.b.records(), ['a0', 'b1'], 'the data the person chose to keep is still here');
+          await answeredFirst(w.b);
           const questions = await w.settle({ answer: sameAnswer(w, 'mine'), list: [w.b, w.a] });
           assert.ok(questions <= 1, 'asked again at most once');
           assert.deepEqual(w.a.records(), ['a0', 'b1']);
@@ -923,6 +937,7 @@ describe('the tab dies at every step', () => {
         finish: async (w) => {
           const replaced = !w.b.records().includes('b1');
           assert.deepEqual(w.b.records(), replaced ? ['a0', 'a1'] : ['a0', 'b1']);
+          await answeredFirst(w.b);
           const questions = await w.settle({ answer: sameAnswer(w, 'theirs'), list: [w.b, w.a] });
           // Once the database was replaced the answer is on record: finishing the job needs no second question.
           assert.equal(questions, replaced ? 0 : 1);
@@ -994,11 +1009,13 @@ async function failAtEveryStep({ build, operate, finish, after }) {
     for (let k = 1; k <= events; k++) {
       const w = await build();
       const d = w.target;
-      let n = 0; let hit = '';
-      d.adapter.onOp(({ phase, op }) => {
+      let n = 0; let hit = ''; let name = '';
+      d.adapter.onOp(({ phase, op, args }) => {
         n += 1;
         if (n !== k) return;
         hit = `${op}:${phase}`;
+        // The file the operation is about (a put names it; a get or a remove names its ref).
+        name = op === 'put' ? String(args[0]) : (op === 'get' || op === 'remove') ? String(w.cloud.nameOf(args[0]) || '') : '';
         if (kind === 'auth') d.adapter.expire();
         throw new AdapterError(kind, 'injected ' + kind);
       });
@@ -1008,12 +1025,12 @@ async function failAtEveryStep({ build, operate, finish, after }) {
         // Whatever was marked as this device's base really is in the folder.
         const st = d.stored();
         if (st && st.base) assert.ok(w.snapNames().some((name) => N.parseSnap(name).id === st.base), 'the base is a copy that arrived');
-        if (after) await after(w, { kind, hit, result });
+        if (after) await after(w, { kind, hit, name, result });
         if (kind === 'auth') {
           if (d.status().enabled && !hit.startsWith('remove')) assert.equal((await d.sync()).state, 'needs-sign-in', 'signed out stays signed out until a person reconnects');
           await d.engine.reconnect();
         }
-        await finish(w, { kind, hit, result });
+        await finish(w, { kind, hit, name, result });
       } catch (e) { e.message = `${where}: ${e.message}`; throw e; }
       assert.deepEqual(w.problems(), [], where);
     }
@@ -1034,11 +1051,12 @@ describe('the cloud fails at every step', () => {
         return Object.assign(x.w, { a: x.a, b: x.b, target: x.a });
       },
       operate: (w) => w.a.sync(),
-      after: async (w, { kind, hit }) => {
-        // A failure while removing old copies is not a sync failure. Nor is a refused upload of an attachment that a fresh
-        // listing shows is there after all (a provider that refuses a second file of a name the listing did not show yet).
-        const fileWentUp = kind === 'other' && hit === 'put:after' && w.cloud.names().some(isFile) && w.a.state() === 'synced';
-        assert.equal(w.a.state(), hit.startsWith('remove') || fileWentUp ? 'synced' : STATE_FOR[kind]);
+      after: async (w, { kind, hit, name }) => {
+        // A failure while removing old copies is not a sync failure. Nor is an attachment the cloud storage did not take
+        // (kind 'other'): it is skipped and tried again later, and the copy of the database still goes up (review 2).
+        const fileSkipped = kind === 'other' && hit.startsWith('put') && isFile(name);
+        assert.equal(w.a.state(), hit.startsWith('remove') || fileSkipped ? 'synced' : STATE_FOR[kind]);
+        if (fileSkipped) assert.equal(w.a.stored().syncedRev, w.a.fake.stored.rev, 'the change went up without the file');
         assert.equal(w.a.records().length, 23, 'local work carries on, with everything in it');
       },
       finish: async (w) => {
@@ -1060,7 +1078,17 @@ describe('the cloud fails at every step', () => {
         return Object.assign(x.w, { a: x.a, b: x.b, target: x.b });
       },
       operate: (w) => w.b.sync(),
-      after: async (w, { kind }) => {
+      after: async (w, { kind, hit, name }) => {
+        // An attachment that cannot be downloaded (kind 'other') does not hold the copy back: it is applied without the
+        // file, which is fetched later (review 2). Anything else: nothing was applied.
+        if (kind === 'other' && hit.startsWith('get') && isFile(name)) {
+          assert.equal(w.b.state(), 'synced');
+          assert.deepEqual(w.b.records(), ['a0', 'a1'], 'the copy was applied');
+          assert.deepEqual(w.b.fake.uploadNames(), [], 'without the file, for now');
+          assert.equal(w.b.status().files.length, 1);
+          assert.equal(w.b.status().files[0].direction, 'receiving');
+          return;
+        }
         assert.equal(w.b.state(), STATE_FOR[kind]);
         assert.deepEqual(w.b.records(), ['a0'], 'nothing was applied');
         assert.deepEqual(w.b.fake.uploadNames(), []);
@@ -1089,6 +1117,9 @@ describe('the cloud fails at every step', () => {
           else assert.deepEqual(w.b.records(), ['a0', 'b1']);
         },
         finish: async (w, { result }) => {
+          // The device that answered finishes first (see answeredFirst above: a settling copy whose upload failed is
+          // looked for again 10 seconds later before it is sent again).
+          if (w.b.status().enabled) { await w.b.syncLater(); await w.b.syncLater(); }
           const questions = await w.settle({ answer: (d) => { assert.equal(d.name, 'Tablet'); return choice; }, list: [w.b, w.a] });
           if (result.ok) assert.equal(questions, 0, 'an answer on record is not asked for again');
           assert.deepEqual(w.a.records(), kept);
@@ -1168,8 +1199,10 @@ describe('the cloud fails at every step', () => {
       finish: async (w, { result }) => {
         assert.deepEqual(w.a.records(), ['a0', 'a1'], 'a reset never touches this device\'s data');
         if (!result.ok) assert.equal((await w.a.engine.resetCloud({ passphrase: 'fresh start again', iterations: FAST })).ok, true);
-        // The reset itself is done; if the fault hit the send that follows it, the next check sends copy 1.
-        assert.equal((await w.a.sync()).state, 'synced');
+        // The reset itself is done; if the fault hit the send that follows it, a later check sends copy 1 (one that looks
+        // again for the copy whose upload failed, 10 seconds on, before it sends another).
+        await w.a.sync();
+        assert.equal((await w.a.syncLater()).state, 'synced');
         assert.equal(w.cloud.names().filter(isKey).length, 1);
         assert.equal(w.snapNames().length, 1);
         assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start again')).records, ['a0', 'a1']);
@@ -1559,7 +1592,7 @@ describe('a receive whose attachments were left half done (the database stores t
     assert.deepEqual(b.fake.uploadNames(), [SCAN]);
     assert.ok(b.adapter.calls.get >= calls + 2, 'the key file and the attachment were fetched');
     const uploads = cloud.uploads.length;
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.deepEqual((await w.readCopy(w.tips()[0], 'fresh start again')).header.uploads, [SCAN]);
     assert.equal(cloud.uploads.length, uploads + 1, 'one copy, and the attachment was already there');
     await a.sync();
@@ -1730,7 +1763,7 @@ describe('copies this device must not apply', () => {
     assert.deepEqual(b.records(), ['a0']);
     assert.ok(cloud.has(forged));
     // Keeping this device's data settles it: a copy naming the forged one as its parent, which every device then receives.
-    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await b.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     assert.deepEqual(N.parseSnap(w.tips()[0]).parents, ['zzzzzzzz']);
     assert.ok(cloud.has(forged), 'still not deleted');
     assert.equal((await a.sync()).state, 'synced');
@@ -1972,7 +2005,7 @@ describe('a folder that was emptied or went backwards', () => {
       assert.equal(s.conflict.reason, 'rolled-back');
       assert.equal(s.conflict.theirs.counts.projects, 2);
       assert.deepEqual(a.records(), ['a0', 'a1', 'a2'], 'nothing is replaced');
-      assert.deepEqual(await a.engine.resolveConflict(choice), { ok: true, state: 'synced' });
+      assert.deepEqual(await a.engine.resolveConflict(choice), choice === 'mine' ? { ok: true, state: 'synced', sent: true } : { ok: true, state: 'synced' });
       assert.deepEqual(a.records(), choice === 'mine' ? ['a0', 'a1', 'a2'] : ['a0', 'a1']);
       await w.settle({ answer: () => choice });
       assert.deepEqual(b.records(), a.records());
@@ -1992,7 +2025,7 @@ describe('a folder that was emptied or went backwards', () => {
     assert.ok(s.conflict.mine, 'keeping this device\'s data is the way out');
     assert.equal(s.conflict.canUseTheirs, false);
     assert.equal((await a.engine.resolveConflict('theirs')).code, 'cannot-use-theirs');
-    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced' });
+    assert.deepEqual(await a.engine.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
     const snap = N.parseSnap(w.tips()[0]);
     assert.equal(snap.seq, 1); assert.deepEqual(snap.parents, ['0']);
     assert.deepEqual(a.records(), ['a0', 'a1']);
@@ -2116,7 +2149,7 @@ describe('where sync never runs', () => {
 describe('what the screen is told', () => {
   test('status() is plain data (no keys, no bytes) in every state, and listeners hear each change once', async () => {
     const { a, b } = await pcAndTablet();
-    const KEYS = ['available', 'enabled', 'state', 'busy', 'account', 'deviceName', 'adapterId', 'lastSyncedAt', 'error', 'conflict', 'progress'];
+    const KEYS = ['available', 'enabled', 'state', 'busy', 'account', 'deviceName', 'adapterId', 'lastSyncedAt', 'error', 'conflict', 'progress', 'files'];
     const check = (d) => { const s = d.status(); assert.deepEqual(Object.keys(s), KEYS); assert.deepEqual(JSON.parse(JSON.stringify(s)), s); return s; };
     check(a);
     const heard = [];
@@ -2298,7 +2331,7 @@ describe('Sync.start() and the screen-facing functions', () => {
   // A fresh copy of js/sync.js (its registry and its app engine are per load), as a normal tab or as the demo sandbox.
   const fresh = (search = '') => { loadApp(['consts', 'sync'], { search }); return globalThis.Sync; };
   const restore = () => { delete globalThis.DB; loadApp(['consts', 'sync']); };
-  const OFF = { available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null, progress: null };
+  const OFF = { available: false, enabled: false, state: 'off', busy: false, account: null, deviceName: '', adapterId: null, lastSyncedAt: null, error: null, conflict: null, progress: null, files: [] };
 
   test('with no adapter registered, sync is not available and nothing a person sees changes', async () => {
     try {
@@ -2393,7 +2426,7 @@ describe('Sync.start() and the screen-facing functions', () => {
       globalThis.DB.edit('a2');
       assert.equal((await S.syncNow()).state, 'conflict');
       assert.equal(S.status().conflict.theirs.deviceName, 'Tablet 2');
-      assert.deepEqual(await S.resolveConflict('mine'), { ok: true, state: 'synced' });
+      assert.deepEqual(await S.resolveConflict('mine'), { ok: true, state: 'synced', sent: true });
       assert.equal((await S.checkAtBoot(3000)).state, 'synced');
       assert.deepEqual(await S.changePassphrase(PASS, 'the next passphrase'), { ok: true });
       assert.equal((await S.reconnect()).ok, true);

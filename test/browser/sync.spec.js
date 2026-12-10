@@ -181,6 +181,11 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     assert.fail('the devices did not end up the same');
   }
   const waitState = (page, state) => page.waitForFunction((s) => Sync.status().state === s, state, { timeout: 20000 });
+  // "Use the Other Device's Data" asks, once the backup file was handed over, whether the person has it: the yes.
+  async function confirmReplace(page) {
+    await page.waitForSelector('#sync-backup-check');
+    await page.click('[data-sync-answer="replace"]');
+  }
   // Switches a disabled control on again from the page (what a person with the developer tools can do) and clicks it.
   const force = (page, sel) => page.evaluate((s) => { const el = document.querySelector(s); el.disabled = false; el.click(); }, sel);
 
@@ -400,6 +405,12 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     const backup = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
     assert.equal(backup.kind, 'core-facility-backup');
     assert.ok(Buffer.from(backup.db).includes('Only on Tablet'), 'the backup holds what this device is about to give up');
+    // Nothing is replaced before the person says they have the file.
+    await B.waitForSelector('#sync-backup-check');
+    assert.match(await B.textContent('#sync-backup-where'), /core-facility-pre-sync-backup-\d{4}-\d{2}-\d{2}\.json, was sent to this browser’s downloads\. The app cannot tell whether the browser saved it/);
+    assert.ok(await B.evaluate(() => !!DB.row("SELECT 1 AS x FROM projects WHERE code = 'BONLY'")), 'still this device\'s data');
+    assert.equal(await B.getAttribute('#sync-applying', 'data-reason'), 'replacing', 'the page is blocked from the click');
+    await confirmReplace(B);
     await B.waitForFunction(() => !DB.row("SELECT 1 AS x FROM projects WHERE code = 'BONLY'") && !!DB.row("SELECT 1 AS x FROM projects WHERE code = 'AONLY'"));
     await waitState(B, 'synced');
     assert.equal(await dump(A), await dump(B));
@@ -678,6 +689,7 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     await C.click(`.modal [data-act="sync-use-theirs"][data-id="${second.id}"]`);
     const file = await download;
     assert.ok(Buffer.from(JSON.parse(fs.readFileSync(await file.path(), 'utf8')).db).includes('K2 from C'), 'the backup holds this device\'s data');
+    await confirmReplace(C);
     await waitState(C, 'synced');
     const all = await settleAll([devices.A.page, devices.B.page, C]);
     const chosen = second.deviceName === 'PC' ? 'K2 from PC' : 'K2 from Tablet';
@@ -696,6 +708,7 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
     const download = C.waitForEvent('download');
     await C.click(`.modal [data-act="sync-use-theirs"][data-id="${first.id}"]`);
     await download;
+    await confirmReplace(C);
     await waitState(C, 'synced');
     await settleAll([devices.A.page, devices.B.page, C]);
   });

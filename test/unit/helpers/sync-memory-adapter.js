@@ -75,6 +75,8 @@ function createCloud() {
     names: () => Array.from(files.values(), (f) => f.name),
     has: (name) => cloud.names().includes(name),
     refOf(name) { for (const [ref, f] of files) if (f.name === name) return ref; return null; },
+    // The name of the file a ref points to (null when there is none).
+    nameOf(ref) { const f = files.get(ref); return f ? f.name : null; },
     read(name) { const ref = cloud.refOf(name); return ref === null ? null : files.get(ref).bytes.slice(); },
     // Puts a file straight into the folder (no adapter, no checks): for forged, foreign or pre-existing files.
     write(name, bytes) { const ref = 'ref-' + (nextRef++); files.set(ref, { name, bytes: Uint8Array.from(bytes) }); return ref; },

@@ -173,7 +173,10 @@ describe('device sync, round 2: the gate, whole-database actions, the swap, the 
     const after = bodyOf(app, 'afterSyncApplied');
     assert.ok(after.indexOf('endSyncApplying()') >= 0);
     assert.ok(after.indexOf('info.ok !== true') < after.indexOf('Updated with changes from'), 'the update toast only when ok');
-    assert.match(app, /const syncBlocks = \(act\) => syncApplying && act !== 'close';/);
+    assert.match(bodyOf(app, 'syncBlocks'), /if \(syncApplying\) return act !== 'close';/);
+    // The failsafe never simply lifts the overlay while a replace may still be running: it reloads (review 2, item 7).
+    assert.ok(!/setTimeout\(endSyncApplying/.test(app), 'no timer takes the overlay down by itself');
+    assert.match(bodyOf(app, 'syncApplyingTooLong'), /location\.reload\(\)/);
   });
 
   test('the conflict dialog has a sentence for every reason, lists every other copy and asks for the one chosen by id', () => {
@@ -184,7 +187,14 @@ describe('device sync, round 2: the gate, whole-database actions, the swap, the 
     assert.match(dialog, /others\.forEach\(/);
     assert.match(dialog, /data-act="sync-use-theirs" data-id="\$\{esc\(o \? o\.id : ''\)\}"/);
     assert.match(dialog, /c\.mine \?/, 'no "Keep" without a side of its own');
+    // The page is blocked from the click; then the backup, then the person's yes, then the replace (review 2, items 1 and 5).
     const use = bodyOf(app, 'syncUseTheirs');
-    assert.ok(use.indexOf("performBackupDownload('pre-sync')") < use.indexOf('Sync.resolveConflict({ use: pick.id })'), 'the backup comes first, for every copy');
+    assert.ok(use.indexOf('beginSyncReplacing()') >= 0 && use.indexOf('beginSyncReplacing()') < use.indexOf('useTheirsNow(pick)'), 'blocked before anything else');
+    assert.match(use, /finally \{\s*endSyncReplacing\(\);/, 'lifted on every outcome');
+    const now = bodyOf(app, 'useTheirsNow');
+    const order = ['DB.snapshot()', 'takeSyncBackup()', 'askSyncBackupKept(backup)', "answer !== 'replace'", 'Sync.resolveConflict({ use: pick.id })'].map((x) => now.indexOf(x));
+    assert.ok(order.every((i) => i >= 0), 'every step is there: ' + order);
+    assert.deepEqual(order.slice().sort((a, b) => a - b), order, 'saved, backed up, asked, then replaced, for every copy');
+    assert.match(bodyOf(app, 'takeSyncBackup'), /performBackupDownload\('pre-sync'\)/);
   });
 });
