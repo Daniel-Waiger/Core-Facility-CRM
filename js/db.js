@@ -301,6 +301,31 @@
   let db = null;
   const DB_KEY = 'core.db';
   const UPLOAD_KEY = 'uploads';
+  // The save counter ("core.rev" in the device sync plan, docs/plans/device-sync-architecture.md 14.3).
+  // In IndexedDB it is the `rev` field of the `core.db` record itself, { k: 'core.db', v: <bytes>, rev: <n> },
+  // so the bytes and their counter are one record written by one put: nothing can ever commit one without the
+  // other. Two further reasons for a field rather than a second key in the same transaction: an ordinary save
+  // stays the single put it has always been, which is what every guarantee documented in this file was written
+  // (and is tested) against; and a writer that knows nothing of the counter, such as an older copy of the app
+  // still cached on the device, replaces the whole record, so it cannot leave an old counter beside new bytes.
+  // Such a writer DOES leave a record with no counter at all ({ k, v }, which every version before device sync
+  // wrote), and that must never read as 0: 0 is a number device sync records ("nothing changed since the copy I
+  // sent") on an installation that was never changed, so a change saved by an older tab would read as "nothing
+  // changed" and the next copy from another device would replace it without a question. A record with no counter
+  // therefore reads as a counter no save has ever stored: see REV_RESERVE_KEY just below and "The save counter"
+  // above markDirty().
+  // The in-memory fallback store has no records, so there it sits beside the bytes under this key.
+  const REV_KEY = 'core.rev';
+  // The highest counter this code may have stored, kept in a key of its own because a writer that knows nothing of
+  // the counter replaces the `core.db` record whole and leaves every other key alone. The rule it keeps: every
+  // counter ever stored in `core.db` is at most this number (absent: REV_BLOCK). It is raised, in the SAME
+  // transaction as the bytes, by a write whose counter would pass it, and then to that counter plus REV_BLOCK, so
+  // an ordinary save stays one put for a million saves at a time. A record with no counter reads as this number
+  // plus one, which no save can have stored (see readCounter).
+  const REV_RESERVE_KEY = 'core.rev-reserved';
+  const REV_BLOCK = 1048576;
+  // Device sync keeps its own state in this same store, under keys with this prefix (DB.syncStore).
+  const SYNC_PREFIX = 'sync:';
   // Demo mode gets its own IndexedDB *database* (not just a differently-prefixed key) so that a
   // demo tab (`?demo=1`, see js/consts.js's IS_DEMO) is physically isolated from a real facility's
   // data. This single database also holds `uploads:*` (file attachments, see saveUpload/getUpload
@@ -848,9 +873,15 @@
     await probeStorage();
 
     let blob;
+    let unnumbered = false;
     if (!memoryMode) {
       try {
-        blob = await idbGet(DB_KEY);
+        // The bytes and their save counter are read together, as they are written together.
+        const stored = await idbReadDb();
+        blob = stored.bytes;
+        rev = stored.rev;
+        revReserve = stored.reserve;
+        unnumbered = stored.unnumbered;
       } catch (e) {
         // IndexedDB opened but a read failed mid-boot (seen on some locked-down mobile
         // WebViews) — fall back to an in-memory session rather than blank-screening.
@@ -862,14 +893,19 @@
     if (blob) {
       db = new SQL.Database(blob);
       db.exec('PRAGMA foreign_keys = ON;');
-      migrate();
+      // What migrate() writes is the app bringing the database up to date, not a change a person
+      // made: it is saved, but it does not move the save counter (see asUpgrade).
+      asUpgrade(migrate);
     } else {
       db = new SQL.Database();
       db.exec(SCHEMA);
+      // The two writes below are the app's own first-run defaults, so they do not move the save
+      // counter either: an installation nobody has touched reads "no local changes" (counter 0),
+      // which is what lets a new device join device sync without being asked which side to keep.
       // migrate() never runs for a brand-new database (SCHEMA already has every current column/
       // table), but the category-policy defaults still need seeding here — see
       // seedDefaultCategoryPolicies's comment for why this can't just live inside migrate().
-      seedDefaultCategoryPolicies();
+      asUpgrade(seedDefaultCategoryPolicies);
       // M5 fix: migrate()'s pricing-tier seed guard (see its comment) is only ever reached by an
       // EXISTING database going through migrate() — a brand-new database never runs migrate() at
       // all, so 'pricing_tiers_seeded' was never written here, and the very first migrate() this
@@ -879,8 +915,15 @@
       // to delete a tier is the zero-ref path, so a deleted tier really was meant to stay gone).
       // Setting the flag here, the moment this fresh database is created, makes "no tiers seeded
       // yet" a one-time-only decision exactly as migrate() intends, on a fresh DB too.
-      setConfig('pricing_tiers_seeded', 1);
+      asUpgrade(() => setConfig('pricing_tiers_seeded', 1));
     }
+    // A stored database with no counter (an older version of the app saved it last): it reads as a
+    // counter no save has stored (readCounter), and it is stamped as a change so that the next save
+    // stores a counter in the record and raises the reserve past it (see "The save counter"). Through
+    // the ordinary save, not a write of its own here: that save waits out the autosave delay, by which
+    // time the multi-tab guard has heard whether an older tab holds the database, and it never writes
+    // in a tab that turns out read-only.
+    if (unnumbered) markDirty();
     if (!memoryMode) multiTabGuard = startMultiTabGuard();
     return { persistent: !memoryMode };
   }
@@ -961,33 +1004,154 @@
   // also called resolve() it would win the race and the promise would settle before tx.oncomplete
   // ever fires, making the tx handlers below dead code (this is exactly the bug being fixed).
   // req.onerror is still surfaced via tx.onerror/tx.onabort, which fire for the same failure.
-  async function idbSet(key, val) {
+  // `deadlineMs` (optional): give up on a write that has not finished in that time. The transaction is
+  // ABORTED first, so a write that was given up on cannot land later behind the caller's back (a store
+  // that is stuck, not merely slow: see ATTACHMENT_OP_MS). The promise then rejects with `dbSaveTimedOut`.
+  function abortAfter(tx, ms, reject, what) {
+    if (!(ms > 0)) return () => {};
+    const timer = setTimeout(() => {
+      try { tx.abort(); } catch (_) { /* already finished: then oncomplete or onabort has settled the promise */ }
+      reject(Object.assign(new Error('The browser’s storage did not finish ' + what + ' in time.'), { dbSaveTimedOut: true }));
+    }, ms);
+    return () => clearTimeout(timer);
+  }
+  async function idbSet(key, val, deadlineMs) {
     if (memoryMode) { memoryStore.set(key, val); return; }
     const s = await idbOpen();
     return new Promise((resolve, reject) => {
       const tx = s.transaction('kv', 'readwrite');
       tx.objectStore('kv').put({ k: key, v: val });
-      tx.oncomplete = () => resolve();
+      const stop = abortAfter(tx, deadlineMs, reject, 'storing a file');
+      tx.oncomplete = () => { stop(); resolve(); };
       // Item 4 follow-up (found while browser-testing item 4's fix): tx.error can be null/undefined
       // for a transaction that failed WITHOUT an underlying request error (e.g. an explicit
       // transaction.abort() call, as a real IndexedDB failure can look like) — rejecting with that
       // bare null used to reach a caller's `catch (e) { ...e.message... }` and throw a SECOND,
       // unrelated TypeError ("Cannot read properties of null") instead of the failure the caller
       // was trying to report. Fall back to a real Error the same way onabort already does below.
-      tx.onerror = () => reject(tx.error || new Error('idbSet transaction failed'));
-      tx.onabort = () => reject(tx.error || new Error('idbSet transaction aborted'));
+      tx.onerror = () => { stop(); reject(tx.error || new Error('idbSet transaction failed')); };
+      tx.onabort = () => { stop(); reject(tx.error || new Error('idbSet transaction aborted')); };
     });
   }
-  async function idbDelete(key) {
+  async function idbDelete(key, deadlineMs) {
     if (memoryMode) { memoryStore.delete(key); return; }
     const s = await idbOpen();
     return new Promise((resolve, reject) => {
       const tx = s.transaction('kv', 'readwrite');
       tx.objectStore('kv').delete(key);
-      tx.oncomplete = () => resolve();
+      const stop = abortAfter(tx, deadlineMs, reject, 'removing a file');
+      tx.oncomplete = () => { stop(); resolve(); };
       // Same null-error fallback as idbSet's tx.onerror above.
-      tx.onerror = () => reject(tx.error || new Error('idbDelete transaction failed'));
-      tx.onabort = () => reject(tx.error || new Error('idbDelete transaction aborted'));
+      tx.onerror = () => { stop(); reject(tx.error || new Error('idbDelete transaction failed')); };
+      tx.onabort = () => { stop(); reject(tx.error || new Error('idbDelete transaction aborted')); };
+    });
+  }
+  // A stored counter is a whole number from 0 up (and a safe one); anything else is not a counter.
+  function isCounter(value) {
+    return Number.isSafeInteger(value) && value >= 0;
+  }
+  /* What a stored database's counter reads as, from the two stored values (see REV_KEY and REV_RESERVE_KEY):
+       - no database at all (a new installation): 0;
+       - a database record that carries a counter: that counter;
+       - a database record with NO counter (written by a version of the app from before device sync, for example a
+         tab left open across the update that went on saving) or with something that is not a counter in its place:
+         the reserve plus one. Every counter this code ever stored is at most the reserve, so this number was never
+         stored, and device sync can only have recorded a number that was stored (it records the counter of a
+         snapshot or of a replace, both of which save first: see "The save counter"). It is the same number at every
+         reload until something is stored, so it is stable; and `unnumbered` tells the tab that writes to store it
+         (stamp it) as a change, which raises the reserve past it, so a later save by an older tab reads as yet
+         another new number, never as this one.
+     Returns { rev, reserve, unnumbered }. */
+  function readCounter(hasBytes, storedRev, storedReserve) {
+    const reserve = isCounter(storedReserve) ? storedReserve : REV_BLOCK;
+    if (!hasBytes) return { rev: 0, reserve, unnumbered: false };
+    if (isCounter(storedRev)) return { rev: storedRev, reserve, unnumbered: false };
+    return { rev: reserve + 1, reserve, unnumbered: true };
+  }
+  // The database bytes and the save counter that belongs to them, read in one transaction (with the
+  // reserve beside them): they are one record (see REV_KEY). Every place that reads the stored database
+  // again reads it through here, so the counter in memory can never describe different bytes from the
+  // ones loaded. Resolves to { bytes, rev, reserve, unnumbered } (see readCounter). Writes nothing.
+  async function idbReadDb() {
+    if (memoryMode) {
+      const bytes = memoryStore.get(DB_KEY);
+      return { bytes, ...readCounter(!!bytes, memoryStore.get(REV_KEY), memoryStore.get(REV_RESERVE_KEY)) };
+    }
+    const s = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = s.transaction('kv', 'readonly');
+      const store = tx.objectStore('kv');
+      const dbReq = store.get(DB_KEY);
+      const reserveReq = store.get(REV_RESERVE_KEY);
+      let left = 2;
+      let failed = false;
+      const done = () => {
+        if (failed || --left) return;
+        const record = dbReq.result;
+        const bytes = record && record.v;
+        const reserveRecord = reserveReq.result;
+        resolve({ bytes, ...readCounter(!!bytes, record && record.rev, reserveRecord && reserveRecord.v) });
+      };
+      const fail = (req) => () => { if (failed) return; failed = true; reject(req.error || new Error('idbReadDb failed')); };
+      dbReq.onsuccess = done;
+      reserveReq.onsuccess = done;
+      dbReq.onerror = fail(dbReq);
+      reserveReq.onerror = fail(reserveReq);
+    });
+  }
+  /* Writes the database bytes and their save counter and, with `extra`, other keys of this store
+     ({ sets: [[key, value], …], dels: [key, …] }), all in ONE IndexedDB transaction: either every
+     part is stored or none is. The bytes and the counter are a single record and a single put, so
+     an ordinary save is exactly one put, as it always was. Device sync uses `extra` to store its own
+     state together with a database it has just received (replaceDatabase), and a save uses it to put
+     that state back after a failed replace (pendingKeyRestore). Resolves on the transaction's
+     `oncomplete`, never on a request's `onsuccess`, for the reason idbSet's comment gives.
+     `reserve`, when given, is stored under REV_RESERVE_KEY in the same transaction: the caller passes
+     it when `counter` passes the reserve it knows (reserveFor), so no counter is ever stored above the
+     stored reserve. Raising the reserve is always safe, so a write that is put right later does not
+     need to put it back. */
+  async function idbWriteDb(bytes, counter, extra, reserve) {
+    const sets = (extra && extra.sets) || [];
+    const dels = (extra && extra.dels) || [];
+    if (memoryMode) {
+      memoryStore.set(DB_KEY, bytes);
+      memoryStore.set(REV_KEY, counter);
+      if (reserve != null) memoryStore.set(REV_RESERVE_KEY, reserve);
+      for (const [key, value] of sets) memoryStore.set(key, value);
+      for (const key of dels) memoryStore.delete(key);
+      return;
+    }
+    const s = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = s.transaction('kv', 'readwrite');
+      try {
+        const store = tx.objectStore('kv');
+        store.put({ k: DB_KEY, v: bytes, rev: counter });
+        if (reserve != null) store.put({ k: REV_RESERVE_KEY, v: reserve });
+        for (const [key, value] of sets) store.put({ k: key, v: value });
+        for (const key of dels) store.delete(key);
+      } catch (e) {
+        // A put() that throws (a value that cannot be stored) does not by itself stop the puts
+        // already queued in this transaction from being committed. Abort it, so "all or none" holds.
+        try { tx.abort(); } catch (_) { /* already finished */ }
+        reject(e);
+        return;
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('idbWriteDb transaction failed'));
+      tx.onabort = () => reject(tx.error || new Error('idbWriteDb transaction aborted'));
+    });
+  }
+  // The keys of this store that start with `prefix`, without reading a single value. Used to list
+  // the stored attachments by name: idbGetAllWithPrefix below would load every one of them.
+  async function idbKeysWithPrefix(prefix) {
+    if (memoryMode) return [...memoryStore.keys()].map(String).filter((k) => k.startsWith(prefix));
+    const s = await idbOpen();
+    return new Promise((resolve, reject) => {
+      const tx = s.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').getAllKeys();
+      req.onsuccess = () => resolve((req.result || []).map(String).filter((k) => k.startsWith(prefix)));
+      req.onerror = () => reject(req.error);
     });
   }
   async function idbGetAllWithPrefix(prefix) {
@@ -1165,13 +1329,21 @@
     // retries the reload every 3 seconds until one succeeds — it does NOT let the tab become a
     // writer with a possibly-stale copy just because a reload attempt failed.
     async function reloadFromDiskAndPromote() {
+      let unnumbered = false;
       try {
         const SQL = await initSqljs();
-        const blob = await idbGet(DB_KEY);
-        if (blob) {
-          db = new SQL.Database(blob);
+        const stored = await idbReadDb();
+        if (stored.bytes) {
+          db = new SQL.Database(stored.bytes);
           db.exec('PRAGMA foreign_keys = ON;');
         }
+        // The save counter is read with the bytes it belongs to: the tab that was saving moved it
+        // while this one only watched, and this tab is about to become the one that saves. The tab
+        // that was saving may have been an older version of the app, which stores no counter: then
+        // this tab stamps it below, once it really is the one that saves (see boot()).
+        rev = stored.rev;
+        revReserve = stored.reserve;
+        unnumbered = stored.unnumbered;
       } catch (e) {
         // The reload failed, so this tab's in-memory `db` might still be the stale copy it had
         // as a reader — promoting it to writer anyway would risk autosaving that stale image
@@ -1199,6 +1371,8 @@
       // as the explicit child-row deletes CLAUDE.md documents alongside cascade).
       dirty = false;
       pendingDuringSave = false;
+      revDirty = false;
+      pendingKeyRestore = null;
       if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
       promoting = false;
       // C4-followups #1: `peers` is not frozen while the reload above was awaiting the IndexedDB
@@ -1220,6 +1394,9 @@
       hasBeenPromoted = true;
       persistedWhilePromoted = false; // fresh promotion spell — nothing written under it yet
       if (global.App && global.App.onMultiTabState) global.App.onMultiTabState(false, { promoted: true });
+      // Stamped only now, as the tab that writes (a tab that stayed read-only above wrote nothing), and
+      // after the screen was told, so its saved indicator shows the stamp's save as pending.
+      if (unnumbered) markDirty();
     }
 
     // Shared by recompute() (before starting/skipping a promotion) and reloadFromDiskAndPromote()'s
@@ -1290,15 +1467,22 @@
     async function discardDirtyAndReload(warn) {
       dirty = false;
       pendingDuringSave = false;
+      revDirty = false;
+      pendingKeyRestore = null;
       persistedWhilePromoted = false;
       if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; }
       try {
         const SQL = await initSqljs();
-        const blob = await idbGet(DB_KEY);
-        if (blob) {
-          db = new SQL.Database(blob);
+        const stored = await idbReadDb();
+        if (stored.bytes) {
+          db = new SQL.Database(stored.bytes);
           db.exec('PRAGMA foreign_keys = ON;');
         }
+        // The counter of the other tab's saved copy, read with its bytes. This tab is read-only now
+        // and writes nothing: a copy with no counter reads as a number no save stored, and is stamped
+        // by whichever tab saves (this one only if it is promoted, which reads the store again).
+        rev = stored.rev;
+        revReserve = stored.reserve;
       } catch (e) {
         console.error('multi-tab demotion: could not reload the other tab\'s saved copy after discarding this tab\'s unsaved edits', e);
       }
@@ -1507,6 +1691,8 @@
   let dirty = false;
   let saving = false;
   let pendingDuringSave = false;
+  // (restoreBackup's swap now lives in swapInDatabase, the body it shares with replaceDatabase;
+  // "restoreBackup" below means that body, whichever of the two called it.)
   // Bumped by restoreBackup() in the SAME synchronous block where it swaps the live `db` handle
   // (no `await` in between the two — see restoreBackup itself). What this guards: flush() reads
   // `dbGeneration` into a local `myGen` before it does anything async, then checks `myGen !==
@@ -1531,6 +1717,16 @@
   // (settleStaleGeneration) that rewrites the restored bytes moments later. A tab closed inside
   // that brief window could lose the restore; that needs storage that hangs and then recovers.
   const SAVE_IDLE_TIMEOUT_MS = 5000;
+  /* Two more bounds, for the operations that replace or clear the whole database (see wholeDatabaseTurn):
+       turnWaitMs      how long such an operation (or DB.snapshot) waits for the one running before it. After
+                       that it gives up with code 'busy' (`wholeBusy: true`) and touches nothing: the person, or
+                       device sync, is told and can try again. It never takes the turn from the one running.
+       attachmentOpMs  how long one read, write or removal of an attached file may take inside such an
+                       operation. A write that has not finished by then is aborted (so it cannot land later)
+                       and the operation fails and puts everything back, so the turn is always given back.
+     A test page (window.__CFT_TEST_HOOKS__) may shorten them with window.__CFT_DB_TIMING__. */
+  const WHOLE_TIMING = Object.assign({ turnWaitMs: 6000, attachmentOpMs: 15000 },
+    (global.__CFT_TEST_HOOKS__ === true && global.__CFT_DB_TIMING__ && typeof global.__CFT_DB_TIMING__ === 'object') ? global.__CFT_DB_TIMING__ : {});
   function waitForSaveIdle() {
     if (!saving) return Promise.resolve();
     const startedAt = Date.now();
@@ -1567,11 +1763,145 @@
     saveTimer = setTimeout(() => { saveTimer = null; flush(); }, delayMs == null ? 400 : delayMs);
   }
 
+  /* ---------------- The save counter (device sync, docs/plans/device-sync-architecture.md 14.3) ----------------
+     Device sync has one question for this file: "has anything changed on this device since the copy
+     it last sent or received?" It answers by comparing a number, so the number must move exactly
+     when a person's data changes, and it must never be possible to store changed data under a
+     number that was already compared.
+
+     `rev` is the counter of what is in IndexedDB now (DB.localRev()). It starts at 0, is stored in
+     the same record as the bytes (REV_KEY above) and is changed by a save only once the write has
+     been confirmed, so after a failed save it is still what the store holds. (The one other writer,
+     a replace of the whole database, moves it with the swap and puts it back if the replace fails:
+     see swapInDatabase for why.)
+
+     `revDirty` is true while memory holds a change, made by a person, that no confirmed write
+     contains. flush() takes the bytes, this flag and the number to write in ONE synchronous step,
+     writes the bytes under rev + 1 when the flag was set and under the unchanged rev when it was
+     not, and clears the flag for whatever is typed next. So the counter moves once per save, not
+     once per statement, and a save that fails puts the flag back.
+
+     What does NOT move it: the writes the app itself makes to bring a database up to date.
+     migrate() mostly uses db.exec, which never marks the database changed, but its pricing-tier
+     seed and the first-run defaults (seedDefaultCategoryPolicies, 'pricing_tiers_seeded') go
+     through run(). Those run inside asUpgrade(), which raises `upgrading`; markDirty() then still
+     arms the save (the bytes must reach the store) but leaves `revDirty` alone. Two devices that
+     both update the app would otherwise each look changed, and device sync would ask the person
+     to choose between two copies that hold the same data. The flag is a depth, raised only around
+     synchronous code, so a person's write can never fall inside it; and it does not clear
+     `revDirty`, so a save that carries both an upgrade and a person's change moves the counter.
+       - An untouched new installation therefore stays at 0, before and after its first save.
+       - Edge: an upgrade that only uses db.exec is not saved until something else is (as before);
+         the bytes in the store are then the older shape and are upgraded again at the next open.
+
+     Everything else moves it, including Clear All Data, Restore Backup and a database received by
+     device sync (both through swapInDatabase, which moves it by exactly one). In the demo sandbox
+     the seeding and the daily move of the dates are ordinary writes and move it too: device sync
+     never runs there, so nothing reads the number, and treating them specially would only add a
+     second way for the flag to be wrong.
+
+     A tab that is read-only keeps the counter it loaded; it reads it again, with the bytes, when it
+     takes over (reloadFromDiskAndPromote) and when it gives way (discardDirtyAndReload).
+
+     A database saved by a version of the app that knows nothing of the counter. Every version before
+     device sync saved the record as { k, v }, and a tab left open across the update goes on doing so
+     (it is the older tab, so it is the one that saves). Such a record must never read as a number device
+     sync may have recorded: 0 in particular is what an untouched installation reads, and what sync
+     records when it is set up on one, so reading it as 0 would make that tab's changes look like no
+     change at all, and the next copy from another device would replace them without a question. So:
+       - The reserve (REV_RESERVE_KEY, a key of its own, which an older version never touches) is an upper
+         bound of every counter this code has stored. A write whose counter would pass it raises it, in the
+         same transaction, to that counter plus REV_BLOCK (so an ordinary save stays one put for a million
+         saves at a time). Absent, it is REV_BLOCK.
+       - A record with no counter reads as the reserve plus one (readCounter): above every counter ever
+         stored, so not one that sync recorded, because sync records only a counter that is stored (the
+         `rev` of DB.snapshot, which saves first, and of DB.replaceDatabase, which stores it; DB.localRev
+         and DB.onPersisted are for comparing). While nothing changes in the store it is the same number at
+         every reload.
+       - The tab that writes then stamps it: at boot, or when it takes over from another tab, it marks the
+         database changed (markDirty), and the save that follows (after the autosave delay, by which time the
+         multi-tab guard knows whether this tab may write at all; never in a read-only tab) stores the
+         counter plus one IN the record and raises the reserve past it. That save is an ordinary one that
+         moved the counter, so DB.onPersisted is told: device sync then sees "changed" and sends, which is
+         right, since no copy it knows holds what the older tab saved. Until it lands, hasUnsavedChanges()
+         is true, so a receive with expectRev saves it first and is refused.
+       - If the older tab saves again after that, the record has no counter again and reads as the NEW
+         reserve plus one: a number above the stamp, never the stamp itself.
+       - A truly new installation has no record at all and reads 0, as before; the in-memory fallback is
+         written only by this code, so it never holds a record without a counter. */
+  let rev = 0;
+  let revDirty = false;
+  let upgrading = 0;
+  // The reserve as this tab last read or wrote it (REV_RESERVE_KEY): never above what is stored, so a
+  // counter at or below it needs no write of the reserve. Raised only once a write that carried a
+  // higher one has been confirmed.
+  let revReserve = REV_BLOCK;
+  // The reserve to store with a write of `counter`: null when the stored one already covers it.
+  function reserveFor(counter) {
+    return counter > revReserve ? counter + REV_BLOCK : null;
+  }
+  function reserveStored(reserve) {
+    if (reserve != null && reserve > revReserve) revReserve = reserve;
+  }
+  // True while a save that will move the counter is being written. A replace that could not wait
+  // for that save (swapInDatabase after waitForSaveIdle gave up) needs it: the save cleared
+  // `revDirty` when it took its bytes and will never be confirmed, so on a rollback the database
+  // that is put back still owes the counter a move.
+  let inFlightMoves = false;
+  // Keys of this store to put back with the next save, after a replace that had written them
+  // failed: a Map of key -> { has, value } (has false: the key did not exist and is deleted). It
+  // rides in the same transaction as the bytes (idbWriteDb's `extra`), so the store is never left
+  // holding the old database beside the new sync state. Replaced, never changed in place, so a
+  // save can tell whether what it wrote is still what is wanted.
+  let pendingKeyRestore = null;
+  function asUpgrade(fn) {
+    upgrading++;
+    try { return fn(); } finally { upgrading--; }
+  }
+  function keyRestoreExtra(pending) {
+    if (!pending || !pending.size) return null;
+    const extra = { sets: [], dels: [] };
+    for (const [key, was] of pending) {
+      if (was.has) extra.sets.push([key, was.value]);
+      else extra.dels.push(key);
+    }
+    return extra;
+  }
+  // A key that is written on purpose after a failed replace must not be put back to its older value.
+  function forgetKeyRestore(keys) {
+    if (!pendingKeyRestore) return;
+    const next = new Map(pendingKeyRestore);
+    for (const key of keys) next.delete(key);
+    pendingKeyRestore = next.size ? next : null;
+  }
+  const persistedListeners = [];
+  function onPersisted(fn) {
+    if (typeof fn !== 'function') throw new TypeError('DB.onPersisted needs a function.');
+    const entry = { fn };
+    persistedListeners.push(entry);
+    return () => {
+      const i = persistedListeners.indexOf(entry);
+      if (i !== -1) persistedListeners.splice(i, 1);
+    };
+  }
+  // Called only after a write that moved the counter has been confirmed. A listener that throws is
+  // reported and skipped: it must never be able to turn a finished save into a failed one.
+  function emitPersisted(counter) {
+    for (const entry of persistedListeners.slice()) {
+      try { entry.fn(counter); } catch (e) { console.error('DB.onPersisted listener failed', e); }
+    }
+  }
+  function hasUnsavedChanges() {
+    return dirty || saving || pendingDuringSave;
+  }
+
   function markDirty() {
     // Inside DB.preview() every write is about to be rolled back, so there is nothing to save:
     // arming an autosave would rewrite the whole unchanged database and flash the saved indicator.
     if (previewing) return;
     dirty = true;
+    // The app's own upgrade writes are saved but do not move the save counter (see above).
+    if (!upgrading) revDirty = true;
     if (saving) pendingDuringSave = true;
     if (global.App && global.App.onSaving) global.App.onSaving();
     scheduleFlush();
@@ -1610,6 +1940,7 @@
     const myGen = dbGeneration;
     saving = true;
     const thisFlush = (async () => {
+    let persistedRev = null; // set once a write that moved the save counter has been confirmed
     try {
       if (myGen !== dbGeneration) {
         // A restore superseded this database between markDirty() scheduling us and us actually
@@ -1619,7 +1950,29 @@
         return;
       }
       const bytes = currentBytes(); // snapshot taken now; pendingDuringSave catches anything later
-      await idbSet(DB_KEY, bytes);
+      // The save counter (see "The save counter" above): the bytes, whether they hold a person's
+      // change, and the number they are written under are all taken in this one synchronous step.
+      // `revDirty` is cleared now, not after the write: a change made while the write is in flight
+      // is not in `bytes`, and markDirty() must be able to set the flag again for it.
+      const myDb = db;
+      const moves = revDirty;
+      const writeRev = rev + (moves ? 1 : 0);
+      const keyRestore = pendingKeyRestore;
+      revDirty = false;
+      inFlightMoves = moves;
+      // The change these bytes hold was not confirmed. If the live database is still the one they
+      // were taken from, it still owes the counter a move; if a replace has swapped it out, the
+      // change went with the old database (swapInDatabase accounts for it on a rollback).
+      const owe = () => { if (moves && db === myDb) revDirty = true; };
+      const reserve = reserveFor(writeRev);
+      try {
+        await idbWriteDb(bytes, writeRev, keyRestoreExtra(keyRestore), reserve);
+      } catch (e) {
+        owe();
+        throw e;
+      }
+      // The write landed, whatever generation it belonged to: the store holds this reserve now.
+      reserveStored(reserve);
       // C6-guard: this write actually landed — if this tab is currently a promoted writer, record
       // that a real disk write happened during this promoted spell (see `persistedWhilePromoted`),
       // regardless of the stale-generation check just below (which only concerns a *different*,
@@ -1629,9 +1982,16 @@
         // Same race, caught after the write went out: a restore happened while this idbSet was
         // in flight. The bytes we just wrote are stale (the old database); don't clear `dirty` or
         // report success for them — restoreBackup()'s own write is what actually matters now.
+        // The counter is not moved for them either. (owe() matters here only if that restore was
+        // rolled back and this database is live again; swapInDatabase's `previousOwes` already
+        // covers that case, so this is the second of two guards, not the only one.)
+        owe();
         settleStaleGeneration();
         return;
       }
+      rev = writeRev;
+      if (moves) persistedRev = writeRev;
+      if (keyRestore && pendingKeyRestore === keyRestore) pendingKeyRestore = null;
       if (pendingDuringSave) {
         // More edits landed while this save was writing — those aren't in `bytes`, so stay dirty.
         // Normally the timer markDirty() (re)armed while `saving` was true covers this — but a
@@ -1660,6 +2020,10 @@
       scheduleFlush(RETRY_BACKOFF_MS);
     } finally {
       saving = false;
+      inFlightMoves = false;
+      // Told only once the save is over (`saving` is false again), and only for a write that moved
+      // the counter and was confirmed. emitPersisted never throws.
+      if (persistedRev != null) emitPersisted(persistedRev);
     }
     })();
     currentFlushPromise = thisFlush;
@@ -1776,33 +2140,73 @@
     } catch (e) {
       throw new Error('Not a valid backup file — its database could not be read.');
     }
+    const { counts, newestBooking } = await inspectRawBytes(rawBytes, BACKUP_SAYS);
+    return {
+      counts,
+      newestBooking,
+      version: data.version != null ? data.version : null,
+      created: data.created || null,
+      // Old backups (pre this fix) never wrote `demo` at all — treat that as "not a demo
+      // backup" so they keep restoring exactly as before, per the package brief.
+      demo: data.demo === true,
+    };
+  }
+
+  /* The check itself, shared by a backup file (inspectBackupCandidate above) and a copy of the
+     database received by device sync (inspectBytes / replaceDatabase below): open the bytes in a
+     throwaway database, require every core table to exist and answer a query, and return the
+     counts. Touches nothing but that throwaway. `say` carries the wording, because the two callers
+     describe the same failure to a person in different words. */
+  const BACKUP_SAYS = {
+    unopened: 'Not a valid backup file — its database could not be opened.',
+    missing: (t) => `Not a valid backup file — it is missing required data (no "${t}" table).`,
+  };
+  const COPY_SAYS = {
+    unopened: 'This copy of the database could not be opened.',
+    missing: (t) => `This copy of the database is missing required data (no "${t}" table).`,
+  };
+  async function inspectRawBytes(rawBytes, say) {
     const SQL = await initSqljs();
     let scratch;
     try {
       scratch = new SQL.Database(rawBytes);
     } catch (e) {
-      throw new Error('Not a valid backup file — its database could not be opened.');
+      throw new Error(say.unopened);
     }
     try {
       for (const t of CORE_TABLES) {
         try {
           scratch.exec(`SELECT COUNT(*) FROM ${t}`);
         } catch (e) {
-          throw new Error(`Not a valid backup file — it is missing required data (no "${t}" table).`);
+          throw new Error(say.missing(t));
         }
       }
-      const { counts, newestBooking } = summarizeCoreTables(scratch);
-      return {
-        counts,
-        newestBooking,
-        version: data.version != null ? data.version : null,
-        created: data.created || null,
-        // Old backups (pre this fix) never wrote `demo` at all — treat that as "not a demo
-        // backup" so they keep restoring exactly as before, per the package brief.
-        demo: data.demo === true,
-      };
+      return summarizeCoreTables(scratch);
     } finally {
       try { scratch.close(); } catch (_) {}
+    }
+  }
+  // Database bytes as a Uint8Array, whichever of the usual forms they arrive in; null for anything else.
+  function asBytes(bytes) {
+    if (bytes instanceof Uint8Array) return bytes;
+    if (bytes instanceof ArrayBuffer) return new Uint8Array(bytes);
+    if (ArrayBuffer.isView(bytes)) return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (Array.isArray(bytes)) return new Uint8Array(bytes);
+    return null;
+  }
+  function badDatabase(message) {
+    return Object.assign(new Error(message), { code: 'bad-database' });
+  }
+  /* The same counts inspectBackupCandidate returns ({ counts, newestBooking }), for database bytes
+     that are not wrapped in a backup file: device sync shows them for each side of a conflict.
+     Throws (code 'bad-database') for bytes that are not this app's database. Reads only. */
+  async function inspectBytes(bytes) {
+    const rawBytes = asBytes(bytes);
+    if (!rawBytes || !rawBytes.length) throw badDatabase(COPY_SAYS.unopened);
+    try {
+      return await inspectRawBytes(rawBytes, COPY_SAYS);
+    } catch (e) {
+      throw badDatabase(e.message);
     }
   }
 
@@ -1838,6 +2242,109 @@
       uploadBlobs.set(name, blob);
     }
 
+    const rawBytes = Array.isArray(data.db) ? new Uint8Array(data.db) : data.db;
+    // A restore REPLACES the attachment set (4b, in swapInDatabase): every attachment the file
+    // carries is written, and every stored attachment it does not carry is deleted. `wanted` is
+    // therefore exactly the names being written.
+    await swapInDatabase(rawBytes, { wanted: new Set(uploadBlobs.keys()), writes: uploadBlobs, makeSets: null, expectRev: null, refuse: assertWritable });
+    return preview;
+  }
+
+  // Saves whatever is waiting, now, and waits for it: but never longer than a stuck store allows,
+  // and never throws. Whether it worked is read afterwards from hasUnsavedChanges().
+  async function saveWhatIsPending() {
+    if (!hasUnsavedChanges()) return;
+    try {
+      await withDeadline(Promise.resolve(flushNow()), SAVE_IDLE_TIMEOUT_MS, new Error('save timed out'));
+    } catch (_) { /* the caller checks hasUnsavedChanges() */ }
+  }
+  function localChanged() {
+    return Object.assign(new Error('This device has changes that the copy being loaded does not hold.'), { code: 'local-changed' });
+  }
+
+  /* Whole-database operations take turns: a replace (Restore Backup, a copy received by device sync)
+     and Clear All Data each change the database AND the attachment set across several awaits, and two
+     of them interleaved left one's database beside the other's attachments (a restored database with
+     an extra file from the received copy; a received copy whose files the clear went on deleting). A
+     second one waits until the first has completely finished, its attachment pass and any rollback
+     included. With nothing running, `fn` starts at once, in the caller's own synchronous step (Clear
+     All Data empties the tables before its first await, as it always has). A failure in `fn` releases
+     the turn like a success does.
+     NOTHING WAITS FOR EVER: a second operation waits at most WHOLE_TIMING.turnWaitMs (6 seconds) and then
+     gives up with code 'busy' and `wholeBusy: true`, having touched nothing. It never takes the turn from
+     the one still running (two of them at once is exactly what the turn prevents), so "stuck" is answered
+     on the running one's side: every step of it that waits for the browser's storage has a deadline of
+     its own (the database write, each attached file, the save that puts things back), it fails and puts
+     everything back when one runs out, and only then gives the turn back. */
+  let wholeTurn = null; // settles (never rejects) when the operation that holds the turn has ended
+  function wholeTurnBusy() {
+    return Object.assign(new Error('Another change to the whole database (a restore, a clear, or changes from another device) is still running on this device. Wait a moment and try again; if it does not finish, reload the app.'),
+      { code: 'busy', wholeBusy: true });
+  }
+  // Resolves true when `promise` settles within `ms`, false when it has not by then.
+  function settlesWithin(promise, ms) {
+    let timer;
+    return Promise.race([
+      promise.then(() => true, () => true),
+      new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); }),
+    ]).finally(() => clearTimeout(timer));
+  }
+  async function wholeDatabaseTurn(fn) {
+    if (wholeTurn) {
+      const giveUpAt = Date.now() + WHOLE_TIMING.turnWaitMs;
+      while (wholeTurn) {
+        const left = giveUpAt - Date.now();
+        if (left <= 0) throw wholeTurnBusy();
+        const ended = await settlesWithin(wholeTurn, left);
+        if (!ended && wholeTurn) throw wholeTurnBusy();
+      }
+    }
+    let release;
+    wholeTurn = new Promise((resolve) => { release = resolve; });
+    try {
+      return await fn();
+    } finally {
+      wholeTurn = null;
+      release();
+    }
+  }
+
+  /* The ONE place the live database is replaced by another: the shared body of restoreBackup() (a
+     backup file) and replaceDatabase() (a copy received by device sync). Both callers have already
+     checked that `rawBytes` is this app's database, and decoded or checked everything else they
+     were given, so nothing here can fail on malformed input: only a genuine storage failure does.
+       wanted     a Set of the attachment names that may remain, or null to delete none
+       writes     a Map of attachment name -> Blob to write (overwriting one of the same name)
+       makeSets   null, or a function of the counter the new database will be stored under that
+                  returns [[key, value], …] to store in the SAME transaction as the database (the
+                  sync state). Called once, inside the synchronous block of the swap, before
+                  anything is touched: if it throws, nothing has been.
+       expectRev  null, or the save counter the caller's decision was based on
+       allow      null, or a synchronous function asked once, in the synchronous block of the swap,
+                  after expectRev passed and before anything is touched: anything but `true` (a
+                  throw included) refuses with code 'not-allowed' and touches nothing
+       onSwap     null, or a synchronous function called in that same block right after the swap
+       onRevert   null, or a synchronous function called if the replace is rolled back after onSwap
+                  was called (a throw from either is logged and ignored)
+       refuse     the read-only refusal to use (restoreBackup's toasts, replaceDatabase's is silent).
+                  Asked again in the synchronous block: a tab that lost its place to another tab while
+                  this one was preparing must not swap.
+     Whole replaces take turns (wholeDatabaseTurn): a second one, or a Clear All Data, waits until the
+     first has completely finished, attachments and any rollback included (for at most
+     WHOLE_TIMING.turnWaitMs: then it gives up, touching nothing), and only then checks its own
+     expectRev and asks its own allow.
+     Resolves to the save counter the new database was stored under: always the old one plus one,
+     so anything that compares counters sees that this device's data is no longer what it was.
+     On ANY failure the live database, the counter, the keys makeSets named and the attachments are
+     put back as they were, and the error is rethrown. */
+  function swapInDatabase(rawBytes, options) {
+    return wholeDatabaseTurn(() => swapInDatabaseNow(rawBytes, options));
+  }
+  async function swapInDatabaseNow(rawBytes, { wanted, writes, makeSets, expectRev, allow = null, onSwap = null, onRevert = null, refuse }) {
+    // Checked when this replace actually runs (it may have waited its turn): a tab that is read-only
+    // now, or a counter that has already moved past what the caller decided on, is refused at once.
+    refuse();
+    if (expectRev != null && rev !== expectRev) throw localChanged();
     // All async prep — engine init and parsing the incoming bytes into a standalone Database —
     // happens BEFORE waitForSaveIdle() is even called, specifically so that once that wait
     // resolves, the generation bump and the `db` swap below run with NOTHING async in between.
@@ -1847,9 +2354,33 @@
     // `db` is still the OLD database, and only be caught (if at all) by the post-write generation
     // check below — by which point its write may already have reached IndexedDB.
     const SQL = await initSqljs();
-    const rawBytes = Array.isArray(data.db) ? new Uint8Array(data.db) : data.db;
     const newDb = new SQL.Database(rawBytes);
     newDb.exec('PRAGMA foreign_keys = ON;');
+    // What device sync's keys hold now, so a failure can put back the ones this replace writes.
+    // Which ones those are is only known inside the synchronous block below (makeSets is given the
+    // new counter, which is only certain there), and nothing may be read in that block, so every
+    // `sync:` key is read here, with the rest of the async prep. There are a handful of them.
+    const keyBackup = new Map();
+    // Reads of the store, each with a deadline: a store that does not answer fails this replace (nothing is touched yet).
+    const readSoon = (p) => withDeadline(p, SAVE_IDLE_TIMEOUT_MS, Object.assign(new Error('The browser’s storage did not answer in time.'), { dbSaveTimedOut: true }));
+    try {
+      if (makeSets) {
+        for (const key of await readSoon(idbKeysWithPrefix(SYNC_PREFIX))) {
+          const value = await readSoon(idbGet(key));
+          if (value !== undefined) keyBackup.set(key, { has: true, value });
+        }
+      }
+      // With expectRev the caller says "replace only if this device has nothing newer". Save what
+      // is waiting first, so the answer does not depend on the 400ms autosave delay: a person's
+      // unsaved change is then saved, moves the counter and is refused below as it should be,
+      // while a save that only holds the app's own upgrade writes leaves the counter where the
+      // caller expects it. Without expectRev (Restore Backup) nothing is saved first, as before:
+      // the old database is being replaced whatever it holds.
+      if (expectRev != null) await saveWhatIsPending();
+    } catch (e) {
+      try { newDb.close(); } catch (_) {}
+      throw e;
+    }
     // 4c: let any autosave already in flight finish writing the OLD database first. Without this,
     // that flush's idbSet (bytes captured from the pre-restore `db`) could still be pending when
     // we swap `db` and write below, and land in IndexedDB AFTER our write — silently putting the
@@ -1858,26 +2389,119 @@
     // comment above dbGeneration for why proceeding after the bound is still safe. This is the LAST
     // await before the generation bump and the swap immediately below it — see the comment above.
     await waitForSaveIdle();
+    // ---- One synchronous block from here to the swap: no `await` in it. ----
+    // The expectRev check belongs in this block: checked any earlier, a change saved during one of
+    // the awaits above would be replaced without anyone having been asked. A save still in flight
+    // or still failing counts as "something is unsaved", so a caller that passes expectRev is never
+    // let through the window the comment above dbGeneration describes.
+    try {
+      refuse();
+    } catch (e) {
+      try { newDb.close(); } catch (_) {}
+      throw e;
+    }
+    if (expectRev != null && (rev !== expectRev || hasUnsavedChanges())) {
+      try { newDb.close(); } catch (_) {}
+      throw localChanged();
+    }
+    // The caller's last word, asked here and only here: in this block nothing can happen between its
+    // answer and the swap (a dialog the person opens, a save), so "may the database be replaced now?"
+    // is answered for the very instant it is replaced. Exactly `true` lets it through.
+    if (allow) {
+      let allowed = false;
+      try { allowed = allow() === true; } catch (e) { console.error('DB.replaceDatabase: allow() failed; not replacing', e); }
+      if (!allowed) {
+        try { newDb.close(); } catch (_) {}
+        throw Object.assign(new Error('The database may not be replaced right now.'), { code: 'not-allowed' });
+      }
+    }
+    // The sync state to store with the database. It is asked for HERE because the counter it must
+    // record ("this device is in step with the cloud as of save number N") is only certain in this
+    // block, and it is asked for BEFORE the swap so that a function that throws, or names a key
+    // that is not device sync's own, has touched nothing.
+    let sets = [];
+    if (makeSets) {
+      try {
+        sets = makeSets(rev + 1);
+      } catch (e) {
+        try { newDb.close(); } catch (_) {}
+        throw e;
+      }
+    }
     // Bump the generation and swap `db` in the SAME synchronous block — no `await` between them —
     // so no flush can ever read the bumped `dbGeneration` while `db` still points at the OLD
     // database (see the comment above dbGeneration for exactly what this guarantees).
     dbGeneration++;
     const previousDb = db;
+    const previousRev = rev;
+    // Does the old database hold a person's change that no confirmed write contains? Either the
+    // flag says so, or a save that took the flag with it is still in flight and will now never be
+    // confirmed (see inFlightMoves). Needed only if this replace is rolled back.
+    const previousOwes = revDirty || inFlightMoves;
     db = newDb;
+    // The counter moves WITH the swap, not when the write below is confirmed: a save of the new
+    // database that starts while that write is in flight (a person typing) must be numbered after
+    // it, or it would store its change under the very number the caller is about to record as
+    // "what was received". It is put back if the replace fails.
+    rev = previousRev + 1;
+    revDirty = false;
+    const newRev = rev;
+    const reserve = reserveFor(newRev);
+    // Told in this same block, so the caller can treat "replaced" as a fact from this instant (its
+    // gate stays shut, say, until the replace has finished or been undone: onRevert below).
+    let swapTold = false;
+    if (onSwap) {
+      swapTold = true;
+      try { onSwap(); } catch (e) { console.error('DB.replaceDatabase: onSwap() failed (ignored)', e); }
+    }
+    // What each of those keys is put back to if this replace fails: the value that is itself still
+    // waiting to be put back (an earlier replace failed and its rollback has not reached the store
+    // yet), else what the store held, else "was not there". The new values supersede anything waiting.
+    const waiting = pendingKeyRestore;
+    const keyWas = new Map(sets.map(([key]) => [key, (waiting && waiting.get(key)) || keyBackup.get(key) || { has: false }]));
+    if (sets.length) forgetKeyRestore(sets.map(([key]) => key));
+    // Puts memory back exactly as it was and leaves the store to the ordinary save, which is the
+    // one writer that keeps the counter right: `dirty` makes it write the old database again, under
+    // its old counter (moved by one if that database held an unsaved change), together with the
+    // old values of the keys in `sets`, in one transaction. The generation is bumped again so a save
+    // of the abandoned database that is still in flight is dropped, same guard as the swap above.
+    const rollBack = () => {
+      db = previousDb;
+      dbGeneration++;
+      rev = previousRev;
+      revDirty = previousOwes;
+      if (keyWas.size) {
+        const next = new Map(pendingKeyRestore || []);
+        for (const [key, was] of keyWas) next.set(key, was);
+        pendingKeyRestore = next;
+      }
+      dirty = true;
+      if (saving) pendingDuringSave = true;
+      if (swapTold && onRevert) {
+        try { onRevert(); } catch (e) { console.error('DB.replaceDatabase: onRevert() failed (ignored)', e); }
+      }
+    };
     try {
-      migrate();
+      // The app's own upgrade of the incoming database: saved with it, and no change by a person.
+      asUpgrade(migrate);
       // Bounded like the wait above: if this write itself stalls (the same stuck-IndexedDB
       // scenario), reject rather than leave the restored database only ever in memory while the
       // user stares at nothing — doRestore() in app.js surfaces this as a failed restore.
       await withDeadline(
-        idbSet(DB_KEY, currentBytes()),
+        idbWriteDb(currentBytes(), newRev, sets.length ? { sets, dels: [] } : null, reserve),
         SAVE_IDLE_TIMEOUT_MS,
         Object.assign(new Error('Restoring timed out while saving to this browser. Your browser storage may be unavailable; try again or reload and retry.'), { dbSaveTimedOut: true })
       );
+      reserveStored(reserve);
     } catch (e) {
       // Never leave the live handle dead on a throw: put the working database back so the app
       // keeps running on what it had before this restore attempt, and surface the real error.
-      db = previousDb;
+      rollBack();
+      // The write above may still reach the store later (it timed out, it was not cancelled), and
+      // it carries the new database and the new sync state. A save of the old database is queued
+      // behind it now, so whichever way that goes the store ends up as memory is. Not waited for:
+      // the store has just failed or stalled, and waiting on it again would only delay the error.
+      try { Promise.resolve(flushNow()).catch(() => {}); } catch (_) { /* best effort */ }
       try { newDb.close(); } catch (_) {}
       throw e;
     }
@@ -1889,60 +2513,290 @@
     // uploads:* entry the incoming backup doesn't carry before writing the ones it does. Every
     // entry was already decoded and validated above, so nothing here can fail on malformed input —
     // only a genuine IndexedDB error (a full/blocked store) reaches the catch below.
-    try {
-      const backupUploadNames = new Set(uploadBlobs.keys());
-      const existingUploads = await idbGetAllWithPrefix(UPLOAD_KEY + ':');
-      const existingNames = new Set();
-      // C4-followups #2: the database rollback below (on a failure IN THIS BLOCK) only ever put
-      // `db` back — it never undid whatever upload deletes/writes had already landed by the time
-      // the failure hit, so a delete or overwrite from earlier in this same loop stood permanently
-      // even though the restore it belonged to was reported as failed. Hold every blob this apply
-      // phase is about to delete or overwrite BEFORE touching any of them, so a failure partway
-      // through can put the upload set back exactly as it was, not just the SQL database.
-      const heldBlobs = new Map(); // name -> original blob, for every name this phase deletes or overwrites
-      for (const { key } of existingUploads) {
-        const name = key.slice((UPLOAD_KEY + ':').length);
-        existingNames.add(name);
-        if (!backupUploadNames.has(name) || uploadBlobs.has(name)) heldBlobs.set(name, await idbGet(key));
-      }
-      const writtenSoFar = []; // names this phase has successfully idbSet, in order
+    // Device sync passes the full list the new database needs as `wanted` and only the attachments
+    // this device lacks as `writes`: one that is wanted and already stored is neither read nor
+    // rewritten. With no list and nothing to write there is nothing to do, and nothing is read.
+    if (wanted || writes.size) {
+      // Every step below that waits for the browser's storage has a deadline (WHOLE_TIMING.attachmentOpMs):
+      // a store that is stuck, not merely slow, makes this replace fail and put everything back, instead of
+      // holding the whole-database turn (and with it every later snapshot, restore and clear) for ever. A write
+      // or removal that runs out of time is aborted, so it cannot land after the put-back.
+      const opMs = WHOLE_TIMING.attachmentOpMs;
+      const readFile = (p) => withDeadline(p, opMs, Object.assign(new Error('The browser’s storage did not answer in time while reading attached files.'), { dbSaveTimedOut: true }));
       try {
+        // Names from the keys alone; a file's content is read only for the ones this phase deletes or overwrites.
+        const existingNames = new Set((await readFile(idbKeysWithPrefix(UPLOAD_KEY + ':'))).map((key) => key.slice((UPLOAD_KEY + ':').length)));
+        const goes = (name) => !!wanted && !wanted.has(name);
+        // C4-followups #2: the database rollback below (on a failure IN THIS BLOCK) only ever put
+        // `db` back — it never undid whatever upload deletes/writes had already landed by the time
+        // the failure hit, so a delete or overwrite from earlier in this same loop stood permanently
+        // even though the restore it belonged to was reported as failed. Hold every blob this apply
+        // phase is about to delete or overwrite BEFORE touching any of them, so a failure partway
+        // through can put the upload set back exactly as it was, not just the SQL database.
+        const heldBlobs = new Map(); // name -> original blob, for every name this phase deletes or overwrites
         for (const name of existingNames) {
-          if (!backupUploadNames.has(name)) await idbDelete(UPLOAD_KEY + ':' + name);
+          if (goes(name) || writes.has(name)) heldBlobs.set(name, await readFile(idbGet(UPLOAD_KEY + ':' + name)));
         }
-        for (const [name, blob] of uploadBlobs) {
-          await idbSet(UPLOAD_KEY + ':' + name, blob);
-          writtenSoFar.push(name);
+        const writtenSoFar = []; // names this phase has successfully idbSet, in order
+        try {
+          for (const name of existingNames) {
+            if (goes(name)) await idbDelete(UPLOAD_KEY + ':' + name, opMs);
+          }
+          for (const [name, blob] of writes) {
+            await idbSet(UPLOAD_KEY + ':' + name, blob, opMs);
+            writtenSoFar.push(name);
+          }
+        } catch (uploadErr) {
+          // Put back every blob this phase touched (whether deleted or overwritten) — best effort,
+          // same reasoning as the db re-persist below: the ORIGINAL error is what the caller sees
+          // either way, so a failure restoring one held blob must not stop the rest from being tried.
+          // Each put-back has the same deadline; once a put-back itself runs out of time the store has
+          // stopped answering and is not asked again (every later write would only queue behind the stuck
+          // one), so the turn is still given back. What could not be put back is logged.
+          let stuck = false;
+          for (const [name, blob] of heldBlobs) {
+            if (stuck) break;
+            try { await idbSet(UPLOAD_KEY + ':' + name, blob, opMs); } catch (e) { if (e && e.dbSaveTimedOut) stuck = true; }
+          }
+          // A name that did NOT exist before this restore but got written before the failure (a
+          // brand-new upload the backup introduced) has no "old" blob to restore — delete it instead
+          // so the upload set ends up with exactly its pre-restore membership.
+          for (const name of writtenSoFar) {
+            if (stuck) break;
+            if (!existingNames.has(name)) { try { await idbDelete(UPLOAD_KEY + ':' + name, opMs); } catch (e) { if (e && e.dbSaveTimedOut) stuck = true; } }
+          }
+          if (stuck) console.error('DB: the browser’s storage stopped answering while attached files were being put back; some may not be as they were.');
+          throw uploadErr;
         }
-      } catch (uploadErr) {
-        // Put back every blob this phase touched (whether deleted or overwritten) — best effort,
-        // same reasoning as the db re-persist below: the ORIGINAL error is what the caller sees
-        // either way, so a failure restoring one held blob must not stop the rest from being tried.
-        for (const [name, blob] of heldBlobs) {
-          try { await idbSet(UPLOAD_KEY + ':' + name, blob); } catch (_) {}
-        }
-        // A name that did NOT exist before this restore but got written before the failure (a
-        // brand-new upload the backup introduced) has no "old" blob to restore — delete it instead
-        // so the upload set ends up with exactly its pre-restore membership.
-        for (const name of writtenSoFar) {
-          if (!existingNames.has(name)) { try { await idbDelete(UPLOAD_KEY + ':' + name); } catch (_) {} }
-        }
-        throw uploadErr;
+      } catch (e) {
+        // Roll back rather than leave the SQL database restored with the upload set only half
+        // applied: put previousDb back as the live database, re-persist IT (rollBack bumps the
+        // generation again so any lingering flush targeting the now-abandoned newDb is dropped, and
+        // the save below is what writes it), and rethrow so doRestore reports the failure honestly
+        // instead of the toast in app.js claiming "Database restored successfully" over a half-done
+        // restore. Bounded and best effort: the original error is what we throw, and a save that
+        // does not get through keeps retrying on its own, as any failed save does.
+        rollBack();
+        try { await withDeadline(Promise.resolve(flushNow()), SAVE_IDLE_TIMEOUT_MS, e); } catch (_) { /* best effort re-persist */ }
+        try { newDb.close(); } catch (_) {}
+        throw e;
       }
-    } catch (e) {
-      // Roll back rather than leave the SQL database restored with the upload set only half
-      // applied: put previousDb back as the live database, re-persist IT (bumping the generation
-      // again so any lingering flush targeting the now-abandoned newDb is dropped, same guard as
-      // the swap above), and rethrow so doRestore reports the failure honestly instead of the
-      // toast in app.js claiming "Database restored successfully" over a half-done restore.
-      db = previousDb;
-      dbGeneration++;
-      try { await withDeadline(idbSet(DB_KEY, currentBytes()), SAVE_IDLE_TIMEOUT_MS, e); } catch (_) { /* best effort re-persist; the original error is what we throw */ }
-      try { newDb.close(); } catch (_) {}
-      throw e;
     }
     try { previousDb.close(); } catch (_) {}
-    return preview;
+    emitPersisted(newRev);
+    return newRev;
+  }
+
+  /* ---------------- Device sync: the database port (docs/plans/device-sync-architecture.md 14.3) ----------------
+     Everything device sync needs from this file, and all it may touch. None of it runs unless
+     something calls it, so an installation that does not use device sync behaves as it always did. */
+
+  // IndexedDB keeps a copy of a value, never the object it was handed, and refuses a value it
+  // cannot copy. Taking that copy up front gives the in-memory fallback store the same behaviour
+  // and refuses an unstorable value before anything has been touched.
+  function storable(value) {
+    return typeof structuredClone === 'function' ? structuredClone(value) : value;
+  }
+  function assertSyncKey(key) {
+    if (typeof key !== 'string' || !key.startsWith(SYNC_PREFIX) || key.length === SYNC_PREFIX.length) {
+      throw Object.assign(new Error('Device sync may only store keys that start with "' + SYNC_PREFIX + '".'), { code: 'bad-key' });
+    }
+  }
+  // The read-only refusal without the toast assertWritable() shows: these are called by device
+  // sync in the background, never by a click, and a person must not be shown a message for it.
+  function refuseIfReadOnly() {
+    if (!multiTabGuard.isReadOnly()) return;
+    throw Object.assign(new Error('This tab is read-only because the database is open in another tab.'), { dbReadOnly: true });
+  }
+
+  /* Device sync's own small store: its state and its unlocked keys, beside the database in the same
+     IndexedDB store, which is what lets replaceDatabase() write them in one transaction with the
+     database. Only keys that start with "sync:" (anything else throws, code 'bad-key'), so it can
+     never reach the database, the attachments or the backup folder handle. Any value IndexedDB can
+     store is accepted, a CryptoKey included. Not in a backup (buildBackup collects the database and
+     `uploads:` only) and left alone by Clear All Data (which deletes `uploads:` only): a backup is
+     the facility's data, and this is one device's connection. A read-only tab may read but not
+     write: the tab that is saving owns the state. */
+  const syncStore = {
+    async get(key) {
+      assertSyncKey(key);
+      const value = await idbGet(key);
+      return memoryMode ? storable(value) : value;
+    },
+    async set(key, value) {
+      assertSyncKey(key);
+      refuseIfReadOnly();
+      const copy = storable(value);
+      forgetKeyRestore([key]);
+      await idbSet(key, copy);
+    },
+    async del(key) {
+      assertSyncKey(key);
+      refuseIfReadOnly();
+      forgetKeyRestore([key]);
+      await idbDelete(key);
+    },
+  };
+
+  // The names of the attachments STORED ON THIS DEVICE (as saveUpload/getUpload take them), from the
+  // keys alone: not one attachment is loaded. Device sync asks before a receive, to work out which it
+  // lacks. Not what the database needs: see referencedUploadNames.
+  async function listUploadNames() {
+    const prefix = UPLOAD_KEY + ':';
+    return (await idbKeysWithPrefix(prefix)).map((key) => key.slice(prefix.length));
+  }
+
+  // The names of the attachments the live DATABASE refers to: the storage key (`files.path`) of every
+  // `files` row that is an upload (fSave and importOutputFile in app.js write kind 'upload' with
+  // path `${projectId}_${Date.now()}_${name}`, the key saveUpload stores it under). Read from the
+  // database alone, whether or not each file is stored on this device, in one synchronous step. Sorted
+  // and without repeats.
+  function referencedUploadNames() {
+    return readRows("SELECT DISTINCT path FROM files WHERE kind = 'upload' AND path IS NOT NULL AND path != '' ORDER BY path", [])
+      .map((r) => String(r.path));
+  }
+
+  /* Saves anything that is waiting and resolves to { bytes, rev, uploads }: the database, the save
+     counter those exact bytes are stored under, and the names of the attachments those bytes REFER
+     TO (referencedUploadNames), none of them loaded.
+     `bytes` and `rev` describe the same state even while a person keeps typing: the loop saves
+     until nothing is unsaved, and the bytes, the counter and the names are then read in one
+     synchronous step, before anything else can run. Whatever is typed after that step is in none of
+     them, and moves the counter past `rev` when it is saved.
+     Why the names come from the bytes and not from what is stored: a device that receives this copy
+     deletes every stored attachment the list lacks. Listed by what was stored on the sender, a device
+     that was merely missing a file (one that never arrived, one lost to the browser) would tell every
+     other device to delete theirs. Listed from the bytes, the list is exactly what the copy needs.
+     A name can therefore be listed whose file is not (yet, or any longer) stored here: a new
+     attachment's record is inserted first and its file stored second (fSave in app.js: DB.run, then
+     await DB.saveUpload), so bytes taken between the two refer to a file that is still being written.
+     The name is not missed (it is in the bytes); whoever sends the copy must cope with a listed file
+     that it cannot read (getUpload gives undefined), and must not take it for one to delete.
+     Rejects instead of waiting for ever: code 'save-failed' when the store refuses the save,
+     'save-timeout' when it does not answer, 'busy' when changes keep arriving faster than they can
+     be saved, and 'busy' with `wholeBusy: true` when another whole-database operation still holds the
+     turn after WHOLE_TIMING.turnWaitMs (6 seconds; see wholeDatabaseTurn); and in a read-only tab,
+     whose copy may be out of date. */
+  function snapshot() {
+    // Takes its turn with the whole-database operations (wholeDatabaseTurn): a copy of a database that
+    // is in the middle of being replaced or cleared is neither the old one nor the new one.
+    return wholeDatabaseTurn(snapshotNow);
+  }
+  async function snapshotNow() {
+    refuseIfReadOnly();
+    for (let pass = 0; hasUnsavedChanges(); pass++) {
+      if (pass >= 25) {
+        throw Object.assign(new Error('Changes are being made faster than they can be saved.'), { code: 'busy' });
+      }
+      await withDeadline(
+        Promise.resolve(flushNow()),
+        SAVE_IDLE_TIMEOUT_MS,
+        Object.assign(new Error('Saving to this browser timed out.'), { code: 'save-timeout' })
+      );
+      if (!hasUnsavedChanges()) break;
+      refuseIfReadOnly(); // a tab that lost its place while waiting can no longer save at all
+      if (failureStreak > 0) {
+        throw Object.assign(new Error('Could not save to this browser.'), { code: 'save-failed' });
+      }
+    }
+    // One synchronous step: these three belong together.
+    const uploads = referencedUploadNames();
+    const bytes = currentBytes();
+    const counter = rev;
+    return { bytes, rev: counter, uploads };
+  }
+
+  /* Replaces the whole database with `bytes` (a copy received by device sync) and resolves to
+     { rev }, the save counter it is now stored under: the counter before, plus one.
+       uploadNames  every attachment the new database needs (an array or Set of names). Stored
+                    attachments that are not on it are deleted; those on it are kept as they are,
+                    not read and not rewritten. Left out: no attachment is deleted.
+       addUploads   a Map of name -> Blob, written (and counted as needed).
+       alsoSet      an object whose keys all start with "sync:", stored in the SAME IndexedDB
+                    transaction as the database and its counter: the store can never hold the new
+                    database beside the old sync state, or the reverse. Or a function (rev) => such
+                    an object, called once, synchronously, with the counter the replace is about to
+                    store, so the caller can record that number in its state without having to
+                    know it beforehand. If it throws, returns anything but a plain object (a
+                    promise included), or names a key that is not "sync:", nothing is touched.
+       expectRev    replace only if the counter is this number and nothing is unsaved; otherwise
+                    reject with code 'local-changed' and touch nothing. The check is made in the
+                    same synchronous step as the swap. With it, the resolved rev is expectRev + 1,
+                    so the caller can put that number into `alsoSet` before it calls.
+       allow        a synchronous function: the caller's last word on "may the database be replaced
+                    NOW?" (no dialog open, say). Called exactly once, in the same synchronous step as
+                    the expectRev check, the generation bump and the swap, after expectRev passed and
+                    before anything is touched. Unless it returns exactly `true` (a throw counts as
+                    no), nothing is touched and the call rejects with code 'not-allowed'. A replace
+                    refused for another reason first never asks it.
+       onSwap       a synchronous function called in that same step right after the swap.
+       onRevert     a synchronous function called if the replace is then rolled back (its write or its
+                    attachments failed). A throw from onSwap or onRevert is logged and ignored.
+     Everything is checked before anything is touched: the keys of alsoSet (code 'bad-key'), the
+     shape of the other arguments, and the bytes themselves, opened in a throwaway database as
+     inspectBackupCandidate does (code 'bad-database'). On any failure after that the database, the
+     counter, the alsoSet keys and the attachments are put back as they were and the error is
+     rethrown (see swapInDatabase). Whole replaces take turns (a second waits until the first, its
+     attachments and any rollback included, has finished; its expectRev and allow are then answered
+     afresh), and they take turns with Clear All Data and DB.snapshot too. A replace that cannot have
+     its turn within 6 seconds rejects with code 'busy' (`wholeBusy: true`) and touches nothing.
+     Refuses in a read-only tab, as restoreBackup does, but SILENTLY (an error with dbReadOnly: true,
+     no toast, as syncStore.set does): also when the tab became read-only while the replace waited. */
+  async function replaceDatabase(bytes, options) {
+    // Silent: device sync calls this in the background, and a person must not be shown a toast for it
+    // (restoreBackup, which a person starts, keeps its toast).
+    refuseIfReadOnly();
+    const { uploadNames, addUploads, alsoSet, expectRev, allow, onSwap, onRevert } = options || {};
+    // Checks every key before it copies a single value, so one bad key refuses the whole set.
+    const syncEntries = (state) => {
+      if (!state || typeof state !== 'object' || Array.isArray(state) || typeof state.then === 'function') {
+        throw Object.assign(new Error('DB.replaceDatabase: alsoSet must be (or return, at once) an object of "sync:" keys.'), { code: 'bad-key' });
+      }
+      for (const key of Object.keys(state)) assertSyncKey(key);
+      return Object.keys(state).map((key) => [key, storable(state[key])]);
+    };
+    let makeSets = null;
+    if (typeof alsoSet === 'function') {
+      makeSets = (counter) => syncEntries(alsoSet(counter));
+    } else if (alsoSet != null) {
+      const fixed = syncEntries(alsoSet); // an object is checked now, before the bytes are even opened
+      makeSets = () => fixed;
+    }
+    const writes = new Map();
+    if (addUploads != null) {
+      if (!(addUploads instanceof Map)) throw new TypeError('DB.replaceDatabase: addUploads must be a Map of attachment name to Blob.');
+      for (const [name, blob] of addUploads) {
+        if (typeof name !== 'string' || !name || blob == null) throw new TypeError('DB.replaceDatabase: addUploads holds an entry without a name or without a file.');
+        writes.set(name, blob);
+      }
+    }
+    let wanted = null;
+    if (uploadNames != null) {
+      if (typeof uploadNames === 'string' || typeof uploadNames[Symbol.iterator] !== 'function') {
+        throw new TypeError('DB.replaceDatabase: uploadNames must be a list of attachment names.');
+      }
+      wanted = new Set();
+      for (const name of uploadNames) wanted.add(String(name));
+      for (const name of writes.keys()) wanted.add(name);
+    }
+    if (expectRev != null && !Number.isInteger(expectRev)) throw new TypeError('DB.replaceDatabase: expectRev must be a whole number.');
+    for (const [name, fn] of [['allow', allow], ['onSwap', onSwap], ['onRevert', onRevert]]) {
+      if (fn != null && typeof fn !== 'function') throw new TypeError('DB.replaceDatabase: ' + name + ' must be a function.');
+    }
+    // expectRev and allow are NOT looked at here: this replace may have to wait its turn behind
+    // another, and both are answered when it actually runs (swapInDatabase).
+    const rawBytes = asBytes(bytes);
+    if (!rawBytes || !rawBytes.length) throw badDatabase(COPY_SAYS.unopened);
+    try {
+      await inspectRawBytes(rawBytes, COPY_SAYS);
+    } catch (e) {
+      throw badDatabase(e.message);
+    }
+    const newRev = await swapInDatabase(rawBytes, {
+      wanted, writes, makeSets, expectRev: expectRev == null ? null : expectRev,
+      allow: allow || null, onSwap: onSwap || null, onRevert: onRevert || null, refuse: refuseIfReadOnly,
+    });
+    return { rev: newRev };
   }
 
   /* ---------------- Uploads (IndexedDB) ----------------
@@ -1971,9 +2825,14 @@
   // anyway, so clearAllData() (which awaits this) reported "cleared" while blobs were still
   // sitting in IndexedDB. Let a rejection propagate — callers now decide how to report it rather
   // than being lied to about the outcome.
+  // Each step has a deadline (WHOLE_TIMING.attachmentOpMs): Clear All Data holds the whole-database turn while it
+  // runs, so a stuck store must end it with an error the person is shown, not hold the turn for ever. Only the
+  // keys are read: no attached file is loaded to be deleted.
   async function deleteAllUploads() {
-    const entries = await idbGetAllWithPrefix(UPLOAD_KEY + ':');
-    for (const { key } of entries) await idbDelete(key);
+    const ms = WHOLE_TIMING.attachmentOpMs;
+    const keys = await withDeadline(idbKeysWithPrefix(UPLOAD_KEY + ':'), ms,
+      Object.assign(new Error('The browser’s storage did not answer in time.'), { dbSaveTimedOut: true }));
+    for (const key of keys) await idbDelete(key, ms);
   }
 
   /* ---------------- Silent auto-backup folder handle (IndexedDB) ---------------- */
@@ -3029,8 +3888,20 @@
   }
 
   /* ---------------- Sample Data Seeding & Database Reset ---------------- */
+  /* Empties every data table and deletes every attachment. The database reads as changed from its
+     first statement (markDirty() before the tables are emptied, in the same synchronous step): the
+     attachments are deleted across several awaits, and in that time a database that is already empty
+     must not look unchanged, or a receive by device sync (expectRev) would pass its check, swap a copy
+     from another device in, and this clear would go on deleting THAT copy's attachments. It also takes
+     its turn with the whole replaces (wholeDatabaseTurn), so a replace that is waiting runs only once
+     the clear has finished, and then sees a changed database and refuses. */
   async function clearAllData() {
     assertWritable();
+    return wholeDatabaseTurn(clearAllDataNow);
+  }
+  async function clearAllDataNow() {
+    assertWritable(); // again: the clear may have waited its turn, and the tab may have lost its place meanwhile
+    markDirty();
     db.exec(`
       DELETE FROM project_people;
       DELETE FROM project_instruments;
@@ -3070,7 +3941,6 @@
     // a caller that reports "cleared" before the blobs actually finish deleting would let a user
     // re-seed/reload while stale uploads are still being wiped underneath them.
     await deleteAllUploads();
-    markDirty();
   }
 
   /* Builds one meetings row plus its meeting_people / meeting_instruments / meeting_staff rows
@@ -3186,7 +4056,12 @@
       return true;
     }
 
-    await clearAllData();
+    // The clear and the seed are one whole-database operation: nothing may replace the database
+    // between the two (the seed would then be written into the copy that replaced it).
+    return wholeDatabaseTurn(seedNow);
+  }
+  async function seedNow() {
+    await clearAllDataNow();
 
     // Demo dates are relative to the day the sample data is loaded, so the dataset never reads as
     // stale history and always lands inside the Reports screen's default range (the current year).
@@ -4184,6 +5059,17 @@
     restoreBackup,
     inspectBackupCandidate,
     liveSummary,
+    // Device sync's port into this file (docs/plans/device-sync-architecture.md 14.3).
+    localRev: () => rev,
+    hasUnsavedChanges,
+    snapshot,
+    listUploadNames,
+    referencedUploadNames,
+    replaceDatabase,
+    onPersisted,
+    syncStore,
+    inspectBytes,
+    isMemoryOnly: () => memoryMode,
     saveUpload,
     getUpload,
     deleteUpload,

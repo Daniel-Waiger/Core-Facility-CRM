@@ -1964,6 +1964,325 @@
     </div>`;
   }
 
+  /* The Device Sync card (Settings). Drawn only where device sync can run: a cloud storage is built in
+     (Sync.status().available), this is not the demo sandbox and not a browser without storage. Every
+     string it shows that came from the sync engine (the account, a device name, a message) is
+     untrusted: it is escaped, and a device name has its hidden characters made visible. Setting up,
+     joining, changing the passphrase, resetting the cloud copy and settling a difference need Admin
+     Mode (app.js ADMIN_ACTS); Sync Now, Reconnect, Reload and turning sync off never do. A tab that is
+     read-only (the database is open in another tab) does not sync at all: the card says so and
+     offers nothing. */
+  const SYNC_READ_ONLY_HINT = 'This tab is read-only because the database is open in another tab. Device sync runs in that tab.';
+  function syncTabGate() { return global.DB.isReadOnly ? ` disabled data-read-only-gate title="${esc(SYNC_READ_ONLY_HINT)}"` : ''; }
+  // Whether device sync could run in this browser at all (a cloud storage is built in, not the demo
+  // sandbox, not the in-memory session). A read-only tab does not start the engine, so its status
+  // says "not available"; this is how it knows to draw the card that says why nothing can be done here.
+  function syncOffered() {
+    const S = global.Sync;
+    if (!S || global.IS_DEMO || typeof S.adapters !== 'function' || !S.adapters().length) return false;
+    try { return global.DB.isMemoryOnly() !== true; } catch (_) { return false; }
+  }
+  const syncWhen = (at) => { const d = new Date(at); return at && !isNaN(d.getTime()) ? d.toLocaleString() : ''; };
+  const syncName = (name) => esc(global.UI.visibleText(name || ''));
+  // The cloud storage a device uses, in words: the provider's own label where it is known ("Google Drive"), else "the cloud storage".
+  // The one rule for every sentence about signing in again: the same name in the status line, the indicator's tooltip, the toast and the
+  // connection's own message. (Other sentences, written for any provider, say "the cloud storage".)
+  function syncStorageName(s) {
+    try {
+      const S = global.Sync;
+      const a = S && typeof S.adapters === 'function' && s ? S.adapters().find((x) => x.id === s.adapterId) : null;
+      if (a && typeof a.label === 'string' && a.label.trim()) return a.label;
+    } catch (_) { /* no label: the general words */ }
+    return 'the cloud storage';
+  }
+  // One sentence per state, for the card's status line. Plain text; escaped where it is drawn.
+  function syncStateText(s) {
+    const msg = s.error && s.error.message ? s.error.message : '';
+    switch (s.state) {
+      case 'synced': return 'Up to date.';
+      case 'syncing': return 'Syncing…';
+      case 'offline': return 'Offline. Changes stay on this device and are sent when the connection returns.';
+      // Signed in to another account than the one this device syncs through: the engine's own sentence names the right one.
+      case 'needs-sign-in':
+        if (s.error && s.error.code === 'wrong-account' && msg) return msg;
+        return 'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.';
+      case 'update-ready': return 'Changes from another device are ready. They are applied as soon as what you are doing now is finished.';
+      case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
+      case 'needs-app-update': {
+        const who = s.error && s.error.deviceName ? global.UI.visibleText(s.error.deviceName) : 'Another device';
+        const app = s.error && s.error.app ? ` (version ${global.UI.visibleText(s.error.app)})` : '';
+        return `${who} uses a newer version of the app${app}. Reload to update this one and keep syncing.`;
+      }
+      case 'needs-rejoin': return msg || 'This device must join the synced copy again.';
+      case 'error':
+        if (s.error && s.error.code === 'cannot-save') return 'This device cannot save its changes right now, so nothing is sent or received. Sync tries again by itself.';
+        // The tail is left out when the sentence already says when it is tried again (many of the cloud storage's own do).
+        if (/\bat the next check\.?$/.test(msg)) return 'Sync stopped: ' + msg;
+        return 'Sync stopped: ' + (msg || 'something went wrong.') + ' It is tried again at the next check.';
+      default: return '';
+    }
+  }
+  /* syncRoundTimeLeft: the engine's estimate of the seconds a transfer still needs, rounded the way the screen says it.
+
+     WHAT GOES IN: a number of seconds (Sync.status().progress.secondsLeft), or null when the engine has no estimate.
+     WHAT COMES OUT: one of
+       null                          say nothing about time (no estimate, or a number that is not a real, non-negative one)
+       { few: true }                 under 10 seconds: "a few seconds"
+       { seconds: n }                under a minute: n is a multiple of 10 (10, 20 ... 50)
+       { minutes: n }                under an hour: n whole minutes (1 ... 59)
+       { hours: h, minutes: m }      an hour or more: m is a multiple of 5 (0, 5 ... 55)
+     STEP BY STEP
+       1. Under 10 seconds the exact number would change every moment and mean nothing: "a few seconds".
+       2. Under a minute, round to the nearest 10 seconds: 34 seconds is "30 seconds", 36 is "40". A value that rounds
+          to 60 (55 to 59 seconds) is "1 minute".
+       3. Under an hour, round to the nearest whole minute: 2 minutes 29 seconds is "2 minutes", 2 minutes 31 is "3".
+          A value that rounds to 60 minutes is "1 hour".
+       4. An hour or more, round to the nearest 5 minutes, then split into hours and minutes: 1 hour 7 minutes is
+          "1 hour and 5 minutes", 1 hour 58 minutes is "2 hours".
+     WHY ROUND AT ALL: the estimate is redrawn up to four times a second and is never exact. Shown to the second it would
+     flicker ("2 minutes 13 seconds", "2 minutes 17 seconds"); rounded more coarsely the longer the wait, the words stay put
+     long enough to be read and change only when the change means something.
+     It is a pure function: the same number in always gives the same answer out. */
+  function syncRoundTimeLeft(seconds) {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) return null;
+    if (seconds < 10) return { few: true };
+    if (seconds < 60) {
+      const tens = Math.round(seconds / 10) * 10;
+      return tens < 60 ? { seconds: tens } : { minutes: 1 };
+    }
+    if (seconds < 3600) {
+      const m = Math.round(seconds / 60);
+      return m < 60 ? { minutes: m } : { hours: 1, minutes: 0 };
+    }
+    const fives = Math.round(seconds / 300) * 5;
+    return { hours: Math.floor(fives / 60), minutes: fives % 60 };
+  }
+  // The rounded time left in a sentence's words ("About 2 minutes left"), or '' when there is nothing to say.
+  function syncTimeLeftWords(seconds) {
+    const r = syncRoundTimeLeft(seconds);
+    if (!r) return '';
+    if (r.few) return 'A few seconds left';
+    if (r.seconds) return `About ${r.seconds} seconds left`;
+    if (r.hours === undefined) return r.minutes === 1 ? 'About 1 minute left' : `About ${r.minutes} minutes left`;
+    const h = r.hours === 1 ? '1 hour' : `${r.hours} hours`;
+    return `About ${h}${r.minutes ? ` and ${r.minutes} minutes` : ''} left`;
+  }
+  // The same as a short Title Case label for the top-bar indicator ("About 2 min Left"), or ''.
+  function syncTimeLeftLabel(seconds) {
+    const r = syncRoundTimeLeft(seconds);
+    if (!r) return '';
+    if (r.few) return 'A Few Seconds Left';
+    if (r.seconds) return `About ${r.seconds} sec Left`;
+    if (r.hours === undefined) return `About ${r.minutes} min Left`;
+    return `About ${r.hours} h${r.minutes ? ` ${r.minutes} min` : ''} Left`;
+  }
+  // Bytes as "41 of 310 MB" (or "120 of 800 KB" when the whole transfer is under 1 MB). 1 MB is 1,000,000 bytes, as a
+  // cloud storage counts them. Under 10 MB one decimal is shown ("0.4 of 2.5 MB"). The part done never reads above the total.
+  function syncSizes(done, total) {
+    const n = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+    const t = n(total); const d = Math.min(n(done), t);
+    if (t < 1e6) {
+      const tk = Math.max(1, Math.round(t / 1e3));
+      return `${Math.min(tk, Math.round(d / 1e3))} of ${tk} KB`;
+    }
+    const digits = t < 1e7 ? 1 : 0;
+    const f = (v) => (v / 1e6).toFixed(digits);
+    return `${f(d)} of ${f(t)} MB`;
+  }
+  // The number of the file being moved now ("3" of 12): the one after those done, or the last when all are done.
+  const syncFileNo = (p) => Math.max(1, p.filesDone < p.filesTotal ? p.filesDone + 1 : p.filesTotal);
+  // A transfer's progress (Sync.status().progress) as the indicator's label: "Sending 3 of 12 · About 2 min Left".
+  function syncProgressLabel(p) {
+    if (!p || !(p.filesTotal > 0)) return '';
+    const left = syncTimeLeftLabel(p.secondsLeft);
+    return `${p.direction === 'sending' ? 'Sending' : 'Receiving'} ${syncFileNo(p)} of ${p.filesTotal}${left ? ' · ' + left : ''}`;
+  }
+  // The same as the card's sentence: "Receiving from the cloud storage: 3 of 12 files (41 of 310 MB). About 2 minutes left."
+  function syncProgressText(p) {
+    if (!p || !(p.filesTotal > 0)) return '';
+    const what = p.direction === 'sending' ? 'Sending to the cloud storage' : 'Receiving from the cloud storage';
+    const size = p.bytesTotal > 0 ? syncSizes(p.bytesDone, p.bytesTotal) : '';
+    let head;
+    if (p.filesTotal > 1) head = `${what}: ${syncFileNo(p)} of ${p.filesTotal} files${size ? ` (${size})` : ''}.`;
+    else head = size ? `${what}: ${size}.` : `${what}.`;
+    const left = syncTimeLeftWords(p.secondsLeft);
+    return `${head} ${left ? left + '.' : 'Working out how long this will take…'}`;
+  }
+  /* The attached files that could not be sent or received yet (Sync.status().files), as one note under the status line, or ''. Not an
+     error and not a state: everything else syncs. A file is named by the name it has in its project (looked up by its storage key; the
+     person's own data, escaped, with hidden characters made visible), at most three, then "and N more". The reason is the cloud
+     storage's own sentence for the first of them. */
+  function syncFilesNote(s) {
+    const list = Array.isArray(s.files) ? s.files : [];
+    const lines = [];
+    for (const direction of ['sending', 'receiving']) {
+      const these = list.filter((f) => f && f.direction === direction);
+      if (!these.length) continue;
+      const named = these.slice(0, 3).map((f) => {
+        let name = '';
+        try { const r = global.DB.row('SELECT name FROM files WHERE path = ? LIMIT 1', [String(f.key)]); name = r && r.name ? String(r.name) : ''; } catch (_) { name = ''; }
+        return '\u201C' + global.UI.visibleText(name || String(f.key)) + '\u201D';
+      });
+      const more = these.length > 3 ? ` and ${these.length - 3} more` : '';
+      const n = these.length;
+      const what = `${n} attached ${n === 1 ? 'file' : 'files'} could not be ${direction === 'sending' ? 'sent' : 'received'} yet (${named.join(', ')}${more}).`;
+      let reason = String(these[0].message || '').trim();
+      if (reason && !/[.!?]$/.test(reason)) reason += '.';
+      const rest = s.state === 'synced' ? ' Everything else is synced.' : '';
+      lines.push(`<div class="faint small sync-files" data-sync-files="${direction}">${esc(what + (reason ? ' ' + reason : '') + rest + ' The app tries again later by itself.')}</div>`);
+    }
+    return lines.join('');
+  }
+  // The card's status area: the status line, and while files move a progress bar under it. app.js draws it again on its
+  // own as progress moves (repaintSyncCard), so it holds nothing a person can focus or type in.
+  function syncStatusArea(s) {
+    const p = s.progress && s.progress.filesTotal > 0 ? s.progress : null;
+    const text = p ? syncProgressText(p) : syncStateText(s);
+    const sending = !!p && p.direction === 'sending';
+    const bar = p ? `
+          <progress class="sync-progress" id="sync-progress" max="${esc(String(p.bytesTotal > 0 ? p.bytesTotal : p.filesTotal))}" value="${esc(String(p.bytesTotal > 0 ? p.bytesDone : p.filesDone))}" aria-label="${sending ? 'Sending to the Cloud Storage' : 'Receiving from the Cloud Storage'}"></progress>` : '';
+    return `
+          <div class="assistant-status sync-status mb-8" id="sync-state" data-status="${esc(s.state)}"${p ? ` data-progress="${sending ? 'sending' : 'receiving'}" aria-busy="true"` : ''} role="status">
+            <span class="ast-dot" aria-hidden="true"></span>
+            <span class="sync-state-text">${esc(text)}</span>
+          </div>${bar}${syncFilesNote(s)}`;
+  }
+  /* Google Drive (js/sync-gdrive.js) signs in with a Google Client ID: a public name for this app that Google ties to the web
+     address it is opened from. Whoever looks after that address registers one in Google Cloud Console and saves it here. It is
+     facility configuration, not a secret, and saving it needs Admin Mode. */
+  const GOOGLE_CLIENT_ID_KEY = 'sync-gdrive-client-id';
+  const GOOGLE_CLIENT_ID_SUFFIX = '.apps.googleusercontent.com';
+  /* googleClientIdProblem: whether a text can be a Google Client ID. The ONE rule: the card's Save refuses with it, and the Google
+     Drive connection (js/sync-gdrive.js) treats a stored value that fails it as no client ID at all.
+     WHAT GOES IN: the text as typed (or as stored). WHAT COMES OUT: null when it will do, or the sentence that says why not.
+     A Google Client ID of a web app looks like "123456789012-abc123def456.apps.googleusercontent.com". Only its shape is checked,
+     loosely (Google checks the rest when someone signs in): not empty; no spaces; at most 200 characters; it ends with
+     ".apps.googleusercontent.com"; and what comes before that is letters, digits, "-" and "_" only (so nothing else can travel
+     to Google's sign-in page inside it). Spaces at either end, as a copy and paste brings them, are not counted. */
+  function googleClientIdProblem(text) {
+    const v = typeof text === 'string' ? text.trim() : '';
+    if (!v) return 'Type the Google Client ID.';
+    if (/\s/.test(v)) return 'A Google Client ID has no spaces in it.';
+    if (v.length > 200) return 'That is too long to be a Google Client ID.';
+    if (!v.endsWith(GOOGLE_CLIENT_ID_SUFFIX) || v.length === GOOGLE_CLIENT_ID_SUFFIX.length) return 'A Google Client ID ends with .apps.googleusercontent.com — copy the whole of it from Google Cloud Console.';
+    if (!/^[A-Za-z0-9_-]+$/.test(v.slice(0, -GOOGLE_CLIENT_ID_SUFFIX.length))) return 'A Google Client ID is made of letters, digits and dashes before .apps.googleusercontent.com.';
+    return null;
+  }
+  // The client ID saved on this browser, when it passes the rule; '' otherwise. (js/sync-gdrive.js also has a built-in default,
+  // DEFAULT_CLIENT_ID, empty for now; when it is given a value this must count it too. test/unit/sync-gdrive.test.js holds the two together.)
+  function googleClientIdSaved() {
+    const v = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
+    return typeof v === 'string' && !googleClientIdProblem(v) ? v.trim() : '';
+  }
+  // Why Set Up (or Join Again) cannot start with Google Drive yet (Admin Mode aside), or ''.
+  function googleSetupBlocked() {
+    if (global.location && global.location.protocol === 'file:') return 'Google sign-in needs the app opened from its web address, not from a file on this computer.';
+    if (!googleClientIdSaved()) return 'Save a Google Client ID above first.';
+    return '';
+  }
+  // Whether the Google Client ID box is drawn: while Google Drive sync is not set up, and in any other state whenever no valid one is
+  // saved on this browser (a device that is set up but lost its saved ID must be able to type it again, or it can never sign in).
+  const googleClientIdWanted = (s) => !!s && s.adapterId === 'gdrive' && (!s.enabled || !googleClientIdSaved());
+  // The attributes that hold Set Up back for that reason. Kept apart from the Admin Mode gate (data-admin-gate): with Admin Mode on,
+  // nothing is disabled for Admin Mode's sake.
+  function syncSetupBlock(s) {
+    if (!s || s.adapterId !== 'gdrive') return '';
+    const why = googleSetupBlocked();
+    return why ? ` disabled data-sync-setup-blocked title="${esc(why)}"` : '';
+  }
+  // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up, or while no ID is saved.
+  function googleClientIdField() {
+    const stored = global.UI.storage.getItem(GOOGLE_CLIENT_ID_KEY);
+    const what = 'change the Google Client ID';
+    return `
+        <div class="field mb-8" id="sync-gdrive-client">
+          <label for="sync-gdrive-client-id">Google Client ID</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input class="input grow" id="sync-gdrive-client-id" type="text" maxlength="200" autocomplete="off" spellcheck="false" placeholder="e.g. 123456789012-abc123.apps.googleusercontent.com" value="${esc(typeof stored === 'string' ? stored : '')}"${syncTabGate() || gateField(what)} />
+            <button class="btn btn-secondary btn-sm" data-act="sync-gdrive-client-save"${syncTabGate() || gate(what)}>${ic('check')} Save</button>
+          </div>
+          <div class="faint small mt-8" id="sync-gdrive-client-help">Google asks which app is signing in. Whoever looks after this app’s web address registers it once in Google Cloud Console and copies its Google Client ID here: see <a href="docs/manual/device-sync.html" target="_blank" rel="noopener">Device Sync in the manual</a>.</div>
+        </div>`;
+  }
+
+  function deviceSyncCard() {
+    const S = global.Sync;
+    if (!S || global.IS_DEMO) return '';
+    const s = S.status();
+    const readOnly = !!global.DB.isReadOnly;
+    if (!s.available && !(readOnly && syncOffered())) return '';
+    const head = `<div class="card-title">${ic('layers')} Device Sync</div>`;
+    const google = s.adapterId === 'gdrive';
+    const intro = google
+      ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own Google Drive. Setting up, joining and reconnecting open Google’s sign-in page, loaded from Google. On a device where Device Sync is set up, that page is also loaded in the background each time the app is opened in a new tab, so that Reconnect opens at once. The data is kept in a hidden folder of your Google Drive that only this app uses, scrambled with a passphrase only you know: Google stores it but cannot read it. Each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
+      : '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
+    if (!s.available) {
+      return `
+    <div class="card mb-16" id="device-sync-card">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        <div class="admin-hint" id="sync-read-only" data-read-only-note>${esc(SYNC_READ_ONLY_HINT)}</div>
+        <button class="btn btn-secondary btn-sm" data-act="sync-now"${syncTabGate()}>${ic('clock')} Sync Now</button>
+      </div>
+    </div>`;
+    }
+    const note = adminNote('Setting up, joining, changing the passphrase, resetting the cloud copy and choosing which data to keep need Admin Mode. Sync Now, Reconnect and turning sync off never do.', 'sync-admin-note');
+    if (!s.enabled) {
+      return `
+    <div class="card mb-16" id="device-sync-card" data-sync-state="off">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        ${note}
+        ${googleClientIdWanted(s) ? googleClientIdField() : ''}
+        <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Set Up Device Sync</button>
+      </div>
+    </div>`;
+    }
+    const adapter = S.adapters().find((a) => a.id === s.adapterId);
+    const rows = [
+      ['Cloud Storage', esc(adapter ? adapter.label : s.adapterId || '')],
+      ['Account', s.account ? esc(s.account) : '<span class="faint">Not signed in yet</span>'],
+      ['This Device', syncName(s.deviceName)],
+      ['Last Synced', syncWhen(s.lastSyncedAt) ? esc(syncWhen(s.lastSyncedAt)) : '<span class="faint">Not yet</span>'],
+    ];
+    // The one action that answers the state the card is in.
+    let stateAct = '';
+    if (s.state === 'needs-sign-in') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>`;
+    else if (s.state === 'conflict') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-resolve"${syncTabGate() || gate('choose which synced data to keep')}>${ic('alert')} Resolve</button>`;
+    else if (s.state === 'needs-app-update') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reload">${ic('compass')} Reload</button>`;
+    else if (s.state === 'needs-rejoin') {
+      // The cloud storage holds no synced copy for a device that was syncing: most likely the sign-in is to another account. Set Up is
+      // NOT offered here (it would start a second history the other devices never see): Reconnect (to choose the account) comes first,
+      // then Join Again; starting the copy again from this device is Reset Cloud Copy, below, which asks first.
+      const noCopy = !!(s.error && s.error.code === 'no-vault');
+      stateAct = (noCopy ? `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>` : '')
+        + `<button class="btn ${noCopy ? 'btn-secondary' : 'btn-primary'} btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Join Again</button>`;
+    }
+    return `
+    <div class="card mb-16" id="device-sync-card" data-sync-state="${esc(s.state)}">
+      ${head}
+      <div class="card-body">
+        ${intro}
+        ${note}
+        ${googleClientIdWanted(s) ? googleClientIdField() : ''}
+        <div class="ar-list mb-8" id="sync-details">
+          ${rows.map(([k, v]) => `<div class="ar-row"><div class="ar-k">${k}</div><div class="ar-v">${v}</div></div>`).join('')}
+        </div>
+        <div id="sync-status-area">${syncStatusArea(s)}
+        </div>
+        <div class="row mt-8" style="gap:8px;flex-wrap:wrap">
+          ${stateAct}
+          <button class="btn btn-secondary btn-sm" data-act="sync-now"${syncTabGate()}>${ic('clock')} Sync Now</button>
+          <button class="btn btn-secondary btn-sm" data-act="sync-change-passphrase"${syncTabGate() || gate('change the sync passphrase')}>${ic('edit')} Change Passphrase</button>
+          <button class="btn btn-secondary btn-sm" data-act="sync-reset"${syncTabGate() || gate('reset the cloud copy')}>${ic('trash')} Reset Cloud Copy</button>
+          <button class="btn btn-ghost btn-sm" data-act="sync-off"${syncTabGate()}>${ic('x')} Turn Off Device Sync</button>
+        </div>
+      </div>
+    </div>`;
+  }
+
   /* The Security Flags card (Settings). Visible to everyone; clearing it needs Admin Mode. Reads the
      security_flags table directly (the same way Recent Assistant Changes reads change_log): it holds
      no copy of any text, only when, who, which record and field, and how many characters. */
@@ -2066,6 +2385,7 @@
       FROM grants g ORDER BY g.is_retired ASC, g.name ASC`);
     const grantDisplay = global.DB.getConfig('grant_display', 'name');
     const assistant = assistantCard();
+    const deviceSync = deviceSyncCard();
     const securityFlags = securityFlagsCard();
     const bookingTags = bookingTagsCard();
     const listsSettings = listsCard();
@@ -2370,7 +2690,7 @@
       </div>
     </div>
 
-    ${assistant}
+    ${deviceSync}${assistant}
 
     ${bookingTags}
     ${listsSettings}
@@ -2418,6 +2738,18 @@
     adminGateField: gateField,
     adminNote,
     assistantCard,
+    deviceSyncCard,
+    googleClientIdProblem,
+    googleClientIdSaved,
+    GOOGLE_CLIENT_ID_KEY,
+    syncStateText,
+    syncStorageName,
+    syncStatusArea,
+    syncRoundTimeLeft,
+    syncTimeLeftWords,
+    syncTimeLeftLabel,
+    syncProgressLabel,
+    syncProgressText,
     navCalendar,
     calToday,
     statusBadge,

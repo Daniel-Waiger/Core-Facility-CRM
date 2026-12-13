@@ -80,6 +80,12 @@ function makeFakeIndexedDB() {
           });
           return {};
         },
+        // The attachments are listed by their keys alone (db.js reads a file's content only to hold it for a put-back).
+        getAllKeys() {
+          const req = {};
+          queueMicrotask(() => { req.result = [...store.keys()]; if (req.onsuccess) req.onsuccess({ target: req }); });
+          return req;
+        },
         openCursor() {
           const req = {};
           const fire = () => { if (req.onsuccess) req.onsuccess({ target: { result: req.result } }); };

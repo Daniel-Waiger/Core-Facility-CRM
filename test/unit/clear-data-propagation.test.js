@@ -50,6 +50,12 @@ function makeFakeIndexedDB() {
           });
           return {};
         },
+        // Clear All Data lists the attachments by their keys alone (deleteAllUploads), as the real store allows.
+        getAllKeys() {
+          const req = {};
+          queueMicrotask(() => { req.result = [...store.keys()]; if (req.onsuccess) req.onsuccess({ target: req }); });
+          return req;
+        },
         openCursor() {
           const req = {};
           queueMicrotask(() => {

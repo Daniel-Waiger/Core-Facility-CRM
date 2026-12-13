@@ -1,0 +1,857 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Device Sync — Core Facility Tracker Manual</title>
+<link rel="stylesheet" href="manual.css?v=5">
+<script id="theme-fouc-guard">
+  (function () {
+    try {
+      var t = localStorage.getItem('theme');
+      if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    } catch (e) {}
+  })();
+</script>
+</head>
+<body data-chapter="device-sync.html">
+<div class="layout">
+  <aside class="sidebar" id="sidebar"><!-- rendered by manual.js --></aside>
+  <main class="content">
+    <nav class="breadcrumbs"><a href="index.html">Manual</a> <span>›</span> <span>Device Sync</span></nav>
+    <header class="ch-head">
+      <p class="ch-kicker">Chapter 15</p>
+      <h1>Device Sync</h1>
+      <p class="lede">Keep the same data on your PC and on your tablet. Each device sends a scrambled copy of the data to a hidden folder in your own Google Drive. The other device fetches the newest copy. Device Sync is optional. It stays off until you set it up. It is built for the devices of one person, not for several people who work at the same time.</p>
+    </header>
+
+    <section class="learn-box" data-layer="explain">
+      <h2 id="what-youll-learn">What you'll be able to do</h2>
+      <ul>
+        <li>Decide if Device Sync is right for you, and know what it does not do.</li>
+        <li>Know where your data goes, who can read it, and what Google can still see.</li>
+        <li>Make a Google Client ID, which the app needs before it can sign in to Google.</li>
+        <li>Set up the first device, and join each further device.</li>
+        <li>Read the indicator in the top bar and the status line on the Settings card.</li>
+        <li>Answer the question <q data-app-text>Choose Which Data to Keep</q> when two devices both changed the data.</li>
+        <li>Know what Clear All Data, Restore from Backup, Change Passphrase, Reset Cloud Copy and Turn Off Device Sync do to this device, to the other devices and to the cloud copy.</li>
+        <li>Find a message in a table and know what to do about it.</li>
+        <li>Know the limits of this first version.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 id="what-it-does">What Device Sync does, and who it is for</h2>
+      <p>Device Sync keeps the data of one facility the same on the devices of one person. A typical case is a PC in the office and a tablet in the lab.</p>
+      <p>This is how it works:</p>
+      <ul>
+        <li>About 3 seconds after you save a change, the device sends the data to your Google Drive.</li>
+        <li>When you open the app on another device, that device fetches the newest data first. The first screen waits up to 3 seconds for this.</li>
+        <li>While the app is on the screen, each device looks for news every minute. It also looks when you come back to the tab and when the internet connection returns.</li>
+        <li>Each device keeps its own full copy and works without a connection. When the connection returns, the device catches up.</li>
+      </ul>
+      <p>The whole database travels as one unit. This includes projects, people, instruments, bookings, milestones, grants, the rates in Settings, the change history and the files that you attached to projects. You do not choose what travels.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Device Sync is <strong>not</strong> for several people who change data at the same time. The app does not combine the changes of two devices. If two devices both change the data while they are apart, the app asks you which data to keep. The data that you do not keep is replaced (see <a href="#which-data-to-keep">When the app asks which data to keep</a>). If several staff members must work at the same time, Device Sync cannot do this.</p></div>
+      <p>Device Sync does not run in the demo sandbox. It also does not run in a second tab. Only one tab of the app saves your data and syncs. The other tab is read-only.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The app has no server and no accounts (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>). Combining the changes of two devices record by record would need a server that knows every change. So the app sends the whole database as one scrambled file and never combines two copies. For one person who moves between a PC and a tablet, a clash is rare. Each device fetches the newest copy when you open it.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Device Sync does not replace backups. Keep <a href="backups-exports.html#json-backup">exporting a backup</a>. A backup file is on your own computer. The cloud copy depends on one Google account and on a passphrase that nobody can recover.</p></div>
+    </section>
+
+    <section>
+      <h2 id="know-first">What to know first</h2>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The authors built this first version from Google's own documentation. At the time of writing, nobody has tried it with a real Google account. The tests used a stand-in for Google. So a step in this chapter can work differently on your screen. Keep exporting backups while you use Device Sync, and check after the first set-up that the data arrives on the second device.</p></div>
+      <p>The first real test with a Google account has these open questions:</p>
+      <ul>
+        <li>Does the sign-in window of Google open on the first click? Does the "click again" case work on a tablet?</li>
+        <li>Does Google let the browser carry on with a file over 5 MB? If not, every large file fails with a clear message, and nothing is stored in part.</li>
+        <li>Does the card show the email address of your Google account?</li>
+        <li>Do the delete and list answers of Google read as the app expects?</li>
+        <li>How long does a Google sign-in really last?</li>
+      </ul>
+      <p>If one of these fails, the app shows a message from the table in <a href="#problems">If something goes wrong</a>. Please report what you saw.</p>
+    </section>
+
+    <section>
+      <h2 id="where-data-goes">Where your data goes, and who can read it</h2>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The data of your facility holds the names and contact details of people. Before you turn on Device Sync, check the rules of your institution about where personal data may be stored. The copy is scrambled, but it is stored in a Google account.</p></div>
+      <ul>
+        <li><strong>A hidden folder in your own Google Drive.</strong> Google keeps a hidden folder for each app. Only this app can use it. It does not appear in the Google Drive screen. The app cannot see, change or list any other file in your Google Drive.</li>
+        <li><strong>Scrambled on your device.</strong> The app scrambles the data on the device with your passphrase before the data leaves. Google stores the files, but it cannot read them.</li>
+        <li><strong>What Google can still see.</strong> Google can see how many files there are, how big they are and when they change. Google also knows which account you use.</li>
+        <li><strong>The passphrase never leaves the device.</strong> You type it one time on each device. The app never sends it. Nobody can recover it, not even the authors of the app.</li>
+        <li><strong>Each device keeps its own full copy.</strong> The data on your device is not scrambled and does not depend on the cloud. The app works without a connection.</li>
+        <li><strong>Old copies stay.</strong> The folder keeps the newest 20 copies of the database. A record that you delete stays in the older copies, scrambled, until the app removes those copies. The files that you attached to projects are never removed from the folder in this version (see <a href="#attached-files">Attached files</a>).</li>
+      </ul>
+      <p>The app contacts Google only after you start the set-up, and for a device that is already set up. An installation that never uses Device Sync never contacts Google.</p>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The passphrase unlocks two keys. The keys are stored in the folder, locked. The data is scrambled with these keys. So Google holds only data that it cannot read. It is also why nobody can recover a forgotten passphrase: the app has no copy of it to give back.</p></div>
+    </section>
+
+    <section>
+      <h2 id="before-you-start">Before you start</h2>
+      <ul>
+        <li><strong>Open the app from its web address.</strong> Google sign-in does not work from a file on your computer. If you open the app as a file, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Google sign-in needs the app opened from its web address, not from a file on this computer.</q></li>
+        <li><strong>Admin Mode.</strong> Set-up, joining, <strong>Change Passphrase</strong>, <strong>Reset Cloud Copy</strong>, saving the Google Client ID and answering the question about which data to keep need <a href="settings-admin.html#admin-mode">Admin Mode</a>. <strong>Sync Now</strong>, <strong>Reconnect</strong>, <strong>Reload</strong> and <strong>Turn Off Device Sync</strong> never need it.</li>
+        <li><strong>A Google account.</strong> It can be a personal account or an account from your institution. Use the same Google account on every device. The hidden folder belongs to that account.</li>
+        <li><strong>A Google Client ID.</strong> The app cannot sign in to Google without one. See <a href="#client-id">Get a Google Client ID</a>. Use the same Google Client ID on every device. Google may tie the hidden folder to the app that the Client ID names. If you use another ID, you may not find your folder.</li>
+        <li><strong>An internet connection</strong> for sign-in. Google's sign-in page is loaded from Google. Allow pop-ups for this site in the browser, because the Google sign-in opens in a window.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 id="client-id">Get a Google Client ID</h2>
+      <p>A Google Client ID is a public name for this app. Google uses it to know which web address may ask you to sign in. It is not a password and not a secret. You make it one time in Google Cloud Console. Then you save it on each device.</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Google changes these screens often. The names in the steps below can differ from what you see. Look for the closest name. An institution can also block these steps. If you cannot make a project or a client, ask your IT administrator to allow it.</p></div>
+      <ol class="steps">
+        <li>Open <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">Google Cloud Console</a>. Sign in with the Google account that you will sync with.</li>
+        <li>Make a project. Click the project selector at the top of the page. Click <strong>New Project</strong>. Type a name, for example <strong>Core Facility Tracker</strong>. Click <strong>Create</strong>, then select the new project.</li>
+        <li>Turn on the Google Drive API for the project. Open <strong>APIs &amp; Services</strong>, then <strong>Library</strong>. Search for <strong>Google Drive API</strong>. Click <strong>Enable</strong>.</li>
+        <li>Set up the consent screen. Open <strong>APIs &amp; Services</strong>, then <strong>OAuth consent screen</strong>. Google can also name this area <strong>Google Auth Platform</strong>. Choose the user type:
+          <ul>
+            <li><strong>Internal</strong>, if your Google account belongs to the Google Workspace of an organization and the organization allows it. Then only people of your organization can sign in.</li>
+            <li><strong>External</strong>, in all other cases. Add yourself, and every Google account that will sync, as a <strong>test user</strong>.</li>
+          </ul>
+        </li>
+        <li>Type the app name (for example <strong>Core Facility Tracker</strong>) and your email address where Google asks for them.</li>
+        <li>Add the permission for the app's own data folder. In the list of permissions (Google calls them <strong>Scopes</strong> or <strong>Data Access</strong>), choose the permission whose name ends in <code>drive.appdata</code>. This permission lets the app use its own hidden folder. It does not let the app see your other files. Do not add any other Google Drive permission. Save.</li>
+        <li>Make the client. Open <strong>APIs &amp; Services</strong>, then <strong>Credentials</strong> (or <strong>Clients</strong>). Click <strong>Create Credentials</strong>, then <strong>OAuth client ID</strong>. For <strong>Application type</strong>, choose <strong>Web application</strong>. Type a name.</li>
+        <li>Under <strong>Authorized JavaScript origins</strong>, click <strong>Add URI</strong>. Enter the address of the site where you open the app, <strong>without any path</strong>. Example: <code>https://your-name.github.io</code>. Do not type <code>https://your-name.github.io/Core-Facility-CRM/</code>. If you also open the app from a local server on your own computer, add that address too, for example <code>http://localhost:8000</code>.</li>
+        <li>Leave <strong>Authorized redirect URIs</strong> empty. The app needs no redirect address and no client secret. Do not copy a secret anywhere.</li>
+        <li>Click <strong>Create</strong>. Google shows the <strong>Client ID</strong>. It ends in <code>.apps.googleusercontent.com</code>. Copy the whole ID.</li>
+        <li>In the app, turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Click <strong>Settings</strong>, and find the <strong>Device Sync</strong> card.</li>
+        <li>Paste the ID into the <strong>Google Client ID</strong> box and click <strong>Save</strong>. The app shows <q data-app-text>Google Client ID saved. Set Up Device Sync can now sign in to Google.</q></li>
+        <li>Do steps 11 and 12 on each device. Each device keeps its own Google Client ID. The app does not sync it.</li>
+      </ol>
+      <p>The app checks only the form of the ID. Google checks the rest when you sign in. If the form is wrong, the app shows one of these sentences:</p>
+      <ul>
+        <li><q data-app-text>Type the Google Client ID.</q></li>
+        <li><q data-app-text>A Google Client ID has no spaces in it.</q></li>
+        <li><q data-app-text>That is too long to be a Google Client ID.</q></li>
+        <li><q data-app-text>A Google Client ID ends with .apps.googleusercontent.com — copy the whole of it from Google Cloud Console.</q></li>
+        <li><q data-app-text>A Google Client ID is made of letters, digits and dashes before .apps.googleusercontent.com.</q></li>
+      </ul>
+      <p>The box and the <strong>Save</strong> button show while Device Sync is not set up. They also show on a device that is set up but has lost its saved ID (for example after the site data of the browser was cleared), so you can type it again there. Without a saved ID, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Save a Google Client ID above first.</q></p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> If you use the External user type, Google can show a screen that says that it has not verified the app. This is normal for an app that you made yourself. Check that the app name is the name that you typed, then continue. Whether Google asks for a review of the app before people outside your organization may use it has not been checked.</p></div>
+    </section>
+
+    <section>
+      <h2 id="set-up">Set up the first device</h2>
+      <p>Use the device that holds your data. The first device starts the synced copy with its data. Each other device joins afterwards.</p>
+      <ol class="steps">
+        <li>Open the app from its web address. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, make sure that the Google Client ID is saved (see <a href="#client-id">Get a Google Client ID</a>).</li>
+        <li>Click <strong>Set Up Device Sync</strong>. The sign-in window of Google opens.</li>
+        <li>Sign in with your Google account. When Google asks, allow access to the app's own folder in your Google Drive. If the browser blocks the window, allow pop-ups for the site, then try again. If the app says <q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q>, click the button again.</li>
+        <li>The dialog <strong>Set Up Device Sync</strong> opens. It first names the account that you signed in to: <q data-app-text>Signed in to</q> Google Drive <q data-app-text>as</q> your account. Check that it is the account that all your devices are to share. If not, click <strong>Cancel</strong> and sign in again. Then the dialog says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
+        <li>In <strong>This Device’s Name</strong>, type a name, for example <strong>Office PC</strong> or <strong>Lab Tablet</strong>. The other devices show this name when they must tell you where a change came from.</li>
+        <li>Type a <strong>Passphrase</strong> and type it again in <strong>Repeat Passphrase</strong>. To see what you type, click <strong>Show</strong>. See <a href="#passphrase">Choose a passphrase</a>.</li>
+        <li>Click <strong>Set Up Device Sync</strong>. The app shows <q data-app-text>Device sync is set up on this device.</q></li>
+      </ol>
+      <p>The card then shows four lines: <strong>Cloud Storage</strong> (<strong>Google Drive</strong>), <strong>Account</strong>, <strong>This Device</strong> and <strong>Last Synced</strong>. The indicator in the top bar, beside the saved dot, shows <strong>Syncing</strong> and then <strong>Synced</strong>.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The card says "cloud storage" in most places. In this version, the cloud storage is always Google Drive.</p></div>
+
+      <h3 id="join">Join each further device</h3>
+      <ol class="steps">
+        <li>On the second device, open the app from its web address. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, save the <strong>same Google Client ID</strong> that you used on the first device.</li>
+        <li>Click <strong>Set Up Device Sync</strong>. Sign in with the <strong>same Google account</strong>.</li>
+        <li>The folder already holds a synced copy. So the app opens the dialog <strong>Join Device Sync</strong>. Like the set-up dialog, it first names the account that you signed in to. It says <q data-app-text>Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</q></li>
+        <li>Type a name for this device and the <strong>same passphrase</strong>. Click <strong>Join Device Sync</strong>. The app shows <q data-app-text>This device has joined device sync.</q></li>
+      </ol>
+      <p>If the second device holds no data, it receives the synced copy at once. If it already holds data, the app asks which data to keep (see <a href="#which-data-to-keep">When the app asks which data to keep</a>). To avoid this question, join with a device that has no data of its own.</p>
+
+      <h3 id="passphrase">Choose a passphrase</h3>
+      <ul>
+        <li>A new passphrase needs <strong>at least 12 characters</strong>. If it is shorter, the app shows <q data-app-text>A passphrase needs at least 12 characters.</q></li>
+        <li>The app says: <q data-app-text>A few unrelated words are easy to remember and hard to guess.</q> A phrase such as four words that have nothing to do with each other is a good choice.</li>
+        <li>Write the passphrase in a safe place, for example the password manager of your institution. You need it for each device that you add later.</li>
+        <li>When you join, the app does not measure the length of the passphrase. It only checks that the passphrase opens the copy.</li>
+      </ul>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> <q data-app-text>The passphrase cannot be recovered: without it nobody, not even this app, can open the copy in the cloud storage. If it is forgotten, sync has to be set up again from one device. Each device keeps its own data whatever happens to the cloud copy.</q> See <a href="#forgot-passphrase">If you forget the passphrase</a>.</p></div>
+    </section>
+
+    <section>
+      <h2 id="everyday">Everyday use</h2>
+      <p>After the set-up you do not need to do anything. Work as you did before. The indicator in the top bar, beside the saved dot, shows the state of Device Sync. The indicator shows only while this tab syncs. The <strong>Device Sync</strong> card in Settings shows the same state with a sentence.</p>
+      <h3 id="indicator">What the indicator says</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Indicator</th><th>The status line on the card</th><th>What it means, and what to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Synced</strong></td>
+            <td><q data-app-text>Up to date.</q></td>
+            <td>This device and the cloud copy match. Do nothing.</td>
+          </tr>
+          <tr>
+            <td><strong>Syncing</strong></td>
+            <td><q data-app-text>Syncing…</q></td>
+            <td>The device sends or receives files. Wait. See <a href="#progress">The progress line</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Offline</strong></td>
+            <td><q data-app-text>Offline. Changes stay on this device and are sent when the connection returns.</q></td>
+            <td>The device cannot reach Google. Keep working. The device sends the changes when the connection returns.</td>
+          </tr>
+          <tr>
+            <td><strong>Reconnect to Sync</strong></td>
+            <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.</q> (On a device that uses another cloud storage, the name of that storage stands in place of Google Drive.)</td>
+            <td>The sign-in to Google ended. Click the indicator, or click <strong>Reconnect</strong> on the card. See <a href="#reconnect">Reconnect to Sync</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Update Ready</strong></td>
+            <td><q data-app-text>Changes from another device are ready. They are applied as soon as what you are doing now is finished.</q></td>
+            <td>The device holds a newer copy and waits for a safe moment. Finish what you are doing, for example close the open dialog. See <a href="#update-waits">An update waits for a safe moment</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Needs Attention</strong></td>
+            <td><q data-app-text>This device and another device both changed the data. Choose which data to keep.</q></td>
+            <td>Two devices changed the data while they were apart. Click <strong>Resolve</strong> on the card (needs Admin Mode). See <a href="#which-data-to-keep">When the app asks which data to keep</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Needs Attention</strong></td>
+            <td><q data-app-text>Reload to update this one and keep syncing.</q> The line starts with the name of the other device, for example <q data-app-text>Office PC uses a newer version of the app (version 1.17.0).</q></td>
+            <td>Another device wrote a copy with a newer version of the app. Click <strong>Reload</strong> on the card. The reload fetches the newest app. This device does not apply the newer copy until it runs the newer app.</td>
+          </tr>
+          <tr>
+            <td><strong>Needs Attention</strong></td>
+            <td><q data-app-text>This device must join the synced copy again.</q> The line can be another sentence from the table in <a href="#problems-syncing">While syncing</a>.</td>
+            <td>The cloud copy changed in a way that this device cannot follow. Click <strong>Join Again</strong> and type the passphrase. If the card says <strong>Set Up</strong>, the folder holds no synced copy. Then set up again from the device with the right data.</td>
+          </tr>
+          <tr>
+            <td><strong>Needs Attention</strong></td>
+            <td><q data-app-text>This device cannot save its changes right now, so nothing is sent or received. Sync tries again by itself.</q> Or <q data-app-text>Sync stopped:</q> and the reason, then <q data-app-text>It is tried again at the next check.</q></td>
+            <td>Wait for the next check, about a minute. If the line stays, click <strong>Sync Now</strong>. If it stays after that, read the reason in <a href="#problems">If something goes wrong</a>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      <p>When the indicator says <strong>Reconnect to Sync</strong>, a click on it reconnects. In any other state, a click on it opens the <strong>Device Sync</strong> card in Settings. The button <strong>Sync Now</strong> on the card looks for news at once. If nothing is new, the app shows <q data-app-text>Up to date.</q></p>
+      <p>The card also shows four lines: <strong>Cloud Storage</strong>, <strong>Account</strong> (<q data-app-text>Not signed in yet</q> until a sign-in), <strong>This Device</strong> and <strong>Last Synced</strong> (<q data-app-text>Not yet</q> before the first sync).</p>
+
+      <h3 id="progress">The progress line</h3>
+      <p>While files move, the indicator and the card show how far the transfer is. The indicator reads like <q data-app-text>Sending 3 of 12 · About 2 min Left</q> or <q data-app-text>Receiving 3 of 12 · About 2 min Left</q>. The card reads like <q data-app-text>Receiving from the cloud storage: 3 of 12 files (41 of 310 MB). About 2 minutes left.</q> A bar shows the same progress. For a send, the card says <q data-app-text>Sending to the cloud storage</q>.</p>
+      <p>The time is an <strong>estimate</strong>. The app works it out from the speed of the last seconds. It can be wrong when the speed of your connection changes. The app does not decide anything from the estimate.</p>
+      <ul>
+        <li>For the first 2 seconds of a transfer, the app says <q data-app-text>Working out how long this will take…</q></li>
+        <li>The app gives no estimate when it would be more than 6 hours.</li>
+        <li>The app rounds the time. It says <q data-app-text>A few seconds left</q> for less than 10 seconds. Then it rounds to 10 seconds, to a whole minute, and for an hour or more to 5 minutes. This keeps the words steady, so they do not change every moment.</li>
+      </ul>
+      <p>When a copy from another device replaces the data on this device, a thin layer covers the page for a moment. It says <q data-app-text>Updating with changes from another device…</q> While it shows, the page takes no clicks. Then the screen is drawn again from the new data. The app shows <q data-app-text>Updated with changes from</q> and the name of the other device.</p>
+
+      <h3 id="reconnect">Reconnect to Sync</h3>
+      <p>The sign-in to Google does not last. According to the documentation of Google, it lasts about one hour. How long it really lasts has not been tried. A browser app that has no server cannot keep it longer. A new tab also asks again. Closing the app and opening it again will usually ask too.</p>
+      <p>When the sign-in ends, the indicator says <strong>Reconnect to Sync</strong>. Do this:</p>
+      <ol class="steps">
+        <li>Click the indicator. The app shows the sign-in window of Google.</li>
+        <li>Choose your Google account. You do not type a password, as long as the browser is still signed in to Google. The window can open for a moment and close.</li>
+        <li>The app shows <q data-app-text>Reconnected to Google Drive.</q></li>
+      </ol>
+      <p>This needs no Admin Mode. Nothing is lost while the device is signed out. The changes stay on the device. The device sends them after you reconnect.</p>
+
+      <h3 id="update-waits">An update waits for a safe moment</h3>
+      <p>A device applies a copy from another device only at a safe moment. The app waits while one of these is true:</p>
+      <ul>
+        <li>a dialog is open, for example an Edit dialog. An open Edit dialog would send the old data back when you click Save.</li>
+        <li>the guided tour runs.</li>
+        <li>a change is being saved, or a file is being stored.</li>
+        <li>an assistant request waits for your answer.</li>
+        <li>Clear All Data or Restore from Backup runs.</li>
+      </ul>
+      <p>While it waits, the indicator says <strong>Update Ready</strong>. When what you are doing is finished, for example when you close the dialog, the app applies the copy.</p>
+    </section>
+
+    <section>
+      <h2 id="which-data-to-keep">When the app asks which data to keep</h2>
+      <p>If two devices both changed the data while they were apart, the app cannot know which changes you want. It does not guess. It shows you both sides and waits. It does not combine the two sides, and it does not discard anything until you answer.</p>
+      <h3 id="reasons">Why the app asks</h3>
+      <p>The dialog starts with one of these sentences, then <q data-app-text>Nothing is changed until you choose.</q></p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the dialog says</th><th>What it means</th></tr></thead>
+        <tbody>
+          <tr><td><q data-app-text>This device and another device both changed the data since they last matched.</q></td><td>The usual case. You changed the data on the PC and on the tablet before they could sync.</td></tr>
+          <tr><td><q data-app-text>Two or more devices sent their changes to the cloud storage at the same moment.</q></td><td>Two devices sent a new copy at the same time. Choose the copy that you want.</td></tr>
+          <tr><td><q data-app-text>This device holds data that did not come from the synced copy (it was entered or restored here before joining, for example).</q></td><td>You joined with a device that already had data. This is the question that the app must ask when two separate sets of data meet.</td></tr>
+          <tr><td><q data-app-text>The copy this device last matched is no longer in the cloud storage: the cloud copy may have been put back to an earlier state.</q></td><td>Google may have lost or rolled back a copy. Look at the dates and the counts on both sides before you choose.</td></tr>
+          <tr><td><q data-app-text>The copy this device last matched is no longer in the cloud storage (it may have been removed there by hand).</q></td><td>A file was removed from the hidden folder. Look at both sides before you choose. The app asks only after a second look 10 seconds later agrees, because the list of files of Google can lag.</td></tr>
+          <tr><td><q data-app-text>The newest copy in the cloud storage cannot be read on this device. Keeping this device’s data replaces it.</q></td><td>The newest copy is damaged, or it was cut short. Keep this device's data to send a good copy.</td></tr>
+          <tr><td><q data-app-text>The other device’s data was cleared. Using it would clear this device too.</q></td><td>Another device sent an empty database. Do not use it, unless you want an empty database here too.</td></tr>
+        </tbody>
+      </table>
+      </div>
+      <h3 id="answer">How to answer</h3>
+      <ol class="steps">
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Without it, the app says <q data-app-text>This device and another device both changed the data. Turn on Admin Mode to choose which to keep.</q></li>
+        <li>On the <strong>Device Sync</strong> card, click <strong>Resolve</strong>. The dialog <strong>Choose Which Data to Keep</strong> opens.</li>
+        <li>Compare the sides. Each side shows <strong>Device</strong>, <strong>Last Synced</strong> (for the other device, <strong>Sent</strong>), the number of <strong>Projects</strong>, <strong>People</strong>, <strong>Instruments</strong>, <strong>Bookings</strong> and <strong>Milestones</strong>, and the <strong>Newest Booking</strong>. These are the same counts as in the dialog of Restore from Backup.</li>
+        <li>Click one of the buttons in the next table. The red button, <strong>Cancel</strong>, leaves everything as it is. The question stays until you answer it.</li>
+      </ol>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Button</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Keep This Device’s Data</strong></td>
+            <td>
+              <p>The app says: <q data-app-text>Keeping this device’s data sends it to the cloud storage, and the other devices take it at their next check: their own changes since they last matched are replaced.</q></p>
+              <p>This replaces the changes that the other devices made. The older copy stays in the cloud history, which keeps 20 copies. The app has no screen to bring it back. When the copy has reached Google Drive, the app shows <q data-app-text>This device’s data is kept and sent to the other devices.</q> If the device is offline or signed out at that moment, your answer still stands and the copy goes up later: the app shows <q data-app-text>This device’s data is kept. It is sent to the other devices as soon as the cloud storage can be reached again.</q> or <q data-app-text>This device’s data is kept. It is sent to the other devices after you reconnect.</q></p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Use the Other Device’s Data</strong></td>
+            <td>
+              <p>The app says: <q data-app-text>Using another device’s data replaces this device’s data; a backup file of this device’s data is downloaded first.</q></p>
+              <p>From your click until the data is replaced, the page takes no other clicks and a thin layer says <q data-app-text>Replacing this device’s data…</q> So nothing can change the data on this device in between.</p>
+              <p>First the app makes a backup file of this device's data, exactly the data that is about to be replaced. The name is like <code>core-facility-pre-sync-backup-2026-12-08.json</code>. If the app cannot make the file, it changes nothing. The browser saves the file in your downloads. The app cannot see whether the browser really saved it, so it asks you in the dialog <strong>Before Replacing This Device’s Data</strong>:</p>
+              <ul>
+                <li>It names the file and says: <q data-app-text>was sent to this browser’s downloads. The app cannot tell whether the browser saved it: check that the file is in your downloads folder before you go on.</q> If you set a silent backup folder in Settings and the browser still lets the app write to it, the app writes the file there instead and says <q data-app-text>was saved to the backup folder</q> and the name of the folder.</li>
+                <li><strong>Download Again</strong> makes the backup file again.</li>
+                <li><strong>Replace This Device’s Data</strong> replaces the data. Nothing is replaced before you click it.</li>
+                <li>The red button, <strong>Cancel</strong>, replaces nothing. The app shows <q data-app-text>Nothing was replaced. This device keeps its data, and the choice is still open.</q></li>
+              </ul>
+              <p>Then the app replaces the data on this device. It shows <q data-app-text>This device now holds the data of</q> and the name of the other device. If you restore this backup file later, the restore reaches your other devices too (see <a href="#clear-restore">Clear All Data and Restore from Backup</a>).</p>
+              <p>The app replaces only the data that the backup file holds. If anything on this device changed after the backup was made (an assistant request, say), or a dialog was open at that moment, nothing is replaced and the question stays: see <a href="#problems-syncing">While syncing</a>.</p>
+            </td>
+          </tr>
+          <tr>
+            <td><strong>Use the Data of</strong> and a device name</td>
+            <td>The same as the button above. The app shows this button for each device when more than two devices sent a newer copy. The sides are then called <strong>Other Device 1</strong>, <strong>Other Device 2</strong> and so on.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      <p>The dialog can say that a choice is not possible:</p>
+      <ul>
+        <li><q data-app-text>This device holds nothing that the newest copies lack (its data is an older state of one of them), so there is nothing of its own to keep. Choose which copy to use.</q> There is then no <strong>Keep This Device’s Data</strong> button.</li>
+        <li><q data-app-text>This copy was made by a newer version of the app. Reload this device to update it first.</q></li>
+        <li><q data-app-text>This copy cannot be opened on this device.</q></li>
+        <li><q data-app-text>There is no other copy to use.</q></li>
+      </ul>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> Keep this device's data only when you are sure that the data on the other devices is the one that you want to lose. When you are not sure, use the other device's data, because the app first makes a backup file of this device and asks you to check that you have it. For <strong>Keep This Device’s Data</strong> the app saves no backup file of the other devices.</p></div>
+      <p>If the cloud copy changes while you decide, the app says <q data-app-text>The cloud copy changed while you were deciding. Look at both sides again.</q> and shows the dialog again.</p>
+    </section>
+
+    <section>
+      <h2 id="attached-files">Attached files</h2>
+      <ul>
+        <li><strong>Sent once each.</strong> A file that you attached to a project travels as its own scrambled file. It is sent one time, not at each sync. A new device fetches the files after it joins. The progress line counts them (<q data-app-text>3 of 12 files</q>).</li>
+        <li><strong>Large files.</strong> A file over 5 MB is sent in pieces. If Google does not let the browser carry on, the app stops the upload before anything is stored and says <q data-app-text>Google Drive did not let this browser carry on with a large upload, so it was stopped before anything was stored. Sync tries again at the next check.</q> Nothing is stored in part.</li>
+        <li><strong>Your Google Drive space.</strong> The scrambled files use the storage space of your Google account. If the space is full, the app says <q data-app-text>Your Google Drive is full, so nothing could be sent. Free up space in Google Drive, then sync again. Nothing was lost: the changes stay on this device.</q></li>
+        <li><strong>What is not removed from the cloud.</strong> In this version the app never removes an attached file from the hidden folder. When you delete a file in the app, its scrambled copy stays in Google Drive. <strong>Reset Cloud Copy</strong> removes all files.</li>
+        <li><strong>What a device removes.</strong> A device that receives a copy removes only the attached files that the new data no longer lists. A device that only lacks a file never makes another device remove it. If a file is missing in the cloud, the copy is still sent and received. The file is fetched if it appears later.</li>
+        <li><strong>A cut-short upload.</strong> If the upload of one file stops part-way, the app believes that the file is in the folder. The receiving device then lacks that one file. The app deletes nothing.</li>
+        <li><strong>One file never holds up the rest.</strong> If Google does not take one file (it is too large for the connection, or the space is full), or one file cannot be fetched, the app skips that file. Your other changes and the other files are still sent and received. The other devices lack that one file until it arrives. The card says so in one line, for example <q data-app-text>1 attached file could not be sent yet</q>, then the name of the file, the reason from Google and <q data-app-text>Everything else is synced. The app tries again later by itself.</q> This is a note, not an error. The app tries the file again 2 minutes later, then after twice as long each time, at most once an hour.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2 id="other-actions">What the other actions do</h2>
+      <p>This table shows, for each action, what happens to this device, to the other devices and to the cloud copy.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Action</th><th>This device</th><th>The other devices</th><th>The cloud copy</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Clear All Data</strong></td><td>Device Sync is turned off first. Then all data is cleared. The sign-in is forgotten.</td><td>Nothing changes. They keep their data.</td><td>Nothing changes.</td></tr>
+          <tr><td><strong>Restore from Backup</strong></td><td>The data is replaced by the file.</td><td>They receive the restored data. A device that changed its own data is asked which data to keep.</td><td>The restored data becomes the newest copy.</td></tr>
+          <tr><td><strong>Change Passphrase</strong></td><td>Carries on without typing it again.</td><td>They carry on without typing it again.</td><td>The files stay as they are. Only the lock on the keys changes.</td></tr>
+          <tr><td><strong>Reset Cloud Copy</strong></td><td>Its data is not touched. It starts a new cloud copy from its data.</td><td>They stop syncing until they join again with the new passphrase. Their data is not touched.</td><td>Every copy and every attached file is deleted. A new copy starts.</td></tr>
+          <tr><td><strong>Turn Off Device Sync</strong></td><td>It stops syncing. Its data stays.</td><td>They keep syncing.</td><td>It stays as it is.</td></tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="clear-restore">Clear All Data and Restore from Backup</h3>
+      <p><strong>Clear All Data</strong> does not reach your other devices. While this device syncs, the confirmation dialog adds this sentence: <q data-app-text>Device Sync will be turned off on this device first, so this is not sent to your other devices: they and the cloud copy keep their data.</q> The same sentence is in the dialog of <strong>Start Fresh</strong> on the welcome screen. To sync the device again, set it up or join again.</p>
+      <p><strong>Restore from Backup</strong> does reach your other devices. While this device syncs, the dialog <strong>Restore Facility Backup</strong> says <q data-app-text>This change will also reach the other devices that sync with this one.</q> Export a backup on every device before you restore.</p>
+
+      <h3 id="change-passphrase">Change Passphrase</h3>
+      <p>This needs Admin Mode. On the card, click <strong>Change Passphrase</strong>. Type the <strong>Current Passphrase</strong>, then the <strong>New Passphrase</strong> two times. A new passphrase needs at least 12 characters. The app shows <q data-app-text>The passphrase is changed.</q></p>
+      <p>The dialog says: <q data-app-text>Every device that already syncs carries on without typing it again. A device that joins later needs the new passphrase; the old one stops working.</q></p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> <q data-app-text>Changing the passphrase does not lock out someone who knew the old one and kept an old copy of the cloud folder: the data stays scrambled with the same keys. Reset Cloud Copy does lock them out.</q></p></div>
+
+      <h3 id="reset-cloud">Reset Cloud Copy</h3>
+      <p>This needs Admin Mode. Use it when you forgot the passphrase, when you want to lock out a person who knew the old passphrase, or when the folder is in a state that the app cannot repair. Click <strong>Reset Cloud Copy</strong>. The dialog <strong>Reset the Cloud Copy?</strong> asks for a new passphrase. It says:</p>
+      <p><q data-app-text>This deletes every synced copy and attached file in the cloud storage and starts again from this device’s data, under a new passphrase. Every other device stops syncing until it joins again with the new passphrase. The data on each device is not touched. This cannot be undone.</q></p>
+      <p>The red button is <strong>Cancel</strong>. Use the device that holds the right data. When it is done, the app shows <q data-app-text>The cloud copy was started again from this device’s data. Join again on each other device with the new passphrase.</q> On each other device, the status line says <q data-app-text>The cloud copy was reset from another device. Join it again on this device with the new passphrase.</q> Click <strong>Join Again</strong>.</p>
+      <p>If Google cannot remove some old files at that moment, the app says <q data-app-text>The new cloud copy is in force, but some old files could not be removed yet. The next check removes them and then sends this device's data.</q></p>
+
+      <h3 id="turn-off">Turn Off Device Sync</h3>
+      <p>This needs no Admin Mode. Click <strong>Turn Off Device Sync</strong>. The dialog <strong>Turn Off Device Sync?</strong> says:</p>
+      <p><q data-app-text>This device stops syncing. The data on this device stays as it is, and so does the copy in the cloud storage, which the other devices keep syncing with. To sync this device again later, join with the passphrase.</q></p>
+      <p>Click <strong>Turn Off</strong>. The app shows <q data-app-text>Device sync is turned off on this device.</q> The app forgets the sign-in on this device. It does not withdraw the access of the app at Google. If you also want to withdraw the access, see <a href="#remove-access">Remove the app from your Google account</a>.</p>
+    </section>
+
+    <section>
+      <h2 id="not-synced">What is not synced</h2>
+      <p>These items belong to the browser. They do not belong to the data. Each device keeps its own:</p>
+      <ul>
+        <li>Admin Mode.</li>
+        <li>The theme (light or dark).</li>
+        <li>The assistant connection and its pairing code (see <a href="ai-assistant.html">Using an AI Assistant</a>).</li>
+        <li>The automatic backup setting and the silent backup folder (see <a href="backups-exports.html#silent-folder">The silent backup folder</a>).</li>
+        <li>The Google Client ID.</li>
+        <li>The name of the device and the sign-in to Google.</li>
+      </ul>
+      <p>So you turn on Admin Mode on each device. You save the Google Client ID on each device. A restore of a backup does not change these items either.</p>
+    </section>
+
+    <section>
+      <h2 id="problems">If something goes wrong</h2>
+      <p>Each table has the exact sentence that the app shows. Find it, read what it means and do what the last column says. If a sentence is not here, report it.</p>
+
+      <h3 id="problems-sign-in">Setting up and signing in</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>Device Sync needs a Google Client ID before it can sign in to Google Drive. Save one on the Device Sync card in Settings.</q></td>
+            <td>No valid Google Client ID is saved on this device.</td>
+            <td>See <a href="#client-id">Get a Google Client ID</a>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google's sign-in page could not be loaded. Check the internet connection and try again.</q></td>
+            <td>The device could not fetch the sign-in page of Google.</td>
+            <td>Check the connection. Check that no filter of your institution blocks Google. Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q></td>
+            <td>The browser allows a window only a short time after your click. The page of Google took longer to load.</td>
+            <td>Click the same button again. The window opens at once.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The Google sign-in window could not open. Allow pop-ups for this site in the browser, then try again.</q></td>
+            <td>The browser blocked the window.</td>
+            <td>Allow pop-ups for the site. Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google sign-in was not finished, so nothing was changed. Try again when you are ready.</q></td>
+            <td>You closed the window, or nobody finished the sign-in in 2 minutes.</td>
+            <td>Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google sign-in stopped before it finished. Try again.</q></td>
+            <td>Google ended the sign-in without a result.</td>
+            <td>Try again. If it stays, check the Google Client ID and the address that you entered under Authorized JavaScript origins.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google's sign-in ran out almost at once, so nothing was changed. Try again.</q></td>
+            <td>Google gave a sign-in that was almost over.</td>
+            <td>Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google did not give access to this app's own folder in your Google Drive, so nothing can be synced. Sign in again and allow it when Google asks.</q></td>
+            <td>You did not allow the permission for the app's own folder.</td>
+            <td>Sign in again. When Google asks, allow access to the app's own folder. If Google does not ask, check the permission in step 6 of <a href="#client-id">Get a Google Client ID</a>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This app's access to Google Drive is no longer enough. Reconnect and allow access to the app's own folder.</q></td>
+            <td>Google took back or changed the permission.</td>
+            <td>Click <strong>Reconnect</strong>. Allow access to the app's own folder.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Could not reach the cloud storage.</q></td>
+            <td>The set-up could not contact Google Drive.</td>
+            <td>Check the connection and try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This cloud folder already holds a synced copy. Join it with its passphrase.</q></td>
+            <td>Another device set up Device Sync first, or two devices set up at the same moment.</td>
+            <td>Click <strong>Set Up Device Sync</strong> again. The app opens the dialog <strong>Join Device Sync</strong>. If two devices set up at the same moment, one of them may need <strong>Reset Cloud Copy</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This cloud folder holds synced copies but no key for them. On a device where Device Sync is already set up, use Reset Cloud Copy in Settings. If no device is set up, delete this app's hidden data from the Google account and set up again.</q></td>
+            <td>The folder holds copies, but the file with the keys is missing. Nobody can open the copies.</td>
+            <td>On a device that is still set up, click <strong>Reset Cloud Copy</strong>. If no device is set up, remove the access of the app (see <a href="#remove-access">Remove the app from your Google account</a>), then set up again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This cloud folder holds no synced copy yet. Set up sync on this device first.</q></td>
+            <td>You tried to join a folder that is empty.</td>
+            <td>Set up on the device that holds your data.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This cloud folder cannot be reset again from the app. Empty the folder in the cloud storage itself, then set up sync.</q></td>
+            <td>The folder was reset very many times.</td>
+            <td>Remove the access of the app in your Google account (see <a href="#remove-access">Remove the app from your Google account</a>). Then set up again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another tab of the app is the one that saves. Use that tab.</q> Or <q data-app-text>This tab is read-only because the database is open in another tab. Device sync runs in that tab.</q></td>
+            <td>The app is open in two tabs. Only one tab saves and syncs.</td>
+            <td>Use the tab that is not read-only. Close the other tab.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Device sync is not available here.</q></td>
+            <td>The app cannot use Device Sync here. For example, the browser keeps no data after you close the tab.</td>
+            <td>Open the app from its normal web address in a browser that keeps data.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Turn sync off on this device before choosing another cloud storage.</q> Or <q data-app-text>That cloud storage is not available in this app.</q></td>
+            <td>The app cannot start a second set-up.</td>
+            <td>Click <strong>Turn Off Device Sync</strong> and set up again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Sync is not set up on this device.</q></td>
+            <td>This device forgot the set-up (for example after Turn Off Device Sync).</td>
+            <td>Set up or join again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The app is still saving. Try again in a moment.</q></td>
+            <td>A save is still running.</td>
+            <td>Wait a moment and try again.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="problems-passphrase">The passphrase</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>Type the passphrase.</q> Or <q data-app-text>Type a passphrase.</q> Or <q data-app-text>Type the current passphrase.</q></td>
+            <td>The box is empty.</td>
+            <td>Type the passphrase.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The passphrase is not right.</q></td>
+            <td>The passphrase does not open the copy in the cloud. Check the capitals and the keyboard layout.</td>
+            <td>Click <strong>Show</strong> to see what you type. Try again. If nobody knows the passphrase, see <a href="#forgot-passphrase">If you forget the passphrase</a>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A passphrase needs at least 12 characters.</q></td>
+            <td>A new passphrase is too short.</td>
+            <td>Use at least 12 characters, for example a few unrelated words.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The two passphrases are not the same.</q></td>
+            <td>The passphrase and its repetition differ.</td>
+            <td>Type both again. Click <strong>Show</strong> to compare them.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Name this device, so the other devices can tell where a change came from.</q></td>
+            <td>The name box is empty.</td>
+            <td>Type a name, for example <strong>Lab Tablet</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The passphrase was changed from another device at the same moment. Try again.</q></td>
+            <td>Two devices changed the passphrase together.</td>
+            <td>Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The passphrase has been changed too many times for this folder. Reset the cloud copy.</q></td>
+            <td>The folder reached the limit of passphrase changes.</td>
+            <td>Click <strong>Reset Cloud Copy</strong>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="problems-syncing">While syncing</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>The cloud storage holds no synced copy. First check that this device is signed in to the same account as before: if it is not, click Reconnect and choose that account. If the synced copy really is gone, start it again from this device with Reset Cloud Copy, or join again from a device that still syncs.</q></td>
+            <td>The hidden folder of the account this device is signed in to is empty. Most often this is another Google account (each account has its own hidden folder). Or somebody removed the data, or you removed the access of the app.</td>
+            <td>Check the <strong>Account</strong> row on the card. Click <strong>Reconnect</strong> and choose the account that your devices share. If the copy really is gone, click <strong>Join Again</strong> if another device still has a copy, or use <strong>Reset Cloud Copy</strong> on the device with the right data. The card does not offer <strong>Set Up</strong> here, because that would start a second, separate copy that your other devices never see. If you click <strong>Join Again</strong> and the account holds no copy, the app says <q data-app-text>This cloud storage holds no synced copy, so there is nothing to join. First check that you signed in with the same account as before: if not, click Reconnect and choose that account. To start the synced copy again from this device’s data, use Reset Cloud Copy.</q></td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device syncs through</q> and an account, then <q data-app-text>but the sign-in was to another account</q> and that account, then <q data-app-text>Nothing was changed. Click Reconnect and sign in as</q> and the right account. Or, when the app does not know the name of the right account: <q data-app-text>The sign-in was to another account</q> … <q data-app-text>than the one this device syncs through. Nothing was changed. Click Reconnect and sign in with the account this device was set up with.</q></td>
+            <td>You chose another Google account in the sign-in window. The app remembers the account that this device set up or joined with, and it does not look at the folder of any other account.</td>
+            <td>Click <strong>Reconnect</strong>. In the window of Google, choose the account that the message names. Nothing on this device was changed.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The cloud copy was reset from another device. Join it again on this device with the new passphrase.</q></td>
+            <td>A person used <strong>Reset Cloud Copy</strong> on another device.</td>
+            <td>Click <strong>Join Again</strong>. Type the new passphrase.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>What this device remembers about sync cannot be used. Join the synced copy again on this device.</q></td>
+            <td>The memory of the set-up on this device is damaged.</td>
+            <td>Click <strong>Join Again</strong>. The data on this device is not touched.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The key file in the cloud folder cannot be read.</q> Or <q data-app-text>This is not a sync key file this app can read.</q></td>
+            <td>The file with the keys is damaged or is not from this app.</td>
+            <td>Try again at the next check. If it stays, ask the person who set up Device Sync to use <strong>Reset Cloud Copy</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The newest copy is no longer in the cloud folder.</q></td>
+            <td>The list of files of Google lagged, or the copy was removed.</td>
+            <td>Wait for the next check. The app asks you only if it stays that way.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The received copy could not be stored and was put back.</q> Or <q data-app-text>Changes from another device could not be stored on this device, so nothing was changed here. Sync tries again later.</q></td>
+            <td>This device could not save the newer data. The old data is back and is not damaged.</td>
+            <td>Free storage space on the device. Click <strong>Sync Now</strong>. If it repeats, export a backup and report it.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device cannot save its changes right now, so nothing can be sent or received. Sync tries again by itself.</q></td>
+            <td>The browser could not save the data of this device three checks in a row.</td>
+            <td>Wait. If it stays, export a backup now. Close other tabs of the app. Restart the browser.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Update the app on this device to keep syncing: the newest copy was written by a newer version.</q></td>
+            <td>Another device uses a newer version of the app.</td>
+            <td>Click <strong>Reload</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This browser cannot read compressed sync data. Update the browser.</q></td>
+            <td>The browser is too old for the copies.</td>
+            <td>Update the browser.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This browser cannot scramble the data safely here. Open the app from its web address (https) in a current browser.</q></td>
+            <td>The page is not opened from a secure web address, or the browser lacks the scrambling that the app needs.</td>
+            <td>Open the app from its https address (or from localhost). Update the browser.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was cleared: device sync could not be turned off on this device first.</q> and the reason</td>
+            <td>Clear All Data first turns off Device Sync. That step failed. The app cleared nothing.</td>
+            <td>Click <strong>Turn Off Device Sync</strong>. Then clear the data.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Device sync could not be turned off.</q> Or <q data-app-text>Device sync could not do that.</q></td>
+            <td>The action failed and changed nothing.</td>
+            <td>Try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Could not reconnect. Try again.</q></td>
+            <td>The sign-in did not work.</td>
+            <td>Try again. See <a href="#problems-sign-in">Setting up and signing in</a>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="problems-choosing">Choosing which data to keep</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>There is nothing to decide right now.</q></td>
+            <td>The question is gone. Another device may have settled it.</td>
+            <td>Click <strong>Sync Now</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>That copy is not one of the choices any more. Look at the choices again.</q> Or <q data-app-text>That copy is not one of the choices. Look at the choices again.</q></td>
+            <td>The cloud copy changed while you decided.</td>
+            <td>Read the new dialog and choose again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The other device's copy cannot be used on this device.</q></td>
+            <td>The copy is damaged, cut short or from a newer app.</td>
+            <td>Choose another copy, or reload the app, or keep this device's data.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device holds nothing the newest copies lack, so keeping its data would only undo the other devices' changes. Use one of the newest copies instead.</q></td>
+            <td>This device has no changes of its own.</td>
+            <td>Use one of the other copies.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The backup of this device’s data could not be saved, so nothing was changed:</q> and the reason</td>
+            <td>The app cannot make the backup file that it makes before it replaces your data.</td>
+            <td>Free space on the device. Allow downloads. Try again. The app changes nothing until you say that you have the backup.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: this device’s data changed after the backup was taken. Look at both sides again and choose again.</q> Or <q data-app-text>Nothing was replaced: this device's data changed after you chose. Look at both sides again and choose again.</q></td>
+            <td>Something changed the data on this device after the backup file was made, so the backup would not hold it.</td>
+            <td>Click <strong>Resolve</strong> and choose again. The app makes a new backup file.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: something else was open or running on this device at that moment. Choose again when it has finished.</q></td>
+            <td>A dialog, a command or an assistant request was running at the moment of the replace.</td>
+            <td>Finish it, then click <strong>Resolve</strong> and choose again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Nothing was replaced: this device could not save its own changes just now. Try again in a moment.</q> Or <q data-app-text>Nothing was replaced: this device could not save its own changes first. Try again in a moment.</q></td>
+            <td>The browser's storage did not save a change in time.</td>
+            <td>Wait a moment, then choose again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another Device Sync action is still running (a sign-in window may be open). Wait for it to finish, then try again.</q></td>
+            <td>You clicked a Device Sync button while another one was still at work.</td>
+            <td>Wait, or close the sign-in window of Google if it is still open, then click again. <strong>Turn Off Device Sync</strong> is never refused for this reason: the app says <q data-app-text>Device sync is turned off as soon as the action under way has ended. If a sign-in window is still open, close it.</q></td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another change to the whole database (a restore, a clear, or changes from another device) is still running on this device. Wait a moment and try again; if it does not finish, reload the app.</q></td>
+            <td>Restore from Backup, Clear All Data or a copy from another device was still being stored, and it did not finish within 6 seconds. Nothing was changed by your action.</td>
+            <td>Wait a moment and try again. If it keeps saying so, reload the app.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This is taking much longer than it should. The app reloads now to show what is stored on this device.</q></td>
+            <td>A copy from another device was being stored and did not report back after 10 minutes. The browser's storage may be stuck.</td>
+            <td>Nothing. The app reloads by itself. If it happens again, see <a href="#problems">Problems</a> about the storage of the browser.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="problems-drive">Messages from Google Drive</h3>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.</q></td>
+            <td>Google ended the sign-in.</td>
+            <td>Click the indicator. See <a href="#reconnect">Reconnect to Sync</a>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive could not be reached. Changes stay on this device and are sent when the connection returns.</q></td>
+            <td>No connection to Google.</td>
+            <td>Keep working. Check the connection.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive did not answer in time. Sync tries again at the next check.</q></td>
+            <td>Google was too slow.</td>
+            <td>Wait. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive is busy and asked the app to slow down. Sync tries again at the next check.</q></td>
+            <td>Google asked the app to wait.</td>
+            <td>Wait. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive is having trouble right now. Sync tries again at the next check.</q></td>
+            <td>A fault at Google.</td>
+            <td>Wait. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Your Google Drive is full, so nothing could be sent. Free up space in Google Drive, then sync again. Nothing was lost: the changes stay on this device.</q></td>
+            <td>No free space in your Google account.</td>
+            <td>Free space in Google Drive. Click <strong>Sync Now</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive could not list every file in the sync folder just now, so nothing was decided. Sync tries again at the next check.</q></td>
+            <td>The list of files of Google was not complete.</td>
+            <td>Wait. The app decides nothing from an incomplete list.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive sent an answer this app does not understand, so nothing was decided. Sync tries again at the next check.</q></td>
+            <td>Google answered in a form that the app did not expect.</td>
+            <td>Wait. If it repeats, report it.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive did not let this browser carry on with a large upload, so it was stopped before anything was stored. Sync tries again at the next check.</q></td>
+            <td>A file over 5 MB could not be sent. This is one of the open questions in <a href="#know-first">What to know first</a>.</td>
+            <td>Report it. Small files still sync.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The connection keeps dropping the upload of a large file to Google Drive, so it was stopped before anything was stored. Sync tries again at the next check.</q></td>
+            <td>The pieces of a large file kept getting lost on the way to Google. Nothing of it was stored. Your other changes are still sent.</td>
+            <td>Check the connection, or try from another network. The app tries the file again later by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Sending a large file to Google Drive is taking very long, so it was paused before anything was stored. Sync carries on with it at the next check.</q></td>
+            <td>A large file is slow to send. The app pauses it rather than hold up everything else, and carries on from where it stopped.</td>
+            <td>Nothing. Keep the app open on this device until the file has gone.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file from Google Drive arrived incomplete, so it was not used. Sync tries again at the next check.</q></td>
+            <td>A download was cut short. The app did not use the part that arrived. Your other data is still received.</td>
+            <td>Nothing. The app fetches the file again later by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A download from Google Drive was answered by another site, so it was not used. Check the internet connection; sync tries again at the next check.</q></td>
+            <td>Something between this device and Google (a hotel or guest network that asks you to sign in, for example) answered in place of Google.</td>
+            <td>Open any web page to finish the sign-in of that network, or use another network. The app tries again by itself.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The transfer to Google Drive was stopped because sync was stopped on this device.</q></td>
+            <td>You turned Device Sync off (or this tab stopped syncing) while a file was on its way. This is not an error.</td>
+            <td>Nothing. Nothing was stored in part.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file in the sync folder is no longer in Google Drive.</q></td>
+            <td>Somebody removed a file from the hidden folder.</td>
+            <td>Wait for the next check. If the app asks which data to keep, choose a side.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Google Drive refused the request.</q> followed by <q data-app-text>Google's message:</q> and a sentence of Google</td>
+            <td>Google refused a request. Possible causes are a Google Client ID or an address that does not match, or a Google Drive API that you did not turn on.</td>
+            <td>Check steps 3 to 8 in <a href="#client-id">Get a Google Client ID</a>. If it stays, report the whole message.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Something went wrong inside the app while it was talking to Google Drive, so nothing was changed. Sync tries again at the next check.</q></td>
+            <td>A fault inside the app.</td>
+            <td>Wait for the next check. If it repeats, report it. Your data is safe on the device.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
+      <h3 id="forgot-passphrase">If you forget the passphrase</h3>
+      <p>Nobody can recover it. Your data is not lost. Every device still holds its own data, not scrambled. Do this:</p>
+      <ol class="steps">
+        <li>Choose the device that holds the right data.</li>
+        <li>Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Click <strong>Reset Cloud Copy</strong>. Type a new passphrase.</li>
+        <li>On each other device, click <strong>Join Again</strong> and type the new passphrase.</li>
+      </ol>
+      <p>If no device is set up any more, turn off Device Sync where it is still on, then set up again from the device with the right data. If the folder still holds the old copies, remove the access of the app first (see below).</p>
+
+      <h3 id="remove-access">Remove the app from your Google account</h3>
+      <p>You can withdraw the access of the app in your Google account. The exact place depends on Google. Look for the security settings of your account and the list of apps that have access. Google Drive can also list the hidden data of apps in its settings, under the apps that are connected to it.</p>
+      <p>The hidden folder of the app is deleted when you delete the hidden data of the app. The devices keep their data. Then each device must set up again. This has not been tried with a real Google account.</p>
+      <p><strong>Turn Off Device Sync</strong> does not do this. Turn Off Device Sync would sign out every other device if it withdrew the access, so the app only forgets the sign-in on this device.</p>
+    </section>
+
+    <section>
+      <h2 id="limits">Limits of this first version</h2>
+      <ul>
+        <li><strong>One person's devices.</strong> The app does not combine the changes of two devices. It asks which data to keep. It is not a tool for several people who work at the same time.</li>
+        <li><strong>Not tried with a real Google account.</strong> See <a href="#know-first">What to know first</a>. The automated tests ran in Chromium, against a stand-in for Google. No other browser was tested.</li>
+        <li><strong>One click to reconnect.</strong> The app cannot renew the sign-in by itself. You click <strong>Reconnect to Sync</strong> about once an hour (according to the documentation of Google) and in each new tab.</li>
+        <li><strong>Sign-in needs the internet.</strong> The sign-in page of Google is loaded from Google, so signing in does not work offline. The app itself works offline.</li>
+        <li><strong>No screen for an earlier cloud copy.</strong> When you keep this device's data, the other copy stays in the cloud history (20 copies). The app has no screen to bring it back. When you use another device's data, the app first makes a backup file of this device and asks you to check that you have it. The app cannot see whether the browser saved a download.</li>
+        <li><strong>Deleted data stays in the cloud for a while.</strong> Deleted records stay, scrambled, in the older copies. Attached files that you delete are never removed from the folder in this version. Google can see the number of files, their sizes, when they change and which copy came from which copy.</li>
+        <li><strong>The passphrase cannot be recovered.</strong> <strong>Change Passphrase</strong> does not lock out a person who knew the old passphrase and kept an old copy of the folder. <strong>Reset Cloud Copy</strong> does.</li>
+        <li><strong>Somebody with write access to the folder.</strong> Google, or anybody who signs in to your Google account, can add or remove files. This cannot make a device apply wrong data, because the app opens each copy with the key first. But it can make devices stop and ask, or stop sending.</li>
+        <li><strong>A copy that Google loses.</strong> In a rare case, a device can receive a newer copy without a question: Google loses a copy, and more than 20 newer copies are sent before a device comes back. The loss then looks like a normal clean-up.</li>
+        <li><strong>A cut-short file upload.</strong> The receiving device can lack one attached file. The app deletes nothing.</li>
+        <li><strong>A list of files that hides the key file.</strong> The app can ask a device to join again. Join again with the passphrase.</li>
+        <li><strong>Two first set-ups at the same moment.</strong> One of the devices can need <strong>Reset Cloud Copy</strong>.</li>
+        <li><strong>Size.</strong> Each send uploads the whole database, compressed. The size of a real facility's copy has not been measured.</li>
+        <li><strong>A tablet that clears its storage.</strong> Whether a tablet can clear the data of an installed app when its storage is low has not been checked. If it does, the tablet starts empty. Join again, and the tablet receives the copy.</li>
+        <li><strong>Google decides.</strong> Google can change its screens and its rules. Whether Google asks for a review of the app has not been checked.</li>
+      </ul>
+    </section>
+
+    <section class="quiz" data-layer="explain">
+      <h2 id="check-yourself">Check yourself</h2>
+      <details class="quiz-q" data-layer="explain">
+        <summary>You and a colleague both edit bookings on two devices at the same time. Does Device Sync combine the work?</summary>
+        <p>No. Device Sync is for the devices of one person. If two devices both change the data while they are apart, the app asks which data to keep. The side that you do not keep is replaced.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>Can Google read your bookings and your people?</summary>
+        <p>No. The app scrambles the data on the device with your passphrase before it leaves. Google can see how many files there are, how big they are and when they change. The passphrase never leaves the device.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>The indicator says <strong>Reconnect to Sync</strong>. Did you lose data?</summary>
+        <p>No. The sign-in to Google ended. The changes stay on the device. Click the indicator, choose your Google account and the device sends the changes. You do not type a password.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>You click <strong>Use the Other Device’s Data</strong>. What does the app do first?</summary>
+        <p>It makes a backup file of this device's data and asks you to check that you have it. It replaces nothing until you click <strong>Replace This Device’s Data</strong>. If it cannot make the file, it changes nothing.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>You use <strong>Clear All Data</strong> on a device that syncs. Are the other devices cleared?</summary>
+        <p>No. The app first turns off Device Sync on this device. The other devices and the cloud copy keep their data. <strong>Restore from Backup</strong> is different: it reaches the other devices.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>Somebody who knew the old passphrase left your facility. Does <strong>Change Passphrase</strong> lock that person out?</summary>
+        <p>Not if the person kept an old copy of the cloud folder. The data stays scrambled with the same keys. <strong>Reset Cloud Copy</strong> locks the person out.</p>
+      </details>
+    </section>
+
+    <nav class="pager" id="pager"><!-- rendered by manual.js --></nav>
+  </main>
+</div>
+<script src="manual.js?v=5"></script>
+</body>
+</html>
