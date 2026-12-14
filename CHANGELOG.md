@@ -3,6 +3,19 @@
 All notable changes to Core Facility Tracker are documented here.
 This project uses [Semantic Versioning](https://semver.org/).
 
+## [1.21.0] — 2026-12-14
+
+### Added
+- **Device Sync through a folder, with no Google registration.** A new first choice on the Device Sync card, **Use a Folder**: the app writes its scrambled sync files into a folder you pick, and your own file-sync program (Google Drive for desktop, a sync app on a tablet, OneDrive, Dropbox) carries that folder between your devices. The app calls no Google service and needs no Client ID. Pick the same folder on each device. It needs Chrome or Edge. Picking a Google Drive folder directly on an Android tablet has not yet been confirmed on a real tablet.
+- **Waiting for files.** A file-sync program can deliver files late, out of order or half-copied. The app asks nothing and changes nothing until the folder has stayed the same for 10 minutes (the top bar says "Waiting for Files"), and asks anyway after an hour, saying that files may still be arriving.
+- **A "Last Change Received" line** on the Device Sync card, so you can see when another device's change last arrived.
+
+### Changed
+- **Google Drive directly is now the second choice, "for advanced use"**: it needs your own Google Client ID, and its use counts against your own Google project. The app never ships a Client ID; a test fails if one is ever added.
+- **A sync folder that was moved, renamed or deleted** offers Reconnect, so you can choose it in its new place. A folder chosen at Reconnect that does not hold this device's synced copy is refused, and the right folder stays remembered.
+- **Set Up refuses a folder that already holds sync files** (join it instead), and a damaged key file in the folder is reported as damaged with a way out.
+- **Copies left over from before a Reset Cloud Copy** are removed instead of being asked about, on a device that held the old copy.
+
 ## [1.20.0] — 2026-12-10
 
 ### Added

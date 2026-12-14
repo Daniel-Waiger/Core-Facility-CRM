@@ -74,7 +74,7 @@ that are stay true.
 Each `js/*.js` file is an IIFE that attaches one namespace to `window`, loaded in this order
 by `index.html`: `consts.js` (`window.CONST`, `window.APP_VERSION`, `window.IS_DEMO`) →
 `db.js` (`DB`) → `ui.js` (`UI`) → `commands.js` (`Commands`) → `commands-<domain>.js` (each adds
-commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `sync.js` (`Sync`, Device Sync, see its section) → `views.js` (`Views`) → `reports.js`
+commands to `Commands` and exports nothing of its own) → `bridge.js` (`Bridge`, the assistant connector's half in the tab) → `sync.js` (`Sync`, Device Sync, see its section) → `sync-folder.js` and `sync-gdrive.js` (each registers one adapter with `Sync`, attaches nothing of its own) → `views.js` (`Views`) → `reports.js`
 (`Reports`) → `exports.js` (`Exports`) → `app.js` (`App`, boots last). The domain files may
 use `DB`, `UI` and `Commands` but never each other and never `views.js`/`app.js`: one that needs
 what another has stops and moves the shared piece into `commands.js` (see "The command layer").
@@ -1112,11 +1112,13 @@ can now send requests through a running helper (with the code it could already p
 lookups run without it and contact details stay hidden, as before. UNVERIFIED on Windows and against the real Claude Desktop (tested with copies the suite
 starts on Linux); after updating, the person reinstalls the `.mcpb` and quits Claude Desktop completely, or a pre-1.19.1 copy keeps the port and cannot share.
 
-### Device Sync (1.20.0): the whole database as one encrypted file, never record by record
+### Device Sync (1.21.0): the whole database as one encrypted file, never record by record
 
-One cloud adapter exists, Google Drive (`js/sync-gdrive.js`, below), **proven only against a stand-in of Google written
-from its documentation; no real account has been used yet**. The card is drawn in production, set-up needs a Google
-Client ID saved on it, and nothing contacts Google before a person starts set-up. It never runs in the demo sandbox, in
+Two connections ("adapters") exist. **A folder** (`js/sync-folder.js`, 1.21.0, the default and first choice): the app writes into a
+folder the person picks and their own file-sync program carries it; no Google API, no Client ID. **Google Drive directly**
+(`js/sync-gdrive.js`): needs the person's OWN Google Client ID saved on the card. Both are **proven only against stand-ins
+(a pretend folder and a pretend Google); no real tablet, folder-sync program or Google account has been used yet**. Nothing
+contacts Google unless a person chooses that connection and starts set-up. It never runs in the demo sandbox, in
 the in-memory session or in a read-only tab. The design and its limits are `docs/plans/device-sync-architecture.md`
 (section 15 lists what an independent review changed and what is still open). The rules to keep:
 
@@ -1184,7 +1186,7 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   `expectRev` and `allow`. (2) **One attachment never blocks the rest:** a `put` or `get` of an attachment that fails
   with kind `other` is skipped, the copy and the other files still move, the file is retried by timer (2 minutes, then
   doubling, at most an hour, in memory), and the card shows a NOTE from `status().files`, not an error; only `auth` and
-  `offline` stop a check. (3) **The account is pinned** where the adapter offers `accountKey()`: `accountKey` /
+  `offline` stop a check. (3) **The account is pinned** where the adapter offers `accountKey()` (Google Drive; the folder pins by `checkPlace` instead, below): `accountKey` /
   `accountName` in the stored state, a different account after a sign-in refused before any listing (`wrong-account`,
   state `needs-sign-in`); a device that WAS syncing and finds no key file is told to check the account first and is
   never offered Set Up (a new history from such a device goes through Reset Cloud Copy). (4) **Nothing waits for ever:**
@@ -1203,8 +1205,34 @@ the in-memory session or in a read-only tab. The design and its limits are `docs
   `signOut` is thrown away; a download is checked against the listed size (`short-download`) and its host
   (`not-from-drive`). The in-test Google fails the way networks do (lost pieces, lost answers, stalls, a sign-in that
   expires by time, one folder per account): a new adapter test must use those, not only the happy path.
+- **OWNER'S RULING: the app never ships a Google Client ID** (the owner will not pay Google API usage for other people).
+  `DEFAULT_CLIENT_ID` stays `''`; each person who wants Google Drive directly registers their own. The test in
+  `test/unit/sync-folder.test.js` scans every `js/*.js`, `index.html` and `sw.js` for a Client ID shape and for a non-empty
+  default in storage code. The folder is the connection for everyone else.
+- **The folder connection (`js/sync-folder.js`, 1.21.0).** Uses only the browser's folder access (`showDirectoryPicker`,
+  handles; Chrome or Edge) and `DB.syncStore` `sync:folder` for the remembered handle; no network. It touches only the engine's
+  own names (`snap-`, `key-`, `file-`), writes to `cft-part-<hex>.tmp` and `move()`s it into place (without `move()`, an
+  unfinished file under the real name is never its full size), never overwrites a name, and removes only its own leftovers
+  older than a day. **Identity:** no marker file (an earlier build's `cft-folder.json` raced the key file and locked devices
+  out; it is ignored). The folder a device syncs through is the handle it remembers; a folder picked again at Reconnect is
+  HELD (`{ picked }`) until the engine has checked that its key file in force names this device's `vaultId`
+  (`checkPlace`), then `keepPlace()` or `dropPlace()`; a refusal never forgets the remembered folder. A true COPY of the
+  folder cannot be told apart and is accepted: the card's "Last Change Received" (`status().lastReceivedAt`) is how a person
+  notices; a stale copy surfaces as `rolled-back` / `base-missing`. **Waiting (`settleMs`, 10 minutes):** an adapter that
+  declares it holds every QUESTION (never a send or a receive) until its listing has stayed the same that long, `holdMax`
+  (1 hour) at most, after which the question is asked with `conflict.arriving`; a size of `null` is UNKNOWN (never "a
+  different size": no remove, no adopt); a key file unchanged and unreadable for that long is damaged (`bad-key-file`,
+  `bad-key-join`). A folder missing at every look for 5 minutes is `place-gone` (kind `auth`: Reconnect). After a reset or a
+  join the previous vault's keys are kept in `sync:key-retired` so its leftover copies and attachments are removed, not
+  questioned. Set-up refuses a folder holding any sync file (`folder-not-empty`). Choosing the connection
+  (`sync-choose`, `UI.storage` `sync-connection`) needs no Admin Mode and is refused while sync is set up. Test hooks
+  (`__CFT_TEST_HOOKS__` only): `__CFT_SYNC_FOLDER_SETTLE_MS__`, `__CFT_SYNC_FOLDER_GONE_MS__`, `__CFT_SYNC_FOLDER_REVIVE__`.
+  The pretend folder (`test/unit/helpers/fake-folder.js`, `test/browser/helpers/folders.js`) models Chrome's empty file
+  and `.crswap` during a write, conflict copies in Drive / Dropbox / OneDrive naming, locks, online-only files, a bin,
+  case-insensitive disks and scrambled listing order: a new folder test must use those, not only the happy path. What only
+  a real tablet and PC can settle is listed in the plan, section 18.
 - **Not synced, per browser:** Admin Mode, the theme, the assistant connection and its pairing code, the
-  auto-backup folder.
+  auto-backup folder, the chosen connection, the sync folder and the Google Client ID.
 - **Tests:** `test/README.md` lists them. A stand-in cloud is supplied only under `window.__CFT_TEST_HOOKS__`
   (`registerSyncTestAdapter` in `js/app.js`, the one caller of `Sync.registerAdapter`).
 
