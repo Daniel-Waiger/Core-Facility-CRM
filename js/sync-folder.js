@@ -181,6 +181,7 @@
     const revive = typeof opts.revive === 'function' ? opts.revive : (v) => v;
     const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : SETTLE_MS;
     let current = null;       // the folder in use, once signIn has made sure the browser allows it
+    let pickedNow = false;    // `current` was picked in the folder window by the last sign-in (not the folder remembered here)
     // Whether the browser can give a written file its real name in one step (FileSystemFileHandle.move). Unknown until tried.
     let moveWorks = null;
 
@@ -237,7 +238,7 @@
         if (!rec) throw failure('auth', 'no-folder');
         const p = await permissionOf(rec.handle);
         if (p !== 'granted' && p !== 'gone') throw failure('auth', 'permission');
-        current = rec.handle;
+        current = rec.handle; pickedNow = false;
         return;
       }
       if (rec && !choose) {
@@ -245,7 +246,7 @@
         try { p = await rec.handle.requestPermission({ mode: 'readwrite' }); }
         catch (e) { if (!e || e.name !== 'NotFoundError') throw activationOr(e); }
         if (p !== null && p !== 'granted') throw failure('auth', 'denied');
-        if (p === 'granted' && (await reachable(rec.handle))) { current = rec.handle; return; }
+        if (p === 'granted' && (await reachable(rec.handle))) { current = rec.handle; pickedNow = false; return; }
         // The remembered folder is gone (moved or deleted): the person chooses it again.
       }
       let h;
@@ -261,7 +262,7 @@
       }
       if (p !== 'granted') throw failure('auth', 'denied');
       try { await store.set(STORE_KEY, { v: 1, handle: h }); } catch (_) { /* remembered only in this tab: a reload asks again */ }
-      current = h;
+      current = h; pickedNow = true;
     }
     // A browser that refuses because no click came first says SecurityError: the person clicks again.
     function activationOr(e) {
@@ -271,7 +272,7 @@
 
     // Forgets the folder on this device (turning Device Sync off). Never deletes a file.
     async function signOut() {
-      current = null;
+      current = null; pickedNow = false;
       try { await store.del(STORE_KEY); } catch (_) { /* nothing remembered, or a tab that may not write: nothing to forget */ }
     }
 
@@ -281,31 +282,49 @@
 
     /* accountKey: which folder this is, so that the engine notices when a device is pointed at a DIFFERENT folder later (the folder
        window at Reconnect lets a person pick any folder). "folder:" and the id in the folder's marker file, cft-folder.json.
-       THE RULES
+       THE MARKER IS WRITTEN ONCE, WITH THE FIRST KEY FILE (set-up), and only into a folder that holds none of the sync files (see
+       writeMarkerFirst). Never when a folder is merely chosen: a device whose folder has not yet received the other device's files
+       looks at an empty folder, and a marker of its own would travel to the shared folder and clash with the one on its way.
+       THE ANSWERS
          • The marker is there and is one this app wrote: its id.
-         • No marker, and the folder holds none of the sync files: a folder used for the first time. A marker with a new random id
-           is written, and that id is the answer.
-         • No marker, but the folder holds sync files (or a marker this app cannot read): unknown (null), and nothing is written.
-           This is the case of a device joining a folder whose marker has not arrived yet, of a marker that was deleted, and of a
-           marker damaged by hand. Writing a new id there could put two different markers into one shared folder (the other
-           device's is on its way), and a device whose id then lost would be refused as "a different folder" for good. Unknown is
-           the safe answer: the engine then compares nothing, and still checks that the folder holds this device's key file (a
-           folder of another synced copy is "reset from another device", an empty one "holds no synced copy"), so a wrong
-           folder is still never used. A device that did not learn the id at set-up learns it once the marker is there.
+         • No marker in a folder that holds sync files (or a marker this app cannot read): unknown (null). That is a device
+           joining before the marker arrived, a marker that was deleted, a marker damaged by hand. A new id written there could put
+           two different markers into one shared folder, and the device whose id lost would be refused as "a different folder"
+           for good. Unknown is safe: the engine then compares nothing, and still checks that the folder holds this device's key
+           file (another synced copy's folder is "reset from another device", an empty one "holds no synced copy"). A device that
+           did not learn the id at set-up learns it once the marker is there.
+         • An empty folder (no marker, no sync files) that the person has just picked in the folder window: "folder:unmarked",
+           which no device ever stores, so a device that syncs refuses it as a different folder before anything is written
+           (the person picked the wrong folder at Reconnect). The same empty folder reached without the window (the folder this
+           device remembers, emptied) is unknown, as above: the device is told the folder holds no synced copy, and is never
+           made to forget its own folder.
        Never fails: anything unexpected is null. */
     async function accountKey() {
       const dir = current;
       if (!dir) return null;
       try {
-        let text = null;
-        try { text = await (await (await dir.getFileHandle(MARKER)).getFile()).text(); }
-        catch (e) { if (!e || e.name !== 'NotFoundError') return null; }
-        if (text !== null) { const id = readMarkerText(text); return id ? 'folder:' + id : null; }
-        if (await holdsSyncFiles(dir)) return null;
-        const id = randomHex(16);
-        await writeFile(dir, MARKER, new TextEncoder().encode(JSON.stringify({ kind: MARKER_KIND, id }) + '\n'), null, guardFor(null));
-        return 'folder:' + id;
+        const id = await readMarker(dir);
+        if (id) return 'folder:' + id;
+        if (id === null && pickedNow && !(await holdsSyncFiles(dir))) return 'folder:unmarked';
+        return null;
       } catch (_) { return null; }
+    }
+
+    // The id in the folder's marker: the id, null when there is no marker, '' when there is one this app cannot read.
+    async function readMarker(dir) {
+      let text;
+      try { text = await (await (await dir.getFileHandle(MARKER)).getFile()).text(); }
+      catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
+      return readMarkerText(text) || '';
+    }
+
+    // Before the first key file goes into a folder that holds nothing of the app's (set-up): the marker, with a new random id.
+    // A folder that already holds a marker, or any sync file, is left as it is (see accountKey).
+    async function writeMarkerFirst(dir, guard) {
+      if ((await readMarker(dir)) !== null) return;
+      if (await holdsSyncFiles(dir)) return;
+      const id = randomHex(16);
+      await writeFile(dir, MARKER, new TextEncoder().encode(JSON.stringify({ kind: MARKER_KIND, id }) + '\n'), null, guard);
     }
 
     async function holdsSyncFiles(dir) {
@@ -479,7 +498,11 @@
       const guard = guardFor(o);
       guard.check();
       const onProgress = o && typeof o.onProgress === 'function' ? o.onProgress : null;
-      try { return await writeFile(dir, name, bytes, onProgress, guard); }
+      try {
+        const N = global.Sync.names;
+        if (N.parseKey(name)) await writeMarkerFirst(dir, guard);
+        return await writeFile(dir, name, bytes, onProgress, guard);
+      }
       catch (e) {
         if (e && e.kind) throw e;
         if (e && e.name === 'NotFoundError' && !(await reachable(dir).catch(() => true))) throw failure('offline', 'gone');

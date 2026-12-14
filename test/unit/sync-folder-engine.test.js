@@ -43,10 +43,11 @@ function world() {
     const disk = createDisk(name + ' Sync');
     const fake = createFakeDb({ records });
     const db = fake.open();
-    const adapter = F.createAdapter({ store: memoryStore(), pick: async () => disk.handle(), available: () => true });
+    const store = memoryStore();
+    const adapter = F.createAdapter({ store, pick: async () => disk.handle(), available: () => true });
     const timers = manualTimers();
     const engine = Sync.createEngine({ db, adapter, appVersion: '1.20.0', now: w.now, gate: () => true, timers, iterations: FAST });
-    const d = { name, disk, fake, db, adapter, timers, engine, states: [], conflicts: 0, errors: [] };
+    const d = { name, disk, store, fake, db, adapter, timers, engine, states: [], conflicts: 0, errors: [] };
     engine.onChange((s) => {
       d.states.push(s.state);
       if (s.state === 'conflict') d.conflicts += 1;
@@ -388,7 +389,18 @@ describe('the folder that is not the one this device was set up with', () => {
     assert.equal(s.state, 'needs-sign-in');
     assert.equal(s.error.code, 'wrong-account');
     assert.equal(s.error.message, 'This device syncs through the folder “PC Sync”, but the folder chosen now (“PC Sync”) is a different one. Nothing was changed. Click Reconnect and choose the folder “PC Sync”.');
-    assert.deepEqual(otherDisk.names().filter((n) => N.parseSnap(n) || N.parseKey(n)), [], 'nothing was written to the other folder');
+    assert.deepEqual(otherDisk.names(), [], 'nothing at all was written to the other folder, not even a marker');
     assert.equal(store.m.has('sync:folder'), false, 'the other folder is forgotten again');
+  });
+
+  test('the device\'s own folder, emptied, is never taken for a different folder: it is said to hold no synced copy, and stays remembered', async () => {
+    const { w, a } = await pcAndTablet();
+    for (const n of a.disk.names()) a.disk.remove(n);
+    const s = await watch(w, a, 11);
+    assert.equal(s.state, 'needs-rejoin');
+    assert.equal(s.error.code, 'no-vault');
+    assert.notEqual(s.error.code, 'wrong-account');
+    assert.deepEqual(a.disk.names(), [], 'nothing written into it');
+    assert.ok(a.store.m.has('sync:folder'), 'the folder is still the one this device remembers');
   });
 });

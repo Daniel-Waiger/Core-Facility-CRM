@@ -340,23 +340,56 @@ describe('listing, reading, writing and removing', () => {
 });
 
 describe('which folder this is: the marker file', () => {
-  test('a folder used for the first time gets a marker with a random id, and the id stays the same', async () => {
+  test('choosing an empty folder writes nothing; the marker is written with the first key file (set-up), before it, with a random id that stays', async () => {
     const { adapter, disk } = setup();
     await adapter.signIn({ interactive: true });
+    assert.equal(await adapter.accountKey(), 'folder:unmarked', 'an empty folder just picked in the window: a name no device stores, so a device that syncs refuses it');
+    assert.deepEqual(disk.names(), [], 'choosing a folder writes nothing into it: on a device whose folder has not yet received the other device\'s files, a marker of its own would clash with the one on its way');
+    await adapter.put(snap(1), bytes(5));
+    assert.equal(disk.sizeOf('cft-folder.json'), null, 'not with a copy');
+    disk.remove(snap(1));
+    await adapter.put(KEY, bytes(40));
     const k = await adapter.accountKey();
     assert.match(k, /^folder:[0-9a-f]{32}$/);
     assert.equal(await adapter.accountKey(), k);
     assert.equal(F.readMarkerText(new TextDecoder().decode(disk.read('cft-folder.json'))), k.slice(7));
-    assert.deepEqual(await adapter.list(''), [], 'the marker is not one of the sync files');
+    assert.deepEqual((await adapter.list('')).map((e) => e.name), [KEY], 'the marker is not one of the sync files');
+  });
+
+  test('the folder this device remembers, found empty without the window, is unknown (never "a different folder")', async () => {
+    const { adapter, disk } = setup();
+    await adapter.signIn({ interactive: true });
+    await adapter.put(KEY, bytes(40));
+    const k = await adapter.accountKey();
+    for (const n of disk.names()) disk.remove(n);
+    await adapter.signIn({ interactive: false });
+    assert.equal(await adapter.accountKey(), null);
+    disk.permission = 'prompt';
+    await adapter.signIn({ interactive: true });   // Reconnect: the remembered folder, no window
+    assert.equal(await adapter.accountKey(), null);
+    assert.deepEqual(disk.names(), [], 'nothing written');
+    assert.ok(k);
+  });
+
+  test('a key file written into a folder that already holds sync files (a passphrase change, a reset) never writes a marker', async () => {
+    const { adapter, disk } = setup();
+    disk.write(snap(1), bytes(5));
+    await adapter.signIn({ interactive: true });
+    await adapter.put(Sync.names.key(2, 'secondky'), bytes(40));
+    assert.equal(disk.sizeOf('cft-folder.json'), null);
+    assert.equal(await adapter.accountKey(), null);
   });
 
   test('two devices on one shared folder read the same id; another folder has another', async () => {
     const shared = createDisk('Shared');
     const a = setup({ disk: shared }); const b = setup({ disk: shared });
     await a.adapter.signIn({ interactive: true }); await b.adapter.signIn({ interactive: true });
+    await a.adapter.put(KEY, bytes(40));
+    assert.ok(await a.adapter.accountKey());
     assert.equal(await a.adapter.accountKey(), await b.adapter.accountKey());
     const c = setup({ disk: createDisk('Shared') });
     await c.adapter.signIn({ interactive: true });
+    await c.adapter.put(KEY, bytes(40));
     assert.notEqual(await c.adapter.accountKey(), await a.adapter.accountKey(), 'the same name, another folder');
   });
 

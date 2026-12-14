@@ -403,7 +403,7 @@ describe('device sync through a folder, on two devices whose folders a sync prog
     assert.equal(st.error.message, 'This device syncs through the folder “Facility Sync”, but the folder chosen now (“Some Other Folder”) is a different one. Nothing was changed. Click Reconnect and choose the folder “Facility Sync”.');
     await settings(A);
     assert.equal(await stateLine(A), st.error.message);
-    assert.deepEqual(folders.disks.get('X').names().filter((n) => n !== 'cft-folder.json'), [], 'no copy or key written to the other folder');
+    assert.deepEqual(folders.disks.get('X').names(), [], 'nothing at all written to the other folder, not even a marker');
     // The folder is back where it was, and the person picks it.
     diskA.gone = false;
     folders.nextPick.set('A', 'A');

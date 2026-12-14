@@ -2903,6 +2903,9 @@
           try { await removeName(folder, keyName); } catch (_) { /* a key file that is not in force is ignored by everyone */ }
           return refuse('vault-exists', SAYS['vault-exists']);
         }
+        // A connection may name its place only once something is written there (the folder connection writes its marker with
+        // the first key file): what it names now is the place this device syncs through from here on.
+        accountKeyNow = await readAccountKey();
         await adoptVault(vault.keys, keyName, o.deviceName, null);
         await cycleOnce();
         return { ok: true, state: phase };
