@@ -53,7 +53,8 @@ const GATED = {
   'sync-keep-mine': 'choose which synced data to keep',
   'sync-use-theirs': 'choose which synced data to keep',
 };
-const OPEN = ['sync-now', 'sync-reconnect', 'sync-reload', 'sync-off', 'sync-indicator', 'sync-pass-toggle'];
+// sync-choose (Use a Folder / Use Google Drive Directly) only changes what the card shows and what Set Up uses: no Admin Mode.
+const OPEN = ['sync-now', 'sync-reconnect', 'sync-reload', 'sync-off', 'sync-indicator', 'sync-pass-toggle', 'sync-choose'];
 
 describe('device sync: Admin Mode is held in the three places', () => {
   test('every gated act is in ADMIN_ACTS with its words; the open ones are not', () => {
@@ -94,15 +95,18 @@ describe('device sync: Admin Mode is held in the three places', () => {
 });
 
 describe('device sync: the test hook and the passphrase', () => {
-  test('an adapter is registered only by Google Drive\'s own file and by the test hook (only when __CFT_TEST_HOOKS__ is exactly true)', () => {
+  test('an adapter is registered only by the two connections\' own files and by the test hook (only when __CFT_TEST_HOOKS__ is exactly true)', () => {
     const all = fs.readdirSync(JS_DIR).filter((f) => f.endsWith('.js')).map((f) => [f, readSource(f)]);
     const callers = all.filter(([f, src]) => f !== 'sync.js' && /registerAdapter\(/.test(src)).map(([f]) => f).sort();
-    // Phase 5 changed this deliberately: js/sync-gdrive.js registers the one cloud storage the app ships, and nothing else does.
-    assert.deepEqual(callers, ['app.js', 'sync-gdrive.js']);
-    const gdrive = readSource('sync-gdrive');
-    assert.equal((gdrive.match(/registerAdapter\(/g) || []).length, 1, 'once');
-    assert.match(gdrive, /if \(global\.IS_DEMO\) return;\s*if \(HOOKS && global\.__CFT_SYNC_TEST_ADAPTER__\) return;\s*if \(!global\.Sync[^\n]*\n\s*global\.Sync\.registerAdapter\(adapter\);\s*\}\)\(window\);\s*$/,
-      'last thing in the file, never in the demo sandbox, never beside a stand-in cloud a test handed over');
+    // Phase 5 changed this deliberately: js/sync-gdrive.js registers Google Drive. The folder connection (js/sync-folder.js, the
+    // owner's default for everyone) changed it again: the two connections the app ships register themselves, and nothing else does.
+    assert.deepEqual(callers, ['app.js', 'sync-folder.js', 'sync-gdrive.js']);
+    for (const file of ['sync-gdrive', 'sync-folder']) {
+      const src = readSource(file);
+      assert.equal((src.match(/registerAdapter\(/g) || []).length, 1, file + ': once');
+      assert.match(src, /if \(global\.IS_DEMO\) return;\s*if \(HOOKS && global\.__CFT_SYNC_TEST_ADAPTER__\) return;\s*if \(!global\.Sync[^\n]*\n\s*global\.Sync\.registerAdapter\(adapter\);\s*\}\)\(window\);\s*$/,
+        file + ': last thing in the file, never in the demo sandbox, never beside a stand-in cloud a test handed over');
+    }
     assert.equal((app.match(/Sync\.registerAdapter\(/g) || []).length, 1);
     assert.match(bodyOf(app, 'registerSyncTestAdapter'), /Sync\.registerAdapter\(SYNC_TEST_ADAPTER\)/);
     assert.match(app, /const SYNC_TEST_ADAPTER = \(global\.__CFT_TEST_HOOKS__ === true && global\.__CFT_SYNC_TEST_ADAPTER__/);

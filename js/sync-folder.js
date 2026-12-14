@@ -179,6 +179,7 @@
     const pick = opts.pick;
     const available = typeof opts.available === 'function' ? opts.available : () => true;
     const revive = typeof opts.revive === 'function' ? opts.revive : (v) => v;
+    const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : SETTLE_MS;
     let current = null;       // the folder in use, once signIn has made sure the browser allows it
     // Whether the browser can give a written file its real name in one step (FileSystemFileHandle.move). Unknown until tried.
     let moveWorks = null;
@@ -502,7 +503,7 @@
     }
 
     return {
-      id: ID, label: LABEL, noun: NOUN, settleMs: SETTLE_MS, words: WORDS,
+      id: ID, label: LABEL, noun: NOUN, settleMs, words: WORDS,
       unavailable: () => (available() ? '' : SAYS.unsupported),
       signIn, signOut, account, accountKey, list, get, put, remove,
     };
@@ -516,8 +517,11 @@
   // version 132). Firefox, Safari, Samsung Internet and older Chrome on Android do not.
   const hasFolderAccess = () => typeof global.showDirectoryPicker === 'function';
 
-  // A test page may hand over a way to turn what was stored back into its pretend folder (a real folder handle needs none).
+  // Under the test hooks only: a test page may hand over a way to turn what was stored back into its pretend folder (a real folder
+  // handle needs none), and a shorter wait for a folder to settle (so a browser test need not wait 10 minutes). The app never sets
+  // either; without the hooks both are ignored.
   const revive = HOOKS && typeof global.__CFT_SYNC_FOLDER_REVIVE__ === 'function' ? global.__CFT_SYNC_FOLDER_REVIVE__ : null;
+  const testSettleMs = HOOKS && Number(global.__CFT_SYNC_FOLDER_SETTLE_MS__) > 0 ? Number(global.__CFT_SYNC_FOLDER_SETTLE_MS__) : undefined;
 
   const adapter = createAdapter({
     store: {
@@ -528,6 +532,7 @@
     pick: (o) => global.showDirectoryPicker(o),
     available: hasFolderAccess,
     revive: revive || undefined,
+    settleMs: testSettleMs,
   });
 
   if (HOOKS) {

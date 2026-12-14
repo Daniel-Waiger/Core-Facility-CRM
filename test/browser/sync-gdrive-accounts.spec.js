@@ -292,6 +292,9 @@ describe('Device Sync over Google Drive: accounts, one stuck file, a lost Client
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
     await ctx.addInitScript(() => { window.__CFT_TEST_HOOKS__ = true; });
+    // Added with the folder connection (deliberately): the folder is the default now, so this device has chosen "Use Google Drive
+    // Directly" on the Device Sync card (the choice a click on it stores in this browser).
+    await ctx.addInitScript(() => { try { if (!localStorage.getItem('sync-connection')) localStorage.setItem('sync-connection', 'gdrive'); } catch (_) { /* no storage */ } });
     await ctx.exposeFunction('__gsiAsk', (req) => google.ask(label, req));
     await ctx.route('https://accounts.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'text/javascript' }, body: GSI_SCRIPT }));
     await ctx.route('https://www.googleapis.com/**', driveHandler(google, label));

@@ -1991,20 +1991,33 @@
     try {
       const S = global.Sync;
       const a = S && typeof S.adapters === 'function' && s ? S.adapters().find((x) => x.id === s.adapterId) : null;
+      // A connection that a sentence names in words of its own ("the sync folder") gives them; otherwise its label.
+      if (a && typeof a.noun === 'string' && a.noun.trim()) return a.noun;
       if (a && typeof a.label === 'string' && a.label.trim()) return a.label;
     } catch (_) { /* no label: the general words */ }
     return 'the cloud storage';
   }
+  // Whether a status is about the folder connection (js/sync-folder.js): a folder the person picked on this device, which their
+  // own sync program keeps in step. Its sentences speak of the folder and of permission, never of an account or signing in.
+  const syncIsFolder = (s) => !!s && s.adapterId === 'folder';
+  const SYNC_FOLDER_PERMISSION = 'The app needs your permission to use the sync folder again. Click Reconnect and allow it; nothing is lost meanwhile.';
   // One sentence per state, for the card's status line. Plain text; escaped where it is drawn.
   function syncStateText(s) {
     const msg = s.error && s.error.message ? s.error.message : '';
     switch (s.state) {
-      case 'synced': return 'Up to date.';
+      case 'synced':
+        // A folder that another program fills: a question waits until the folder has stayed the same (js/sync.js).
+        if (s.waiting === 'arriving') return 'Waiting for the sync folder to settle: files from another device may still be arriving. Sync looks again by itself and asks you anything only once the folder has stayed the same for 10 minutes.';
+        return 'Up to date.';
       case 'syncing': return 'Syncing…';
-      case 'offline': return 'Offline. Changes stay on this device and are sent when the connection returns.';
+      case 'offline':
+        if (syncIsFolder(s)) return msg || 'The sync folder cannot be reached right now. Changes stay on this device and are sent when the folder is back.';
+        return 'Offline. Changes stay on this device and are sent when the connection returns.';
       // Signed in to another account than the one this device syncs through: the engine's own sentence names the right one.
       case 'needs-sign-in':
         if (s.error && s.error.code === 'wrong-account' && msg) return msg;
+        // The folder: the browser asks again for permission (after it was closed, most browsers do), or the folder must be chosen.
+        if (syncIsFolder(s)) return msg || SYNC_FOLDER_PERMISSION;
         return 'Signed out of ' + syncStorageName(s) + '. Reconnect to keep syncing; nothing is lost meanwhile.';
       case 'update-ready': return 'Changes from another device are ready. They are applied as soon as what you are doing now is finished.';
       case 'conflict': return 'This device and another device both changed the data. Choose which data to keep.';
@@ -2180,15 +2193,72 @@
     if (!googleClientIdSaved()) return 'Save a Google Client ID above first.';
     return '';
   }
-  // Whether the Google Client ID box is drawn: while Google Drive sync is not set up, and in any other state whenever no valid one is
-  // saved on this browser (a device that is set up but lost its saved ID must be able to type it again, or it can never sign in).
-  const googleClientIdWanted = (s) => !!s && s.adapterId === 'gdrive' && (!s.enabled || !googleClientIdSaved());
-  // The attributes that hold Set Up back for that reason. Kept apart from the Admin Mode gate (data-admin-gate): with Admin Mode on,
-  // nothing is disabled for Admin Mode's sake.
+  /* Which connection the card is about. On a device that syncs: the one it syncs through. On a device that does not sync yet: the
+     one the person chose on the card (UI.storage "sync-connection", per browser, not synced), and until they choose, the first one
+     offered that this browser can use. The app offers the folder first (it is registered first: index.html loads js/sync-folder.js
+     before js/sync-gdrive.js), so the folder is the default for everyone; Google Drive directly is the second choice. */
+  const SYNC_CONNECTION_KEY = 'sync-connection';
+  function syncConnections() {
+    const S = global.Sync;
+    try { return S && typeof S.adapters === 'function' ? S.adapters() : []; } catch (_) { return []; }
+  }
+  function syncChosenConnection(s) {
+    if (s && s.enabled) return s.adapterId;
+    const offered = syncConnections();
+    const usable = offered.filter((a) => !a.unavailable);
+    const stored = global.UI.storage.getItem(SYNC_CONNECTION_KEY);
+    if (usable.some((a) => a.id === stored)) return stored;
+    if (usable.length) return usable[0].id;
+    return offered.length ? offered[0].id : (s ? s.adapterId : null);
+  }
+  // Whether the Google Client ID box is drawn: while Google Drive sync is not set up (and Google Drive directly is the connection
+  // chosen), and in any other state whenever no valid one is saved on this browser (a device that is set up but lost its saved ID
+  // must be able to type it again, or it can never sign in).
+  const googleClientIdWanted = (s) => !!s && syncChosenConnection(s) === 'gdrive' && (!s.enabled || !googleClientIdSaved());
+  // The attributes that hold Set Up back for a reason that is not Admin Mode: Google Drive directly with no Google Client ID saved
+  // (or opened from a file), or a connection this browser cannot use. Kept apart from the Admin Mode gate (data-admin-gate): with
+  // Admin Mode on, nothing is disabled for Admin Mode's sake.
   function syncSetupBlock(s) {
-    if (!s || s.adapterId !== 'gdrive') return '';
-    const why = googleSetupBlocked();
+    if (!s) return '';
+    const id = syncChosenConnection(s);
+    const chosen = syncConnections().find((a) => a.id === id);
+    const why = chosen && chosen.unavailable ? chosen.unavailable : id === 'gdrive' ? googleSetupBlocked() : '';
     return why ? ` disabled data-sync-setup-blocked title="${esc(why)}"` : '';
+  }
+  /* The choice of connection, drawn while this device does not sync and more than one is offered: Use a Folder (first,
+     recommended) and Use Google Drive Directly. A radio button per connection; choosing only changes what the card shows (and what
+     Set Up Device Sync will use), so it needs no Admin Mode. A connection this browser cannot use is drawn disabled with the reason.
+     On Android, a line of help for the folder window. */
+  const SYNC_CHOICE_WORDS = {
+    folder: {
+      label: 'Use a Folder',
+      help: 'Recommended. No registration and no account in this app: pick a folder inside your Google Drive folder, or another folder that your file-sync program keeps in step, and pick that same folder on each device.',
+    },
+    gdrive: {
+      label: 'Use Google Drive Directly',
+      help: 'For advanced use: needs your own Google Client ID, and its use counts against your own Google project.',
+    },
+  };
+  const SYNC_ANDROID_FOLDER_HELP = 'On an Android tablet: in the folder window, open the side menu and look for Google Drive. If Google Drive cannot be picked there, pick a folder on the tablet that a sync app keeps in step with Google Drive.';
+  function syncChoiceBlock(s) {
+    const offered = syncConnections();
+    if (offered.length < 2) return '';
+    const chosen = syncChosenConnection(s);
+    const android = !!(global.navigator && /Android/i.test(global.navigator.userAgent || ''));
+    const rows = offered.map((a) => {
+      const words = SYNC_CHOICE_WORDS[a.id] || { label: 'Use ' + a.label, help: '' };
+      const off = a.unavailable ? ` disabled title="${esc(a.unavailable)}"` : '';
+      const extra = (a.unavailable ? `<div class="admin-hint mb-0 mt-8" id="sync-choice-${esc(a.id)}-unavailable">${esc(a.unavailable)}</div>` : '')
+        + (a.id === 'folder' && android && !a.unavailable ? `<div class="faint small mt-8" id="sync-choice-folder-android">${esc(SYNC_ANDROID_FOLDER_HELP)}</div>` : '');
+      return `
+          <div class="sync-choice mb-8" data-sync-choice="${esc(a.id)}">
+            <label class="row" style="gap:8px;align-items:center"><input type="radio" name="sync-connection" value="${esc(a.id)}" data-act="sync-choose"${a.id === chosen ? ' checked' : ''}${off}${syncTabGate()} /> <strong>${esc(words.label)}</strong></label>
+            ${words.help ? `<div class="faint small" id="sync-choice-${esc(a.id)}-help">${esc(words.help)}</div>` : ''}${extra}
+          </div>`;
+    }).join('');
+    return `
+        <div class="mb-8" id="sync-choices" role="radiogroup" aria-label="How This Device Syncs">${rows}
+        </div>`;
   }
   // The client ID field, its Save and where the ID comes from: drawn while Google Drive sync is not set up, or while no ID is saved.
   function googleClientIdField() {
@@ -2212,10 +2282,13 @@
     const readOnly = !!global.DB.isReadOnly;
     if (!s.available && !(readOnly && syncOffered())) return '';
     const head = `<div class="card-title">${ic('layers')} Device Sync</div>`;
-    const google = s.adapterId === 'gdrive';
+    const google = syncChosenConnection(s) === 'gdrive';
+    const folder = syncChosenConnection(s) === 'folder';
     const intro = google
       ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own Google Drive. Setting up, joining and reconnecting open Google’s sign-in page, loaded from Google. On a device where Device Sync is set up, that page is also loaded in the background each time the app is opened in a new tab, so that Reconnect opens at once. The data is kept in a hidden folder of your Google Drive that only this app uses, scrambled with a passphrase only you know: Google stores it but cannot read it. Each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
-      : '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
+      : folder
+        ? '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through a folder you choose on each device: the app writes its files there, and your own file-sync program (Google Drive for desktop, a sync app on a tablet, OneDrive, Dropbox) carries them between the devices. The app itself contacts no one. What is in the folder is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>'
+        : '<div class="faint small mb-8" id="sync-intro">Keeps this facility’s data the same on your devices (a PC and a tablet, say) through your own cloud storage. What is stored there is scrambled with a passphrase only you know, and each device keeps its own copy and works without a connection. Admin Mode, the theme and the assistant connection stay separate on each device.</div>';
     if (!s.available) {
       return `
     <div class="card mb-16" id="device-sync-card">
@@ -2235,18 +2308,25 @@
       <div class="card-body">
         ${intro}
         ${note}
+        ${syncChoiceBlock(s)}
         ${googleClientIdWanted(s) ? googleClientIdField() : ''}
         <button class="btn btn-primary btn-sm" data-act="sync-setup"${syncTabGate() || gate('set up or join device sync') || syncSetupBlock(s)}>${ic('layers')} Set Up Device Sync</button>
       </div>
     </div>`;
     }
     const adapter = S.adapters().find((a) => a.id === s.adapterId);
-    const rows = [
+    // The folder connection names the folder (its name, as the folder window showed it) where another names the account.
+    const rows = syncIsFolder(s) ? [
+      ['Connection', esc(adapter ? adapter.label : s.adapterId || '')],
+      ['Folder', s.account ? esc(s.account) : '<span class="faint">Not connected yet</span>'],
+    ] : [
       ['Cloud Storage', esc(adapter ? adapter.label : s.adapterId || '')],
       ['Account', s.account ? esc(s.account) : '<span class="faint">Not signed in yet</span>'],
+    ];
+    rows.push(
       ['This Device', syncName(s.deviceName)],
       ['Last Synced', syncWhen(s.lastSyncedAt) ? esc(syncWhen(s.lastSyncedAt)) : '<span class="faint">Not yet</span>'],
-    ];
+    );
     // The one action that answers the state the card is in.
     let stateAct = '';
     if (s.state === 'needs-sign-in') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>`;
@@ -2744,6 +2824,8 @@
     GOOGLE_CLIENT_ID_KEY,
     syncStateText,
     syncStorageName,
+    syncChosenConnection,
+    SYNC_CONNECTION_KEY,
     syncStatusArea,
     syncRoundTimeLeft,
     syncTimeLeftWords,

@@ -41,6 +41,9 @@ const EMAIL = 'facility.manager@example.org';
 const HOSTILE = '<img src=x onerror="window.__pwned=1">';
 const hint = (what) => `Turn on Admin Mode (the switch in the top bar) to ${what}.`;
 const PIECE = 256 * 1024;
+// Added with the folder connection: the device has chosen "Use Google Drive Directly" on the Device Sync card (the choice a click on
+// it stores in this browser). Runs before the app's scripts, on every page of the context.
+const CHOOSE_GOOGLE = () => { try { if (!localStorage.getItem('sync-connection')) localStorage.setItem('sync-connection', 'gdrive'); } catch (_) { /* no storage */ } };
 
 // The sentences a person reads, word for word (js/sync-gdrive.js SAYS).
 const SAYS = {
@@ -338,6 +341,9 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem', acceptDownloads: true });
     await ctx.addInitScript(QUIET_FIRST_RUN);
     if (hooks) await ctx.addInitScript(() => { window.__CFT_TEST_HOOKS__ = true; });
+    // Added with the folder connection (deliberately): the folder is the default now, so these devices have chosen "Use Google Drive
+    // Directly" on the card (the choice is remembered in the browser, as a person's click on it would leave it).
+    await ctx.addInitScript(CHOOSE_GOOGLE);
     await ctx.exposeFunction('__gsiAsk', (req) => google.ask(label, req));
     await ctx.route('https://accounts.google.com/**', async (route) => {
       if (google.scriptFails > 0) { google.scriptFails -= 1; return route.abort('internetdisconnected'); }
@@ -420,7 +426,9 @@ describe('device sync through Google Drive, against a stand-in of Google', { ski
   test('nothing contacts Google until set-up starts: the card is drawn, Set Up waits for a client ID, Admin Mode gates its Save', async () => {
     const A = (await device('A')).page;
     await settings(A);
-    assert.deepEqual(await A.evaluate(() => Sync.adapters()), [{ id: 'gdrive', label: 'Google Drive' }]);
+    // Changed with the folder connection (deliberately): two connections are built in, the folder first.
+    assert.deepEqual(await A.evaluate(() => Sync.adapters()), [{ id: 'folder', label: 'A Folder on This Device', noun: 'the sync folder', unavailable: '' }, { id: 'gdrive', label: 'Google Drive' }]);
+    assert.equal(await A.locator('#sync-choices input[value="gdrive"]:checked').count(), 1, 'Google Drive directly is the connection chosen here');
     assert.equal(await A.locator('#device-sync-card').count(), 1, 'the card is drawn in production now');
     const intro = await A.textContent('#sync-intro');
     assert.match(intro, /open Google’s sign-in page, loaded from Google/);
@@ -858,6 +866,7 @@ describe('device sync through Google Drive when the network and Google fail part
     const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
     await ctx.addInitScript(QUIET_FIRST_RUN);
     await ctx.addInitScript(() => { window.__CFT_TEST_HOOKS__ = true; });
+    await ctx.addInitScript(CHOOSE_GOOGLE);   // added with the folder connection (see device() above)
     await ctx.exposeFunction('__gsiAsk', (req) => google.ask(label, req));
     await ctx.route('https://accounts.google.com/**', (route) => route.fulfill({ status: 200, headers: { 'Content-Type': 'text/javascript' }, body: GSI_SCRIPT }));
     await ctx.route('https://www.googleapis.com/**', driveHandler(google, label));

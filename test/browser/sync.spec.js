@@ -208,15 +208,23 @@ describe('device sync: the Settings card, the indicator and the conflict dialog,
   // Changed in phase 5 (deliberately): until then no cloud storage was built in and this test proved the card was not drawn at all.
   // Google Drive is built in now, so without a stand-in the card IS drawn, offering Google Drive, and set-up waits for a Google Client
   // ID; there is still no indicator while sync is off, and a page without the sync code still draws Settings.
-  test('without a stand-in cloud: the Google Drive card, set-up waiting for a client ID, no indicator, and the stand-in is not mixed in', async () => {
+  // Changed again with the folder connection (deliberately, the owner's ruling): two connections are built in, the folder first, so
+  // the card offers the choice with the folder chosen and no Google Client ID box until Google Drive directly is chosen.
+  test('without a stand-in cloud: the choice of connection (the folder first), the Google Client ID only for Google Drive directly, no indicator, and the stand-in is not mixed in', async () => {
     const d = await device('plain', { adapter: false });
     const p = d.page;
     await settings(p);
     const s = await status(p);
     assert.equal(s.available, true);
     assert.equal(s.enabled, false);
-    assert.equal(s.adapterId, 'gdrive');
-    assert.deepEqual(await p.evaluate(() => Sync.adapters()), [{ id: 'gdrive', label: 'Google Drive' }]);
+    assert.equal(s.adapterId, 'folder');
+    assert.deepEqual(await p.evaluate(() => Sync.adapters()), [
+      { id: 'folder', label: 'A Folder on This Device', noun: 'the sync folder', unavailable: '' },
+      { id: 'gdrive', label: 'Google Drive' },
+    ]);
+    assert.equal(await p.locator('#device-sync-card #sync-choices input[value="folder"]:checked').count(), 1);
+    assert.equal(await p.locator('#device-sync-card #sync-gdrive-client-id').count(), 0);
+    await p.click('#device-sync-card #sync-choices input[value="gdrive"]');
     assert.equal(await p.locator('#device-sync-card #sync-gdrive-client-id').count(), 1);
     assert.equal(await p.locator('#sync-indicator').count(), 0);
     await admin(p, true);

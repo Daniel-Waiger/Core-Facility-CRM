@@ -1672,6 +1672,7 @@
       case 'assistant-admin-on': return allowAssistantAdmin(el);
       case 'assistant-admin-off': return stopAssistantAdmin();
       case 'sync-gdrive-client-save': return saveGoogleClientId();
+      case 'sync-choose': return syncChoose(el);
       case 'sync-setup': return startSyncSetup();
       case 'sync-setup-save': return syncSetUpSave();
       case 'sync-join-save': return syncJoinSave();
@@ -5089,9 +5090,11 @@
      The engine (js/sync.js) holds every rule: when to check, what to send, what to receive, when to ask. This is the screen's half: it
      starts the engine in the one tab that may write, tells it when replacing the database is safe (the gate), draws the card, the
      indicator and the dialogs, and redraws the screen after a copy from another device was applied. Nothing here is visible, and
-     nothing runs, unless a cloud storage is built in (Sync.status().available). Google Drive is (js/sync-gdrive.js, phase 5 of the
-     plan docs/plans/device-sync-architecture.md), so the card is drawn in Settings; nothing talks to Google until a person with
-     Admin Mode saves a Google Client ID and clicks Set Up Device Sync (sign-in always starts from that click, or from Reconnect).
+     nothing runs, unless a cloud storage is built in (Sync.status().available). Two are: a folder on the device (js/sync-folder.js, the
+     default: the person's own file-sync program carries it between devices, and the app contacts no one) and Google Drive directly
+     (js/sync-gdrive.js, phase 5 of the plan docs/plans/device-sync-architecture.md, only with the person's own Google Client ID), so the
+     card is drawn in Settings; nothing talks to Google until a person with Admin Mode chooses it, saves a Google Client ID and clicks
+     Set Up Device Sync (sign-in always starts from that click, or from Reconnect), and no folder is opened without a click either.
      Every text the engine hands over (a device name, the account, a message) came from another device, the provider or an error,
      and is escaped wherever it is drawn; a device name also has its hidden characters made visible (UI.visibleText).
      A passphrase is read from its box and handed to the engine, and is never logged, shown in a toast, stored or echoed. */
@@ -5338,7 +5341,9 @@
     }
     // While files move the indicator says how far along they are ("Receiving 3 of 12 · About 2 min Left"), whatever the state.
     const moving = s.progress ? Views.syncProgressLabel(s.progress) : '';
-    const label = moving || SYNC_LABELS[s.state] || 'Needs Attention';
+    // A folder that another program fills, waiting until it has stayed the same before anything is asked (js/sync.js).
+    const waiting = s.state === 'synced' && s.waiting === 'arriving' ? 'Waiting for Files' : '';
+    const label = moving || waiting || SYNC_LABELS[s.state] || 'Needs Attention';
     el.dataset.state = s.state;
     if (moving) el.dataset.progress = s.progress.direction === 'sending' ? 'sending' : 'receiving'; else delete el.dataset.progress;
     const txt = el.querySelector('.txt');
@@ -5354,7 +5359,8 @@
         txt.appendChild(span);
       }
     }
-    el.title = s.state === 'needs-sign-in' ? 'Signed out of ' + Views.syncStorageName(s) + '. Click to reconnect.'
+    el.title = s.state === 'needs-sign-in' && s.adapterId === 'folder' ? 'The sync folder needs your permission again. Click to reconnect.'
+      : s.state === 'needs-sign-in' ? 'Signed out of ' + Views.syncStorageName(s) + '. Click to reconnect.'
       : (moving ? Views.syncProgressText(s.progress) : (Views.syncStateText(s) || 'Device sync')) + ' Click for Device Sync in Settings.';
   }
 
@@ -5406,6 +5412,19 @@
     UI.storage.setItem(Views.GOOGLE_CLIENT_ID_KEY, el.value.trim());
     UI.toast('Google Client ID saved. Set Up Device Sync can now sign in to Google.');
     refresh();
+  }
+
+  /* The choice of connection on the Device Sync card (Use a Folder, Use Google Drive Directly), while this device does not sync. It
+     only changes what the card shows and what Set Up Device Sync uses, so it needs no Admin Mode; it is remembered in this browser
+     (not synced). A connection this browser cannot use is never chosen (its radio button is disabled; one switched back on from the
+     page is ignored here). */
+  function syncChoose(el) {
+    if (!el || syncReadOnly()) return;
+    const offered = global.Sync && typeof Sync.adapters === 'function' ? Sync.adapters() : [];
+    const a = offered.find((x) => x.id === el.value);
+    if (!a || a.unavailable || syncStatus().enabled) { repaintSyncCard(); return; }
+    UI.storage.setItem(Views.SYNC_CONNECTION_KEY, a.id);
+    repaintSyncCard();
   }
 
   // A read-only tab does not sync: every action says so (its controls are drawn disabled; this is for one switched back on).
@@ -5522,21 +5541,31 @@
   async function startSyncSetup() {
     if (!requireAdmin('set up or join device sync')) return;
     if (syncNotHere()) return;
-    const r = await syncAction(null, () => Sync.connect());
+    // The connection the card shows: the one this device syncs through, or the one chosen on the card (the folder by default).
+    const connection = Views.syncChosenConnection(syncStatus());
+    const r = await syncAction(null, () => Sync.connect(connection));
     if (!r) return;
     if (!r.ok) { UI.toast(r.message || 'Could not reach the cloud storage.', 'error'); return; }
     // A device that was already syncing and finds no synced copy is most likely signed in to another account (another account's
     // folder is empty). Starting a copy here would begin a second history the other devices never see, so it is not offered: the
     // person is told to check the account, and a new start from this device goes through Reset Cloud Copy, which asks first.
     if (!r.vaultExists && syncStatus().enabled) {
-      UI.toast(SYNC_NO_COPY_SAYS + (r.account ? ' (Signed in now as ' + UI.visibleText(r.account) + '.)' : ''), 'error', 10000);
+      if (syncStatus().adapterId === 'folder') UI.toast(SYNC_NO_COPY_FOLDER_SAYS, 'error', 10000);
+      else UI.toast(SYNC_NO_COPY_SAYS + (r.account ? ' (Signed in now as ' + UI.visibleText(r.account) + '.)' : ''), 'error', 10000);
       return;
     }
     if (r.vaultExists) openSyncJoinDialog(r.account); else openSyncCreateDialog(r.account);
   }
   const SYNC_NO_COPY_SAYS = 'This cloud storage holds no synced copy, so there is nothing to join. First check that you signed in with the same account as before: if not, click Reconnect and choose that account. To start the synced copy again from this device’s data, use Reset Cloud Copy.';
+  const SYNC_NO_COPY_FOLDER_SAYS = 'This folder holds no synced copy, so there is nothing to join. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. To start the synced copy again from this device’s data, use Reset Cloud Copy.';
   // The account the person signed in to, named in the Set Up and Join dialogs, so a wrong one is seen before anything is created.
+  // For the folder connection, the folder that was chosen.
   function syncAccountLine(account) {
+    if (Sync.status().adapterId === 'folder') {
+      return account
+        ? `<p class="mt-0 mb-0" id="sync-signed-in-as">The folder chosen is <strong>${esc(UI.visibleText(account))}</strong>. If that is not the folder your devices are to share, click Cancel and choose again.</p>`
+        : `<p class="mt-0 mb-0" id="sync-signed-in-as">The name of the folder chosen could not be read. Make sure it is the folder your devices are to share before you go on.</p>`;
+    }
     const where = esc(Views.syncStorageName(Sync.status()));
     return account
       ? `<p class="mt-0 mb-0" id="sync-signed-in-as">Signed in to ${where} as <strong>${esc(UI.visibleText(account))}</strong>. If that is not the account your devices are to share, click Cancel and sign in again with the right one.</p>`
@@ -5549,6 +5578,7 @@
       <div class="body"><div class="stack" id="sync-setup-form">
         ${syncAccountLine(account)}
         <p class="mt-0 mb-0">Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</p>
+        ${Sync.status().adapterId === 'folder' ? `<p class="mt-0 mb-0" id="sync-folder-empty-note">${esc(SYNC_FOLDER_EMPTY_SAYS)}</p>` : ''}
         ${syncNameField()}
         ${syncPassField('sync-pass', 'Passphrase')}
         ${syncPassField('sync-pass-again', 'Repeat Passphrase')}
@@ -5560,6 +5590,9 @@
         <button class="btn btn-primary" data-act="sync-setup-save">Set Up Device Sync</button>
       </div>`, (m) => { const i = m.querySelector('#sync-device-name'); if (i) i.focus(); });
   }
+
+  // The folder connection: an empty folder on this device may only mean that the other device's files have not arrived yet.
+  const SYNC_FOLDER_EMPTY_SAYS = 'This folder holds no synced copy yet. If Device Sync is already set up on another device, click Cancel: its files have not reached this folder yet. Wait until the folder holds them (a file whose name starts with “key-”), then click Set Up Device Sync again.';
 
   async function syncSetUpSave() {
     if (!requireAdmin('set up or join device sync')) return;
