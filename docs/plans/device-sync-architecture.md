@@ -548,3 +548,41 @@ remembered and checked; whole-database operations have time limits; the stored s
 
 Still not done: no review of the fixes from THIS round beyond their authors' tests, the two
 reviewers' tests and both whole test groups; no run against a real Google account.
+
+## 18. The folder connection (2026-12-14): the default for everyone
+
+**The owner's rulings.** The owner will never pay Google API usage for other people: the Google Drive connection
+stays, but only for someone who registers their OWN Google Client ID, and the app never ships a default one
+(`DEFAULT_CLIENT_ID` in `js/sync-gdrive.js` stays `''`; `test/unit/sync-folder.test.js` fails if it is ever filled in).
+The default for everyone is a folder.
+
+**What it is.** `js/sync-folder.js` registers a second adapter, id `folder`, before Google Drive (so it is offered
+first). The person picks an ordinary folder with the browser's folder window (`showDirectoryPicker`); the app writes
+its encrypted files there and reads the other devices' files from it; the person's own file-sync program (Google Drive
+for desktop, a sync app on a tablet, OneDrive, Dropbox, Syncthing, a USB stick) carries the folder. No network request,
+no Client ID, no account. The handle is remembered in `DB.syncStore` (`sync:folder`); after the browser is closed most
+browsers ask again, so the device shows "Reconnect to Sync" and one click asks permission on the remembered folder.
+
+**Decisions made while building (the owner can reverse each).**
+- A write goes to `cft-part-<random>.tmp` and is renamed to its real name with `move()`; where the browser has no
+  `move()` (or refuses it) the file is written under its real name, which then holds an EMPTY file until the write
+  closes (Chrome's `.crswap` behaviour), never one of the full size. A name already in the folder is never written over.
+- The folder is pinned like a Google account: `cft-folder.json` holds a random id, written only into a folder that holds
+  no sync files; elsewhere a missing or unreadable marker is "unknown" (nothing compared, nothing written), because a
+  second marker written into a shared folder could lock a device out for good. The vault check still refuses a folder of
+  another synced copy, and an empty folder reads "no synced copy" (only after the folder has been still).
+- **A folder that another program fills** (`settleMs` on the adapter, 10 minutes): no question and no "no synced copy"
+  until the folder (names, sizes and times) has stayed the same for 10 minutes of watching; a gap of more than 3 minutes
+  between looks starts the wait again (a sleeping tablet watched nothing); while waiting the engine looks again at least
+  once a minute and the card says "Waiting for Files". A copy that cannot be read while it is written is a copy that does
+  not open, never an error; a key file still arriving is waited for, and at join is "still arriving". An adapter without
+  `settleMs` (Google Drive) is unaffected.
+- The choice of connection is a per-browser setting (`UI.storage` `sync-connection`) and needs no Admin Mode; set-up,
+  join and everything else are gated as before. A browser without folder access gets the folder choice disabled with a
+  sentence to use Chrome or Edge.
+
+**Not yet known (only a real PC and tablet can tell).** Whether Chrome on Android offers a Google Drive folder in its
+folder window and lets the app write there; whether Google Drive for desktop (streaming or mirror) and FolderSync or
+Autosync carry the files whole, how late, and what temporary names they leave; how often Chrome asks for permission
+again ("Allow on every visit"); whether `move()` works on a folder inside Google Drive for desktop on Windows.
+

@@ -104,6 +104,15 @@ describe('loading the file', () => {
     assert.equal(await kindOf(adapter.signIn({ interactive: true })), 'other:unsupported');
   });
 
+  test('the two test seams (a shorter settle wait, reviving a stored pretend folder) work only under the test hooks', () => {
+    const plain = load({ __CFT_SYNC_FOLDER_SETTLE_MS__: 5, __CFT_SYNC_FOLDER_REVIVE__: () => null, showDirectoryPicker: () => {} });
+    assert.equal(plain.registered[0].settleMs, 10 * 60 * 1000, 'the app\'s own 10 minutes without the hooks');
+    const hooked = load({ __CFT_TEST_HOOKS__: true, __CFT_SYNC_FOLDER_SETTLE_MS__: 5, crypto: globalThis.crypto });
+    assert.equal(hooked.F.adapter.settleMs, 5);
+    assert.match(SRC, /const revive = HOOKS && typeof global\.__CFT_SYNC_FOLDER_REVIVE__ === 'function'/);
+    assert.match(SRC, /const testSettleMs = HOOKS && /);
+  });
+
   test('it makes no network request of any kind: no fetch, no XMLHttpRequest, no address in the file', () => {
     const code = SRC.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
     assert.doesNotMatch(code, /fetch\(|XMLHttpRequest|https?:\/\/|sendBeacon|WebSocket|EventSource/);
