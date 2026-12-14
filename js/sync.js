@@ -848,6 +848,18 @@
    *             number above the file's size counts as its size, one below what was already counted
    *             is ignored, a call after the file finished is ignored, and a finished file always
    *             counts as its full size. (The key file and listings are never called with it.)
+   *   OPTIONAL  choosing again. When the person starts set-up on a device that does not sync yet, the engine signs in
+   *             with { interactive: true, choose: true }: an adapter that remembers a place (a folder) lets the person
+   *             choose it again rather than using the remembered one. Without `choose` it keeps what it remembers.
+   *   OPTIONAL  a folder that another program fills. settleMs (a number of milliseconds) says that the files of the
+   *             other devices reach this one through a program of the person's own (Google Drive for desktop, a sync app
+   *             on a tablet), which may bring a file late, in pieces, or out of order. The engine then asks the person
+   *             nothing (no question, no "no synced copy here") and takes no copy that does not open for "unreadable"
+   *             until the folder has stayed exactly the same for settleMs (see "A FOLDER THAT ANOTHER PROGRAM FILLS"
+   *             below). An adapter without it is treated exactly as before.
+   *   OPTIONAL  words. `words` may give the adapter's own sentence for 'no-copy-here', 'folder-not-empty' and
+   *             'still-arriving' (text), and `wrongAccount(known, other)` for a sign-in to another place than the one
+   *             this device syncs through. The engine uses its own sentence for anything the adapter does not give.
    *   Every error an adapter throws has kind 'auth', 'offline' or 'other'.
    */
 
@@ -857,6 +869,12 @@
   const SNAP_FORMAT = 1;
   const FILE_FORMAT = 1;
   const SEND_DELAY_MS = 3000;     // a send starts this long after the last save reached storage
+  // A folder that another program fills (an adapter with settleMs): while a question waits for the folder to stay the same,
+  // the folder is looked at again at least this often, and a gap longer than SETTLE_GAP_MS between two looks (the computer
+  // slept, the tab was in the background) starts the waiting again, because nobody saw the folder stay the same meanwhile.
+  const SETTLE_LOOK_MS = 60 * 1000;
+  const SETTLE_GAP_MS = 3 * 60 * 1000;
+  const SETTLE_MAX_MS = 24 * 3600 * 1000;
   const CONFIRM_DELAY_MS = 10000; // a base missing from the folder is looked for again after this long, before anyone is asked
   const LATER_LIMIT = 3;          // checks in a row the database could not serve before the screen stops saying "Synced"
   const MAX_ROUNDS = 6;           // decisions inside one check (take up an own upload, look again, decide again)
@@ -1181,6 +1199,7 @@
     'changed-since-choice': 'Nothing was replaced: this device\'s data changed after you chose. Look at both sides again and choose again.',
     'not-now': 'Nothing was replaced: something else was open or running on this device at that moment. Choose again when it has finished.',
     'cannot-save-now': 'Nothing was replaced: this device could not save its own changes just now. Try again in a moment.',
+    'still-arriving': 'Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.',
     'no-copy-here': 'The cloud storage holds no synced copy. First check that this device is signed in to the same account as before: if it is not, click Reconnect and choose that account. If the synced copy really is gone, start it again from this device with Reset Cloud Copy, or join again from a device that still syncs.',
   };
   // A sign-in to another account than the one this device syncs through. Built from the two account names
@@ -1253,6 +1272,72 @@
     // In memory only (see "ONE FILE NEVER HOLDS UP THE REST" at the top of this section).
     const fileTrouble = new Map();
     let accountKeyNow = null;  // the signed-in account as accountKey() named it (null: not known)
+
+    /* A FOLDER THAT ANOTHER PROGRAM FILLS (an adapter with settleMs, see the contract above).
+
+       The other devices' files reach such a folder through a program of the person's own, which may bring a file late, bring
+       it in pieces (empty first, then half, then whole), bring the copies of a chain out of order, or remove old copies before
+       the newer ones have arrived. Each of those, seen at the wrong moment, looks like a reason to ask the person something:
+       a copy that does not open, two "newest" copies, a copy whose parent is missing, a base that is gone, no key file at all.
+       THE RULE: on such a folder no question is put to the person (and no "the folder holds no synced copy") until the
+       folder has stayed exactly the same, every file with the same name, size and time, for settleMs (10 minutes for the
+       folder connection). While it keeps changing, files are still arriving, and the engine waits and looks again by itself.
+       Nothing is sent or received on the strength of such a moment either: a copy that does not open is never received, and
+       a question that waits is a question, so this device's own changes stay unsent and unchanged meanwhile. Only the time
+       the engine actually WATCHED counts: a gap of more than SETTLE_GAP_MS between two looks starts the wait again.
+       Example: a copy arrives empty at 10:00, half at 10:01 and whole at 10:02: each look sees another size, so nothing is
+       asked, and at 10:02 the copy opens and is received. A copy stuck half-way since 10:01 is asked about at 10:11.
+       An adapter without settleMs is not affected by anything in this block. */
+    const settleMs = Number.isFinite(adapter.settleMs) && adapter.settleMs > 0 ? Math.min(adapter.settleMs, SETTLE_MAX_MS) : 0;
+    let still = null;          // { sig, since, lastLook }: the folder as last listed, and since when it has looked exactly so
+    let holdTimer = null;      // the next look while a question waits for the folder to stay the same
+    let holdingNow = false;    // this check held a question back (the screen says it is waiting for files)
+    let holding = false;       // the last check did
+
+    // The adapter's own sentence for a code where it gives one, else the engine's.
+    function say(code) {
+      const w = isPlainObject(adapter.words) ? adapter.words[code] : null;
+      return typeof w === 'string' && w ? cap(w, 400) : SAYS[code];
+    }
+    function sayWrongAccount(known, other) {
+      const fn = isPlainObject(adapter.words) ? adapter.words.wrongAccount : null;
+      if (typeof fn === 'function') {
+        try { const t = fn(known, other); if (typeof t === 'string' && t) return cap(t, 400); } catch (_) { /* the engine's own words */ }
+      }
+      return wrongAccountSays(known, other);
+    }
+
+    // The folder as one text: every name with its sizes and references (a reference may carry the file's time), sorted.
+    function folderSig(folder) {
+      return folder.names().slice().sort().map((n) => n + '\u0000' + folder.sizes(n).join(',') + '\u0000' + folder.refs(n).map(String).join(',')).join('\u0001');
+    }
+    // Notes one look at the folder. The quiet time starts again when the folder differs from the last look, and when the last
+    // look is too long ago (or the clock went backwards) for the folder to have been watched in between.
+    function noteLook(folder) {
+      if (!settleMs) return;
+      const sig = folderSig(folder);
+      const now = clock();
+      if (!still || still.sig !== sig || now - still.lastLook > SETTLE_GAP_MS || now < still.lastLook) still = { sig, since: now, lastLook: now };
+      else still.lastLook = now;
+    }
+    // Whether a question may be put to the person now: always for an ordinary cloud; for a folder another program fills, once
+    // the folder has stayed the same for settleMs.
+    const settled = () => !settleMs || (!!still && clock() - still.since >= settleMs);
+    // Holds a question back: nothing is asked, a question shown about another state of the folder is withdrawn (it is about a
+    // folder that has changed since), a fault an earlier check reported is over (this check reached the folder), and the
+    // folder is looked at again within SETTLE_LOOK_MS.
+    function holdForFolder() {
+      holdingNow = true;
+      if (phase === 'conflict') { question = null; setPhase('synced'); }
+      else if (phase === 'error' || phase === 'offline' || phase === 'needs-sign-in') setPhase('synced');
+      if (holdTimer !== null) timers.clear(holdTimer);
+      const left = still ? settleMs - (clock() - still.since) : settleMs;
+      holdTimer = timers.set(() => { holdTimer = null; if (alive) request(); }, Math.max(1000, Math.min(SETTLE_LOOK_MS, left)));
+    }
+    function clearHold() {
+      if (holdTimer !== null) timers.clear(holdTimer);
+      holdTimer = null;
+    }
     // False once stop() was called: from then on this engine writes nothing (see checkpoint) and tells the
     // screen nothing, and the app builds a new engine only once this one's last step has ended (idle).
     let alive = true;
@@ -1332,6 +1417,8 @@
         conflict: phase === 'conflict' && question ? JSON.parse(JSON.stringify(question.info)) : null,
         progress: progressNow(),
         files: filesNow(),
+        // Only while a question waits for a folder that another program fills to stay the same (see above).
+        ...(holding && settleMs ? { waiting: 'arriving' } : {}),
       };
     }
 
@@ -1726,8 +1813,8 @@
     // this device remembers the one it set up or joined with, any other account is refused HERE, before a
     // single file of it is listed: the device is signed out again, nothing it holds is touched, and the
     // screen says which account to sign in with. When either is not known, nothing is compared.
-    async function signIn(interactive) {
-      await cloud('signIn', { interactive: !!interactive });
+    async function signIn(interactive, choose) {
+      await cloud('signIn', choose ? { interactive: !!interactive, choose: true } : { interactive: !!interactive });
       signedIn = true;
       try { const a = await adapter.account(); account = typeof a === 'string' ? cap(a, 120) : null; } catch (_) { account = null; }
       accountKeyNow = await readAccountKey();
@@ -1736,7 +1823,7 @@
         signedIn = false;
         account = st.accountName || null;
         try { await adapter.signOut(); } catch (_) { /* signing out of the wrong account is a courtesy */ }
-        const e = syncError('wrong-account', wrongAccountSays(st.accountName, other));
+        const e = syncError('wrong-account', sayWrongAccount(st.accountName, other));
         e.kind = 'auth';
         throw e;
       }
@@ -1748,7 +1835,9 @@
     }
 
     async function listFolder() {
-      return folderView(await cloud('list', ''));
+      const view = folderView(await cloud('list', ''));
+      noteLook(view);
+      return view;
     }
 
     async function removeName(folder, name) {
@@ -1771,15 +1860,27 @@
       const inForce = currentKey(folder.names());
       const reset = 'The cloud copy was reset from another device. Join it again on this device with the new passphrase.';
       if (!inForce) {
-        needRejoin('no-vault', SAYS['no-copy-here']);
+        // A folder that another program fills may lack the key file only for a moment (its files are being brought back,
+        // removed and written again): nothing is said until the folder has stayed the same (see "A FOLDER THAT ...").
+        if (!settled()) { holdForFolder(); return false; }
+        needRejoin('no-vault', say('no-copy-here'));
         return false;
       }
       if (inForce === st.keyName) { await noteAccount(); return true; }
       if (inForce === foreignKey) { needRejoin('vault-reset', reset); return false; }
-      const raw = await cloud('get', folder.refs(inForce)[0]);
+      // A key file that is still arriving (cut short, or not readable while it is written) is waited for in the same way.
+      let raw;
+      try { raw = await cloud('get', folder.refs(inForce)[0]); }
+      catch (e) {
+        if (settleMs && e && e.kind === 'other' && !settled()) { holdForFolder(); return false; }
+        throw e;
+      }
       let vaultId;
       try { vaultId = readKeyFile(textOf(raw)).vaultId; }
-      catch (_) { throw syncError('bad-key-file', 'The key file in the cloud folder cannot be read.'); }
+      catch (_) {
+        if (!settled()) { holdForFolder(); return false; }
+        throw syncError('bad-key-file', 'The key file in the cloud folder cannot be read.');
+      }
       if (vaultId !== st.vaultId) {
         foreignKey = inForce;
         needRejoin('vault-reset', reset);
@@ -2019,6 +2120,7 @@
       // been cut, or the provider may have put the file right); the other copies stay known.
       for (const [name, c] of Array.from(copies)) if (c.unreadable) copies.delete(name);
       activity = 'checking';
+      holdingNow = false;
       tell();
       try {
         if (!signedIn) await signIn(false);
@@ -2031,6 +2133,10 @@
         }
       } catch (e) { fail(e); }
       finally {
+        // Whether this check held a question back for a folder that is still changing (the screen says so); a wait it did
+        // not need any more is dropped.
+        holding = holdingNow;
+        if (!holdingNow) clearHold();
         // The database served this whole check: a "cannot save" warning from earlier checks no
         // longer holds.
         if (!laterThisCheck) {
@@ -2348,9 +2454,17 @@
       if (!s || !refs.length) throw syncError('copy-missing', 'The newest copy is no longer in the cloud folder.');
       const f = planFile('receiving', folder.sizes(name)[0]);
       planned('receiving');
-      const raw = await cloud('get', refs[0], getOptions(f, folder.sizes(name)[0]));
+      let raw;
+      try { raw = await cloud('get', refs[0], getOptions(f, folder.sizes(name)[0])); }
+      catch (e) {
+        // In a folder that another program fills, a copy that cannot be read right now is usually one still being written:
+        // it counts as a copy that does not open (and is read again at the next check), never as a failure of the check.
+        if (!settleMs || !e || e.kind !== 'other') throw e;
+        raw = null;
+      }
       fileFinished(f, byteLength(raw));
       const c = { tip: name, id: s.id, seq: s.seq, header: null, bytes: null, needsAppUpdate: false, unreadable: false, summary: null, empty: null, addUploads: new Map() };
+      if (raw === null) { c.unreadable = true; copies.set(name, c); return c; }
       try {
         const opened = await open(keys, name, raw);
         const header = readSnapHeader(opened.header);
@@ -2555,6 +2669,13 @@
       }
       await dropOwed();
       const sig = conflictSig(d);
+      // A folder that another program fills: no question until the folder has stayed the same (see "A FOLDER THAT ..."),
+      // unless this very question is already standing.
+      if (!(question && question.sig === sig) && !settled()) {
+        clearSuspect();
+        holdForFolder();
+        return null;
+      }
       if (CONFIRM_FIRST.has(d.reason) && !(question && question.sig === sig)) {
         const waiting = !suspect || suspect.sig !== sig || !suspect.ripe;
         if (waiting) {
@@ -2751,7 +2872,8 @@
       return action(async () => {
         const no = mayWrite();
         if (no) return no;
-        await signIn(true);
+        // A device that does not sync yet is choosing where to sync: an adapter that remembers a place offers the choice again.
+        await signIn(true, !enabledNow());
         const folder = await listFolder();
         return { ok: true, vaultExists: !!currentKey(folder.names()), account };
       });
@@ -2770,7 +2892,7 @@
         if (!signedIn) await signIn(false);
         let folder = await listFolder();
         if (currentKey(folder.names())) return refuse('vault-exists', SAYS['vault-exists']);
-        if (folder.names().some((n) => parseSnap(n))) return refuse('folder-not-empty', SAYS['folder-not-empty']);
+        if (folder.names().some((n) => parseSnap(n))) return refuse('folder-not-empty', say('folder-not-empty'));
         const vault = await createVault(o.passphrase, { iterations });
         const keyName = key(1, makeId());
         checkpoint();
@@ -2799,8 +2921,20 @@
         const folder = await listFolder();
         const inForce = currentKey(folder.names());
         if (!inForce) return refuse('no-vault', SAYS['no-vault']);
-        const raw = await cloud('get', folder.refs(inForce)[0]);
-        const vaultKeys = await openVault(textOf(raw), o.passphrase);
+        // In a folder that another program fills, a key file that cannot be read or is cut short is most likely still
+        // arriving: the person is told to wait, not that it is not a key file. (A wrong passphrase is still said so.)
+        let raw;
+        try { raw = await cloud('get', folder.refs(inForce)[0]); }
+        catch (e) {
+          if (settleMs && e && e.kind === 'other') return refuse('still-arriving', say('still-arriving'));
+          throw e;
+        }
+        let vaultKeys;
+        try { vaultKeys = await openVault(textOf(raw), o.passphrase); }
+        catch (e) {
+          if (settleMs && e && e.code === 'bad-format') return refuse('still-arriving', say('still-arriving'));
+          throw e;
+        }
         await adoptVault(vaultKeys, inForce, o.deviceName, null);
         await cycleOnce();
         return { ok: true, state: phase };
@@ -2830,6 +2964,7 @@
         forgetDownloads();
         codes.clear(); badFiles.clear(); forgetAllFiles(); cacheVault = null;
         foreignKey = null;
+        clearHold(); still = null; holding = false;
         setPhase('off');
         try { await adapter.signOut(); } catch (_) { /* signing out is a courtesy */ }
         signedIn = false; account = null;
@@ -2906,7 +3041,7 @@
         tell();
         if (!signedIn) await signIn(false);
         const folder = await listFolder();
-        if (!(await checkKey(folder))) return refuse(problem.code, problem.message);
+        if (!(await checkKey(folder))) return problem ? refuse(problem.code, problem.message) : refuse('still-arriving', say('still-arriving'));
         await finishReset(folder);
         const ctx = { sentFiles: new Set() };
         const d = (await checkPending(folder)) ? decideNow(folder).d : null;
@@ -2960,7 +3095,7 @@
         if (tooShort(newPassphrase)) return refuse('weak-passphrase', SAYS['weak-passphrase']);
         if (!signedIn) await signIn(false);
         let folder = await listFolder();
-        if (!(await checkKey(folder))) return refuse(problem.code, problem.message);
+        if (!(await checkKey(folder))) return problem ? refuse(problem.code, problem.message) : refuse('still-arriving', say('still-arriving'));
         const inForce = parseKey(st.keyName);
         if (inForce.n >= MAX_KEY_N) return refuse('too-many-keys', SAYS['too-many-keys']);
         const raw = await cloud('get', folder.refs(st.keyName)[0]);
@@ -3084,6 +3219,7 @@
       if (stopWatching) { stopWatching(); stopWatching = null; }
       clearSuspect();
       clearPendingLook();
+      clearHold();
       forgetAllFiles();
       if (progressTimer !== null) { timers.clear(progressTimer); progressTimer = null; }
     }
@@ -3144,8 +3280,20 @@
     adapters.set(a.id, a);
   }
 
+  // What the screen may know of each connection: its id and label, and two things only some connections give: `noun`, how a
+  // sentence names it ("the sync folder"; the label is used where there is none), and `unavailable`, the sentence that says
+  // why it cannot be used in this browser ('' when it can). A key is present only when the connection gives it.
   function listAdapters() {
-    return Array.from(adapters.values(), (a) => ({ id: a.id, label: cap(a.label, 60) || a.id }));
+    return Array.from(adapters.values(), (a) => {
+      const out = { id: a.id, label: cap(a.label, 60) || a.id };
+      if (typeof a.noun === 'string' && a.noun) out.noun = cap(a.noun, 60);
+      if (typeof a.unavailable === 'function') {
+        let why = '';
+        try { const w = a.unavailable(); why = typeof w === 'string' ? cap(w, 300) : ''; } catch (_) { why = ''; }
+        out.unavailable = why;
+      }
+      return out;
+    });
   }
 
   // The real database as a port. Every function is looked up when it is called, never earlier,
