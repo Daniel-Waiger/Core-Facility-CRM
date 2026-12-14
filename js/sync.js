@@ -851,20 +851,35 @@
    *   OPTIONAL  choosing again. When the person starts set-up on a device that does not sync yet, the engine signs in
    *             with { interactive: true, choose: true }: an adapter that remembers a place (a folder) lets the person
    *             choose it again rather than using the remembered one. Without `choose` it keeps what it remembers.
+   *   OPTIONAL  a place chosen again by a device that syncs. signIn may answer { picked: true } when the person chose the place
+   *             in a window of the adapter's own (the folder this device remembers could not be found). The adapter then also
+   *             offers keepPlace() and dropPlace(): it uses the chosen place for this sign-in only, remembers it at keepPlace(),
+   *             and at dropPlace() forgets it and goes back to the place it remembers, which it never forgets because a wrong
+   *             place was chosen. At Reconnect the engine keeps the place only if it holds THIS device's synced copy (its key
+   *             file in force names this device's vault), and refuses it otherwise, before anything is written there (see
+   *             checkPlace). The place a device syncs through is therefore the one the adapter remembers, and a place chosen
+   *             again is recognised by what it holds; no file of the engine's or the adapter's names a place.
+   *   OPTIONAL  a place gone for good. An 'auth' error may carry placeGone: true (the folder cannot be found, and has not been
+   *             found for a while): the screen is told code 'place-gone', and offers Reconnect to choose the place again.
    *   OPTIONAL  a folder that another program fills. settleMs (a number of milliseconds) says that the files of the
    *             other devices reach this one through a program of the person's own (Google Drive for desktop, a sync app
    *             on a tablet), which may bring a file late, in pieces, or out of order. The engine then asks the person
    *             nothing (no question, no "no synced copy here") and takes no copy that does not open for "unreadable"
-   *             until the folder has stayed exactly the same for settleMs (see "A FOLDER THAT ANOTHER PROGRAM FILLS"
-   *             below). An adapter without it is treated exactly as before.
-   *   OPTIONAL  words. `words` may give the adapter's own sentence for 'no-copy-here', 'folder-not-empty' and
-   *             'still-arriving' (text), and `wrongAccount(known, other)` for a sign-in to another place than the one
-   *             this device syncs through. The engine uses its own sentence for anything the adapter does not give.
+   *             until the folder has stayed exactly the same for settleMs, or has been waited for long enough (see "A
+   *             FOLDER THAT ANOTHER PROGRAM FILLS" below). A listed size of null is unknown (a file another program holds
+   *             for a moment), never "another size": nothing is removed or taken up on it. An adapter without settleMs is
+   *             treated exactly as before.
+   *   OPTIONAL  words. `words` may give the adapter's own sentence for 'no-copy-here', 'folder-not-empty',
+   *             'still-arriving', 'vault-reset', 'bad-key-file' and 'bad-key-join' (text), and `wrongAccount(known, other)`
+   *             for a sign-in to another place than the one this device syncs through. The engine uses its own sentence for
+   *             anything the adapter does not give.
    *   Every error an adapter throws has kind 'auth', 'offline' or 'other'.
    */
 
   const STATE_KEY = 'sync:state';
   const KEYS_KEY = 'sync:key';
+  // The keys of the vault this device synced with before its last reset or join (see "COPIES OF A VAULT THIS DEVICE LEFT").
+  const RETIRED_KEYS_KEY = 'sync:key-retired';
   const STATE_VERSION = 1;
   const SNAP_FORMAT = 1;
   const FILE_FORMAT = 1;
@@ -875,6 +890,11 @@
   const SETTLE_LOOK_MS = 60 * 1000;
   const SETTLE_GAP_MS = 3 * 60 * 1000;
   const SETTLE_MAX_MS = 24 * 3600 * 1000;
+  // A question held back for a folder that keeps changing is asked anyway once it has been held back this long in watched time
+  // (a sync program that touches a file every few minutes, another device that sends all day): an hour, and never less than
+  // six times the wait for a still folder. See "A FOLDER THAT ANOTHER PROGRAM FILLS".
+  const HOLD_MAX_MS = 60 * 60 * 1000;
+  const HOLD_MAX_FACTOR = 6;
   const CONFIRM_DELAY_MS = 10000; // a base missing from the folder is looked for again after this long, before anyone is asked
   const LATER_LIMIT = 3;          // checks in a row the database could not serve before the screen stops saying "Synced"
   const MAX_ROUNDS = 6;           // decisions inside one check (take up an own upload, look again, decide again)
@@ -1139,6 +1159,8 @@
       deviceName: cap(s.deviceName, 60), base: s.base, baseSeq, syncedRev, pending,
       lastSyncedAt: lastSyncedAt === null ? null : cap(lastSyncedAt, 40), keyName, owed, resetLeft,
       accountKey: textOrNull(s.accountKey, 200), accountName: textOrNull(s.accountName, 120),
+      // When a copy from another device last arrived (only a folder that another program fills writes it; see the engine).
+      ...(typeof s.lastReceivedAt === 'string' && s.lastReceivedAt ? { lastReceivedAt: cap(s.lastReceivedAt, 40) } : {}),
     };
   }
 
@@ -1200,6 +1222,9 @@
     'not-now': 'Nothing was replaced: something else was open or running on this device at that moment. Choose again when it has finished.',
     'cannot-save-now': 'Nothing was replaced: this device could not save its own changes just now. Try again in a moment.',
     'still-arriving': 'Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.',
+    'vault-reset': 'The cloud copy was reset from another device. Join it again on this device with the new passphrase.',
+    'bad-key-file': 'The key file in the cloud folder cannot be read.',
+    'bad-key-join': 'The key file in the cloud folder cannot be read, so this device cannot join. On a device where Device Sync is set up, use Reset Cloud Copy.',
     'no-copy-here': 'The cloud storage holds no synced copy. First check that this device is signed in to the same account as before: if it is not, click Reconnect and choose that account. If the synced copy really is gone, start it again from this device with Reset Cloud Copy, or join again from a device that still syncs.',
   };
   // A sign-in to another account than the one this device syncs through. Built from the two account names
@@ -1272,6 +1297,11 @@
     // In memory only (see "ONE FILE NEVER HOLDS UP THE REST" at the top of this section).
     const fileTrouble = new Map();
     let accountKeyNow = null;  // the signed-in account as accountKey() named it (null: not known)
+    // The keys of the vault this device left at its last reset or join, and what was learnt with them (see "COPIES OF A VAULT
+    // THIS DEVICE LEFT" below).
+    let retired = null;
+    const retiredCodes = new Map();      // storage key → the attachment's name in the folder under the retired keys
+    const retiredKeyFiles = new Set();   // key files (name and ref) already read for the retired vault
 
     /* A FOLDER THAT ANOTHER PROGRAM FILLS (an adapter with settleMs, see the contract above).
 
@@ -1287,12 +1317,23 @@
        the engine actually WATCHED counts: a gap of more than SETTLE_GAP_MS between two looks starts the wait again.
        Example: a copy arrives empty at 10:00, half at 10:01 and whole at 10:02: each look sees another size, so nothing is
        asked, and at 10:02 the copy opens and is received. A copy stuck half-way since 10:01 is asked about at 10:11.
+       "The same" includes each file's time: a file rewritten with the same size is still a file being written (a program
+       that sets the full size first and fills it in afterwards), so a change of time alone starts the wait again.
+       THE WAIT HAS AN END. A folder that never stays the same (a sync program that touches one file every few minutes, another
+       device that sends all day) would otherwise keep the question back for ever, and this device's own change unsent with it.
+       So once questions have been held back for holdMax of watched time without a break (an hour for the folder connection;
+       a check that held nothing back ends the count), the folder counts as settled: the question is asked, and it says that
+       files may still be arriving (`arriving` in what the conflict dialog is shown). Gaps in the watching do not count here
+       either. A key file that has stayed exactly as it is for settleMs and still does not open is damaged (see keyGivenUp).
        An adapter without settleMs is not affected by anything in this block. */
     const settleMs = Number.isFinite(adapter.settleMs) && adapter.settleMs > 0 ? Math.min(adapter.settleMs, SETTLE_MAX_MS) : 0;
+    const holdMax = settleMs ? Math.max(HOLD_MAX_MS, HOLD_MAX_FACTOR * settleMs) : 0;
     let still = null;          // { sig, since, lastLook }: the folder as last listed, and since when it has looked exactly so
+    let heldFor = null;        // { watched, last }: how long questions have been held back without a break, in watched time
     let holdTimer = null;      // the next look while a question waits for the folder to stay the same
     let holdingNow = false;    // this check held a question back (the screen says it is waiting for files)
     let holding = false;       // the last check did
+    const keyTrouble = new Map(); // a key file (its reference) that did not open → when this engine first saw it so
 
     // The adapter's own sentence for a code where it gives one, else the engine's.
     function say(code) {
@@ -1320,14 +1361,35 @@
       if (!still || still.sig !== sig || now - still.lastLook > SETTLE_GAP_MS || now < still.lastLook) still = { sig, since: now, lastLook: now };
       else still.lastLook = now;
     }
+    // Whether the folder has stayed exactly the same for settleMs of watching.
+    const stillLongEnough = () => !!still && clock() - still.since >= settleMs;
+    // Whether questions have been held back for holdMax of watched time (see THE WAIT HAS AN END).
+    const heldTooLong = () => !!heldFor && heldFor.watched >= holdMax;
     // Whether a question may be put to the person now: always for an ordinary cloud; for a folder another program fills, once
-    // the folder has stayed the same for settleMs.
-    const settled = () => !settleMs || (!!still && clock() - still.since >= settleMs);
+    // the folder has stayed the same for settleMs, or once questions have been held back for holdMax.
+    const settled = () => !settleMs || stillLongEnough() || heldTooLong();
+    // Whether a key file that does not open (by its reference: name, size and time) is damaged rather than still arriving:
+    // always for an ordinary cloud; for a folder, once the folder has settled, or once this very file has stayed exactly as it
+    // is, and unopenable, for settleMs since this engine first saw it so (the rest of the folder may keep changing meanwhile).
+    function keyGivenUp(ref) {
+      if (!settleMs || settled()) return true;
+      const k = String(ref);
+      const now = clock();
+      if (!keyTrouble.has(k) || keyTrouble.get(k) > now) keyTrouble.set(k, now);
+      if (keyTrouble.size > 50) keyTrouble.delete(keyTrouble.keys().next().value);
+      return now - keyTrouble.get(k) >= settleMs;
+    }
     // Holds a question back: nothing is asked, a question shown about another state of the folder is withdrawn (it is about a
     // folder that has changed since), a fault an earlier check reported is over (this check reached the folder), and the
-    // folder is looked at again within SETTLE_LOOK_MS.
+    // folder is looked at again within SETTLE_LOOK_MS. The time spent holding is counted (heldFor), in watched time only.
     function holdForFolder() {
       holdingNow = true;
+      const now = clock();
+      if (!heldFor || now < heldFor.last) heldFor = { watched: 0, last: now };
+      else {
+        if (now - heldFor.last <= SETTLE_GAP_MS) heldFor.watched += now - heldFor.last;
+        heldFor.last = now;
+      }
       if (phase === 'conflict') { question = null; setPhase('synced'); }
       else if (phase === 'error' || phase === 'offline' || phase === 'needs-sign-in') setPhase('synced');
       if (holdTimer !== null) timers.clear(holdTimer);
@@ -1419,6 +1481,10 @@
         files: filesNow(),
         // Only while a question waits for a folder that another program fills to stay the same (see above).
         ...(holding && settleMs ? { waiting: 'arriving' } : {}),
+        // A folder that another program fills: when this device last received a copy made on another device. A folder that
+        // nothing carries any more (a copy of the sync folder, chosen by mistake) looks "Synced" on both devices while nothing
+        // travels; this time is how a person notices (the card shows it).
+        ...(settleMs ? { lastReceivedAt: st && st.lastReceivedAt ? st.lastReceivedAt : null } : {}),
       };
     }
 
@@ -1663,7 +1729,7 @@
     }
 
     const errorOf = (e) => ({
-      code: e && e.code === 'wrong-account' ? 'wrong-account' : e && e.kind === 'auth' ? 'sign-in-needed' : e && e.kind === 'offline' ? 'offline' : e && e.kind === 'other' ? 'cloud-error'
+      code: e && e.code === 'wrong-account' ? 'wrong-account' : e && e.placeGone === true ? 'place-gone' : e && e.kind === 'auth' ? 'sign-in-needed' : e && e.kind === 'offline' ? 'offline' : e && e.kind === 'other' ? 'cloud-error'
         : isReadOnlyError(e) ? 'read-only' : e && e.dbSaveTimedOut === true ? 'save-timeout' : e && typeof e.code === 'string' ? e.code : 'failed',
       message: (e && typeof e.message === 'string' && e.message) || 'Sync could not finish.',
     });
@@ -1726,6 +1792,16 @@
         else { st = v; keys = usable; broken = false; }
       }
       loaded = true;
+      // The keys of the vault this device left (see "COPIES OF A VAULT THIS DEVICE LEFT"): only beside keys of another vault.
+      const wasRetired = retired;
+      retired = null;
+      if (keys) {
+        try {
+          const r = readKeys(await db.syncStore.get(RETIRED_KEYS_KEY));
+          if (r.vaultId !== keys.vaultId) retired = r;
+        } catch (_) { retired = null; }
+      }
+      if (!retired || !wasRetired || wasRetired.vaultId !== retired.vaultId) { retiredCodes.clear(); retiredKeyFiles.clear(); }
       // What was learnt about the folder belongs to one vault.
       if (keys && keys.vaultId !== cacheVault) { copies.clear(); codes.clear(); badFiles.clear(); forgetAllFiles(); question = null; cacheVault = keys.vaultId; }
       const wasBadState = phase === 'needs-rejoin' && problem && problem.code === 'bad-state';
@@ -1799,6 +1875,8 @@
         const kind = e && (e.kind === 'auth' || e.kind === 'offline') ? e.kind : 'other';
         const err = syncError('cloud-' + kind, cap(e && typeof e.message === 'string' ? e.message : '', 300) || 'The cloud storage did not answer as expected.');
         err.kind = kind;
+        // The place this device syncs through cannot be found (see "a place gone for good" in the contract).
+        if (kind === 'auth' && e.placeGone === true) err.placeGone = true;
         if (kind === 'auth') signedIn = false;
         throw err;
       }
@@ -1813,8 +1891,11 @@
     // this device remembers the one it set up or joined with, any other account is refused HERE, before a
     // single file of it is listed: the device is signed out again, nothing it holds is touched, and the
     // screen says which account to sign in with. When either is not known, nothing is compared.
-    async function signIn(interactive, choose) {
-      await cloud('signIn', choose ? { interactive: !!interactive, choose: true } : { interactive: !!interactive });
+    //
+    // `verify` (Reconnect): a place the person chose again in the adapter's window is checked before it is used (checkPlace).
+    async function signIn(interactive, choose, verify) {
+      const r = await cloud('signIn', choose ? { interactive: !!interactive, choose: true } : { interactive: !!interactive });
+      const picked = !!(r && r.picked === true);
       signedIn = true;
       try { const a = await adapter.account(); account = typeof a === 'string' ? cap(a, 120) : null; } catch (_) { account = null; }
       accountKeyNow = await readAccountKey();
@@ -1827,6 +1908,49 @@
         e.kind = 'auth';
         throw e;
       }
+      if (picked && verify && st && st.enabled && keys) await checkPlace();
+    }
+
+    // The adapter's keepPlace / dropPlace (see "a place chosen again by a device that syncs"): nothing for an adapter without them.
+    async function keepPlace() {
+      if (typeof adapter.keepPlace === 'function') { try { await adapter.keepPlace(); } catch (_) { /* remembered only in this tab */ } }
+    }
+    async function dropPlace() {
+      if (typeof adapter.dropPlace === 'function') { try { await adapter.dropPlace(); } catch (_) { /* nothing was remembered */ } }
+      try { const a = await adapter.account(); account = typeof a === 'string' ? cap(a, 120) : null; } catch (_) { account = null; }
+    }
+
+    /* checkPlace: a device that syncs chose its place again (Reconnect, when the folder it remembers could not be found). Before
+       anything is written there or read from there, the place must hold THIS device's synced copy: its key file in force must
+       name this device's vault. Then the place is kept and remembered (the folder in its new place). Otherwise it is dropped,
+       the place remembered stays remembered, and the person is told, in the same words as for another account:
+         • no key file, or a key file of another vault (another folder, an empty one, another facility's): "a different one";
+         • a key file that cannot be read yet: its files may still be arriving (wait, then Reconnect again).
+       WHAT THIS CANNOT TELL: a COPY of the sync folder (made by hand, a backup) holds this device's synced copy too, and is
+       accepted like the moved folder, which it is byte for byte; the two differ only in that the person's file-sync program
+       carries one and not the other. The card shows when a copy from another device last arrived (lastReceivedAt), so a folder
+       nothing reaches any more can be noticed. */
+    async function checkPlace() {
+      let ok = false; let arriving = false;
+      try {
+        const folder = folderView(await cloud('list', ''));
+        const inForce = currentKey(folder.names());
+        if (inForce) {
+          let raw = null;
+          try { raw = await cloud('get', folder.refs(inForce)[0]); }
+          catch (e) { if (!e || e.kind !== 'other') throw e; arriving = true; }
+          if (raw !== null) {
+            try { ok = readKeyFile(textOf(raw)).vaultId === st.vaultId; } catch (_) { arriving = true; }
+          }
+        }
+      } catch (e) { await dropPlace(); throw e; }
+      if (ok) { await keepPlace(); return; }
+      const other = account;
+      await dropPlace();
+      signedIn = false;
+      const e = arriving ? syncError('still-arriving', say('still-arriving')) : syncError('wrong-account', sayWrongAccount(st.accountName || account, other));
+      e.kind = 'auth';
+      throw e;
     }
     // The signed-in account's key, or null when the adapter cannot name it (or does not offer to).
     async function readAccountKey() {
@@ -1856,9 +1980,12 @@
     //                            The same vault id: the passphrase was changed elsewhere; the keys
     //                            this device holds still open everything, so only the name is noted.
     // Returns false when the check must stop here.
+    //   a key file that does not open → in a folder that another program fills, waited for while it may still be arriving;
+    //                            once it is given up on (keyGivenUp) it is damaged, and the screen says how to get out of it
+    //                            (Reset Cloud Copy, which removes it).
     async function checkKey(folder) {
       const inForce = currentKey(folder.names());
-      const reset = 'The cloud copy was reset from another device. Join it again on this device with the new passphrase.';
+      const reset = say('vault-reset');
       if (!inForce) {
         // A folder that another program fills may lack the key file only for a moment (its files are being brought back,
         // removed and written again): nothing is said until the folder has stayed the same (see "A FOLDER THAT ...").
@@ -1869,17 +1996,18 @@
       if (inForce === st.keyName) { await noteAccount(); return true; }
       if (inForce === foreignKey) { needRejoin('vault-reset', reset); return false; }
       // A key file that is still arriving (cut short, or not readable while it is written) is waited for in the same way.
+      const ref = folder.refs(inForce)[0];
       let raw;
-      try { raw = await cloud('get', folder.refs(inForce)[0]); }
+      try { raw = await cloud('get', ref); }
       catch (e) {
-        if (settleMs && e && e.kind === 'other' && !settled()) { holdForFolder(); return false; }
+        if (settleMs && e && e.kind === 'other' && !keyGivenUp(ref)) { holdForFolder(); return false; }
         throw e;
       }
       let vaultId;
       try { vaultId = readKeyFile(textOf(raw)).vaultId; }
       catch (_) {
-        if (!settled()) { holdForFolder(); return false; }
-        throw syncError('bad-key-file', 'The key file in the cloud folder cannot be read.');
+        if (!keyGivenUp(ref)) { holdForFolder(); return false; }
+        throw syncError('bad-key-file', say('bad-key-file'));
       }
       if (vaultId !== st.vaultId) {
         foreignKey = inForce;
@@ -2125,8 +2253,13 @@
       try {
         if (!signedIn) await signIn(false);
         const folder = await listFolder();
+        // A reset of this device's own that could not remove every old file finishes first: the old files are this device's
+        // to remove whatever the folder holds now, and one of them (a damaged key file ranked above the new one, say) could
+        // otherwise stand in the way of the key check below for ever.
+        if (st.resetLeft) await finishReset(folder);
         if (await checkKey(folder)) {
           await finishReset(folder);
+          await sweepRetired(folder);
           const ctx = { sentFiles: new Set() };
           const now = await keepAttachments(folder, ctx);
           if (now) await rounds(now, ctx);
@@ -2134,9 +2267,9 @@
       } catch (e) { fail(e); }
       finally {
         // Whether this check held a question back for a folder that is still changing (the screen says so); a wait it did
-        // not need any more is dropped.
+        // not need any more is dropped, and so is the count of how long questions were held back (THE WAIT HAS AN END).
         holding = holdingNow;
-        if (!holdingNow) clearHold();
+        if (!holdingNow) { clearHold(); heldFor = null; }
         // The database served this whole check: a "cannot save" warning from earlier checks no
         // longer holds.
         if (!laterThisCheck) {
@@ -2207,10 +2340,16 @@
     }
 
     async function decideAndAct(folder, ctx) {
-      if (!(await checkPending(folder))) return 'again';
+      const pend = await checkPending(folder);
+      if (pend === 'removed') return 'again';
+      // This device's own upload is listed with a size that cannot be read right now: decide nothing, look again shortly.
+      if (pend === 'unknown') { holdForFolder(); return null; }
       trimCopies(folder);
       const { d, local } = decideNow(folder);
       if (!d) { needRejoin('bad-state', SAYS['bad-state']); return null; }
+      // A newest copy that belongs to a vault this device has left is removed and never asked about (see "COPIES OF A VAULT
+      // THIS DEVICE LEFT"); then decide again without it.
+      if (retired && (d.action === 'pull' || d.action === 'conflict') && (await dropRetiredTips(folder, d.action === 'pull' ? [d.tip] : d.tips))) return 'again';
 
       switch (d.action) {
         case 'idle':
@@ -2259,16 +2398,20 @@
     // leave this device saying "Synced" while its change is readable nowhere else. A copy of its own
     // at another size (or one noted before sizes were written down) is removed, which is safe because
     // only this device made it, and the change, still not sent, goes up again under a new name.
-    // Returns false when it removed one (decide again).
+    // A size the listing could not read (null: another program holds the file for a moment, an antivirus scan, the sync program
+    // uploading it) is UNKNOWN, never "another size": the copy is neither removed nor taken up, and the folder is looked at again.
+    // (Removing it would delete this device's whole copy, which another device may already have received and built on.)
+    // Returns 'ok', 'removed' (decide again) or 'unknown' (decide nothing now).
     async function checkPending(folder) {
       const p = st.pending;
-      if (!p || p.id === st.base || !folder.has(p.name)) return true;
+      if (!p || p.id === st.base || !folder.has(p.name)) return 'ok';
       const sizes = folder.sizes(p.name);
-      if (p.size !== null && sizes.length > 0 && sizes.every((n) => n === p.size)) return true;
+      if (sizes.some((n) => n === null)) return 'unknown';
+      if (p.size !== null && sizes.length > 0 && sizes.every((n) => n === p.size)) return 'ok';
       checkpoint();
       await removeName(folder, p.name);
       await saveState({ ...st, pending: null });
-      return false;
+      return 'removed';
     }
 
     // This device's own upload that it never heard back about is in the folder, whole (see
@@ -2437,6 +2580,72 @@
       }
     }
 
+    /* ---------------------------------------------------------------- copies of a vault this device left
+
+       COPIES OF A VAULT THIS DEVICE LEFT. After a reset (a new vault from this device) or a join (this device takes up the vault
+       in force), files of the vault this device synced with before can still arrive: another device that had not yet seen the
+       new key file went on sending into the old vault, and its sync program brings those copies and attachments later, after
+       the reset removed everything that was there. They do not open with the vault's keys, so on their own they look exactly
+       like damaged copies of this vault, and after the settle wait the person would be asked about "a copy that cannot be used"
+       for each, while its attachments stayed in the folder for ever.
+       So the keys of the vault this device left are kept on the device (RETIRED_KEYS_KEY: usable, not readable, like the keys in
+       use; one vault back; forgotten when sync is turned off). A file is removed as belonging to that vault only when it is
+       POSITIVELY recognised as such, never because it does not open:
+         • a newest copy that does not open with this vault's keys and DOES open with the retired keys (dropRetiredTips);
+         • an attachment whose name is the retired keys' code for a file this device's database refers to or holds (sweepRetired);
+         • a key file, not the one in force, whose vault id is the retired vault's (sweepRetired).
+       Only after the key file in force has been checked to be this device's vault (the cycle reaches these only then), so the
+       vault in force is never the one being cleaned away. A damaged copy of this vault opens with neither and is asked about as
+       before. Copies of an old vault this device never had the keys of (a device that joined later) cannot be recognised; the
+       devices that had those keys remove them. Removals are best effort: one that fails is tried at a later check. */
+
+    // Removes the newest copies (by name) that belong to the retired vault. True when it removed (or set aside) one.
+    async function dropRetiredTips(folder, tipNames) {
+      let dropped = false;
+      for (const name of tipNames) {
+        const t = parseSnap(name);
+        if (!t || t.id === st.base || (st.pending && t.id === st.pending.id) || !folder.has(name)) continue;
+        const sizes = folder.sizes(name);
+        if (!sizes.length || sizes.some((n) => n === null || n === 0)) continue;
+        const c = await openCopy(folder, name);
+        if (!c.oldVault) continue;
+        checkpoint();
+        try { await removeName(folder, name); } catch (e) { if (e === CANCELLED) throw e; folder.drop(name); }
+        copies.delete(name);
+        dropped = true;
+      }
+      return dropped;
+    }
+
+    // Removes the attachments and key files of the retired vault that this device can recognise (see above).
+    async function sweepRetired(folder) {
+      if (!retired) return;
+      try {
+        const inForce = currentKey(folder.names());
+        for (const name of folder.names()) {
+          if (!parseKey(name) || name === inForce) continue;
+          const ref = folder.refs(name)[0];
+          const seen = name + '\u0000' + String(ref);
+          if (retiredKeyFiles.has(seen)) continue;
+          retiredKeyFiles.add(seen);
+          let id = null;
+          try { id = readKeyFile(textOf(await cloud('get', ref))).vaultId; } catch (e) { if (e === CANCELLED) throw e; id = null; }
+          if (id === retired.vaultId) { checkpoint(); await removeName(folder, name); }
+        }
+        let storageKeys;
+        try { storageKeys = new Set(referencedNow().concat(await db.listUploadNames())); } catch (_) { return; }
+        for (const storageKey of storageKeys) {
+          if (typeof storageKey !== 'string' || !storageKey) continue;
+          if (!retiredCodes.has(storageKey)) retiredCodes.set(storageKey, file(await fileCode(retired, storageKey)));
+          const name = retiredCodes.get(storageKey);
+          if (folder.has(name)) { checkpoint(); await removeName(folder, name); }
+        }
+      } catch (e) {
+        // Cleaning up is never a reason for a check to fail: what could not be removed now is tried again later.
+        if (e === CANCELLED) throw e;
+      }
+    }
+
     /* ---------------------------------------------------------------- receive */
 
     // Downloads one copy and opens it, once: what is learnt is kept by name (what a name in the
@@ -2465,8 +2674,16 @@
       fileFinished(f, byteLength(raw));
       const c = { tip: name, id: s.id, seq: s.seq, header: null, bytes: null, needsAppUpdate: false, unreadable: false, summary: null, empty: null, addUploads: new Map() };
       if (raw === null) { c.unreadable = true; copies.set(name, c); return c; }
+      let opened = null;
+      try { opened = await open(keys, name, raw); } catch (_) { opened = null; }
+      if (!opened) {
+        c.unreadable = true;
+        // One that opens with the keys of the vault this device left belongs to that vault: not damaged, just not this vault's.
+        if (retired) { try { await open(retired, name, raw); c.oldVault = true; } catch (_) { /* damaged, or of no vault known here */ } }
+        copies.set(name, c);
+        return c;
+      }
       try {
-        const opened = await open(keys, name, raw);
         const header = readSnapHeader(opened.header);
         if (!header) c.unreadable = true;
         else {
@@ -2535,7 +2752,9 @@
       const wanted = new Set(c.header.uploads);
       const addUploads = new Map();
       for (const [k, v] of c.addUploads) if (wanted.has(k) && !here.has(k)) addUploads.set(k, v);
-      const stateFor = (rev) => ({ ...st, base: c.id, baseSeq: c.seq, syncedRev: rev, pending: null, owed, lastSyncedAt: nowIso() });
+      // A folder that another program fills: when a copy made on another device last arrived (see status().lastReceivedAt).
+      const fromOther = settleMs && c.header && c.header.device && c.header.device.id !== st.deviceId ? { lastReceivedAt: nowIso() } : {};
+      const stateFor = (rev) => ({ ...st, base: c.id, baseSeq: c.seq, syncedRev: rev, pending: null, owed, lastSyncedAt: nowIso(), ...fromOther });
       const told = { deviceName: c.header.device.name, at: c.header.at };
       let next = null; let swapped = false; let reverted = false;
       const opts = {
@@ -2773,6 +2992,9 @@
       const usable = (x) => !x.unreadable && !x.needsAppUpdate;
       const mineNull = d.reason !== 'would-empty' && others.some((x) => !x.unreadable) && holdsNothingNew(folder, d);
       const info = { reason: d.reason, mine: mineNull ? null : mineNow(), others, theirs: others[0] || null, canUseTheirs: !!others[0] && usable(others[0]) };
+      // Asked because the wait for a folder that keeps changing came to its end, not because the folder stayed the same: the
+      // dialog says that files may still be arriving (THE WAIT HAS AN END).
+      if (settleMs && !stillLongEnough()) info.arriving = true;
       question = { sig, tips: d.tips.slice(), info, copies: new Map(found.map((c) => [c.id, c])) };
       setPhase('conflict');
     }
@@ -2848,8 +3070,11 @@
 
     // Stores the keys and a fresh state: sync is on, and this device has no base yet. `resetLeft`
     // is the list of old files a reset still has to remove (null otherwise).
+    // The keys this device held until now, when they are another vault's, are kept as the retired keys (see "COPIES OF A VAULT
+    // THIS DEVICE LEFT"). A place chosen again in the adapter's window (Join Again into a moved folder) is remembered from now on.
     async function adoptVault(vaultKeys, keyName, deviceName, resetLeft) {
       checkpoint();
+      const leaving = keys && keys.vaultId !== vaultKeys.vaultId ? keys : null;
       const next = {
         v: STATE_VERSION, enabled: true, adapterId: adapter.id, vaultId: vaultKeys.vaultId, deviceId: makeId(), deviceName: cleanName(deviceName),
         base: null, baseSeq: null, syncedRev: null, pending: null, lastSyncedAt: null, keyName, owed: null,
@@ -2859,8 +3084,17 @@
       };
       await db.syncStore.set(KEYS_KEY, vaultKeys);
       checkpoint();
+      if (leaving) {
+        try { await db.syncStore.set(RETIRED_KEYS_KEY, leaving); retired = leaving; }
+        catch (_) { retired = null; }
+        retiredCodes.clear(); retiredKeyFiles.clear();
+      } else if (retired && retired.vaultId === vaultKeys.vaultId) {
+        retired = null;
+        try { await db.syncStore.del(RETIRED_KEYS_KEY); } catch (_) { /* read again and ignored at the next load */ }
+      }
       await db.syncStore.set(STATE_KEY, next);
       st = next; keys = vaultKeys; broken = false; loaded = true;
+      await keepPlace();
       forgetDownloads();
       codes.clear(); badFiles.clear(); forgetAllFiles(); cacheVault = vaultKeys.vaultId;
       foreignKey = null;
@@ -2875,7 +3109,11 @@
         // A device that does not sync yet is choosing where to sync: an adapter that remembers a place offers the choice again.
         await signIn(true, !enabledNow());
         const folder = await listFolder();
-        return { ok: true, vaultExists: !!currentKey(folder.names()), account };
+        const vaultExists = !!currentKey(folder.names());
+        // A device that syncs (Join Again) chose a place again that holds no synced copy: nothing will be joined there, so the
+        // place remembered stays the one in use. One that holds a synced copy is remembered once the person has joined it.
+        if (!vaultExists && enabledNow()) await dropPlace();
+        return { ok: true, vaultExists, account };
       });
     }
 
@@ -2893,6 +3131,9 @@
         let folder = await listFolder();
         if (currentKey(folder.names())) return refuse('vault-exists', SAYS['vault-exists']);
         if (folder.names().some((n) => parseSnap(n))) return refuse('folder-not-empty', say('folder-not-empty'));
+        // A folder that another program fills and that holds ANY file of a synced copy (an attachment, say) is another device's
+        // synced copy on its way: it is joined (or reset on purpose), never set up into, which would start a second history.
+        if (settleMs && folder.names().some((n) => parseFile(n))) return refuse('folder-not-empty', say('folder-not-empty'));
         const vault = await createVault(o.passphrase, { iterations });
         const keyName = key(1, makeId());
         checkpoint();
@@ -2926,16 +3167,20 @@
         if (!inForce) return refuse('no-vault', SAYS['no-vault']);
         // In a folder that another program fills, a key file that cannot be read or is cut short is most likely still
         // arriving: the person is told to wait, not that it is not a key file. (A wrong passphrase is still said so.)
+        // One that stays exactly as it is and still cannot be read for the settle wait is damaged (keyGivenUp), and saying "still
+        // arriving" for ever would leave the person waiting for nothing: it is said to be damaged, with the way out.
+        const ref = folder.refs(inForce)[0];
+        const notYet = () => (keyGivenUp(ref) ? refuse('bad-key-file', say('bad-key-join')) : refuse('still-arriving', say('still-arriving')));
         let raw;
-        try { raw = await cloud('get', folder.refs(inForce)[0]); }
+        try { raw = await cloud('get', ref); }
         catch (e) {
-          if (settleMs && e && e.kind === 'other') return refuse('still-arriving', say('still-arriving'));
+          if (settleMs && e && e.kind === 'other') return notYet();
           throw e;
         }
         let vaultKeys;
         try { vaultKeys = await openVault(textOf(raw), o.passphrase); }
         catch (e) {
-          if (settleMs && e && e.code === 'bad-format') return refuse('still-arriving', say('still-arriving'));
+          if (settleMs && e && e.code === 'bad-format') return notYet();
           throw e;
         }
         await adoptVault(vaultKeys, inForce, o.deviceName, null);
@@ -2957,6 +3202,7 @@
         try {
           await db.syncStore.del(STATE_KEY);
           await db.syncStore.del(KEYS_KEY);
+          await db.syncStore.del(RETIRED_KEYS_KEY);
         } catch (e) {
           stopping--;
           abortTransfers(true);
@@ -2967,7 +3213,8 @@
         forgetDownloads();
         codes.clear(); badFiles.clear(); forgetAllFiles(); cacheVault = null;
         foreignKey = null;
-        clearHold(); still = null; holding = false;
+        retired = null; retiredCodes.clear(); retiredKeyFiles.clear(); keyTrouble.clear();
+        clearHold(); still = null; holding = false; heldFor = null;
         setPhase('off');
         try { await adapter.signOut(); } catch (_) { /* signing out is a courtesy */ }
         signedIn = false; account = null;
@@ -2978,9 +3225,10 @@
       });
     }
 
+    // A place the person chooses again here (the one remembered cannot be found) is checked before it is used (checkPlace).
     function reconnect() {
       return action(async () => {
-        await signIn(true);
+        await signIn(true, false, true);
         await cycleOnce();
         return { ok: phase !== 'needs-sign-in', state: phase };
       });
@@ -3047,7 +3295,7 @@
         if (!(await checkKey(folder))) return problem ? refuse(problem.code, problem.message) : refuse('still-arriving', say('still-arriving'));
         await finishReset(folder);
         const ctx = { sentFiles: new Set() };
-        const d = (await checkPending(folder)) ? decideNow(folder).d : null;
+        const d = (await checkPending(folder)) === 'ok' ? decideNow(folder).d : null;
         if (!d || d.action !== 'conflict' || conflictSig(d) !== shown.sig) {
           const now = await keepAttachments(folder, ctx);
           if (now) await rounds(now, ctx);
@@ -3144,6 +3392,9 @@
         const all = folder.names();
         let top = 0;
         for (const n of all) { const k = parseKey(n); if (k && k.n > top) top = k.n; }
+        // A key file at the highest number there is leaves no number above it. Key files that are not key files at all (damaged,
+        // or a file planted under such a name) are not counted, so the reset can go past them; they are removed with the rest.
+        if (top >= MAX_KEY_N) top = await topReadableKey(folder);
         if (top >= MAX_KEY_N) return refuse('too-many-keys', 'This cloud folder cannot be reset again from the app. Empty the folder in the cloud storage itself, then set up sync.');
         const vault = await createVault(o.passphrase, { iterations });
         const keyName = key(top + 1, makeId());
@@ -3162,6 +3413,19 @@
         await cycleOnce();
         return { ok: true, state: phase };
       });
+    }
+
+    // The highest number among the key files that read as key files (each is read; one that cannot be fetched or read counts
+    // as damaged). Only asked when the numbers alone leave no room for a reset.
+    async function topReadableKey(folder) {
+      let top = 0;
+      for (const n of folder.names()) {
+        const k = parseKey(n);
+        if (!k || k.n <= top) continue;
+        try { readKeyFile(textOf(await cloud('get', folder.refs(n)[0]))); top = k.n; }
+        catch (e) { if (e === CANCELLED || (e && (e.kind === 'auth' || e.kind === 'offline'))) throw e; }
+      }
+      return top;
     }
 
     /* ---------------------------------------------------------------- when it runs */

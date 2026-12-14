@@ -40,11 +40,11 @@ function world() {
   let t = Date.UTC(2026, 11, 14, 8, 0, 0);
   const w = { now: () => t, advance: (ms) => { t += ms; }, devices: [] };
   w.device = (name, { records = [] } = {}) => {
-    const disk = createDisk(name + ' Sync');
+    const disk = createDisk(name + ' Sync', { now: w.now });
     const fake = createFakeDb({ records });
     const db = fake.open();
     const store = memoryStore();
-    const adapter = F.createAdapter({ store, pick: async () => disk.handle(), available: () => true });
+    const adapter = F.createAdapter({ store, pick: async () => disk.handle(), available: () => true, now: w.now });
     const timers = manualTimers();
     const engine = Sync.createEngine({ db, adapter, appVersion: '1.20.0', now: w.now, gate: () => true, timers, iterations: FAST });
     const d = { name, disk, store, fake, db, adapter, timers, engine, states: [], conflicts: 0, errors: [] };
@@ -115,14 +115,17 @@ describe('everyday use through a folder', () => {
     assert.deepEqual(a.errors.concat(b.errors), []);
   });
 
-  test('the connection says which folder: the card names it, and both devices know the same folder by its marker', async () => {
+  test('the connection says which folder: the card names it; no file names the folder, and no id of one is remembered', async () => {
     const { a, b } = await pcAndTablet();
     assert.equal(a.status().account, 'PC Sync');
     assert.equal(b.status().account, 'Tablet Sync');
-    assert.deepEqual(a.disk.read('cft-folder.json'), b.disk.read('cft-folder.json'), 'the marker travelled with the files');
+    // Changed deliberately (review 3): the folder's identity is the synced copy it holds (the vault of its key file in force),
+    // checked when a folder is chosen again; a marker file of its own raced the key file and locked devices out.
+    assert.equal(a.disk.read('cft-folder.json'), null, 'no marker file is written');
     const stateA = await a.fake.state(); const stateB = await b.fake.state();
-    assert.match(stateA.accountKey, /^folder:[0-9a-f]{32}$/);
-    assert.equal(stateA.accountKey, stateB.accountKey);
+    assert.equal(stateA.accountKey, null);
+    assert.equal(stateB.accountKey, null);
+    assert.equal(stateA.vaultId, stateB.vaultId, 'what both know the folder by: the synced copy in it');
   });
 });
 

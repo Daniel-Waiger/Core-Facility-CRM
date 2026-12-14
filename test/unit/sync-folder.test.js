@@ -83,7 +83,8 @@ describe('loading the file', () => {
     assert.equal(a.label, 'A Folder on This Device');
     assert.equal(a.noun, 'the sync folder');
     assert.equal(a.settleMs, 10 * 60 * 1000);
-    for (const f of ['signIn', 'signOut', 'account', 'accountKey', 'list', 'get', 'put', 'remove', 'unavailable']) assert.equal(typeof a[f], 'function', f);
+    for (const f of ['signIn', 'signOut', 'keepPlace', 'dropPlace', 'account', 'list', 'get', 'put', 'remove', 'unavailable']) assert.equal(typeof a[f], 'function', f);
+    assert.equal(a.accountKey, undefined, 'no id of its own names a folder: the folder is the one the browser remembers, and one chosen again is checked by what it holds');
     assert.deepEqual(touched, [], 'nothing used at load');
     assert.deepEqual(Object.keys(w).sort(), ['DB', 'Sync', 'XMLHttpRequest', 'document', 'fetch', 'indexedDB', 'localStorage', 'showDirectoryPicker'], 'nothing attached to window');
   });
@@ -128,7 +129,7 @@ describe('choosing the folder and the browser\'s permission', () => {
   test('without a click nothing is opened or asked: no folder chosen, or a folder the browser no longer allows, is "Reconnect"', async () => {
     const { adapter, disk, store, opened } = setup();
     assert.equal(await kindOf(adapter.signIn({ interactive: false })), 'auth:no-folder');
-    await adapter.signIn({ interactive: true });
+    await adapter.signIn({ interactive: true, choose: true });
     assert.equal(opened.length, 1);
     disk.permission = 'prompt';   // the browser was closed and opened again
     const asked = disk.requests;
@@ -142,12 +143,12 @@ describe('choosing the folder and the browser\'s permission', () => {
 
   test('a click opens the folder window once; later a click only asks permission again on the folder remembered', async () => {
     const { adapter, disk, store, opened } = setup();
-    await adapter.signIn({ interactive: true });
+    assert.deepEqual(await adapter.signIn({ interactive: true, choose: true }), { picked: true });
     assert.deepEqual(opened, [{ mode: 'readwrite', id: 'cft-sync-folder' }]);
     assert.equal(store.m.get('sync:folder').handle.name, 'Facility Sync');
     assert.equal(await adapter.account(), 'Facility Sync');
     disk.permission = 'prompt';
-    await adapter.signIn({ interactive: true });   // Reconnect
+    assert.deepEqual(await adapter.signIn({ interactive: true }), { picked: false });   // Reconnect
     assert.equal(opened.length, 1, 'no folder window: the remembered folder is asked about');
     assert.equal(disk.permission, 'granted');
     // Setting up a device that does not sync yet chooses again.
@@ -166,7 +167,7 @@ describe('choosing the folder and the browser\'s permission', () => {
     assert.equal(s2.store.m.has('sync:folder'), false, 'a folder that cannot be changed is not remembered');
     // A remembered folder whose permission is refused at Reconnect.
     const s3 = setup();
-    await s3.adapter.signIn({ interactive: true });
+    await s3.adapter.signIn({ interactive: true, choose: true });
     s3.disk.permission = 'prompt'; s3.disk.grant = 'denied';
     assert.equal(await kindOf(s3.adapter.signIn({ interactive: true })), 'auth:denied');
   });
@@ -181,7 +182,7 @@ describe('choosing the folder and the browser\'s permission', () => {
     const first = createDisk('Facility Sync');
     const other = createDisk('Moved Here');
     const { adapter, opened } = setup({ picks: [first, other] });
-    await adapter.signIn({ interactive: true });
+    await adapter.signIn({ interactive: true, choose: true });
     first.gone = true;
     assert.equal(await kindOf(adapter.signIn({ interactive: false })), 'ok', 'without a click the folder is not looked at: the listing says it is gone');
     assert.equal(await kindOf(adapter.list('')), 'offline:gone');
@@ -205,7 +206,7 @@ describe('choosing the folder and the browser\'s permission', () => {
 describe('listing, reading, writing and removing', () => {
   async function ready(opts) {
     const s = setup(opts);
-    await s.adapter.signIn({ interactive: true });
+    await s.adapter.signIn({ interactive: true, choose: true });
     return s;
   }
 
@@ -339,81 +340,131 @@ describe('listing, reading, writing and removing', () => {
   });
 });
 
-describe('which folder this is: the marker file', () => {
-  test('choosing an empty folder writes nothing; the marker is written with the first key file (set-up), before it, with a random id that stays', async () => {
+describe('which folder this is: the folder the browser remembers, and one chosen again is held until it is checked', () => {
+  test('no file of the app\'s names the folder: setting up, writing the first key file and every other write leave no marker', async () => {
     const { adapter, disk } = setup();
-    await adapter.signIn({ interactive: true });
-    assert.equal(await adapter.accountKey(), 'folder:unmarked', 'an empty folder just picked in the window: a name no device stores, so a device that syncs refuses it');
-    assert.deepEqual(disk.names(), [], 'choosing a folder writes nothing into it: on a device whose folder has not yet received the other device\'s files, a marker of its own would clash with the one on its way');
+    await adapter.signIn({ interactive: true, choose: true });
+    assert.deepEqual(disk.names(), [], 'choosing a folder writes nothing into it');
+    await adapter.put(KEY, bytes(40));
     await adapter.put(snap(1), bytes(5));
-    assert.equal(disk.sizeOf('cft-folder.json'), null, 'not with a copy');
-    disk.remove(snap(1));
-    await adapter.put(KEY, bytes(40));
-    const k = await adapter.accountKey();
-    assert.match(k, /^folder:[0-9a-f]{32}$/);
-    assert.equal(await adapter.accountKey(), k);
-    assert.equal(F.readMarkerText(new TextDecoder().decode(disk.read('cft-folder.json'))), k.slice(7));
-    assert.deepEqual((await adapter.list('')).map((e) => e.name), [KEY], 'the marker is not one of the sync files');
+    assert.deepEqual(disk.names(), [KEY, snap(1)].sort(), 'only the sync files themselves: no cft-folder.json, no other file');
   });
 
-  test('the folder this device remembers, found empty without the window, is unknown (never "a different folder")', async () => {
-    const { adapter, disk } = setup();
+  test('a folder a device that syncs chooses again is HELD: used now, remembered only at keepPlace', async () => {
+    const first = createDisk('Facility Sync');
+    const moved = createDisk('Facility Sync (moved)');
+    const { adapter, store, opened } = setup({ picks: [first, moved] });
+    await adapter.signIn({ interactive: true, choose: true });
+    assert.equal(store.m.get('sync:folder').handle.disk, first);
+    first.gone = true;
+    assert.deepEqual(await adapter.signIn({ interactive: true }), { picked: true }, 'the remembered folder is gone: the window opened');
+    assert.equal(opened.length, 2);
+    assert.equal(await adapter.account(), 'Facility Sync (moved)', 'in use for this sign-in');
+    assert.equal(store.m.get('sync:folder').handle.disk, first, 'not remembered yet');
+    await adapter.keepPlace();
+    assert.equal(store.m.get('sync:folder').handle.disk, moved, 'remembered once the engine has checked it');
+    await adapter.keepPlace();
+    assert.equal(store.m.get('sync:folder').handle.disk, moved, 'a second keepPlace changes nothing');
+  });
+
+  test('RULE (item 16): a folder refused after it was chosen again never makes the device forget the folder it remembers', async () => {
+    const right = createDisk('Facility Sync');
+    const wrong = createDisk('Some Other Folder');
+    const { adapter, store } = setup({ picks: [right, wrong, wrong] });
+    await adapter.signIn({ interactive: true, choose: true });
+    right.gone = true;
     await adapter.signIn({ interactive: true });
-    await adapter.put(KEY, bytes(40));
-    const k = await adapter.accountKey();
-    for (const n of disk.names()) disk.remove(n);
-    await adapter.signIn({ interactive: false });
-    assert.equal(await adapter.accountKey(), null);
-    disk.permission = 'prompt';
-    await adapter.signIn({ interactive: true });   // Reconnect: the remembered folder, no window
-    assert.equal(await adapter.accountKey(), null);
-    assert.deepEqual(disk.names(), [], 'nothing written');
-    assert.ok(k);
-  });
-
-  test('a key file written into a folder that already holds sync files (a passphrase change, a reset) never writes a marker', async () => {
-    const { adapter, disk } = setup();
-    disk.write(snap(1), bytes(5));
+    assert.equal(await adapter.account(), 'Some Other Folder');
+    await adapter.dropPlace();
+    assert.equal(store.m.get('sync:folder').handle.disk, right, 'the right folder is still remembered');
+    assert.equal(await adapter.account(), 'Facility Sync', 'and in use again');
+    right.gone = false;
+    assert.equal(await kindOf(adapter.signIn({ interactive: false })), 'ok', 'the next check reaches it without a click');
+    assert.deepEqual(wrong.names(), [], 'nothing was written to the other folder');
+    // A reload before the engine answered: the held folder is simply not remembered.
+    right.gone = true;
     await adapter.signIn({ interactive: true });
-    await adapter.put(Sync.names.key(2, 'secondky'), bytes(40));
-    assert.equal(disk.sizeOf('cft-folder.json'), null);
-    assert.equal(await adapter.accountKey(), null);
+    const again = F.createAdapter({ store, pick: async () => { throw new Error('no window'); } });
+    await again.signIn({ interactive: false });
+    assert.equal(await again.account(), 'Facility Sync');
   });
 
-  test('two devices on one shared folder read the same id; another folder has another', async () => {
-    const shared = createDisk('Shared');
-    const a = setup({ disk: shared }); const b = setup({ disk: shared });
-    await a.adapter.signIn({ interactive: true }); await b.adapter.signIn({ interactive: true });
-    await a.adapter.put(KEY, bytes(40));
-    assert.ok(await a.adapter.accountKey());
-    assert.equal(await a.adapter.accountKey(), await b.adapter.accountKey());
-    const c = setup({ disk: createDisk('Shared') });
-    await c.adapter.signIn({ interactive: true });
-    await c.adapter.put(KEY, bytes(40));
-    assert.notEqual(await c.adapter.accountKey(), await a.adapter.accountKey(), 'the same name, another folder');
+  test('the very folder remembered, chosen again in the window (the browser says it is the same entry), is not held', async () => {
+    const disk = createDisk('Facility Sync');
+    const { adapter, store } = setup({ picks: [disk, disk] });
+    await adapter.signIn({ interactive: true, choose: true });
+    // The remembered handle cannot reach the folder (as after a drive letter changed and back), and the window gives the folder.
+    const real = store.m.get('sync:folder').handle;
+    real.requestPermission = async () => { throw err('NotFoundError'); };
+    const r = await adapter.signIn({ interactive: true });
+    assert.deepEqual(r, { picked: false }, 'the same entry is the folder remembered, not a new choice');
+    assert.equal(store.m.get('sync:folder').handle.disk, disk);
   });
 
-  test('no marker in a folder that already holds sync files: unknown, and nothing is written (the other device\'s may be on its way)', async () => {
+  test('with no folder remembered any more (site data cleared), a folder chosen without "choose" is held too', async () => {
+    const { adapter, store } = setup();
+    assert.deepEqual(await adapter.signIn({ interactive: true }), { picked: true });
+    assert.equal(store.m.has('sync:folder'), false);
+    await adapter.dropPlace();
+    assert.equal(await kindOf(adapter.list('')), 'auth:no-folder', 'dropped: no folder is in use');
+  });
+
+  test('a "cft-folder.json" an earlier build wrote is ignored: never listed, read, written or removed', async () => {
     const { adapter, disk } = setup();
-    disk.write(KEY, bytes(40));
-    await adapter.signIn({ interactive: true });
-    assert.equal(await adapter.accountKey(), null);
-    assert.equal(disk.sizeOf('cft-folder.json'), null, 'no marker written');
-    // A marker this app cannot read is not replaced either.
-    disk.write('cft-folder.json', new TextEncoder().encode('{ "kind": "something else" }'));
-    assert.equal(await adapter.accountKey(), null);
-    assert.equal(new TextDecoder().decode(disk.read('cft-folder.json')), '{ "kind": "something else" }');
-    // Once the other device's marker arrives, it is read.
-    disk.write('cft-folder.json', new TextEncoder().encode(JSON.stringify({ kind: 'core-facility-sync-folder', id: 'a'.repeat(32) })));
-    assert.equal(await adapter.accountKey(), 'folder:' + 'a'.repeat(32));
+    disk.write('cft-folder.json', new TextEncoder().encode('{"kind":"core-facility-sync-folder","id":"' + 'a'.repeat(32) + '"}'));
+    await adapter.signIn({ interactive: true, choose: true });
+    assert.deepEqual(await adapter.list(''), []);
+    assert.equal(await kindOf(adapter.remove(F.refOf('cft-folder.json', 1, 1))), 'other:internal');
+    assert.ok(disk.names().includes('cft-folder.json'));
   });
 
   test('the account is the folder\'s name; nothing is known before a folder is chosen', async () => {
     const { adapter } = setup();
     assert.equal(await adapter.account(), null);
-    assert.equal(await adapter.accountKey(), null);
-    await adapter.signIn({ interactive: true });
+    await adapter.signIn({ interactive: true, choose: true });
     assert.equal(await adapter.account(), 'Facility Sync');
+  });
+});
+
+describe('a folder that cannot be found', () => {
+  test('missing for a moment is "offline"; missing at every look for 5 minutes is gone for good ("auth", placeGone): Reconnect', async () => {
+    let t = Date.UTC(2026, 11, 14, 9, 0, 0);
+    const disk = createDisk('Facility Sync');
+    const store = memoryStore();
+    const adapter = F.createAdapter({ store, pick: async () => disk.handle(), now: () => t });
+    await adapter.signIn({ interactive: true, choose: true });
+    disk.write(snap(1), bytes(3));
+    disk.gone = true;
+    assert.equal(await kindOf(adapter.list('')), 'offline:gone');
+    t += F.GONE_FOR_GOOD_MS - 1;
+    assert.equal(await kindOf(adapter.list('')), 'offline:gone', 'not yet');
+    t += 1;
+    let e; try { await adapter.list(''); } catch (x) { e = x; }
+    assert.equal(e.kind + ':' + e.code, 'auth:moved');
+    assert.equal(e.placeGone, true);
+    assert.equal(e.message, F.SAYS.moved);
+    assert.equal(await kindOf(adapter.put(snap(2), bytes(3))), 'auth:moved', 'every operation says so');
+    // It comes back: an ordinary check carries on, and the count starts again.
+    disk.gone = false;
+    assert.equal((await adapter.list('')).length, 1);
+    disk.gone = true;
+    assert.equal(await kindOf(adapter.list('')), 'offline:gone');
+  });
+
+  test('RULE: a NotFoundError while writing into a folder that can still be reached is about a file, never "the folder is gone"', async () => {
+    const disk = createDisk('Facility Sync');
+    const dir = disk.handle();
+    const real = dir.getFileHandle;
+    dir.getFileHandle = async (name, o) => {
+      const fh = await real.call(dir, name, o);
+      if (name.startsWith('cft-part-')) fh.createWritable = async () => { throw err('NotFoundError'); };   // another program removed it
+      return fh;
+    };
+    const adapter = F.createAdapter({ store: memoryStore(), pick: async () => dir });
+    await adapter.signIn({ interactive: true, choose: true });
+    assert.equal(await kindOf(adapter.put(snap(1), bytes(5))), 'other:not-found');
+    disk.gone = true;
+    assert.equal(await kindOf(adapter.put(snap(2), bytes(5))), 'offline:gone');
   });
 });
 

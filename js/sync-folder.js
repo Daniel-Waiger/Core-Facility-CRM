@@ -280,10 +280,10 @@
                           gone, or `choose` set (setting up a device that does not sync yet): the folder window opens. A folder
                           the browser will not let the app change is refused.
        WHICH FOLDER IS REMEMBERED
-         • A folder chosen with no folder remembered, or while choosing anew (`choose`: a device that does not sync yet), is
-           remembered at once: there is nothing it could replace.
-         • A folder chosen in the window while a folder IS remembered (the remembered one could not be found) and `choose` is not
-           set is a device that syncs choosing its folder again. If the browser says it is the very folder remembered (the same
+         • A folder chosen while choosing anew (`choose`: a device that does not sync yet, setting up or joining) is remembered at
+           once: nothing that syncs could be replaced by it.
+         • A folder chosen in the window without `choose` is a device that syncs choosing its folder again (the remembered one
+           could not be found, or none is remembered any more). If the browser says it is the very folder remembered (the same
            entry on the disk), it is that folder. Otherwise it is HELD: used for this sign-in only, and answered { picked: true },
            so that the engine checks it holds this device's synced copy before anything is written to it. keepPlace() then
            remembers it; dropPlace() forgets it and goes back to the folder remembered, which is never forgotten because a wrong
@@ -322,13 +322,14 @@
       }
       if (p !== 'granted') throw failure('auth', 'denied');
       goneSince = null;
-      if (rec && !choose && !(await sameEntry(h, rec.handle))) {
+      const same = !!rec && (await sameEntry(h, rec.handle));
+      if (!choose && !same) {
         current = h; held = h;
         return { picked: true };
       }
       await rememberFolder(h);
       current = h;
-      return { picked: true };
+      return { picked: !same };
     }
     // A browser that refuses because no click came first says SecurityError: the person clicks again.
     function activationOr(e) {
