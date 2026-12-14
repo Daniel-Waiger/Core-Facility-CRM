@@ -441,7 +441,8 @@ folder window opens without your click. It is not available in the demo sandbox.
 
 - To the folder you picked (and on through your file-sync program to its cloud), or, for Google
   Drive directly, to a hidden folder of your Google Drive that only this app can use. The app only
-  touches its own files in the folder (`snap-…`, `key-…`, `file-…` and `cft-folder.json`).
+  touches its own files in the folder (`snap-…`, `key-…` and `file-…`, and removes a leftover of
+  its own writing, `cft-part-…`, once it is a day old).
 - The data is scrambled on the device with a passphrase before it is written. The cloud can see
   how many files there are, how big they are and when they change, but cannot read them.
 - The passphrase is typed once on each device and is never sent. **Nobody can recover it.**

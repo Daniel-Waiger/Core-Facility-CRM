@@ -209,7 +209,8 @@ describe('the chapter quotes what the folder connection says (the owner\'s defau
     assert.match(chapterText, /stayed exactly the same for 10 minutes/);
     assert.match(engine, /const SETTLE_LOOK_MS = 60 \* 1000;/);
     assert.match(chapterText, /at least once a minute/);
-    assert.ok(chapterText.includes('cft-folder.json'));
+    // Changed deliberately (review 3): no file names the folder any more, so the chapter promises no marker file.
+    assert.ok(!chapterText.includes('cft-folder.json'), 'the chapter must not promise a marker file');
     for (const n of ['snap-', 'key-', 'file-', '.crswap', '(1)']) assert.ok(chapterText.includes(n), n);
   });
 });

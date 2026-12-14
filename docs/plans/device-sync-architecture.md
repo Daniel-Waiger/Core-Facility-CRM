@@ -553,7 +553,11 @@ reviewers' tests and both whole test groups; no run against a real Google accoun
 
 **The owner's rulings.** The owner will never pay Google API usage for other people: the Google Drive connection
 stays, but only for someone who registers their OWN Google Client ID, and the app never ships a default one
-(`DEFAULT_CLIENT_ID` in `js/sync-gdrive.js` stays `''`; `test/unit/sync-folder.test.js` fails if it is ever filled in).
+(`DEFAULT_CLIENT_ID` in `js/sync-gdrive.js` stays `''`; `test/unit/sync-folder.test.js` reads every file under `js/`,
+`index.html` and `sw.js`, comments included, and fails for anything shaped like a Google Client ID (`<digits>-<letters and
+digits>.apps.googleusercontent.com`, the card's two documentation examples excepted) and for any non-empty default where the
+stored Client ID is read or written; a test plants a Client ID as a `localStorage` default in `js/app.js` and requires it to be
+caught).
 The default for everyone is a folder.
 
 **What it is.** `js/sync-folder.js` registers a second adapter, id `folder`, before Google Drive (so it is offered
@@ -567,14 +571,40 @@ browsers ask again, so the device shows "Reconnect to Sync" and one click asks p
 - A write goes to `cft-part-<random>.tmp` and is renamed to its real name with `move()`; where the browser has no
   `move()` (or refuses it) the file is written under its real name, which then holds an EMPTY file until the write
   closes (Chrome's `.crswap` behaviour), never one of the full size. A name already in the folder is never written over.
-- The folder is pinned like a Google account: `cft-folder.json` holds a random id, written only into a folder that holds
-  no sync files; elsewhere a missing or unreadable marker is "unknown" (nothing compared, nothing written), because a
-  second marker written into a shared folder could lock a device out for good. The vault check still refuses a folder of
-  another synced copy, and an empty folder reads "no synced copy" (only after the folder has been still).
+- **Which folder a device syncs through (changed after the third review, 2026-12-14).** No file of the app's names a folder. The
+  first build wrote `cft-folder.json` with a random id and compared it like a Google account; the review proved that this
+  second identity raced the key file: two set-ups before each other's files arrived left the sync program keeping one marker
+  and the other device refused its own folder for good, and Reset Cloud Copy in an emptied folder wrote a new marker the device
+  had not stored, locking out every device; a refusal also made the device forget its folder. Now the folder a device syncs
+  through is the folder the browser remembers for it (the handle in `sync:folder`), and a folder chosen again at Reconnect
+  (only possible when the remembered one cannot be found) is checked by what it holds: its key file in force must name this
+  device's vault (`checkPlace` in `js/sync.js`). Until that check the adapter HOLDS the chosen folder (`signIn` answers
+  `{ picked: true }`; `keepPlace` / `dropPlace`): a refused folder is never written to and never replaces the remembered one.
+  The browser's `isSameEntry` recognises the very folder remembered. A folder whose synced copy changed (a reset elsewhere, or
+  two set-ups at once) is the engine's existing `vault-reset`: join again. What cannot be told apart: a full copy of the sync
+  folder holds the same synced copy as the folder moved to a new place; it is accepted, and the card's **Last Change Received**
+  (`status().lastReceivedAt`) is how a person notices that nothing arrives any more (a stale copy is caught as a folder that
+  went backwards). The manual says so.
+- A folder that cannot be found is "offline" for a moment and, once missing at every look for 5 minutes, gone for good:
+  kind 'auth' with `placeGone` (code `place-gone`), so the indicator says "Reconnect to Sync" and the card offers Reconnect,
+  which opens the folder window. The card offers Reconnect in the folder's "offline" state too.
+- Copies of a vault a device has left (a reset racing a lagging device) are recognised by the keys of that vault, kept on the
+  device after a reset or a join (`sync:key-retired`), and removed (a newest copy that opens only with them; an attachment
+  whose code under them is one this device's data uses; a key file of that vault), never asked about as "a copy that cannot be
+  used". A damaged copy of the vault in force opens with neither and is asked about as before.
+- A key file that stays unreadable for the settle wait is damaged (`bad-key-file`, with the way out), at join too; Reset Cloud
+  Copy goes past damaged key files at the highest number and removes them, and a reset whose removals failed finishes them at
+  the next check before the key check. Set-up is refused in a folder that holds any file of a synced copy.
+- A size the listing cannot read (another program holds the file) is unknown, never "another size": this device's own copy is
+  never removed or taken up on it. A leftover of the app's own writing (`cft-part-….tmp`, a `.crswap` of one of its names) is
+  removed once it is a day old; nothing else is ever removed.
 - **A folder that another program fills** (`settleMs` on the adapter, 10 minutes): no question and no "no synced copy"
   until the folder (names, sizes and times) has stayed the same for 10 minutes of watching; a gap of more than 3 minutes
   between looks starts the wait again (a sleeping tablet watched nothing); while waiting the engine looks again at least
-  once a minute and the card says "Waiting for Files". A copy that cannot be read while it is written is a copy that does
+  once a minute and the card says "Waiting for Files". The wait has an end: once questions have been held back for an hour of
+  watching (never less than six times `settleMs`), the question is asked anyway and the dialog says files may still be
+  arriving (`conflict.arriving`). A change of a file's time alone counts as a change (decided: a program may write a file at
+  its full size and fill it in afterwards); the hour bounds what that costs. A copy that cannot be read while it is written is a copy that does
   not open, never an error; a key file still arriving is waited for, and at join is "still arriving". An adapter without
   `settleMs` (Google Drive) is unaffected.
 - The choice of connection is a per-browser setting (`UI.storage` `sync-connection`) and needs no Admin Mode; set-up,

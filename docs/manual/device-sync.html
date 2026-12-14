@@ -117,7 +117,7 @@
       <p><strong>With Use a Folder:</strong></p>
       <ul>
         <li><strong>A folder that you choose.</strong> The folder is an ordinary folder on the device. You can see its files in the file manager and in your Google Drive. Do not change or remove them by hand.</li>
-        <li><strong>Only its own files.</strong> The app lists, reads, writes and removes only its own sync files. Their names start with <code>snap-</code>, <code>key-</code> or <code>file-</code>. It also writes the small file <code>cft-folder.json</code>, which tells the app which folder this is. It never touches your other files in the folder, or the files that your sync program makes there.</li>
+        <li><strong>Only its own files.</strong> The app lists, reads, writes and removes only its own sync files. Their names start with <code>snap-</code>, <code>key-</code> or <code>file-</code>. It never touches your other files in the folder, or the files that your sync program makes there. The one exception is a leftover of the app's own writing: if a tab closed while it wrote a file, a file whose name starts with <code>cft-part-</code>, or ends in <code>.crswap</code> after one of the app's own names, can stay behind. The app removes such a file once it is a day old.</li>
         <li><strong>What your cloud storage can still see.</strong> The company that keeps your folder (Google, Microsoft, Dropbox) can see how many files there are, how big they are and when they change.</li>
         <li><strong>The app contacts nobody.</strong> The app makes no network request for the folder way. Your file-sync program does the transfer.</li>
       </ul>
@@ -240,7 +240,7 @@
         <li>Click <strong>Set Up Device Sync</strong>. The app shows <q data-app-text>Device sync is set up on this device.</q></li>
       </ol>
       <p>The card then shows four lines. For the folder way: <strong>Connection</strong> (<strong>A Folder on This Device</strong>), <strong>Folder</strong> (the name of the folder, or <q data-app-text>Not connected yet</q>), <strong>This Device</strong> and <strong>Last Synced</strong>. For the Google Drive way: <strong>Cloud Storage</strong> (<strong>Google Drive</strong>), <strong>Account</strong>, <strong>This Device</strong> and <strong>Last Synced</strong>. The indicator in the top bar, beside the saved dot, shows <strong>Syncing</strong> and then <strong>Synced</strong>.</p>
-      <p>The folder now holds the key file (its name starts with <code>key-</code>), the first copy (its name starts with <code>snap-</code>) and the file <code>cft-folder.json</code>. Do not change or remove these files by hand.</p>
+      <p>The folder now holds the key file (its name starts with <code>key-</code>) and the first copy (its name starts with <code>snap-</code>). Do not change or remove these files by hand.</p>
       <div class="callout tip"><p><strong>💡 Note.</strong> The card says "cloud storage" in many places. For the folder way, the cloud storage is your sync folder and the program that keeps it in step.</p></div>
 
       <h3 id="join">Join each further device</h3>
@@ -295,7 +295,7 @@
           <tr>
             <td><strong>Offline</strong></td>
             <td><q data-app-text>The sync folder cannot be reached right now (a drive that was removed, or a folder that was moved, renamed or deleted). Changes stay on this device and are sent when the folder is back.</q> Or <q data-app-text>The sync folder cannot be reached right now. Changes stay on this device and are sent when the folder is back.</q></td>
-            <td>The folder way. The device cannot find the sync folder. Put the drive back, or move the folder back to where it was. Keep working. If the folder moved for good, click <strong>Reconnect</strong> and pick it in its new place.</td>
+            <td>The folder way. The device cannot find the sync folder. Put the drive back, or move the folder back to where it was. Keep working. If the folder moved for good, click <strong>Reconnect</strong> on the card and pick it in its new place. If the folder stays missing for 5 minutes, the indicator changes to <strong>Reconnect to Sync</strong> (see below).</td>
           </tr>
           <tr>
             <td><strong>Reconnect to Sync</strong></td>
@@ -306,6 +306,11 @@
             <td><strong>Reconnect to Sync</strong></td>
             <td><q data-app-text>The app needs your permission to use the sync folder again. Click Reconnect and allow it; nothing is lost meanwhile.</q> The line can also be another sentence from <a href="#problems-folder">The sync folder</a>.</td>
             <td>The folder way. The browser asks again for permission to change the files in the folder (most browsers do this after the browser was closed). Click the indicator, or click <strong>Reconnect</strong> on the card. See <a href="#reconnect">Reconnect to Sync</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Reconnect to Sync</strong></td>
+            <td><q data-app-text>The sync folder cannot be found: it was moved, renamed or deleted, or the drive that holds it was removed. If it comes back, sync carries on by itself. If it moved for good, click Reconnect and choose it in its new place. Changes stay on this device meanwhile.</q></td>
+            <td>The folder way. The sync folder was missing every time the app looked for 5 minutes. The tooltip of the indicator says <q data-app-text>The sync folder cannot be found. Click to choose it again.</q> If you put the folder or the drive back, the app carries on by itself. If the folder moved for good, click the indicator or <strong>Reconnect</strong>, and pick the folder in its new place. See <a href="#reconnect">Reconnect to Sync</a>.</td>
           </tr>
           <tr>
             <td><strong>Update Ready</strong></td>
@@ -336,7 +341,7 @@
       </table>
       </div>
       <p>When the indicator says <strong>Reconnect to Sync</strong>, a click on it reconnects. In any other state, a click on it opens the <strong>Device Sync</strong> card in Settings. The button <strong>Sync Now</strong> on the card looks for news at once. If nothing is new, the app shows <q data-app-text>Up to date.</q></p>
-      <p>The card also shows four lines: <strong>Cloud Storage</strong>, <strong>Account</strong> (<q data-app-text>Not signed in yet</q> until a sign-in), <strong>This Device</strong> and <strong>Last Synced</strong> (<q data-app-text>Not yet</q> before the first sync). For the folder way, the first two lines are <strong>Connection</strong> and <strong>Folder</strong> (<q data-app-text>Not connected yet</q> until the browser allows the folder).</p>
+      <p>The card also shows four lines: <strong>Cloud Storage</strong>, <strong>Account</strong> (<q data-app-text>Not signed in yet</q> until a sign-in), <strong>This Device</strong> and <strong>Last Synced</strong> (<q data-app-text>Not yet</q> before the first sync). For the folder way, the first two lines are <strong>Connection</strong> and <strong>Folder</strong> (<q data-app-text>Not connected yet</q> until the browser allows the folder), and a fifth line, <strong>Last Change Received</strong>, says when a change made on another device last arrived on this device (<q data-app-text>Not yet</q> before the first one). If that time stays old while people work on the other device, the folder may no longer be carried between the devices: check your file-sync program, and check that this device uses the right folder.</p>
 
       <h3 id="waiting-for-files">Waiting for files</h3>
       <p>The folder way only. Your file-sync program carries the files of the other devices into your folder. It can bring a file late, bring it in pieces (first empty, then half, then whole), bring the copies in the wrong order, or remove old copies before the new ones arrive. It can also leave files of its own in the folder, for example a file whose name ends in <code>.crswap</code> or <code>(1)</code>. While this happens, the folder can look as if a copy is damaged, or as if two devices changed the data.</p>
@@ -346,6 +351,9 @@
         <li>If the device sleeps, or the app is in a tab that you do not look at, the 10 minutes start again when the app watches again.</li>
         <li>If a copy stays damaged for 10 minutes, the app asks which data to keep (see <a href="#reasons">Why the app asks</a>). This device's data is not touched before you answer.</li>
         <li>If the folder holds no key file for 10 minutes, the card says so (see <a href="#problems-folder">The sync folder</a>).</li>
+        <li>If another program holds one of the files for a moment, so that the app cannot read its size, the app waits and looks again. It never removes a file because of that.</li>
+        <li><strong>The wait has an end.</strong> Some sync programs change a file every few minutes, and another device may send all day. So when the app has held a question back for one hour of watching, it asks anyway. The dialog then says <q data-app-text>The sync folder kept changing for an hour, so files from another device may still be arriving and the other side may not be complete yet. If you are not sure, click Cancel and choose later: the question stays until you answer it.</q></li>
+        <li>A file that changes only its time, not its size, counts as a change: some programs write a file at its full size first and fill it in afterwards.</li>
       </ul>
 
       <h3 id="progress">The progress line</h3>
@@ -365,7 +373,8 @@
         <li>The browser asks if the site may change the files in the folder. Allow it. If the browser offers to allow it on every visit, you can choose that, so that it asks less often.</li>
         <li>The app shows <q data-app-text>Reconnected to the sync folder.</q></li>
       </ol>
-      <p>The folder window opens only if the app cannot find the folder any more (it was moved or deleted). Then pick the same folder. If you pick a different folder, the app refuses it and changes nothing (see <a href="#problems-folder">The sync folder</a>).</p>
+      <p>The folder window opens only if the app cannot find the folder any more (it was moved or deleted). Then pick the same folder in its new place. The app takes a folder only if it holds this device's synced copy (its key file). If you pick a folder that does not, the app refuses it and changes nothing: it writes nothing into that folder, and it keeps the folder that it knew, so the next check uses that folder again if it comes back (see <a href="#problems-folder">The sync folder</a>). If the key file in the folder that you picked is still arriving, the app says <q data-app-text>Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.</q></p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The app cannot tell the moved folder from a <strong>copy</strong> of the sync folder (a backup, or a copy that you made by hand): both hold the same files. If you pick a copy, the app accepts it, and nothing travels through it, because your file-sync program does not carry it. Both devices then say "Synced". The card shows <strong>Last Change Received</strong>: if it stays old while people work on the other device, click <strong>Reconnect</strong> after you put the real folder back, or turn Device Sync off and join again with the right folder. A copy that is older than this device's last change is noticed: the app asks which data to keep, and it changes nothing before you answer.</p></div>
       <p><strong>The Google Drive way.</strong> The sign-in to Google does not last. According to the documentation of Google, it lasts about one hour. How long it really lasts has not been tried. A browser app that has no server cannot keep it longer. A new tab also asks again. Closing the app and opening it again will usually ask too.</p>
       <p>When the sign-in ends, the indicator says <strong>Reconnect to Sync</strong>. Do this:</p>
       <ol class="steps">
@@ -701,7 +710,7 @@
             <td>Click <strong>Join Again</strong>. The data on this device is not touched.</td>
           </tr>
           <tr>
-            <td><q data-app-text>The key file in the cloud folder cannot be read.</q> Or <q data-app-text>This is not a sync key file this app can read.</q></td>
+            <td><q data-app-text>The key file in the cloud folder cannot be read.</q> Or <q data-app-text>This is not a sync key file this app can read.</q> Or, when you join: <q data-app-text>The key file in the cloud folder cannot be read, so this device cannot join. On a device where Device Sync is set up, use Reset Cloud Copy.</q></td>
             <td>The file with the keys is damaged or is not from this app.</td>
             <td>Try again at the next check. If it stays, ask the person who set up Device Sync to use <strong>Reset Cloud Copy</strong>.</td>
           </tr>
@@ -950,7 +959,7 @@
           </tr>
           <tr>
             <td><q data-app-text>This device syncs through the folder</q> and a folder name, then <q data-app-text>but the folder chosen now</q> and another name, then <q data-app-text>is a different one. Nothing was changed. Click Reconnect and choose the folder</q> and the right name. Or, when the app does not know the name: <q data-app-text>The folder chosen now</q> … <q data-app-text>is not the one this device syncs through. Nothing was changed. Click Reconnect and choose the folder this device was set up with.</q></td>
-            <td>You picked a different folder. The app knows its folder by the file <code>cft-folder.json</code> in it, so two folders with the same name are still told apart. The app wrote no copy and no key file into the other folder.</td>
+            <td>You picked a different folder. The app knows its folder by the synced copy in it (its key file): a folder that does not hold this device's synced copy is another folder, even with the same name. The app wrote nothing into the other folder, and it still knows the folder that it used before.</td>
             <td>Click <strong>Reconnect</strong> and pick the folder that the message names.</td>
           </tr>
           <tr>
@@ -959,9 +968,29 @@
             <td>Put the drive back, or move the folder back. If it moved for good, click <strong>Reconnect</strong> and pick it in its new place.</td>
           </tr>
           <tr>
+            <td><q data-app-text>The sync folder cannot be found: it was moved, renamed or deleted, or the drive that holds it was removed. If it comes back, sync carries on by itself. If it moved for good, click Reconnect and choose it in its new place. Changes stay on this device meanwhile.</q></td>
+            <td>The folder was missing every time the app looked for 5 minutes.</td>
+            <td>Put the folder or the drive back, or click <strong>Reconnect</strong> and pick the folder in its new place.</td>
+          </tr>
+          <tr>
             <td><q data-app-text>Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.</q></td>
             <td>The key file in the folder is not complete yet.</td>
             <td>Wait until your file-sync program has finished, then try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The sync folder now holds a synced copy that was started on another device (with Reset Cloud Copy there, or by setting up Device Sync there at about the same time as here). Join it again on this device with its passphrase.</q></td>
+            <td>Another device reset the cloud copy. Or two devices were set up at about the same time, before their files reached each other, and the synced copy of the other device is the one in force.</td>
+            <td>Click <strong>Join Again</strong> and type the passphrase of that synced copy. If this device holds data of its own, the app asks which data to keep. Its old files in the folder are removed when it joins.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The key file in the sync folder is damaged, so this device cannot tell which synced copy is in force. Nothing was changed. If your file-sync program does not put it right, start the synced copy again from the device whose data is right with Reset Cloud Copy.</q></td>
+            <td>The key file in force stayed unreadable for 10 minutes. It is damaged, or it is not a key file at all.</td>
+            <td>Check your file-sync program and its bin. If it stays, use <strong>Reset Cloud Copy</strong> on the device with the right data. The reset removes the damaged file.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The key file in the sync folder is damaged, so this device cannot join. On a device where Device Sync is set up, use Reset Cloud Copy. If no device is set up any more, empty the sync folder, then set up Device Sync again.</q></td>
+            <td>You tried to join, and the key file in the folder stayed unreadable for 10 minutes.</td>
+            <td>Do what the sentence says.</td>
           </tr>
           <tr>
             <td><q data-app-text>This folder holds no synced copy, so there is nothing to join. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. To start the synced copy again from this device’s data, use Reset Cloud Copy.</q></td>
@@ -975,7 +1004,7 @@
           </tr>
           <tr>
             <td><q data-app-text>This folder holds synced copies but no key file for them. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. Otherwise choose another folder.</q></td>
-            <td>The folder holds copies, but not (yet) the key file.</td>
+            <td>The folder holds copies or attached files, but not (yet) the key file. The app does not start a new synced copy in such a folder: that would start a second history.</td>
             <td>Wait a few minutes and try again. If it stays, pick another folder.</td>
           </tr>
           <tr>
