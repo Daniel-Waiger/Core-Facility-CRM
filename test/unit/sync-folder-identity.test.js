@@ -290,4 +290,27 @@ describe('a damaged key file (items 9 and 11)', () => {
     assert.equal((await a.sync()).state, 'synced');
     assert.equal(b.status().state, 'synced');
   });
+
+  test('a reset that could not remove the damaged key file at once removes it at the next check, before the key check', async () => {
+    const { a } = await pcAndTablet();
+    const junk = N.key(9999, 'zzzzzzzz');
+    a.disk.write(junk, new TextEncoder().encode('this is not a key file'));
+    // Another program holds the junk file for a moment, so the reset cannot remove it yet.
+    const dir = a.disk.handle();
+    a.pickDisk = { handle: () => dir };
+    const realRemove = dir.removeEntry;
+    let refuse = true;
+    dir.removeEntry = async (name) => { if (refuse && name === junk) throw new DOMException('busy', 'NoModificationAllowedError'); return realRemove.call(dir, name); };
+    await a.reload();
+    a.store.m.set('sync:folder', { v: 1, handle: dir });
+    await a.reload();
+    const r = await a.engine.resetCloud({ passphrase: 'a brand new passphrase', deviceName: 'PC' });
+    assert.equal(r.ok, true);
+    assert.equal(r.warning, 'cleanup-pending');
+    assert.ok(a.disk.names().includes(junk));
+    refuse = false;
+    const s = await a.sync();
+    assert.equal(s.state, 'synced', JSON.stringify(s.error));
+    assert.equal(a.disk.names().includes(junk), false);
+  });
 });

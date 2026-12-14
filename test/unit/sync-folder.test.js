@@ -468,6 +468,84 @@ describe('a folder that cannot be found', () => {
   });
 });
 
+describe('what real disks do (review 3, items 13 and 14)', () => {
+  async function ready(opts) {
+    const s = setup(opts);
+    await s.adapter.signIn({ interactive: true, choose: true });
+    return s;
+  }
+
+  test('a sub-folder, even one named like a sync file, is never listed, read or removed', async () => {
+    const { adapter, disk } = await ready();
+    disk.mkdir(snap(5));
+    disk.mkdir(KEY);
+    disk.write(snap(1), bytes(10));
+    assert.deepEqual((await adapter.list('')).map((e) => e.name), [snap(1)]);
+    assert.ok(disk.dirs.has(snap(5)) && disk.dirs.has(KEY));
+  });
+
+  test('the listing is not in the order the files were written in, and nothing depends on that order', async () => {
+    const { adapter, disk } = await ready();
+    const names = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => snap(n));
+    for (const n of names) disk.write(n, bytes(3));
+    const listed = (await adapter.list('')).map((e) => e.name);
+    assert.notDeepEqual(listed, names, 'scrambled');
+    assert.deepEqual(listed.slice().sort(), names);
+  });
+
+  test('RULE: a file read short (an online-only file whose download stopped) is "not-readable", never the bytes that came', async () => {
+    const { adapter, disk } = await ready();
+    disk.write(snap(1), bytes(50000, 5));
+    disk.cloudOnly(snap(1), { stops: 1 });
+    const [e] = await adapter.list('');
+    assert.equal(await kindOf(adapter.get(e.ref)), 'other:not-readable');
+    const again = new Uint8Array(await adapter.get(e.ref));   // the download finished this time (slowly, in small pieces)
+    assert.deepEqual(again, bytes(50000, 5));
+  });
+
+  test('a file held by another program for a moment is listed with no size, and read once it is free', async () => {
+    const { adapter, disk } = await ready();
+    disk.write(snap(1), bytes(12));
+    disk.lock(snap(1), 2);
+    assert.deepEqual((await adapter.list('')).map((e) => [e.name, e.size]), [[snap(1), null]]);
+    const [e] = await adapter.list('').catch(() => [null]);
+    assert.equal(e.size, null);
+    assert.equal((await adapter.list(''))[0].size, 12);
+    assert.deepEqual(new Uint8Array(await adapter.get(e.ref)), bytes(12));
+  });
+
+  test('RULE: a written file that is not there at its full size afterwards is removed again, and the write fails', async () => {
+    const disk = createDisk('Short Writes');
+    const dir = disk.handle();
+    const real = dir.getFileHandle;
+    dir.getFileHandle = async (name, o) => {
+      const fh = await real.call(dir, name, o);
+      const make = fh.createWritable;
+      fh.createWritable = async () => {
+        const wr = await make.call(fh);
+        const write = wr.write;
+        let first = true;
+        wr.write = async (chunk) => { if (first) { first = false; return write(chunk.subarray(0, chunk.length - 1)); } return write(chunk); };   // a byte lost
+        return wr;
+      };
+      return fh;
+    };
+    const adapter = F.createAdapter({ store: memoryStore(), pick: async () => dir });
+    await adapter.signIn({ interactive: true, choose: true });
+    assert.equal(await kindOf(adapter.put(snap(1), bytes(20))), 'other:write-failed');
+    assert.equal(disk.sizeOf(snap(1)), null, 'the short file is removed again');
+  });
+
+  test('on a disk that ignores letter case, a name that differs only in case is the same file, and is never written over', async () => {
+    const disk = createDisk('Windows Folder', { caseInsensitive: true });
+    const { adapter } = await ready({ disk });
+    disk.write(snap(1).toUpperCase(), bytes(7, 1));
+    assert.deepEqual(await adapter.list(''), [], 'not one of the app\'s names as it stands');
+    assert.equal(await kindOf(adapter.put(snap(1), bytes(9, 2))), 'other:exists');
+    assert.deepEqual(disk.read(snap(1).toUpperCase()), bytes(7, 1));
+  });
+});
+
 describe('what a failure means (classify)', () => {
   const rows = [
     ['NotAllowedError', 'folder', 'auth', 'permission'],
@@ -496,13 +574,55 @@ describe('what a failure means (classify)', () => {
 });
 
 describe('the owner\'s rulings', () => {
-  test('RULING: the app never ships a Google Client ID of its own (DEFAULT_CLIENT_ID stays empty)', () => {
+  // Every place a Client ID could be shipped from: anything shaped like one anywhere in the text (comments included, so no
+  // comment stripping can break on a "//" inside a string), and any non-empty default where the stored Client ID is read or
+  // written. The two documentation examples on the card are the only shapes allowed. Answers what it found, as text.
+  const EXAMPLE_IDS = new Set(['123456789012-abc123def456.apps.googleusercontent.com', '123456789012-abc123.apps.googleusercontent.com']);
+  const KEY_REFS = String.raw`(?:[\w$]+\.)*(?:'sync-gdrive-client-id'|"sync-gdrive-client-id"|\x60sync-gdrive-client-id\x60|CLIENT_ID_KEY|GOOGLE_CLIENT_ID_KEY)`;
+  function clientIdFindings(files) {
+    const out = [];
+    for (const { path: where, text } of files) {
+      for (const m of text.matchAll(/[0-9]{4,}-[A-Za-z0-9_]+\.apps\.googleusercontent\.com/g)) {
+        if (!EXAMPLE_IDS.has(m[0])) out.push(where + ': a Google Client ID: ' + m[0]);
+      }
+      // A read of the stored Client ID with a non-empty default after it ("|| 'x'", "?? 'x'"), on the same statement.
+      const read = new RegExp(String.raw`(?:getItem\(\s*${KEY_REFS}\s*\)|storedClientId\(\))[^;\n]*?(?:\|\||\?\?)\s*(['"\x60])(?!\1)`, 'g');
+      for (const m of text.matchAll(read)) out.push(where + ': a default where the Client ID is read: ' + m[0]);
+      // A write of a fixed, non-empty text as the stored Client ID.
+      const write = new RegExp(String.raw`setItem\(\s*${KEY_REFS}\s*,\s*(['"\x60])(?!\1)`, 'g');
+      for (const m of text.matchAll(write)) out.push(where + ': a fixed Client ID stored: ' + m[0]);
+      for (const m of text.matchAll(/DEFAULT_CLIENT_ID\s*=\s*(['"`])([^'"`]*)\1/g)) if (m[2] !== '') out.push(where + ': DEFAULT_CLIENT_ID is not empty');
+    }
+    return out;
+  }
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const ROOT = path.join(__dirname, '..', '..');
+  const shipped = () => fs.readdirSync(path.join(ROOT, 'js')).filter((f) => f.endsWith('.js')).map((f) => 'js/' + f).concat(['index.html', 'sw.js'])
+    .map((rel) => ({ path: rel, text: fs.readFileSync(path.join(ROOT, rel), 'utf8') }));
+
+  test('RULING: the app never ships a Google Client ID of its own: nothing shaped like one in any file the app is made of, and no default', () => {
+    const files = shipped();
+    assert.ok(files.length > 20 && files.some((f) => f.path === 'js/app.js') && files.some((f) => f.path === 'sw.js'), 'every file is read');
+    assert.deepEqual(clientIdFindings(files), [], 'The owner\'s ruling (2026-12-14): the owner will never pay Google usage for other people, so the app must never ship a default Google Client ID. DEFAULT_CLIENT_ID in js/sync-gdrive.js must stay \'\'; a person who wants Google Drive directly saves their own Client ID on the card.');
     const gdrive = readSource('sync-gdrive');
-    const m = /const DEFAULT_CLIENT_ID = '([^']*)';/.exec(gdrive);
-    assert.ok(m, 'js/sync-gdrive.js declares DEFAULT_CLIENT_ID as a plain text');
-    assert.equal(m[1], '', 'The owner\'s ruling (2026-12-14): the owner will never pay Google usage for other people, so the app must never ship a default Google Client ID. DEFAULT_CLIENT_ID in js/sync-gdrive.js must stay \'\'; a person who wants Google Drive directly saves their own Client ID on the card.');
+    assert.match(gdrive, /const DEFAULT_CLIENT_ID = '';/, 'js/sync-gdrive.js declares DEFAULT_CLIENT_ID as an empty text');
     assert.equal((gdrive.match(/DEFAULT_CLIENT_ID\s*=/g) || []).length, 1, 'set in one place only');
-    assert.doesNotMatch(gdrive.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, ''), /\d{6,}-[a-z0-9]+\.apps\.googleusercontent\.com/, 'no Client ID written anywhere in the code');
+  });
+
+  test('the Client ID check catches what an earlier version of it missed (a planted ID, and a "//" inside a string before one)', () => {
+    const app = fs.readFileSync(path.join(ROOT, 'js', 'app.js'), 'utf8');
+    const plant = (line) => clientIdFindings([{ path: 'js/app.js', text: app + '\n' + line + '\n' }]);
+    // The reviewer's case: a Client ID as a localStorage default in js/app.js.
+    assert.equal(plant("  const pre = localStorage.getItem('sync-gdrive-client-id') || '987654321098-qwertyuiopasdfghjklzxcvbnm123456.apps.googleusercontent.com';").length, 2);
+    // A default that is not shaped like an ID, where the stored one is read or written.
+    assert.equal(plant("  const id = UI.storage.getItem(GOOGLE_CLIENT_ID_KEY) ?? `some-default`;").length, 1);
+    assert.equal(plant("  UI.storage.setItem(Views.GOOGLE_CLIENT_ID_KEY, 'x');").length, 1);
+    assert.equal(plant("  UI.storage.setItem(GOOGLE_CLIENT_ID_KEY, 'shipped-id');").length, 1);
+    // An earlier check stripped "//" comments, and so everything after a web address in a string: the ID after it went unseen.
+    assert.equal(plant("  const where = 'https://accounts.google.com'; const cid = '555555555555-abcdefg.apps.googleusercontent.com';").length, 1);
+    assert.equal(plant("  const DEFAULT_CLIENT_ID = 'x';").length, 1);
+    assert.equal(plant("  // e.g. 123456789012-abc123.apps.googleusercontent.com").length, 0, 'the card\'s documentation example');
   });
 
   test('RULING: the folder is the default connection: registered before Google Drive, so it is offered first', () => {

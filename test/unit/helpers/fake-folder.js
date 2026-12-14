@@ -95,9 +95,9 @@ function createDisk(folderName = 'Sync', { move = true, now = null, caseInsensit
         if (n > 0) throw err('NotReadableError', 'The file is in use by another program.');
       }
       const c = cloud.get(k);
-      let stop = false;
-      if (c && c.stops > 0) { c.stops -= 1; stop = true; }
-      return { online: !!c, stop };
+      // Whether this read of the content stops part-way (decided when the content is read, not when the file is looked at).
+      const stops = () => { if (c && c.stops > 0) { c.stops -= 1; return true; } return false; };
+      return { online: !!c, stops };
     },
   };
   return disk;
@@ -114,14 +114,15 @@ function checkPerm(disk) {
 function fileObject(entry, how = {}) {
   const bytes = entry.bytes.slice();
   const piece = how.online ? 7000 : 100000;
+  const cut = () => (how.stops && how.stops() ? Math.floor(bytes.length / 2) : bytes.length);
   return {
     size: bytes.length,
     lastModified: entry.modified,
-    async arrayBuffer() { return (how.stop ? bytes.slice(0, Math.floor(bytes.length / 2)) : bytes.slice()).buffer; },
-    async text() { return new TextDecoder().decode(how.stop ? bytes.slice(0, Math.floor(bytes.length / 2)) : bytes); },
+    async arrayBuffer() { return bytes.slice(0, cut()).buffer; },
+    async text() { return new TextDecoder().decode(bytes.slice(0, cut())); },
     stream() {
       let at = 0;
-      const end = how.stop ? Math.floor(bytes.length / 2) : bytes.length;
+      const end = cut();
       return {
         getReader() {
           return {
