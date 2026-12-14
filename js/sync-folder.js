@@ -14,9 +14,9 @@
  *   signIn({ interactive, choose })  see signIn below: a click may open the folder window or ask the browser's permission again;
  *                                    without a click nothing is ever opened or asked.
  *   list / get / put / remove        the sync files in that folder (only names the engine uses; nothing else is ever touched).
+ *   keepPlace() / dropPlace()        a folder chosen again in the folder window by a device that already syncs is held until
+ *                                    the engine has checked that it holds this device's synced copy (see signIn).
  *   account()                        the folder's name, for the card.
- *   accountKey()                     "folder:" and the id written in the folder's marker file (cft-folder.json), so that a
- *                                    different folder chosen later is caught as a different Google account is (see accountKey).
  *   settleMs                         10 minutes: the files of the other devices arrive through another program, which may bring
  *                                    a file late or in pieces; the engine asks nothing until the folder has stayed the same that
  *                                    long (js/sync.js, "A FOLDER THAT ANOTHER PROGRAM FILLS").
@@ -25,9 +25,14 @@
  *   • Open the folder window or a permission prompt without a person's click (a check that runs by itself only reads what the
  *     browser already allows, and otherwise says "Reconnect").
  *   • Touch a file whose name is not one the engine uses (its listing leaves every other file out, and remove refuses one).
- *     The marker file and its own temporary files are the only other files it writes.
+ *     Its own temporary files ("cft-part-<random>.tmp") are the only other files it writes.
  *   • Delete a file it did not write: a temporary file of the folder's sync program, a conflict copy such as
- *     "snap-…(1).cft", a ".crswap" file of the browser: none of them is listed, so none is ever removed.
+ *     "snap-…(1).cft": none of them is listed, so none is ever removed. The one exception is a leftover of this app's own
+ *     writing: a "cft-part-<random>.tmp" file, or the browser's ".crswap" file of one of the app's own names, that a tab
+ *     which closed mid-write left behind; it is removed once it is a day old (see list).
+ *   • Write a file that says which folder this is. Which folder a device syncs through is the folder the browser remembers
+ *     for it; a folder chosen again is checked by what it holds (this device's synced copy), never by a name or id of its own
+ *     (see signIn). An earlier build wrote "cft-folder.json"; it is now ignored, never read and never removed.
  *   • Register anything in the demo sandbox (window.IS_DEMO), or beside a stand-in a test handed over.
  *   • Contact anything at all. Loading this file touches no folder, no storage and no page.
  *   • Show text from the file system as HTML: every message is one of the sentences below, and the folder's name is handed on
@@ -47,10 +52,14 @@
   const LABEL = 'A Folder on This Device';
   const NOUN = 'the sync folder';
   const STORE_KEY = 'sync:folder';            // DB.syncStore: the folder this device uses (a folder handle the browser can keep)
-  const MARKER = 'cft-folder.json';           // the file that says which folder this is (see accountKey)
-  const MARKER_KIND = 'core-facility-sync-folder';
   const TEMP_PREFIX = 'cft-part-';            // a file being written, before it gets its real name (see put)
   const TEMP_SUFFIX = '.tmp';
+  const SWAP_SUFFIX = '.crswap';              // the file Chrome writes the new bytes into while a file is being written
+  // A leftover of the app's own writing (a tab closed mid-write) is removed once it is this old: no write lasts a day.
+  const LEFTOVER_AGE_MS = 24 * 3600 * 1000;
+  const LEFTOVERS_PER_LOOK = 20;              // at most this many removed at one look (the rest at the next)
+  // A folder that cannot be found for this long (several checks in a row) is gone for good, not a hiccup: see goneError.
+  const GONE_FOR_GOOD_MS = 5 * 60 * 1000;
   const PICKER_ID = 'cft-sync-folder';        // the browser opens its folder window where it was last opened for this id
   const SETTLE_MS = 10 * 60 * 1000;           // see settleMs above
   const CHUNK = 1024 * 1024;                  // bytes written or read at a time (progress is reported after each)
@@ -63,6 +72,7 @@
     denied: 'The browser did not allow the app to change files in that folder, so nothing was changed. Try again and allow changes to the folder.',
     'click-again': 'The browser lets the app use a folder only straight after a click. Click the button again.',
     gone: 'The sync folder cannot be reached right now (a drive that was removed, or a folder that was moved, renamed or deleted). Changes stay on this device and are sent when the folder is back.',
+    moved: 'The sync folder cannot be found: it was moved, renamed or deleted, or the drive that holds it was removed. If it comes back, sync carries on by itself. If it moved for good, click Reconnect and choose it in its new place. Changes stay on this device meanwhile.',
     'not-found': 'A file in the sync folder is no longer there.',
     busy: 'Another program is using a file in the sync folder. Sync tries again at the next check.',
     full: 'The disk that holds the sync folder is full, so nothing could be written. Free up space, then sync again. Nothing was lost: the changes stay on this device.',
@@ -78,6 +88,9 @@
   const WORDS = {
     'no-copy-here': 'The sync folder holds no synced copy: its files may have been deleted. If they come back, sync carries on by itself. Otherwise start the synced copy again from this device with Reset Cloud Copy, or join again from a device that still syncs.',
     'folder-not-empty': 'This folder holds synced copies but no key file for them. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. Otherwise choose another folder.',
+    'vault-reset': 'The sync folder now holds a synced copy that was started on another device (with Reset Cloud Copy there, or by setting up Device Sync there at about the same time as here). Join it again on this device with its passphrase.',
+    'bad-key-file': 'The key file in the sync folder is damaged, so this device cannot tell which synced copy is in force. Nothing was changed. If your file-sync program does not put it right, start the synced copy again from the device whose data is right with Reset Cloud Copy.',
+    'bad-key-join': 'The key file in the sync folder is damaged, so this device cannot join. On a device where Device Sync is set up, use Reset Cloud Copy. If no device is set up any more, empty the sync folder, then set up Device Sync again.',
     // A folder this device was not set up with. Built from the two folder names (plain text, the screen escapes them).
     wrongAccount(known, other) {
       const them = other ? ' (“' + other + '”)' : '';
@@ -100,7 +113,7 @@
 
   // Whether a name is one of the engine's own (a copy of the database, a key file, an attached file). Asked of the engine's own
   // name rules (Sync.names), so the two can never disagree. Everything else in the folder is somebody else's and is left alone:
-  // the person's own files, the marker, a temporary file, a ".crswap" file, a sync program's "(1)" conflict copy.
+  // the person's own files, an old "cft-folder.json", a temporary file, a ".crswap" file, a sync program's "(1)" conflict copy.
   function isSyncName(name) {
     const N = global.Sync && global.Sync.names;
     if (!N || typeof name !== 'string') return false;
@@ -157,31 +170,39 @@
     return null;
   }
 
-  // The marker's content: the id that names this folder, or null when the text is not a marker this app wrote.
-  function readMarkerText(text) {
-    try {
-      const v = JSON.parse(text);
-      return v && v.kind === MARKER_KIND && typeof v.id === 'string' && /^[0-9a-f]{32}$/.test(v.id) ? v.id : null;
-    } catch (_) { return null; }
+  // Whether a name is a leftover of the app's own writing: one of its temporary files ("cft-part-<random>.tmp"), or the file
+  // the browser writes the new bytes into while one of the app's own files is written ("<name>.crswap"). Only these are ever
+  // removed besides the sync files themselves, and only once they are old (see list).
+  const LEFTOVER_TEMP_RE = /^cft-part-[0-9a-f]{16}\.tmp(?:\.crswap)?$/;
+  function isLeftoverName(name) {
+    if (typeof name !== 'string') return false;
+    if (LEFTOVER_TEMP_RE.test(name)) return true;
+    return name.endsWith(SWAP_SUFFIX) && isSyncName(name.slice(0, -SWAP_SUFFIX.length));
   }
 
   /* ================================================================================================
    * The adapter, over a folder store and a folder window handed to it (the app's own: below)
    * ============================================================================================== */
 
-  /* createAdapter({ store, pick, available })
+  /* createAdapter({ store, pick, available, now })
        store       { get(key), set(key, value), del(key) }: where the chosen folder is remembered on this device (the app's own
                    is DB.syncStore, under "sync:folder"; a folder handle is something the browser can keep there)
        pick        (options) → a folder handle: the browser's folder window (window.showDirectoryPicker)
-       available   () → true when this browser has folder access at all */
+       available   () → true when this browser has folder access at all
+       now         () → the time in milliseconds (a test passes its own clock); used only to tell a folder that is gone for
+                   good from one gone for a moment, and to tell an old leftover file from one being written */
   function createAdapter(opts) {
     const store = opts.store;
     const pick = opts.pick;
     const available = typeof opts.available === 'function' ? opts.available : () => true;
     const revive = typeof opts.revive === 'function' ? opts.revive : (v) => v;
+    const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
     const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : SETTLE_MS;
     let current = null;       // the folder in use, once signIn has made sure the browser allows it
-    let pickedNow = false;    // `current` was picked in the folder window by the last sign-in (not the folder remembered here)
+    // A folder a device that already syncs chose again in the folder window: in use for this sign-in, but not remembered until
+    // the engine has checked it (keepPlace), and forgotten again if the engine refuses it (dropPlace). See signIn.
+    let held = null;
+    let goneSince = null;     // when the folder in use was first found missing (null: it was found at the last look)
     // Whether the browser can give a written file its real name in one step (FileSystemFileHandle.move). Unknown until tried.
     let moveWorks = null;
 
@@ -190,8 +211,11 @@
       try { rec = revive(await store.get(STORE_KEY)); } catch (_) { rec = null; }
       return rec && rec.handle && typeof rec.handle.getFileHandle === 'function' ? rec : null;
     }
+    async function rememberFolder(h) {
+      try { await store.set(STORE_KEY, { v: 1, handle: h }); } catch (_) { /* remembered only in this tab: a reload asks again */ }
+    }
 
-    // What the browser allows for a folder now; 'gone' when the folder itself cannot be found (the listing then says "offline").
+    // What the browser allows for a folder now; 'gone' when the folder itself cannot be found (the listing then says so).
     async function permissionOf(handle) {
       try { return await handle.queryPermission({ mode: 'readwrite' }); }
       catch (e) { return e && e.name === 'NotFoundError' ? 'gone' : 'unknown'; }
@@ -210,6 +234,32 @@
       }
     }
 
+    // Whether the browser says two folder handles are the same folder on the disk (FileSystemHandle.isSameEntry). False when
+    // it cannot say (an older browser, a folder that is gone).
+    async function sameEntry(a, b) {
+      try { return !!a && !!b && typeof a.isSameEntry === 'function' && (await a.isSameEntry(b)) === true; } catch (_) { return false; }
+    }
+
+    /* goneError: the folder in use cannot be found. For a moment (a drive being plugged back in, a sync program replacing the
+       folder) that is "offline": changes wait and the next check looks again. Once it has been missing at every look for
+       GONE_FOR_GOOD_MS, it is gone for good (moved, renamed, deleted): kind 'auth' with placeGone, so the screen offers
+       Reconnect, which lets the person choose the folder in its new place. A folder that comes back clears this at once. */
+    function goneError() {
+      const t = clock();
+      if (goneSince === null || t < goneSince) goneSince = t;
+      if (t - goneSince >= GONE_FOR_GOOD_MS) {
+        const e = failure('auth', 'moved');
+        e.placeGone = true;
+        return e;
+      }
+      return failure('offline', 'gone');
+    }
+    // classify, with "the folder itself is gone" counted by goneError.
+    function folderFailure(e, where) {
+      const f = classify(e, where);
+      return f.code === 'gone' ? goneError() : f;
+    }
+
     function need() {
       if (!current) throw failure('auth', 'no-folder');
       return current;
@@ -221,32 +271,42 @@
       return { check() { if (signal && signal.aborted) throw failure('other', 'cancelled'); } };
     }
 
-    /* signIn({ interactive, choose })
+    /* signIn({ interactive, choose }) → { picked }
          not interactive  never opens a window or a prompt: succeeds only when a folder is remembered on this device AND the
                           browser still allows the app to change it. Otherwise it fails with kind 'auth', and the screen shows
                           "Reconnect to Sync" (after the browser was closed, most browsers ask again: one click).
          interactive      (a person's click) with a folder remembered and `choose` not set: the browser is asked again for
                           permission on that folder (no folder window). With no folder remembered, a remembered folder that is
                           gone, or `choose` set (setting up a device that does not sync yet): the folder window opens. A folder
-                          the browser will not let the app change is refused. */
+                          the browser will not let the app change is refused.
+       WHICH FOLDER IS REMEMBERED
+         • A folder chosen with no folder remembered, or while choosing anew (`choose`: a device that does not sync yet), is
+           remembered at once: there is nothing it could replace.
+         • A folder chosen in the window while a folder IS remembered (the remembered one could not be found) and `choose` is not
+           set is a device that syncs choosing its folder again. If the browser says it is the very folder remembered (the same
+           entry on the disk), it is that folder. Otherwise it is HELD: used for this sign-in only, and answered { picked: true },
+           so that the engine checks it holds this device's synced copy before anything is written to it. keepPlace() then
+           remembers it; dropPlace() forgets it and goes back to the folder remembered, which is never forgotten because a wrong
+           folder was chosen. A reload before either also goes back to the remembered folder. */
     async function signIn(o) {
       const interactive = !!(o && o.interactive);
       const choose = !!(o && o.choose);
       if (!available()) throw failure('other', 'unsupported');
+      held = null;
       const rec = await remembered();
       if (!interactive) {
         if (!rec) throw failure('auth', 'no-folder');
         const p = await permissionOf(rec.handle);
         if (p !== 'granted' && p !== 'gone') throw failure('auth', 'permission');
-        current = rec.handle; pickedNow = false;
-        return;
+        current = rec.handle;
+        return { picked: false };
       }
       if (rec && !choose) {
         let p = null;
         try { p = await rec.handle.requestPermission({ mode: 'readwrite' }); }
         catch (e) { if (!e || e.name !== 'NotFoundError') throw activationOr(e); }
         if (p !== null && p !== 'granted') throw failure('auth', 'denied');
-        if (p === 'granted' && (await reachable(rec.handle))) { current = rec.handle; pickedNow = false; return; }
+        if (p === 'granted' && (await reachable(rec.handle))) { current = rec.handle; goneSince = null; return { picked: false }; }
         // The remembered folder is gone (moved or deleted): the person chooses it again.
       }
       let h;
@@ -261,8 +321,14 @@
         try { p = await h.requestPermission({ mode: 'readwrite' }); } catch (e) { throw activationOr(e); }
       }
       if (p !== 'granted') throw failure('auth', 'denied');
-      try { await store.set(STORE_KEY, { v: 1, handle: h }); } catch (_) { /* remembered only in this tab: a reload asks again */ }
-      current = h; pickedNow = true;
+      goneSince = null;
+      if (rec && !choose && !(await sameEntry(h, rec.handle))) {
+        current = h; held = h;
+        return { picked: true };
+      }
+      await rememberFolder(h);
+      current = h;
+      return { picked: true };
     }
     // A browser that refuses because no click came first says SecurityError: the person clicks again.
     function activationOr(e) {
@@ -270,9 +336,24 @@
       return classify(e, 'folder');
     }
 
+    // The engine checked a folder held by signIn and found this device's synced copy in it: from now on it is the folder.
+    async function keepPlace() {
+      if (!held) return;
+      const h = held;
+      held = null;
+      if (current === h) await rememberFolder(h);
+    }
+    // The engine refused a folder held by signIn: forget it, and use the folder remembered again (nothing stored is touched).
+    async function dropPlace() {
+      if (!held) return;
+      held = null;
+      const rec = await remembered();
+      current = rec ? rec.handle : null;
+    }
+
     // Forgets the folder on this device (turning Device Sync off). Never deletes a file.
     async function signOut() {
-      current = null; pickedNow = false;
+      current = null; held = null; goneSince = null;
       try { await store.del(STORE_KEY); } catch (_) { /* nothing remembered, or a tab that may not write: nothing to forget */ }
     }
 
@@ -280,73 +361,34 @@
       return current && typeof current.name === 'string' && current.name ? current.name : null;
     }
 
-    /* accountKey: which folder this is, so that the engine notices when a device is pointed at a DIFFERENT folder later (the folder
-       window at Reconnect lets a person pick any folder). "folder:" and the id in the folder's marker file, cft-folder.json.
-       THE MARKER IS WRITTEN ONCE, WITH THE FIRST KEY FILE (set-up), and only into a folder that holds none of the sync files (see
-       writeMarkerFirst). Never when a folder is merely chosen: a device whose folder has not yet received the other device's files
-       looks at an empty folder, and a marker of its own would travel to the shared folder and clash with the one on its way.
-       THE ANSWERS
-         • The marker is there and is one this app wrote: its id.
-         • No marker in a folder that holds sync files (or a marker this app cannot read): unknown (null). That is a device
-           joining before the marker arrived, a marker that was deleted, a marker damaged by hand. A new id written there could put
-           two different markers into one shared folder, and the device whose id lost would be refused as "a different folder"
-           for good. Unknown is safe: the engine then compares nothing, and still checks that the folder holds this device's key
-           file (another synced copy's folder is "reset from another device", an empty one "holds no synced copy"). A device that
-           did not learn the id at set-up learns it once the marker is there.
-         • An empty folder (no marker, no sync files) that the person has just picked in the folder window: "folder:unmarked",
-           which no device ever stores, so a device that syncs refuses it as a different folder before anything is written
-           (the person picked the wrong folder at Reconnect). The same empty folder reached without the window (the folder this
-           device remembers, emptied) is unknown, as above: the device is told the folder holds no synced copy, and is never
-           made to forget its own folder.
-       Never fails: anything unexpected is null. */
-    async function accountKey() {
-      const dir = current;
-      if (!dir) return null;
-      try {
-        const id = await readMarker(dir);
-        if (id) return 'folder:' + id;
-        if (id === null && pickedNow && !(await holdsSyncFiles(dir))) return 'folder:unmarked';
-        return null;
-      } catch (_) { return null; }
-    }
-
-    // The id in the folder's marker: the id, null when there is no marker, '' when there is one this app cannot read.
-    async function readMarker(dir) {
-      let text;
-      try { text = await (await (await dir.getFileHandle(MARKER)).getFile()).text(); }
-      catch (e) { if (e && e.name === 'NotFoundError') return null; throw e; }
-      return readMarkerText(text) || '';
-    }
-
-    // Before the first key file goes into a folder that holds nothing of the app's (set-up): the marker, with a new random id.
-    // A folder that already holds a marker, or any sync file, is left as it is (see accountKey).
-    async function writeMarkerFirst(dir, guard) {
-      if ((await readMarker(dir)) !== null) return;
-      if (await holdsSyncFiles(dir)) return;
-      const id = randomHex(16);
-      await writeFile(dir, MARKER, new TextEncoder().encode(JSON.stringify({ kind: MARKER_KIND, id }) + '\n'), null, guard);
-    }
-
-    async function holdsSyncFiles(dir) {
-      for await (const h of (typeof dir.values === 'function' ? dir.values() : entriesAsValues(dir))) {
-        if (h && h.kind === 'file' && isSyncName(h.name)) return true;
-      }
-      return false;
-    }
     async function* entriesAsValues(dir) { for await (const [, h] of dir.entries()) yield h; }
 
     /* list: every sync file in the folder (sub-folders and every other file left out), with its size and a reference that also
        holds its time. A file that vanished between the listing and the look at its size is left out (it is no longer there); a
-       file whose size cannot be read right now (being written) is listed with no size. A folder that cannot be read at all is a
-       failure, never a shorter list. */
+       file whose size cannot be read right now (another program holds it, or it is still being written) is listed with no size,
+       which the engine treats as unknown, never as "another size". A folder that cannot be read at all is a failure, never a
+       shorter list.
+       LEFTOVERS: a leftover of the app's own writing (see isLeftoverName) whose time is more than LEFTOVER_AGE_MS ago is removed
+       after the listing (at most LEFTOVERS_PER_LOOK at one look). A tab that closed in the middle of a write leaves one behind,
+       and the sync program would otherwise carry it to every device for ever. A younger one may be a write in progress (here or
+       on another device) and is left alone; a file whose time cannot be read is left alone. */
     async function list(prefix, o) {
       const dir = need();
       const guard = guardFor(o);
       const out = [];
+      const old = [];
       try {
         for await (const h of (typeof dir.values === 'function' ? dir.values() : entriesAsValues(dir))) {
           guard.check();
-          if (!h || h.kind !== 'file' || !isSyncName(h.name)) continue;
+          if (!h || h.kind !== 'file') continue;
+          if (old.length < LEFTOVERS_PER_LOOK && isLeftoverName(h.name)) {
+            try {
+              const f = await h.getFile();
+              if (Number.isFinite(f.lastModified) && clock() - f.lastModified >= LEFTOVER_AGE_MS) old.push(h.name);
+            } catch (_) { /* cannot be looked at now: left for a later look */ }
+            continue;
+          }
+          if (!isSyncName(h.name)) continue;
           let f;
           try { f = await h.getFile(); }
           catch (e) {
@@ -359,8 +401,10 @@
         }
       } catch (e) {
         if (e && e.kind) throw e;
-        throw classify(e, 'folder');
+        throw folderFailure(e, 'folder');
       }
+      goneSince = null;
+      for (const name of old) { guard.check(); await removeQuietly(dir, name); }
       return out;
     }
 
@@ -368,15 +412,16 @@
     async function fileHandle(dir, name) {
       try { return await dir.getFileHandle(name); }
       catch (e) {
-        if (e && e.name === 'NotFoundError') throw (await reachable(dir)) ? failure('other', 'not-found') : failure('offline', 'gone');
+        if (e && e.name === 'NotFoundError') throw (await reachable(dir)) ? failure('other', 'not-found') : goneError();
         throw classify(e, 'folder');
       }
     }
 
     /* get: the bytes of one file, read in pieces (progress after each). What is read is the file as it is NOW: the size the listing
        gave (expectedSize) is not insisted on, because in this folder a file that was still arriving at the listing may be whole a
-       moment later, and the engine checks every file it reads anyway (a copy cut short does not open). A file that changes while
-       it is read is "not-readable" and is read again at the next check. */
+       moment later, and the engine checks every file it reads anyway (a copy cut short does not open). But the file must be read
+       WHOLE: fewer or more bytes than the file says it holds (another program writing it while it is read, an online-only file
+       whose download stopped) is "not-readable", and it is read again at the next check. */
     async function get(ref, o) {
       const name = nameOfRef(ref);
       if (!name || !isSyncName(name)) throw failure('other', 'internal');
@@ -483,7 +528,9 @@
       return checkWritten(dir, name, bytes.length);
     }
 
-    // The file just written must be there at its full size; otherwise it is removed and the write counts as failed.
+    // The file just written must be there at its full size; otherwise it is removed and the write counts as failed. (A file that
+    // cannot be looked at right now, held by another program, is left where it is: "not-readable", and the engine finds it at
+    // its next look, where an unknown size is waited for and never taken for another size.)
     async function checkWritten(dir, name, size) {
       const f = await (await dir.getFileHandle(name)).getFile();
       if (f.size !== size) { await removeQuietly(dir, name); throw failure('other', 'write-failed'); }
@@ -498,15 +545,17 @@
       const guard = guardFor(o);
       guard.check();
       const onProgress = o && typeof o.onProgress === 'function' ? o.onProgress : null;
-      try {
-        const N = global.Sync.names;
-        if (N.parseKey(name)) await writeMarkerFirst(dir, guard);
-        return await writeFile(dir, name, bytes, onProgress, guard);
-      }
+      try { return await writeFile(dir, name, bytes, onProgress, guard); }
       catch (e) {
         if (e && e.kind) throw e;
-        if (e && e.name === 'NotFoundError' && !(await reachable(dir).catch(() => true))) throw failure('offline', 'gone');
-        throw classify(e, e && e.name === 'NotFoundError' ? 'folder' : 'file');
+        // What failed decides what it means: a NotFoundError while the folder can still be reached is about a file (a temporary
+        // file another program removed, say), not the folder; only a folder that cannot be reached is the folder gone.
+        if (e && e.name === 'NotFoundError') {
+          let there = true;
+          try { there = await reachable(dir); } catch (_) { there = true; }
+          throw there ? classify(e, 'file') : goneError();
+        }
+        throw classify(e, 'file');
       }
     }
 
@@ -519,7 +568,7 @@
       catch (e) {
         if (e && e.name === 'NotFoundError') {
           if (await reachable(dir)) return;
-          throw failure('offline', 'gone');
+          throw goneError();
         }
         throw classify(e, 'file');
       }
@@ -528,7 +577,7 @@
     return {
       id: ID, label: LABEL, noun: NOUN, settleMs, words: WORDS,
       unavailable: () => (available() ? '' : SAYS.unsupported),
-      signIn, signOut, account, accountKey, list, get, put, remove,
+      signIn, signOut, keepPlace, dropPlace, account, list, get, put, remove,
     };
   }
 
@@ -560,8 +609,8 @@
 
   if (HOOKS) {
     global.__CFT_SYNC_FOLDER__ = Object.freeze({
-      createAdapter, classify, isSyncName, refOf, nameOfRef, readMarkerText,
-      SAYS, WORDS, STORE_KEY, MARKER, MARKER_KIND, TEMP_PREFIX, TEMP_SUFFIX, SETTLE_MS, CHUNK, LABEL, NOUN,
+      createAdapter, classify, isSyncName, isLeftoverName, refOf, nameOfRef,
+      SAYS, WORDS, STORE_KEY, TEMP_PREFIX, TEMP_SUFFIX, SETTLE_MS, CHUNK, LABEL, NOUN, GONE_FOR_GOOD_MS, LEFTOVER_AGE_MS,
       adapter,
     });
   }
