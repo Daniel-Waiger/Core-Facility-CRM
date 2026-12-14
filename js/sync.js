@@ -2591,7 +2591,8 @@
        So the keys of the vault this device left are kept on the device (RETIRED_KEYS_KEY: usable, not readable, like the keys in
        use; one vault back; forgotten when sync is turned off). A file is removed as belonging to that vault only when it is
        POSITIVELY recognised as such, never because it does not open:
-         • a newest copy that does not open with this vault's keys and DOES open with the retired keys (dropRetiredTips);
+         • a newest copy that does not open with this vault's keys and DOES open with the retired keys, and the attachments it
+           lists, by their names under the retired keys (dropRetiredTips);
          • an attachment whose name is the retired keys' code for a file this device's database refers to or holds (sweepRetired);
          • a key file, not the one in force, whose vault id is the retired vault's (sweepRetired).
        Only after the key file in force has been checked to be this device's vault (the cycle reaches these only then), so the
@@ -2610,6 +2611,12 @@
         const c = await openCopy(folder, name);
         if (!c.oldVault) continue;
         checkpoint();
+        // Its attachments first (their names under the retired keys), then the copy itself.
+        for (const storageKey of c.oldUploads || []) {
+          if (!retiredCodes.has(storageKey)) retiredCodes.set(storageKey, file(await fileCode(retired, storageKey)));
+          const fileName = retiredCodes.get(storageKey);
+          if (folder.has(fileName)) { try { await removeName(folder, fileName); } catch (e) { if (e === CANCELLED) throw e; } }
+        }
         try { await removeName(folder, name); } catch (e) { if (e === CANCELLED) throw e; folder.drop(name); }
         copies.delete(name);
         dropped = true;
@@ -2679,7 +2686,15 @@
       if (!opened) {
         c.unreadable = true;
         // One that opens with the keys of the vault this device left belongs to that vault: not damaged, just not this vault's.
-        if (retired) { try { await open(retired, name, raw); c.oldVault = true; } catch (_) { /* damaged, or of no vault known here */ } }
+        if (retired) {
+          try {
+            const old = await open(retired, name, raw);
+            c.oldVault = true;
+            // The attachments it lists: their files in the folder are that vault's too (see dropRetiredTips).
+            const h = isPlainObject(old.header) && Array.isArray(old.header.uploads) ? old.header.uploads : [];
+            c.oldUploads = h.filter((k) => typeof k === 'string' && k).slice(0, MAX_NAMES);
+          } catch (_) { /* damaged, or of no vault known here */ }
+        }
         copies.set(name, c);
         return c;
       }

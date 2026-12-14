@@ -217,7 +217,7 @@ describe('setting up in a folder that already holds files of a synced copy (item
 });
 
 describe('copies of a vault this device left (item 8): a reset racing a lagging device', () => {
-  test('the old vault\'s copies that arrive after the reset are removed without a question, and its attachments once the other device rejoins', async () => {
+  test('the old vault\'s copies and attachments that arrive after the reset are removed without a question', async () => {
     const { w, a, b } = await pcAndTablet();
     const ab = { seen: new Set(), stage: new Map() };
     carry(a.disk, b.disk, { state: ab });
@@ -236,14 +236,32 @@ describe('copies of a vault this device left (item 8): a reset racing a lagging 
     const s = await watch(w, a, 15);
     assert.equal(s.state, 'synced');
     assert.equal(a.conflicts, 0, 'never "a copy that cannot be used"');
-    for (const n of late.filter((x) => N.parseSnap(x))) assert.equal(a.disk.names().includes(n), false, 'removed: ' + n);
-    // The tablet is told, joins again, and recognises its own late attachment by its old keys: removed too.
+    for (const n of late) assert.equal(a.disk.names().includes(n), false, 'removed: ' + n);
+    // The tablet is told, joins again, and its folder ends up without them too (the program brings the removals, and it
+    // recognises its own late files by its old keys).
     assert.equal((await watch(w, b, 1)).state, 'needs-rejoin');
     carry(a.disk, b.disk, { state: ab });
     assert.equal((await b.engine.join({ passphrase: 'a brand new passphrase', deviceName: 'Tablet' })).ok, true);
     await watch(w, b, 2);
     for (const n of late) assert.equal(b.disk.names().includes(n), false, 'removed from the tablet\'s folder: ' + n);
     assert.deepEqual(b.records(), ['a0', 'b1'], 'its data is still its own');
+  });
+
+  test('a late attachment whose copy never arrived is recognised by the device that rejoins (its data refers to it)', async () => {
+    const { w, a, b } = await pcAndTablet();
+    assert.equal((await a.engine.resetCloud({ passphrase: 'a brand new passphrase', deviceName: 'PC' })).ok, true);
+    b.db.addUpload('p1/late.png', PNG, 'image/png');
+    await b.sync();
+    const lateFile = fileNames(b.disk).find((n) => !a.disk.names().includes(n));
+    assert.ok(lateFile);
+    // Its copy never made it (the tab closed after the attachment went up); only the attachment is in the folder.
+    for (const n of snapNames(b.disk)) if (!a.disk.names().includes(n)) b.disk.remove(n);
+    for (const n of b.disk.names()) if (!a.disk.names().includes(n) && n !== lateFile) b.disk.remove(n);
+    carry(a.disk, b.disk);
+    assert.equal((await watch(w, b, 1)).state, 'needs-rejoin');
+    assert.equal((await b.engine.join({ passphrase: 'a brand new passphrase', deviceName: 'Tablet' })).ok, true);
+    await watch(w, b, 2);
+    assert.equal(b.disk.names().includes(lateFile), false, 'removed: its code under the old keys is one this device\'s data uses');
   });
 
   test('a damaged copy of the CURRENT vault is still asked about after the reset (only the old vault\'s are recognised)', async () => {
