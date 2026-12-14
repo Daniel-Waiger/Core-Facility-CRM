@@ -76,8 +76,8 @@
 
   // The engine's sentences that name the cloud storage, said for a folder (see "words" in the engine's adapter contract).
   const WORDS = {
-    'no-copy-here': 'The sync folder holds no synced copy. Its files may have been deleted, or the program that keeps the folder in step has not brought them back: if they come back, sync carries on by itself. If the synced copy really is gone, start it again from this device with Reset Cloud Copy, or join again from a device that still syncs.',
-    'folder-not-empty': 'This folder holds synced copies but no key file for them. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes, then try again. Otherwise choose another folder, or use Reset Cloud Copy on a device where Device Sync is set up.',
+    'no-copy-here': 'The sync folder holds no synced copy: its files may have been deleted. If they come back, sync carries on by itself. Otherwise start the synced copy again from this device with Reset Cloud Copy, or join again from a device that still syncs.',
+    'folder-not-empty': 'This folder holds synced copies but no key file for them. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. Otherwise choose another folder.',
     // A folder this device was not set up with. Built from the two folder names (plain text, the screen escapes them).
     wrongAccount(known, other) {
       const them = other ? ' (“' + other + '”)' : '';

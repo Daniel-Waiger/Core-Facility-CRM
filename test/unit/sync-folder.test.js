@@ -251,6 +251,14 @@ describe('listing, reading, writing and removing', () => {
     assert.deepEqual(disk.names().filter((n) => n.includes(snap(2))), [], 'neither the file nor the browser\'s .crswap is left');
   });
 
+  test('with "move": a write stopped half-way leaves no temporary file behind', async () => {
+    const { adapter, disk } = await ready();
+    const ctl = new AbortController();
+    const r = await kindOf(adapter.put(snap(1), bytes(F.CHUNK * 2), { signal: ctl.signal, onProgress: () => ctl.abort() }));
+    assert.equal(r, 'other:cancelled');
+    assert.deepEqual(disk.names(), [], 'neither the temporary file, its .crswap, nor the real name');
+  });
+
   test('a browser whose "move" refuses is used without it from then on', async () => {
     const disk = createDisk('Refusing Move');
     const dir = disk.handle();

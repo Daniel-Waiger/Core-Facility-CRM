@@ -1297,12 +1297,12 @@
     // The adapter's own sentence for a code where it gives one, else the engine's.
     function say(code) {
       const w = isPlainObject(adapter.words) ? adapter.words[code] : null;
-      return typeof w === 'string' && w ? cap(w, 400) : SAYS[code];
+      return typeof w === 'string' && w ? cap(w, 300) : SAYS[code];
     }
     function sayWrongAccount(known, other) {
       const fn = isPlainObject(adapter.words) ? adapter.words.wrongAccount : null;
       if (typeof fn === 'function') {
-        try { const t = fn(known, other); if (typeof t === 'string' && t) return cap(t, 400); } catch (_) { /* the engine's own words */ }
+        try { const t = fn(known, other); if (typeof t === 'string' && t) return cap(t, 300); } catch (_) { /* the engine's own words */ }
       }
       return wrongAccountSays(known, other);
     }
