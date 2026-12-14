@@ -1,24 +1,21 @@
-/* review3-folder-offline.spec.js — independent review of the folder connection: a sync folder that was moved or renamed for good.
+/* folders.js — the folders of the Device Sync folder specs, held in the Node test process, and the stand-in for the browser's folder
+ * access that each page gets before the app's scripts load (every call forwarded to those folders through exposeFunction).
  *
- * EXPECTED TO FAIL on the reviewed commit. The manual (docs/manual/device-sync.html, the indicator table) says for the folder way's
- * "Offline" line: "If the folder moved for good, click Reconnect and pick it in its new place." The engine puts a device whose folder
- * cannot be found in the state "offline" (js/sync-folder.js classify: NotFoundError on the folder), and the card draws Reconnect only
- * for "needs-sign-in" and "needs-rejoin" (js/views.js deviceSyncCard); the indicator reconnects only in "needs-sign-in" (js/app.js
- * syncIndicatorClicked). So there is no button that reaches the folder window: the device stays "Offline" for good, and the only
- * way out is Turn Off Device Sync and joining again (Admin Mode).
- * The page helpers are copied from test/browser/sync-folder.spec.js (the folder window and handles forwarded to a pretend disk).
+ * The folders are test/unit/helpers/fake-folder.js disks: a pretend disk that behaves as Chrome's folder access was seen to behave
+ * (the ".crswap" file, the empty file under the real name while a write is open), lists in an order that is not the order of
+ * writing, may hold sub-folders, and tells a folder from a copy of it (isSameEntry).
+ *
+ *   const folders = createFolders();
+ *   folders.add('A', 'Facility Sync')           a folder, by id
+ *   folders.nextPick.set('A', 'A' | 'cancel')   what the folder window gives the device 'A' next
+ *   folders.picks                               every time the folder window opened
+ *   ctx.exposeFunction('__folderFs', (dev, op, args) => folders.handle(dev, op, args));
+ *   ctx.exposeFunction('__folderWritable', (op, id, data) => folders.handleWritable(op, id, data));
+ *   ctx.addInitScript(pageFolders, { device: 'A', settleMs, noFolderAccess, goneMs })
  */
 'use strict';
 
-const { test: nodeTest, describe, before, after } = require('node:test');
-const assert = require('node:assert/strict');
-const { tryRequirePlaywright, chromiumLaunchOptions, startServer, QUIET_FIRST_RUN, waitForAppReady } = require('./helpers/browser');
-const { createDisk } = require('../unit/helpers/fake-folder');
-
-const playwright = tryRequirePlaywright();
-const skip = playwright ? false : 'Playwright is not installed — see test/README.md (unit tests need nothing)';
-const test = (name, fn) => nodeTest(name, { timeout: 120000 }, fn);
-const PASS = 'correct horse battery staple';
+const { createDisk } = require('../../unit/helpers/fake-folder');
 
 /* The folders, by id, and what the folder window gives each device next. */
 function createFolders() {
@@ -44,7 +41,7 @@ function createFolders() {
       switch (op) {
         case 'queryPermission': return { value: await dir.queryPermission() };
         case 'requestPermission': return { value: await dir.requestPermission() };
-        case 'values': { const out = []; for await (const h of dir.values()) out.push(h.name); return { value: out }; }
+        case 'values': { const out = []; for await (const h of dir.values()) out.push({ name: h.name, kind: h.kind }); return { value: out }; }
         case 'getFileHandle': await dir.getFileHandle(args[1], { create: !!args[2] }); return { value: true };
         case 'removeEntry': await dir.removeEntry(args[1]); return { value: true };
         case 'getFile': {
@@ -80,6 +77,7 @@ function pageFolders(opts) {
   window.__CFT_TEST_HOOKS__ = true;
   const settle = sessionStorage.getItem('cft-test-settle');
   window.__CFT_SYNC_FOLDER_SETTLE_MS__ = settle === null ? opts.settleMs : Number(settle);
+  if (opts.goneMs !== undefined) window.__CFT_SYNC_FOLDER_GONE_MS__ = opts.goneMs;
   if (opts.noFolderAccess) return;
   const device = opts.device;
   const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
@@ -112,54 +110,15 @@ function pageFolders(opts) {
     requestPermission() { return call('requestPermission', this.fid); }
     async getFileHandle(name, o) { await call('getFileHandle', this.fid, name, !!(o && o.create)); return new FakeFile(this.fid, name); }
     removeEntry(name) { return call('removeEntry', this.fid, name); }
-    async* values() { for (const n of await call('values', this.fid)) yield new FakeFile(this.fid, n); }
+    // The same folder on the disk: the same folder id (a copy of a folder is another folder).
+    async isSameEntry(other) { return !!other && other.kind === 'directory' && other.fid === this.fid; }
+    async* values() {
+      for (const e of await call('values', this.fid)) yield e.kind === 'directory' ? { kind: 'directory', name: e.name } : new FakeFile(this.fid, e.name);
+    }
     async* entries() { for await (const h of this.values()) yield [h.name, h]; }
   }
   window.showDirectoryPicker = async (o) => { const r = await call('pick', o); return new FakeDir(r.id, r.name); };
   window.__CFT_SYNC_FOLDER_REVIVE__ = (v) => (v && v.handle && v.handle.fid ? Object.assign({}, v, { handle: new FakeDir(v.handle.fid, v.handle.name) }) : v);
 }
 
-describe('review 3: a sync folder moved for good', { skip }, () => {
-  let browser; let srv; let folders;
-  before(async () => {
-    srv = await startServer();
-    browser = await playwright.chromium.launch(chromiumLaunchOptions());
-    folders = createFolders();
-    folders.add('A', 'Facility Sync');
-    folders.add('A2', 'Facility Sync');
-  });
-  after(async () => {
-    if (browser) await browser.close();
-    if (srv) await srv.close();
-  });
-
-  test('the card offers a way to pick the folder in its new place (the manual: "click Reconnect and pick it in its new place")', async () => {
-    const ctx = await browser.newContext({ timezoneId: 'Asia/Jerusalem' });
-    await ctx.addInitScript(QUIET_FIRST_RUN);
-    await ctx.exposeFunction('__folderFs', (dev, op, args) => folders.handle(dev, op, args));
-    await ctx.exposeFunction('__folderWritable', (op, id, data) => folders.handleWritable(op, id, data));
-    await ctx.addInitScript(pageFolders, { device: 'A', settleMs: 2500, noFolderAccess: false });
-    const page = await ctx.newPage();
-    await page.goto(srv.base + '/index.html');
-    await waitForAppReady(page);
-    await page.evaluate(() => { UI.storage.setItem('admin-mode', '1'); App.refresh(); App.route('settings'); });
-    folders.nextPick.set('A', 'A');
-    const r = await page.evaluate(async (p) => { const c = await Sync.connect('folder'); return c.ok ? Sync.setUp({ passphrase: p, deviceName: 'Office PC' }) : c; }, PASS);
-    assert.equal(r.ok, true, JSON.stringify(r));
-    // The person moves the sync folder to another place (its files go with it): the folder this device remembers is gone.
-    const A = folders.disks.get('A'); const A2 = folders.disks.get('A2');
-    for (const n of A.names()) A2.write(n, A.read(n));
-    A.gone = true;
-    const s = await page.evaluate(() => Sync.syncNow());
-    assert.equal(s.state, 'offline', JSON.stringify(s.error));
-    await page.evaluate(() => App.route('settings'));
-    const acts = await page.evaluate(() => Array.from(document.querySelectorAll('#device-sync-card [data-act]'), (b) => b.dataset.act));
-    // The engine itself would let the person pick the moved folder (Reconnect opens the folder window when the folder is gone):
-    folders.nextPick.set('A', 'A2');
-    const picksBefore = folders.picks.length;
-    const can = await page.evaluate(() => Sync.reconnect());
-    assert.ok(folders.picks.length > picksBefore && can.ok, 'Sync.reconnect() would have worked: ' + JSON.stringify(can));
-    assert.ok(acts.includes('sync-reconnect'), 'the card in the "offline" state offers only: ' + acts.join(', ') + ' — no Reconnect, so the folder window can never be opened');
-    await ctx.close();
-  });
-});
+module.exports = { createFolders, pageFolders };

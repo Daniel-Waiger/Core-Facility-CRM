@@ -5359,7 +5359,8 @@
         txt.appendChild(span);
       }
     }
-    el.title = s.state === 'needs-sign-in' && s.adapterId === 'folder' ? 'The sync folder needs your permission again. Click to reconnect.'
+    el.title = s.state === 'needs-sign-in' && s.adapterId === 'folder' && s.error && s.error.code === 'place-gone' ? 'The sync folder cannot be found. Click to choose it again.'
+      : s.state === 'needs-sign-in' && s.adapterId === 'folder' ? 'The sync folder needs your permission again. Click to reconnect.'
       : s.state === 'needs-sign-in' ? 'Signed out of ' + Views.syncStorageName(s) + '. Click to reconnect.'
       : (moving ? Views.syncProgressText(s.progress) : (Views.syncStateText(s) || 'Device sync')) + ' Click for Device Sync in Settings.';
   }
@@ -5789,6 +5790,7 @@
       <div class="head"><span class="modal-title">${ic('alert')} Choose Which Data to Keep</span></div>
       <div class="body"><div class="stack" id="sync-conflict" data-reason="${esc(c.reason)}">
         <p class="mt-0 mb-0" id="sync-conflict-reason">${esc(SYNC_REASONS[c.reason] || 'This device and the cloud storage hold different data.')} Nothing is changed until you choose.</p>
+        ${c.arriving ? `<p class="mt-0 mb-0 admin-hint" id="sync-conflict-arriving">${esc(SYNC_STILL_ARRIVING)}</p>` : ''}
         ${c.mine ? '' : `<p class="mt-0 mb-0" id="sync-mine-none">${esc(SYNC_MINE_NONE)}</p>`}
         <div class="sync-sides${sides.length > 2 ? ' many' : ''}">${sides.join('')}</div>
         <div class="faint small">${explain}</div>
@@ -5799,6 +5801,10 @@
         ${one && others[0] ? useButton(others[0], 'Use the Other Device’s Data') : ''}
       </div>`, (m) => { if (sides.length > 2) m.classList.add('sync-conflict-wide'); });
   }
+
+  // The question was asked because the sync folder kept changing for an hour, not because it stayed the same (js/sync.js, THE WAIT
+  // HAS AN END): the person is told that the other side may not be complete yet.
+  const SYNC_STILL_ARRIVING = 'The sync folder kept changing for an hour, so files from another device may still be arriving and the other side may not be complete yet. If you are not sure, click Cancel and choose later: the question stays until you answer it.';
 
   async function syncKeepMine() {
     if (!requireAdmin('choose which synced data to keep')) return;

@@ -198,6 +198,7 @@
     const revive = typeof opts.revive === 'function' ? opts.revive : (v) => v;
     const clock = typeof opts.now === 'function' ? opts.now : () => Date.now();
     const settleMs = Number.isFinite(opts.settleMs) && opts.settleMs > 0 ? opts.settleMs : SETTLE_MS;
+    const goneForGoodMs = Number.isFinite(opts.goneForGoodMs) && opts.goneForGoodMs >= 0 ? opts.goneForGoodMs : GONE_FOR_GOOD_MS;
     let current = null;       // the folder in use, once signIn has made sure the browser allows it
     // A folder a device that already syncs chose again in the folder window: in use for this sign-in, but not remembered until
     // the engine has checked it (keepPlace), and forgotten again if the engine refuses it (dropPlace). See signIn.
@@ -247,7 +248,7 @@
     function goneError() {
       const t = clock();
       if (goneSince === null || t < goneSince) goneSince = t;
-      if (t - goneSince >= GONE_FOR_GOOD_MS) {
+      if (t - goneSince >= goneForGoodMs) {
         const e = failure('auth', 'moved');
         e.placeGone = true;
         return e;
@@ -591,10 +592,11 @@
   const hasFolderAccess = () => typeof global.showDirectoryPicker === 'function';
 
   // Under the test hooks only: a test page may hand over a way to turn what was stored back into its pretend folder (a real folder
-  // handle needs none), and a shorter wait for a folder to settle (so a browser test need not wait 10 minutes). The app never sets
-  // either; without the hooks both are ignored.
+  // handle needs none), a shorter wait for a folder to settle (so a browser test need not wait 10 minutes), and a shorter time
+  // before a folder that cannot be found counts as gone for good. The app never sets any of them; without the hooks all are ignored.
   const revive = HOOKS && typeof global.__CFT_SYNC_FOLDER_REVIVE__ === 'function' ? global.__CFT_SYNC_FOLDER_REVIVE__ : null;
   const testSettleMs = HOOKS && Number(global.__CFT_SYNC_FOLDER_SETTLE_MS__) > 0 ? Number(global.__CFT_SYNC_FOLDER_SETTLE_MS__) : undefined;
+  const testGoneMs = HOOKS && Number(global.__CFT_SYNC_FOLDER_GONE_MS__) >= 0 && global.__CFT_SYNC_FOLDER_GONE_MS__ !== undefined ? Number(global.__CFT_SYNC_FOLDER_GONE_MS__) : undefined;
 
   const adapter = createAdapter({
     store: {
@@ -606,6 +608,7 @@
     available: hasFolderAccess,
     revive: revive || undefined,
     settleMs: testSettleMs,
+    goneForGoodMs: testGoneMs,
   });
 
   if (HOOKS) {

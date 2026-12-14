@@ -105,9 +105,10 @@ describe('loading the file', () => {
     assert.equal(await kindOf(adapter.signIn({ interactive: true })), 'other:unsupported');
   });
 
-  test('the two test seams (a shorter settle wait, reviving a stored pretend folder) work only under the test hooks', () => {
-    const plain = load({ __CFT_SYNC_FOLDER_SETTLE_MS__: 5, __CFT_SYNC_FOLDER_REVIVE__: () => null, showDirectoryPicker: () => {} });
+  test('the test seams (a shorter settle wait, a shorter time before a folder is gone for good, reviving a stored pretend folder) work only under the test hooks', () => {
+    const plain = load({ __CFT_SYNC_FOLDER_SETTLE_MS__: 5, __CFT_SYNC_FOLDER_GONE_MS__: 0, __CFT_SYNC_FOLDER_REVIVE__: () => null, showDirectoryPicker: () => {} });
     assert.equal(plain.registered[0].settleMs, 10 * 60 * 1000, 'the app\'s own 10 minutes without the hooks');
+    assert.match(SRC, /const testGoneMs = HOOKS && /);
     const hooked = load({ __CFT_TEST_HOOKS__: true, __CFT_SYNC_FOLDER_SETTLE_MS__: 5, crypto: globalThis.crypto });
     assert.equal(hooked.F.adapter.settleMs, 5);
     assert.match(SRC, /const revive = HOOKS && typeof global\.__CFT_SYNC_FOLDER_REVIVE__ === 'function'/);

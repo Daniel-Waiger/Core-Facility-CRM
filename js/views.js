@@ -2327,9 +2327,16 @@
       ['This Device', syncName(s.deviceName)],
       ['Last Synced', syncWhen(s.lastSyncedAt) ? esc(syncWhen(s.lastSyncedAt)) : '<span class="faint">Not yet</span>'],
     );
+    // The folder: when a change made on another device last arrived. A folder that nothing carries any more (a copy of the sync
+    // folder chosen by mistake, a sync program that stopped) still says "Up to date" on each device; this line is how a person
+    // notices that nothing has come from the other devices for a long time.
+    if (syncIsFolder(s)) rows.push(['Last Change Received', syncWhen(s.lastReceivedAt) ? esc(syncWhen(s.lastReceivedAt)) : '<span class="faint">Not yet</span>']);
     // The one action that answers the state the card is in.
     let stateAct = '';
     if (s.state === 'needs-sign-in') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>`;
+    // The folder cannot be found: if it moved for good, Reconnect is how the person chooses it in its new place (the folder window
+    // opens only because the remembered folder cannot be found; a folder chosen there is checked before it is used).
+    else if (s.state === 'offline' && syncIsFolder(s)) stateAct = `<button class="btn btn-secondary btn-sm" data-act="sync-reconnect"${syncTabGate()}>${ic('external')} Reconnect</button>`;
     else if (s.state === 'conflict') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-resolve"${syncTabGate() || gate('choose which synced data to keep')}>${ic('alert')} Resolve</button>`;
     else if (s.state === 'needs-app-update') stateAct = `<button class="btn btn-primary btn-sm" data-act="sync-reload">${ic('compass')} Reload</button>`;
     else if (s.state === 'needs-rejoin') {
