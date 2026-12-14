@@ -37,6 +37,7 @@ const PRECACHE_URLS = [
   './js/commands-queries.js?v=1.20.0',
   './js/bridge.js?v=1.20.0',
   './js/sync.js?v=1.20.0',
+  './js/sync-folder.js?v=1.20.0',
   './js/sync-gdrive.js?v=1.20.0',
   './js/views.js?v=1.20.0',
   './js/reports.js?v=1.20.0',
