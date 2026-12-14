@@ -111,7 +111,7 @@ flowchart TB
 - **Installable:** Served over `https`, it can be added to your home screen and opens like any other app — including offline, with no connection. (This is what a "progressive web app", or PWA, means.)
 - **Optional: Ask an AI Assistant (Claude Desktop, through MCP):** A small extension for Claude Desktop (an MCP server, see [AI Assistant Connection](#ai-assistant-connection-mcp-server) below) lets you ask an assistant about your bookings, projects and instruments in plain words, and have it propose changes that only happen when you press **Allow** in the app. By default it works like a person without Admin Mode; a second switch, **Let the Assistant Request Admin Changes**, lets it also *ask* for changes that need Admin Mode, only while Admin Mode is on, and each still waits for your **Allow**. It runs only on your computer, and is off until you switch it on in Settings. The Assistant Connection card needs Admin Mode, like every other Settings card: you need Admin Mode to turn the connection on, to save the port or the code, and to make, show or copy the code, and never to turn it off. People's email addresses, mobile numbers, Work IDs, ORCID iDs and Other IDs are hidden from it unless you allow them (see below). Read what it does and does not do, and how to set it up, in the manual chapter [Using an AI Assistant](https://daniel-waiger.github.io/Core-Facility-CRM/docs/manual/ai-assistant.html); the extension file is [`connector/dist/core-facility-connector.mcpb`](connector/dist/core-facility-connector.mcpb). Whatever the assistant reads goes to the company that runs it, so ask only about records you are comfortable sharing.
 - **What the Assistant Can See:** Whatever the assistant reads goes to the company that runs it, so a person's email address, mobile number, Work ID, ORCID iD and Other ID are **hidden from it by default**: it sees `[hidden]` where one would be, cannot search by them, and sees `[hidden]` wherever a note, message or question quotes one that is on record, whether the person has it now or had it before an edit (in the spellings people actually write; not in a disguise such as "dana (at) x.org"). While they are hidden its answers are short by design: nothing it types is repeated back (except the dates, times and record numbers it sent, on their own), a refusal is one fixed sentence, and a change says only that it was done and returns numbers, dates, times and ids (you see the full wording in the app, and turning the switch on restores full answers), so a guess cannot be checked by a search or an error message; only a change you approve that writes the guess and is then read back, or a lab, list term or custom field name that itself holds a contact detail, can. An ID that is an ordinary word is hidden wherever the word appears, so avoid those. You still see everything in the app and in the approval dialog. A switch on the Assistant Connection card, **Let the Assistant See Contact Details**, allows them; turning it on needs Admin Mode and a confirmation, and turning it off needs neither. Names, labs, notes, projects, bookings, costs and staff hourly rates are visible to the assistant either way.
-- **Optional: Device Sync (your own Google Drive):** Keeps the same data on one person's devices, a PC and a tablet for example. Each device sends a copy, scrambled with a passphrase only you know, to a hidden folder in your own Google Drive and fetches the newest copy. It is off until you set it up, it needs Admin Mode and a Google Client ID, and it is not for several people editing at the same time: if two devices both changed the data while apart, the app asks which to keep. **This first version has not yet been tried with a real Google account.** See [Device Sync](#device-sync) below.
+- **Optional: Device Sync (through a folder, or your own Google Drive):** Keeps the same data on one person's devices, a PC and a tablet for example. By default each device writes a copy, scrambled with a passphrase only you know, into a folder you pick, and your own file-sync program (Google Drive for desktop, a sync app on a tablet, OneDrive, Dropbox) carries it between devices: the app contacts no one and needs no registration. For advanced use it can talk to Google Drive directly with your own Google Client ID. It is off until you set it up, it needs Admin Mode, and it is not for several people editing at the same time: if two devices both changed the data while apart, the app asks which to keep. **This first version has not yet been tried with a real Google account, with Google Drive for desktop or on a real tablet.** See [Device Sync](#device-sync) below.
 - **A Real Database, Inside the Browser:** Your data lives in a real database that runs in the browser itself and is saved into the browser's own storage as you work — no server holds it, and nothing is uploaded anywhere unless you set up Device Sync.
 - **Welcome & Onboarding Experience:**
   - **Demo Sandbox & Walkthrough:** Opens a realistic bioimaging facility dataset (Multiphoton, STED, Lightsheet, etc.), with an interactive step-by-step tour, in its own separate browser tab — kept in its own storage, so it can never touch your real records.
@@ -418,28 +418,43 @@ security model: [`connector/README.md`](connector/README.md#remote-use-from-clau
 **What it is**
 
 Device Sync keeps the same data on the devices of one person, for example a PC in the office and a
-tablet in the lab. Each device sends a scrambled copy of the whole database to a hidden folder in
-**your own Google Drive** and fetches the newest copy when you open the app. Each device keeps its
-own full copy and works without a connection.
+tablet in the lab. Each device keeps its own full copy and works without a connection. There are
+two ways, chosen on the **Device Sync** card in Settings:
 
-It is **optional and off until you set it up**. Until then the app never contacts Google. It is
-not available in the demo sandbox.
+- **Use a Folder (the default, recommended).** Each device writes a scrambled copy of the whole
+  database into an ordinary folder that you pick on that device, and reads the other devices'
+  copies from it. Your own file-sync program carries the folder between devices: on a PC, put the
+  folder inside your Google Drive folder (Google Drive for desktop); on an Android tablet, pick a
+  Google Drive folder in Chrome's folder window if it offers one (not yet confirmed on a real
+  tablet), or a folder on the tablet that a sync app (FolderSync, Autosync) keeps in step with
+  Drive. OneDrive, Dropbox, Syncthing or a USB stick work the same way. The app makes no network
+  request on this route and needs **no Client ID, no account and no registration**. It needs Chrome
+  or Edge (a browser that can use a folder).
+- **Use Google Drive Directly (advanced).** The app talks to a hidden folder of your Google Drive
+  itself. This needs **your own Google Client ID** from Google Cloud Console, and its use counts
+  against your own Google project: the app never ships a Client ID of its own.
+
+It is **optional and off until you set it up**. Until then the app never contacts anything, and no
+folder window opens without your click. It is not available in the demo sandbox.
 
 **Where the data goes, and who can read it**
 
-- To a hidden folder of your own Google Drive that only this app can use. It does not appear in the
-  Google Drive screen, and the app cannot see any other file in your Drive.
-- The data is scrambled on the device with a passphrase before it leaves. Google can see how many
-  files there are, how big they are and when they change, but cannot read them.
+- To the folder you picked (and on through your file-sync program to its cloud), or, for Google
+  Drive directly, to a hidden folder of your Google Drive that only this app can use. The app only
+  touches its own files in the folder (`snap-…`, `key-…`, `file-…` and `cft-folder.json`).
+- The data is scrambled on the device with a passphrase before it is written. The cloud can see
+  how many files there are, how big they are and when they change, but cannot read them.
 - The passphrase is typed once on each device and is never sent. **Nobody can recover it.**
 - Check your institution's rules on where personal data may be stored before you turn it on.
 
 **Before you start**
 
-- Open the app from its web address, not as a file.
 - Switch **Admin Mode** on (setting up, joining and answering a conflict need it).
-- A Google account, and a **Google Client ID** from Google Cloud Console (a public name for the app
-  that Google ties to the address you open it from). The manual chapter has the steps.
+- The folder way: Chrome or Edge, and a file-sync program that keeps one folder the same on every
+  device. Set the folder up on each device before you set up Device Sync there.
+- Google Drive directly: open the app from its web address, not as a file; a Google account, and
+  your own **Google Client ID** (a public name for the app that Google ties to the address you open
+  it from). The manual chapter has the steps.
 
 **The limits, in one line each**
 
@@ -447,10 +462,14 @@ not available in the demo sandbox.
   the changes of two devices. If both changed the data while apart, it asks which data to keep, and
   the side you do not keep is replaced (using the other device's data first makes a backup file and
   asks you to check that you have it before anything is replaced).
-- **Not yet tried with a real Google account.** It was built from Google's documentation and tested
-  against a stand-in. Keep exporting backups.
-- **One click to reconnect** about once an hour and in each new tab (**Reconnect to Sync**). Nothing
-  is lost meanwhile.
+- **Not yet tried with a real Google account, with Google Drive for desktop or on a real tablet.**
+  Both ways were tested against stand-ins. Keep exporting backups.
+- **The folder way waits for a still folder.** Another program brings the other devices' files, late
+  or in pieces, so the app asks you nothing until the folder has stayed the same for 10 minutes
+  (the indicator says **Waiting for Files**); a copy that arrives whole is received at once.
+- **One click to reconnect** (**Reconnect to Sync**): for the folder, usually after the browser was
+  closed (the browser asks again for permission); for Google Drive directly, about once an hour and
+  in each new tab. Nothing is lost meanwhile.
 - **Clear All Data does not reach the other devices** (it turns Device Sync off on that device
   first); **Restore Backup does**, and says so.
 - Admin Mode, the theme, the assistant connection and the automatic backup folder stay separate on
@@ -483,7 +502,8 @@ Core-Facility-CRM/
 │   │                     #   grants & service entries, outputs) plus read-only lookups
 │   ├── bridge.js         # The app's half of the assistant connection (off until switched on in Settings)
 │   ├── sync.js           # Device Sync's engine (optional; off until set up)
-│   ├── sync-gdrive.js    # Device Sync's connection to your own Google Drive
+│   ├── sync-folder.js    # Device Sync through a folder your own file-sync program carries (the default)
+│   ├── sync-gdrive.js    # Device Sync's connection to your own Google Drive (with your own Client ID)
 │   ├── views.js          # Screen renderers (Dashboard, Projects, Detail, People, Instruments, Calendar, Settings)
 │   ├── reports.js        # Reports & Utilization (utilization, staff time, project/lab spend, consults,
 │   │                     #   service entries, stewardship, breadth, activity mix, funnel, charts, custom reports)
@@ -625,7 +645,7 @@ No installation, server, or account is required. Note that **sharing the app is 
 
 ### Your data is per-device — syncing is optional and off by default
 
-All project data, attachments, and metadata remain **100% local to your machine** unless you turn on [Device Sync](#device-sync). The app sends nothing to external cloud servers or third parties on its own. With Device Sync on, a scrambled copy goes to a hidden folder in your own Google Drive and nowhere else.
+All project data, attachments, and metadata remain **100% local to your machine** unless you turn on [Device Sync](#device-sync). The app sends nothing to external cloud servers or third parties on its own. With Device Sync on, a scrambled copy goes into the folder you picked (which your own file-sync program carries on), or, for Google Drive directly, to a hidden folder in your own Google Drive, and nowhere else.
 
 Please be clear on what this means in practice:
 

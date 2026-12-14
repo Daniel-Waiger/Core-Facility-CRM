@@ -57,7 +57,7 @@
 
   const SAYS = {
     unsupported: 'This browser cannot keep a folder in step with the app. Use Chrome or Edge, on a PC or an Android tablet, for this connection.',
-    'no-folder': 'No sync folder is chosen on this device yet. Set up Device Sync again and choose the folder.',
+    'no-folder': 'This device no longer knows which folder it syncs through. Click Reconnect and choose the sync folder.',
     'not-chosen': 'No folder was chosen, so nothing was changed.',
     permission: 'The app needs your permission to use the sync folder again. Click Reconnect and allow it; nothing is lost meanwhile.',
     denied: 'The browser did not allow the app to change files in that folder, so nothing was changed. Try again and allow changes to the folder.',

@@ -3,7 +3,7 @@
  * A manual that quotes a label, a status line or a message that was later reworded is worse than none, so the
  * chapter's quotations are checked against the source they come from: the indicator labels and the dialogs in
  * js/app.js, the card's status lines and Google Client ID rule in js/views.js, the sentences of the engine in
- * js/sync.js and of the Google Drive connection in js/sync-gdrive.js. It also keeps the manual's contents, the
+ * js/sync.js, of the folder connection in js/sync-folder.js and of the Google Drive connection in js/sync-gdrive.js. It also keeps the manual's contents, the
  * README, the release notes page, the glossary and the rough edges in step with the chapter, keeps the chapter
  * free of the words CLAUDE.md bans from prose for facility managers, and holds it to what is not yet known
  * (the first version has not been tried with a real Google account). Reads files as text; needs nothing installed.
@@ -21,6 +21,7 @@ const app = read('js/app.js');
 const views = read('js/views.js');
 const engine = read('js/sync.js');
 const gdrive = read('js/sync-gdrive.js');
+const folder = read('js/sync-folder.js');
 const chapter = read('docs/manual/device-sync.html');
 const manualJs = read('docs/manual/manual.js');
 
@@ -151,6 +152,65 @@ describe('the chapter quotes what the indicator and the card say', () => {
     assert.ok(app.includes('Google Client ID saved. Set Up Device Sync can now sign in to Google.'));
     assert.ok(/\.apps\.googleusercontent\.com/.test(chapterText));
     assert.ok(views.includes('docs/manual/device-sync.html'), 'the card links to the chapter');
+  });
+});
+
+describe('the chapter quotes what the folder connection says (the owner\'s default way)', () => {
+  test('the choice on the card: its two labels, their help, the Android line and the reason a browser cannot use a folder', () => {
+    const words = objectLiteral(views, 'const SYNC_CHOICE_WORDS =');
+    assert.deepEqual(Object.keys(words), ['folder', 'gdrive']);
+    for (const w of Object.values(words)) {
+      assert.ok(chapterText.includes(w.label), 'the chapter never says "' + w.label + '"');
+      assert.ok(says(w.help), 'the chapter does not quote: ' + w.help);
+    }
+    const android = /const SYNC_ANDROID_FOLDER_HELP = '([^']+)';/.exec(views)[1];
+    assert.ok(says(android), 'the chapter does not quote the Android line');
+    assert.match(chapterText, /has not been confirmed on a real tablet/, 'the chapter says honestly that the Drive folder on Android is not confirmed');
+    for (const label of ['Connection', 'Folder', 'Not connected yet']) {
+      assert.ok(functionBody(views, 'function deviceSyncCard()').includes(label), label);
+      assert.ok(chapterText.includes(label), label);
+    }
+    assert.ok(chapterText.includes(objectLiteral(folder, 'const SAYS =').unsupported));
+    assert.match(folder, /const LABEL = 'A Folder on This Device';/);
+    assert.ok(chapterText.includes('A Folder on This Device'));
+  });
+
+  test('every sentence of the folder connection, its words for the engine and the screen\'s folder sentences are quoted', () => {
+    const folderSays = objectLiteral(folder, 'const SAYS =');
+    assert.ok(Object.keys(folderSays).length >= 15);
+    for (const [code, sentence] of Object.entries(folderSays)) assert.ok(says(sentence), 'the chapter does not quote the folder\'s "' + code + '": ' + sentence);
+    const words = objectLiteral(folder, 'const WORDS =');
+    for (const [code, sentence] of Object.entries(words)) if (typeof sentence === 'string') assert.ok(says(sentence), 'the chapter does not quote the folder\'s "' + code + '": ' + sentence);
+    for (const piece of ['This device syncs through the folder', 'but the folder chosen now', 'is a different one. Nothing was changed. Click Reconnect and choose the folder',
+      'The folder chosen now', 'is not the one this device syncs through. Nothing was changed. Click Reconnect and choose the folder this device was set up with.']) {
+      assert.ok(folder.includes(piece), 'the folder connection no longer says: ' + piece);
+      assert.ok(says(piece), 'the chapter does not quote: ' + piece);
+    }
+    const permission = /const SYNC_FOLDER_PERMISSION = '([^']+)';/.exec(views)[1];
+    assert.equal(permission, folderSays.permission, 'the card and the connection say the same');
+    for (const sentence of [
+      /const SYNC_NO_COPY_FOLDER_SAYS = '([^']+)';/.exec(app)[1],
+      /const SYNC_FOLDER_EMPTY_SAYS = '([^']+)';/.exec(app)[1],
+      'If that is not the folder your devices are to share, click Cancel and choose again.',
+      'The sync folder needs your permission again. Click to reconnect.',
+    ]) {
+      assert.ok(app.includes(sentence), 'the app no longer says: ' + sentence);
+      assert.ok(says(sentence), 'the chapter does not quote: ' + sentence);
+    }
+    assert.ok(app.includes('The folder chosen is <strong>') && says('The folder chosen is'));
+    // "Reconnected to " + the connection's own words for itself.
+    assert.match(folder, /const NOUN = 'the sync folder';/);
+    assert.ok(says('Reconnected to the sync folder.'));
+    assert.ok(app.includes("'Waiting for Files'") && chapterText.includes('Waiting for Files'));
+  });
+
+  test('the numbers the chapter gives for the folder are the numbers the code uses', () => {
+    assert.match(folder, /const SETTLE_MS = 10 \* 60 \* 1000;/);
+    assert.match(chapterText, /stayed exactly the same for 10 minutes/);
+    assert.match(engine, /const SETTLE_LOOK_MS = 60 \* 1000;/);
+    assert.match(chapterText, /at least once a minute/);
+    assert.ok(chapterText.includes('cft-folder.json'));
+    for (const n of ['snap-', 'key-', 'file-', '.crswap', '(1)']) assert.ok(chapterText.includes(n), n);
   });
 });
 
@@ -376,7 +436,9 @@ describe('the chapter reads as prose for facility managers', () => {
   });
 
   test('every section the plan asks for is there, in order, each with its id', () => {
-    const ids = ['what-it-does', 'know-first', 'where-data-goes', 'before-you-start', 'client-id', 'set-up', 'join', 'passphrase', 'everyday', 'indicator', 'progress', 'reconnect', 'update-waits', 'which-data-to-keep', 'attached-files', 'other-actions', 'clear-restore', 'change-passphrase', 'reset-cloud', 'turn-off', 'not-synced', 'problems', 'forgot-passphrase', 'remove-access', 'limits', 'check-yourself'];
+    // Changed with the folder connection (deliberately): the two ways come first, then the folder on a PC and on a tablet, then the
+    // Google Drive way for advanced use (with the Client ID), then the set-up that both share.
+    const ids = ['what-it-does', 'choose-way', 'know-first', 'where-data-goes', 'before-you-start', 'folder-pc', 'folder-tablet', 'google-direct', 'client-id', 'set-up', 'join', 'passphrase', 'everyday', 'indicator', 'waiting-for-files', 'progress', 'reconnect', 'update-waits', 'which-data-to-keep', 'attached-files', 'other-actions', 'clear-restore', 'change-passphrase', 'reset-cloud', 'turn-off', 'not-synced', 'problems', 'problems-folder', 'forgot-passphrase', 'remove-access', 'limits', 'check-yourself'];
     let at = -1;
     for (const id of ids) {
       const i = chapter.indexOf('id="' + id + '"');

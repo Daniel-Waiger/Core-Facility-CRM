@@ -23,15 +23,16 @@
     <header class="ch-head">
       <p class="ch-kicker">Chapter 15</p>
       <h1>Device Sync</h1>
-      <p class="lede">Keep the same data on your PC and on your tablet. Each device sends a scrambled copy of the data to a hidden folder in your own Google Drive. The other device fetches the newest copy. Device Sync is optional. It stays off until you set it up. It is built for the devices of one person, not for several people who work at the same time.</p>
+      <p class="lede">Keep the same data on your PC and on your tablet. Each device writes a scrambled copy of the data into a folder that you choose. Your own file-sync program, for example Google Drive for desktop, carries that folder between the devices. The app itself contacts nobody. Device Sync is optional. It stays off until you set it up. It is built for the devices of one person, not for several people who work at the same time.</p>
     </header>
 
     <section class="learn-box" data-layer="explain">
       <h2 id="what-youll-learn">What you'll be able to do</h2>
       <ul>
         <li>Decide if Device Sync is right for you, and know what it does not do.</li>
-        <li>Know where your data goes, who can read it, and what Google can still see.</li>
-        <li>Make a Google Client ID, which the app needs before it can sign in to Google.</li>
+        <li>Choose between the two ways to sync: <strong>Use a Folder</strong> (the usual way) and <strong>Use Google Drive Directly</strong> (for advanced use).</li>
+        <li>Set up the folder on a PC with Google Drive for desktop, and on an Android tablet.</li>
+        <li>Know where your data goes, who can read it, and what your cloud storage can still see.</li>
         <li>Set up the first device, and join each further device.</li>
         <li>Read the indicator in the top bar and the status line on the Settings card.</li>
         <li>Answer the question <q data-app-text>Choose Which Data to Keep</q> when two devices both changed the data.</li>
@@ -46,7 +47,7 @@
       <p>Device Sync keeps the data of one facility the same on the devices of one person. A typical case is a PC in the office and a tablet in the lab.</p>
       <p>This is how it works:</p>
       <ul>
-        <li>About 3 seconds after you save a change, the device sends the data to your Google Drive.</li>
+        <li>About 3 seconds after you save a change, the device writes the data to the sync folder (or, with Google Drive directly, sends it to Google Drive).</li>
         <li>When you open the app on another device, that device fetches the newest data first. The first screen waits up to 3 seconds for this.</li>
         <li>While the app is on the screen, each device looks for news every minute. It also looks when you come back to the tab and when the internet connection returns.</li>
         <li>Each device keeps its own full copy and works without a connection. When the connection returns, the device catches up.</li>
@@ -55,13 +56,45 @@
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Device Sync is <strong>not</strong> for several people who change data at the same time. The app does not combine the changes of two devices. If two devices both change the data while they are apart, the app asks you which data to keep. The data that you do not keep is replaced (see <a href="#which-data-to-keep">When the app asks which data to keep</a>). If several staff members must work at the same time, Device Sync cannot do this.</p></div>
       <p>Device Sync does not run in the demo sandbox. It also does not run in a second tab. Only one tab of the app saves your data and syncs. The other tab is read-only.</p>
       <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The app has no server and no accounts (see <a href="big-ideas.html#your-data-lives-here">Your data lives here</a>). Combining the changes of two devices record by record would need a server that knows every change. So the app sends the whole database as one scrambled file and never combines two copies. For one person who moves between a PC and a tablet, a clash is rare. Each device fetches the newest copy when you open it.</p></div>
-      <div class="callout tip"><p><strong>💡 Note.</strong> Device Sync does not replace backups. Keep <a href="backups-exports.html#json-backup">exporting a backup</a>. A backup file is on your own computer. The cloud copy depends on one Google account and on a passphrase that nobody can recover.</p></div>
+      <div class="callout tip"><p><strong>💡 Note.</strong> Device Sync does not replace backups. Keep <a href="backups-exports.html#json-backup">exporting a backup</a>. A backup file is on your own computer. The cloud copy depends on your cloud storage and on a passphrase that nobody can recover.</p></div>
+    </section>
+
+    <section>
+      <h2 id="choose-way">Two ways to sync</h2>
+      <p>When you set up Device Sync, the <strong>Device Sync</strong> card in Settings offers two ways. Choose one. All your devices must use the same way.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>Way</th><th>What the card says</th><th>What you need</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Use a Folder</strong> (the usual way)</td>
+            <td><q data-app-text>Recommended. No registration and no account in this app: pick a folder inside your Google Drive folder, or another folder that your file-sync program keeps in step, and pick that same folder on each device.</q></td>
+            <td>A folder that a file-sync program keeps the same on all your devices: Google Drive for desktop on a PC, a sync app on a tablet, or OneDrive, Dropbox or Syncthing. A browser that can use a folder: Chrome or Edge.</td>
+          </tr>
+          <tr>
+            <td><strong>Use Google Drive Directly</strong> (for advanced use)</td>
+            <td><q data-app-text>For advanced use: needs your own Google Client ID, and its use counts against your own Google project.</q></td>
+            <td>Your own Google Client ID, which you make in Google Cloud Console. See <a href="#google-direct">For advanced use: Google Drive directly</a>.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+      <p>With <strong>Use a Folder</strong>, the app only writes files into a folder on the device and reads files from it. The app does not talk to Google, needs no Google Client ID, no account and no registration. Your own file-sync program carries the files between the devices. So it also works with OneDrive, Dropbox, Syncthing, or a USB stick that you move from device to device.</p>
+      <p>The app never comes with a Google Client ID of its own. The owner of the app does not pay for the use of Google by other people. If you choose <strong>Use Google Drive Directly</strong>, you make your own Google Client ID, and its use counts against your own Google project.</p>
+      <p>A browser that cannot use a folder (Firefox, Safari, Samsung Internet, or an old Chrome on Android) shows <strong>Use a Folder</strong> in gray, with the sentence <q data-app-text>This browser cannot keep a folder in step with the app. Use Chrome or Edge, on a PC or an Android tablet, for this connection.</q></p>
+      <p>Your choice is kept in this browser. It is not synced.</p>
     </section>
 
     <section>
       <h2 id="know-first">What to know first</h2>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The authors built this first version from Google's own documentation. At the time of writing, nobody has tried it with a real Google account. The tests used a stand-in for Google. So a step in this chapter can work differently on your screen. Keep exporting backups while you use Device Sync, and check after the first set-up that the data arrives on the second device.</p></div>
-      <p>The first real test with a Google account has these open questions:</p>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> This is a first version. At the time of writing, the folder way was tested only in Chromium, against a stand-in folder in the automated tests. It was not yet tried with Google Drive for desktop or on a real tablet. Picking a Google Drive folder directly in Chrome on Android has not been confirmed on a real tablet. The authors built the Google Drive way from Google's own documentation, and nobody has tried it with a real Google account. So a step in this chapter can work differently on your screen. Keep exporting backups while you use Device Sync, and check after the first set-up that the data arrives on the second device.</p></div>
+      <p>For the folder way, these questions are still open:</p>
+      <ul>
+        <li>Does the folder window of Chrome on an Android tablet offer Google Drive, and may the app write there? If not, use a folder on the tablet and a sync app (see <a href="#folder-tablet">The folder on an Android tablet</a>).</li>
+        <li>Does each file-sync program carry the files whole? The app is built for a program that brings a file late or in pieces (see <a href="#waiting-for-files">Waiting for files</a>).</li>
+        <li>How often must you click <strong>Reconnect</strong> after the browser was closed?</li>
+      </ul>
+      <p>For the Google Drive way, the first real test with a Google account has these open questions:</p>
       <ul>
         <li>Does the sign-in window of Google open on the first click? Does the "click again" case work on a tablet?</li>
         <li>Does Google let the browser carry on with a file over 5 MB? If not, every large file fails with a clear message, and nothing is stored in part.</li>
@@ -69,37 +102,90 @@
         <li>Do the delete and list answers of Google read as the app expects?</li>
         <li>How long does a Google sign-in really last?</li>
       </ul>
-      <p>If one of these fails, the app shows a message from the table in <a href="#problems">If something goes wrong</a>. Please report what you saw.</p>
+      <p>If one of these fails, the app shows a message from the tables in <a href="#problems">If something goes wrong</a>. Please report what you saw.</p>
     </section>
 
     <section>
       <h2 id="where-data-goes">Where your data goes, and who can read it</h2>
-      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The data of your facility holds the names and contact details of people. Before you turn on Device Sync, check the rules of your institution about where personal data may be stored. The copy is scrambled, but it is stored in a Google account.</p></div>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> The data of your facility holds the names and contact details of people. Before you turn on Device Sync, check the rules of your institution about where personal data may be stored. The copy is scrambled, but your file-sync program stores it in a cloud account (for example your Google Drive).</p></div>
       <ul>
-        <li><strong>A hidden folder in your own Google Drive.</strong> Google keeps a hidden folder for each app. Only this app can use it. It does not appear in the Google Drive screen. The app cannot see, change or list any other file in your Google Drive.</li>
-        <li><strong>Scrambled on your device.</strong> The app scrambles the data on the device with your passphrase before the data leaves. Google stores the files, but it cannot read them.</li>
-        <li><strong>What Google can still see.</strong> Google can see how many files there are, how big they are and when they change. Google also knows which account you use.</li>
-        <li><strong>The passphrase never leaves the device.</strong> You type it one time on each device. The app never sends it. Nobody can recover it, not even the authors of the app.</li>
+        <li><strong>Scrambled on your device.</strong> The app scrambles the data on the device with your passphrase before it writes the files. Your cloud storage stores the files, but it cannot read them.</li>
+        <li><strong>The passphrase never leaves the device.</strong> You type it one time on each device. The app never sends it and never writes it to the folder. Nobody can recover it, not even the authors of the app.</li>
         <li><strong>Each device keeps its own full copy.</strong> The data on your device is not scrambled and does not depend on the cloud. The app works without a connection.</li>
         <li><strong>Old copies stay.</strong> The folder keeps the newest 20 copies of the database. A record that you delete stays in the older copies, scrambled, until the app removes those copies. The files that you attached to projects are never removed from the folder in this version (see <a href="#attached-files">Attached files</a>).</li>
       </ul>
-      <p>The app contacts Google only after you start the set-up, and for a device that is already set up. An installation that never uses Device Sync never contacts Google.</p>
-      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The passphrase unlocks two keys. The keys are stored in the folder, locked. The data is scrambled with these keys. So Google holds only data that it cannot read. It is also why nobody can recover a forgotten passphrase: the app has no copy of it to give back.</p></div>
+      <p><strong>With Use a Folder:</strong></p>
+      <ul>
+        <li><strong>A folder that you choose.</strong> The folder is an ordinary folder on the device. You can see its files in the file manager and in your Google Drive. Do not change or remove them by hand.</li>
+        <li><strong>Only its own files.</strong> The app lists, reads, writes and removes only its own sync files. Their names start with <code>snap-</code>, <code>key-</code> or <code>file-</code>. It also writes the small file <code>cft-folder.json</code>, which tells the app which folder this is. It never touches your other files in the folder, or the files that your sync program makes there.</li>
+        <li><strong>What your cloud storage can still see.</strong> The company that keeps your folder (Google, Microsoft, Dropbox) can see how many files there are, how big they are and when they change.</li>
+        <li><strong>The app contacts nobody.</strong> The app makes no network request for the folder way. Your file-sync program does the transfer.</li>
+      </ul>
+      <p><strong>With Use Google Drive Directly:</strong></p>
+      <ul>
+        <li><strong>A hidden folder in your own Google Drive.</strong> Google keeps a hidden folder for each app. Only this app can use it. It does not appear in the Google Drive screen. The app cannot see, change or list any other file in your Google Drive.</li>
+        <li><strong>What Google can still see.</strong> Google can see how many files there are, how big they are and when they change. Google also knows which account you use.</li>
+        <li>The app contacts Google only after you start the set-up, and for a device that is already set up. An installation that never uses Device Sync never contacts Google.</li>
+      </ul>
+      <div class="callout why" data-layer="explain"><p><strong>🔍 Why it works this way.</strong> The passphrase unlocks two keys. The keys are stored in the folder, locked. The data is scrambled with these keys. So the cloud holds only data that it cannot read. It is also why nobody can recover a forgotten passphrase: the app has no copy of it to give back.</p></div>
     </section>
 
     <section>
       <h2 id="before-you-start">Before you start</h2>
       <ul>
-        <li><strong>Open the app from its web address.</strong> Google sign-in does not work from a file on your computer. If you open the app as a file, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Google sign-in needs the app opened from its web address, not from a file on this computer.</q></li>
-        <li><strong>Admin Mode.</strong> Set-up, joining, <strong>Change Passphrase</strong>, <strong>Reset Cloud Copy</strong>, saving the Google Client ID and answering the question about which data to keep need <a href="settings-admin.html#admin-mode">Admin Mode</a>. <strong>Sync Now</strong>, <strong>Reconnect</strong>, <strong>Reload</strong> and <strong>Turn Off Device Sync</strong> never need it.</li>
-        <li><strong>A Google account.</strong> It can be a personal account or an account from your institution. Use the same Google account on every device. The hidden folder belongs to that account.</li>
-        <li><strong>A Google Client ID.</strong> The app cannot sign in to Google without one. See <a href="#client-id">Get a Google Client ID</a>. Use the same Google Client ID on every device. Google may tie the hidden folder to the app that the Client ID names. If you use another ID, you may not find your folder.</li>
-        <li><strong>An internet connection</strong> for sign-in. Google's sign-in page is loaded from Google. Allow pop-ups for this site in the browser, because the Google sign-in opens in a window.</li>
+        <li><strong>Admin Mode.</strong> Set-up, joining, <strong>Change Passphrase</strong>, <strong>Reset Cloud Copy</strong>, saving the Google Client ID and answering the question about which data to keep need <a href="settings-admin.html#admin-mode">Admin Mode</a>. <strong>Sync Now</strong>, <strong>Reconnect</strong>, <strong>Reload</strong> and <strong>Turn Off Device Sync</strong> never need it. Choosing between <strong>Use a Folder</strong> and <strong>Use Google Drive Directly</strong> needs no Admin Mode.</li>
+        <li><strong>Choose the way</strong> (see <a href="#choose-way">Two ways to sync</a>). Use the same way on all your devices.</li>
+        <li><strong>For the folder way:</strong> Chrome or Edge, and a file-sync program on each device that keeps one folder the same everywhere. See <a href="#folder-pc">The folder on a PC</a> and <a href="#folder-tablet">The folder on an Android tablet</a>.</li>
+        <li><strong>For the Google Drive way:</strong> the app opened from its web address, a Google account, your own Google Client ID and an internet connection. See <a href="#google-direct">For advanced use: Google Drive directly</a>.</li>
       </ul>
     </section>
 
     <section>
-      <h2 id="client-id">Get a Google Client ID</h2>
+      <h2 id="folder-pc">The folder on a PC (Google Drive for desktop)</h2>
+      <p>Do these steps one time on the PC, before you set up Device Sync on it.</p>
+      <ol class="steps">
+        <li>Install <strong>Google Drive for desktop</strong> from Google, and sign in with your Google account. Google Drive then shows as a drive or a folder on the PC (on Windows, often the drive <strong>G:</strong>).</li>
+        <li>In <strong>My Drive</strong>, make a new folder for the app only, for example <strong>Core Facility Sync</strong>. Do not use a folder that holds other files.</li>
+        <li>If Google Drive for desktop asks how to keep your files, you can keep this folder available offline (Google calls this "mirror" or "available offline"). Then the PC can sync while it has no connection. This is optional.</li>
+        <li>Open the app in Chrome or Edge. Then follow <a href="#set-up">Set up the first device</a>. When the folder window of the browser opens, pick the folder <strong>Core Facility Sync</strong> inside Google Drive.</li>
+      </ol>
+      <p>Google Drive for desktop then carries the files to your Google Drive, and from there to your other devices. This can take some seconds or some minutes. The app waits for it (see <a href="#waiting-for-files">Waiting for files</a>).</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> OneDrive, Dropbox and Syncthing work the same way. Make a folder inside the folder that the program keeps in step, and pick that folder in the app on each device. A USB stick also works: pick a folder on the stick, and move the stick from device to device.</p></div>
+    </section>
+
+    <section>
+      <h2 id="folder-tablet">The folder on an Android tablet</h2>
+      <p>On an Android tablet, use Chrome. There are two ways to get the same folder as on the PC.</p>
+      <h3 id="tablet-drive">Option 1: pick the Google Drive folder in the folder window</h3>
+      <p>When you set up Device Sync on the tablet, the folder window of Android opens. The card says: <q data-app-text>On an Android tablet: in the folder window, open the side menu and look for Google Drive. If Google Drive cannot be picked there, pick a folder on the tablet that a sync app keeps in step with Google Drive.</q></p>
+      <ol class="steps">
+        <li>In the folder window, open the side menu.</li>
+        <li>Look for <strong>Google Drive</strong>. Open it and go to the folder <strong>Core Facility Sync</strong>.</li>
+        <li>Pick the folder, and allow the app to change files in it when Chrome asks.</li>
+      </ol>
+      <div class="callout warn"><p><strong>⚠️ Caution.</strong> At the time of writing, this option has not been confirmed on a real tablet. Android may not offer Google Drive in the folder window, or may not let the app write there. If it does not work, use option 2.</p></div>
+      <h3 id="tablet-sync-app">Option 2: a folder on the tablet and a sync app</h3>
+      <ol class="steps">
+        <li>Install a sync app that keeps a folder on the tablet the same as a folder in Google Drive, both ways. Examples are <strong>FolderSync</strong> and <strong>Autosync for Google Drive</strong>. The app that you choose is not part of Core Facility Tracker. Its settings are its own.</li>
+        <li>On the tablet, make a folder, for example <strong>Documents/Core Facility Sync</strong>.</li>
+        <li>In the sync app, make a two-way sync between this folder and the folder <strong>Core Facility Sync</strong> in your Google Drive. Let it sync often, or at once when a file changes, if the sync app offers it.</li>
+        <li>Let the sync app finish its first sync. If Device Sync is already set up on the PC, the folder on the tablet then holds the files of the PC.</li>
+        <li>In Chrome, follow <a href="#join">Join each further device</a>. When the folder window opens, pick the folder on the tablet (not the folder in Google Drive).</li>
+      </ol>
+      <p>The sync app can bring a file late or in pieces, and it can leave its own temporary files in the folder. The app is built for this: see <a href="#waiting-for-files">Waiting for files</a>.</p>
+    </section>
+
+    <section>
+      <h2 id="google-direct">For advanced use: Google Drive directly, with your own Client ID</h2>
+      <p>With <strong>Use Google Drive Directly</strong>, the app itself talks to Google Drive and keeps its files in a hidden folder of your Google Drive. You need no file-sync program, but you must register the app with Google yourself. Your own Google Client ID is used, and the use counts against your own Google project. The app never comes with a Google Client ID of its own.</p>
+      <ul>
+        <li><strong>Open the app from its web address.</strong> Google sign-in does not work from a file on your computer. If you open the app as a file, the button <strong>Set Up Device Sync</strong> is gray. Its tooltip says <q data-app-text>Google sign-in needs the app opened from its web address, not from a file on this computer.</q></li>
+        <li><strong>A Google account.</strong> It can be a personal account or an account from your institution. Use the same Google account on every device. The hidden folder belongs to that account.</li>
+        <li><strong>A Google Client ID.</strong> The app cannot sign in to Google without one. See <a href="#client-id">Get a Google Client ID</a>. Use the same Google Client ID on every device. Google may tie the hidden folder to the app that the Client ID names. If you use another ID, you may not find your folder.</li>
+        <li><strong>An internet connection</strong> for sign-in. Google's sign-in page is loaded from Google. Allow pop-ups for this site in the browser, because the Google sign-in opens in a window. Setting up, joining and reconnecting open Google's sign-in page. On a device where Device Sync is set up this way, that page is also loaded in the background each time the app is opened in a new tab, so that Reconnect opens at once.</li>
+      </ul>
+      <p>On the card, click <strong>Use Google Drive Directly</strong>. The <strong>Google Client ID</strong> box shows only for this choice.</p>
+      <h3 id="client-id">Get a Google Client ID</h3>
       <p>A Google Client ID is a public name for this app. Google uses it to know which web address may ask you to sign in. It is not a password and not a secret. You make it one time in Google Cloud Console. Then you save it on each device.</p>
       <div class="callout warn"><p><strong>⚠️ Caution.</strong> Google changes these screens often. The names in the steps below can differ from what you see. Look for the closest name. An institution can also block these steps. If you cannot make a project or a client, ask your IT administrator to allow it.</p></div>
       <ol class="steps">
@@ -118,7 +204,7 @@
         <li>Under <strong>Authorized JavaScript origins</strong>, click <strong>Add URI</strong>. Enter the address of the site where you open the app, <strong>without any path</strong>. Example: <code>https://your-name.github.io</code>. Do not type <code>https://your-name.github.io/Core-Facility-CRM/</code>. If you also open the app from a local server on your own computer, add that address too, for example <code>http://localhost:8000</code>.</li>
         <li>Leave <strong>Authorized redirect URIs</strong> empty. The app needs no redirect address and no client secret. Do not copy a secret anywhere.</li>
         <li>Click <strong>Create</strong>. Google shows the <strong>Client ID</strong>. It ends in <code>.apps.googleusercontent.com</code>. Copy the whole ID.</li>
-        <li>In the app, turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Click <strong>Settings</strong>, and find the <strong>Device Sync</strong> card.</li>
+        <li>In the app, turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Click <strong>Settings</strong>, find the <strong>Device Sync</strong> card and click <strong>Use Google Drive Directly</strong>.</li>
         <li>Paste the ID into the <strong>Google Client ID</strong> box and click <strong>Save</strong>. The app shows <q data-app-text>Google Client ID saved. Set Up Device Sync can now sign in to Google.</q></li>
         <li>Do steps 11 and 12 on each device. Each device keeps its own Google Client ID. The app does not sync it.</li>
       </ol>
@@ -134,31 +220,39 @@
       <div class="callout tip"><p><strong>💡 Note.</strong> If you use the External user type, Google can show a screen that says that it has not verified the app. This is normal for an app that you made yourself. Check that the app name is the name that you typed, then continue. Whether Google asks for a review of the app before people outside your organization may use it has not been checked.</p></div>
     </section>
 
+
     <section>
       <h2 id="set-up">Set up the first device</h2>
       <p>Use the device that holds your data. The first device starts the synced copy with its data. Each other device joins afterwards.</p>
       <ol class="steps">
-        <li>Open the app from its web address. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
-        <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, make sure that the Google Client ID is saved (see <a href="#client-id">Get a Google Client ID</a>).</li>
-        <li>Click <strong>Set Up Device Sync</strong>. The sign-in window of Google opens.</li>
-        <li>Sign in with your Google account. When Google asks, allow access to the app's own folder in your Google Drive. If the browser blocks the window, allow pop-ups for the site, then try again. If the app says <q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q>, click the button again.</li>
-        <li>The dialog <strong>Set Up Device Sync</strong> opens. It first names the account that you signed in to: <q data-app-text>Signed in to</q> Google Drive <q data-app-text>as</q> your account. Check that it is the account that all your devices are to share. If not, click <strong>Cancel</strong> and sign in again. Then the dialog says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
+        <li>Open the app. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
+        <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, choose <strong>Use a Folder</strong> or <strong>Use Google Drive Directly</strong> (see <a href="#choose-way">Two ways to sync</a>). For the Google Drive way, make sure that the Google Client ID is saved (see <a href="#client-id">Get a Google Client ID</a>).</li>
+        <li>Click <strong>Set Up Device Sync</strong>.</li>
+        <li><strong>The folder way:</strong> the folder window of the browser opens. Pick the sync folder (see <a href="#folder-pc">The folder on a PC</a> and <a href="#folder-tablet">The folder on an Android tablet</a>). When the browser asks if the site may change files in the folder, allow it. If you close the folder window, the app says <q data-app-text>No folder was chosen, so nothing was changed.</q><br><strong>The Google Drive way:</strong> the sign-in window of Google opens. Sign in with your Google account. When Google asks, allow access to the app's own folder in your Google Drive. If the browser blocks the window, allow pop-ups for the site, then try again. If the app says <q data-app-text>Google's sign-in page is ready now. Click the button again to sign in.</q>, click the button again.</li>
+        <li>The dialog <strong>Set Up Device Sync</strong> opens.
+          <ul>
+            <li>The folder way: it first names the folder that you picked: <q data-app-text>The folder chosen is</q> and the name of the folder, then <q data-app-text>If that is not the folder your devices are to share, click Cancel and choose again.</q> It also says <q data-app-text>This folder holds no synced copy yet. If Device Sync is already set up on another device, click Cancel: its files have not reached this folder yet. Wait until the folder holds them (a file whose name starts with “key-”), then click Set Up Device Sync again.</q></li>
+            <li>The Google Drive way: it first names the account that you signed in to: <q data-app-text>Signed in to</q> Google Drive <q data-app-text>as</q> your account. Check that it is the account that all your devices are to share. If not, click <strong>Cancel</strong> and sign in again.</li>
+          </ul>
+          Then the dialog says <q data-app-text>Your cloud storage holds no synced copy yet, so this device starts one with its data. Then click Set Up Device Sync on each other device and type the same passphrase: the app opens the Join dialog by itself.</q></li>
         <li>In <strong>This Device’s Name</strong>, type a name, for example <strong>Office PC</strong> or <strong>Lab Tablet</strong>. The other devices show this name when they must tell you where a change came from.</li>
         <li>Type a <strong>Passphrase</strong> and type it again in <strong>Repeat Passphrase</strong>. To see what you type, click <strong>Show</strong>. See <a href="#passphrase">Choose a passphrase</a>.</li>
         <li>Click <strong>Set Up Device Sync</strong>. The app shows <q data-app-text>Device sync is set up on this device.</q></li>
       </ol>
-      <p>The card then shows four lines: <strong>Cloud Storage</strong> (<strong>Google Drive</strong>), <strong>Account</strong>, <strong>This Device</strong> and <strong>Last Synced</strong>. The indicator in the top bar, beside the saved dot, shows <strong>Syncing</strong> and then <strong>Synced</strong>.</p>
-      <div class="callout tip"><p><strong>💡 Note.</strong> The card says "cloud storage" in most places. In this version, the cloud storage is always Google Drive.</p></div>
+      <p>The card then shows four lines. For the folder way: <strong>Connection</strong> (<strong>A Folder on This Device</strong>), <strong>Folder</strong> (the name of the folder, or <q data-app-text>Not connected yet</q>), <strong>This Device</strong> and <strong>Last Synced</strong>. For the Google Drive way: <strong>Cloud Storage</strong> (<strong>Google Drive</strong>), <strong>Account</strong>, <strong>This Device</strong> and <strong>Last Synced</strong>. The indicator in the top bar, beside the saved dot, shows <strong>Syncing</strong> and then <strong>Synced</strong>.</p>
+      <p>The folder now holds the key file (its name starts with <code>key-</code>), the first copy (its name starts with <code>snap-</code>) and the file <code>cft-folder.json</code>. Do not change or remove these files by hand.</p>
+      <div class="callout tip"><p><strong>💡 Note.</strong> The card says "cloud storage" in many places. For the folder way, the cloud storage is your sync folder and the program that keeps it in step.</p></div>
 
       <h3 id="join">Join each further device</h3>
       <ol class="steps">
-        <li>On the second device, open the app from its web address. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>.</li>
-        <li>Click <strong>Settings</strong>. On the <strong>Device Sync</strong> card, save the <strong>same Google Client ID</strong> that you used on the first device.</li>
-        <li>Click <strong>Set Up Device Sync</strong>. Sign in with the <strong>same Google account</strong>.</li>
-        <li>The folder already holds a synced copy. So the app opens the dialog <strong>Join Device Sync</strong>. Like the set-up dialog, it first names the account that you signed in to. It says <q data-app-text>Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</q></li>
+        <li>The folder way: wait until your file-sync program has brought the files of the first device into the folder on this device (a file whose name starts with <code>key-</code>). The Google Drive way: save the <strong>same Google Client ID</strong> on this device.</li>
+        <li>Open the app. Turn on <a href="settings-admin.html#admin-mode">Admin Mode</a>. Click <strong>Settings</strong>.</li>
+        <li>On the <strong>Device Sync</strong> card, choose the same way as on the first device. Click <strong>Set Up Device Sync</strong>. Pick the <strong>same folder</strong> (the one that your file-sync program keeps in step), or sign in with the <strong>same Google account</strong>.</li>
+        <li>The folder already holds a synced copy. So the app opens the dialog <strong>Join Device Sync</strong>. Like the set-up dialog, it first names the folder or the account. It says <q data-app-text>Your cloud storage already holds a synced copy. Type the passphrase that was chosen when sync was set up. If this device already holds data of its own, you are asked which data to keep.</q></li>
         <li>Type a name for this device and the <strong>same passphrase</strong>. Click <strong>Join Device Sync</strong>. The app shows <q data-app-text>This device has joined device sync.</q></li>
       </ol>
       <p>If the second device holds no data, it receives the synced copy at once. If it already holds data, the app asks which data to keep (see <a href="#which-data-to-keep">When the app asks which data to keep</a>). To avoid this question, join with a device that has no data of its own.</p>
+      <p>If the key file is still arriving in the folder, the app says <q data-app-text>Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.</q> Wait, then click <strong>Join Device Sync</strong> again.</p>
 
       <h3 id="passphrase">Choose a passphrase</h3>
       <ul>
@@ -184,6 +278,11 @@
             <td>This device and the cloud copy match. Do nothing.</td>
           </tr>
           <tr>
+            <td><strong>Waiting for Files</strong></td>
+            <td><q data-app-text>Waiting for the sync folder to settle: files from another device may still be arriving. Sync looks again by itself and asks you anything only once the folder has stayed the same for 10 minutes.</q></td>
+            <td>The folder way only. Your file-sync program is still bringing files from another device, or the folder changed a moment ago. Keep working. See <a href="#waiting-for-files">Waiting for files</a>.</td>
+          </tr>
+          <tr>
             <td><strong>Syncing</strong></td>
             <td><q data-app-text>Syncing…</q></td>
             <td>The device sends or receives files. Wait. See <a href="#progress">The progress line</a>.</td>
@@ -194,9 +293,19 @@
             <td>The device cannot reach Google. Keep working. The device sends the changes when the connection returns.</td>
           </tr>
           <tr>
+            <td><strong>Offline</strong></td>
+            <td><q data-app-text>The sync folder cannot be reached right now (a drive that was removed, or a folder that was moved, renamed or deleted). Changes stay on this device and are sent when the folder is back.</q> Or <q data-app-text>The sync folder cannot be reached right now. Changes stay on this device and are sent when the folder is back.</q></td>
+            <td>The folder way. The device cannot find the sync folder. Put the drive back, or move the folder back to where it was. Keep working. If the folder moved for good, click <strong>Reconnect</strong> and pick it in its new place.</td>
+          </tr>
+          <tr>
             <td><strong>Reconnect to Sync</strong></td>
             <td><q data-app-text>Signed out of Google Drive. Reconnect to keep syncing; nothing is lost meanwhile.</q> (On a device that uses another cloud storage, the name of that storage stands in place of Google Drive.)</td>
             <td>The sign-in to Google ended. Click the indicator, or click <strong>Reconnect</strong> on the card. See <a href="#reconnect">Reconnect to Sync</a>.</td>
+          </tr>
+          <tr>
+            <td><strong>Reconnect to Sync</strong></td>
+            <td><q data-app-text>The app needs your permission to use the sync folder again. Click Reconnect and allow it; nothing is lost meanwhile.</q> The line can also be another sentence from <a href="#problems-folder">The sync folder</a>.</td>
+            <td>The folder way. The browser asks again for permission to change the files in the folder (most browsers do this after the browser was closed). Click the indicator, or click <strong>Reconnect</strong> on the card. See <a href="#reconnect">Reconnect to Sync</a>.</td>
           </tr>
           <tr>
             <td><strong>Update Ready</strong></td>
@@ -227,7 +336,17 @@
       </table>
       </div>
       <p>When the indicator says <strong>Reconnect to Sync</strong>, a click on it reconnects. In any other state, a click on it opens the <strong>Device Sync</strong> card in Settings. The button <strong>Sync Now</strong> on the card looks for news at once. If nothing is new, the app shows <q data-app-text>Up to date.</q></p>
-      <p>The card also shows four lines: <strong>Cloud Storage</strong>, <strong>Account</strong> (<q data-app-text>Not signed in yet</q> until a sign-in), <strong>This Device</strong> and <strong>Last Synced</strong> (<q data-app-text>Not yet</q> before the first sync).</p>
+      <p>The card also shows four lines: <strong>Cloud Storage</strong>, <strong>Account</strong> (<q data-app-text>Not signed in yet</q> until a sign-in), <strong>This Device</strong> and <strong>Last Synced</strong> (<q data-app-text>Not yet</q> before the first sync). For the folder way, the first two lines are <strong>Connection</strong> and <strong>Folder</strong> (<q data-app-text>Not connected yet</q> until the browser allows the folder).</p>
+
+      <h3 id="waiting-for-files">Waiting for files</h3>
+      <p>The folder way only. Your file-sync program carries the files of the other devices into your folder. It can bring a file late, bring it in pieces (first empty, then half, then whole), bring the copies in the wrong order, or remove old copies before the new ones arrive. It can also leave files of its own in the folder, for example a file whose name ends in <code>.crswap</code> or <code>(1)</code>. While this happens, the folder can look as if a copy is damaged, or as if two devices changed the data.</p>
+      <p>So the app does not ask you anything, and does not use a copy that it cannot open, while the folder still changes. It asks a question only when the folder has stayed exactly the same for 10 minutes while the app was open and watching. Until then the indicator says <strong>Waiting for Files</strong>, and the app looks again by itself at least once a minute. A copy that arrives whole is received at once.</p>
+      <ul>
+        <li>The app never removes the files of your sync program, and never a file that it did not write.</li>
+        <li>If the device sleeps, or the app is in a tab that you do not look at, the 10 minutes start again when the app watches again.</li>
+        <li>If a copy stays damaged for 10 minutes, the app asks which data to keep (see <a href="#reasons">Why the app asks</a>). This device's data is not touched before you answer.</li>
+        <li>If the folder holds no key file for 10 minutes, the card says so (see <a href="#problems-folder">The sync folder</a>).</li>
+      </ul>
 
       <h3 id="progress">The progress line</h3>
       <p>While files move, the indicator and the card show how far the transfer is. The indicator reads like <q data-app-text>Sending 3 of 12 · About 2 min Left</q> or <q data-app-text>Receiving 3 of 12 · About 2 min Left</q>. The card reads like <q data-app-text>Receiving from the cloud storage: 3 of 12 files (41 of 310 MB). About 2 minutes left.</q> A bar shows the same progress. For a send, the card says <q data-app-text>Sending to the cloud storage</q>.</p>
@@ -240,7 +359,14 @@
       <p>When a copy from another device replaces the data on this device, a thin layer covers the page for a moment. It says <q data-app-text>Updating with changes from another device…</q> While it shows, the page takes no clicks. Then the screen is drawn again from the new data. The app shows <q data-app-text>Updated with changes from</q> and the name of the other device.</p>
 
       <h3 id="reconnect">Reconnect to Sync</h3>
-      <p>The sign-in to Google does not last. According to the documentation of Google, it lasts about one hour. How long it really lasts has not been tried. A browser app that has no server cannot keep it longer. A new tab also asks again. Closing the app and opening it again will usually ask too.</p>
+      <p><strong>The folder way.</strong> After the browser was closed, most browsers ask again before the app may change the files in the folder. The app never asks by itself. The indicator says <strong>Reconnect to Sync</strong>. Do this:</p>
+      <ol class="steps">
+        <li>Click the indicator, or click <strong>Reconnect</strong> on the card. The tooltip of the indicator says <q data-app-text>The sync folder needs your permission again. Click to reconnect.</q></li>
+        <li>The browser asks if the site may change the files in the folder. Allow it. If the browser offers to allow it on every visit, you can choose that, so that it asks less often.</li>
+        <li>The app shows <q data-app-text>Reconnected to the sync folder.</q></li>
+      </ol>
+      <p>The folder window opens only if the app cannot find the folder any more (it was moved or deleted). Then pick the same folder. If you pick a different folder, the app refuses it and changes nothing (see <a href="#problems-folder">The sync folder</a>).</p>
+      <p><strong>The Google Drive way.</strong> The sign-in to Google does not last. According to the documentation of Google, it lasts about one hour. How long it really lasts has not been tried. A browser app that has no server cannot keep it longer. A new tab also asks again. Closing the app and opening it again will usually ask too.</p>
       <p>When the sign-in ends, the indicator says <strong>Reconnect to Sync</strong>. Do this:</p>
       <ol class="steps">
         <li>Click the indicator. The app shows the sign-in window of Google.</li>
@@ -379,7 +505,7 @@
       <h3 id="turn-off">Turn Off Device Sync</h3>
       <p>This needs no Admin Mode. Click <strong>Turn Off Device Sync</strong>. The dialog <strong>Turn Off Device Sync?</strong> says:</p>
       <p><q data-app-text>This device stops syncing. The data on this device stays as it is, and so does the copy in the cloud storage, which the other devices keep syncing with. To sync this device again later, join with the passphrase.</q></p>
-      <p>Click <strong>Turn Off</strong>. The app shows <q data-app-text>Device sync is turned off on this device.</q> The app forgets the sign-in on this device. It does not withdraw the access of the app at Google. If you also want to withdraw the access, see <a href="#remove-access">Remove the app from your Google account</a>.</p>
+      <p>Click <strong>Turn Off</strong>. The app shows <q data-app-text>Device sync is turned off on this device.</q> For the folder way, the app forgets which folder this device used. It deletes no file in the folder. For the Google Drive way, the app forgets the sign-in on this device. It does not withdraw the access of the app at Google. If you also want to withdraw the access, see <a href="#remove-access">Remove the app from your Google account</a>.</p>
     </section>
 
     <section>
@@ -391,9 +517,10 @@
         <li>The assistant connection and its pairing code (see <a href="ai-assistant.html">Using an AI Assistant</a>).</li>
         <li>The automatic backup setting and the silent backup folder (see <a href="backups-exports.html#silent-folder">The silent backup folder</a>).</li>
         <li>The Google Client ID.</li>
+        <li>The choice between <strong>Use a Folder</strong> and <strong>Use Google Drive Directly</strong>, and the folder that this device uses.</li>
         <li>The name of the device and the sign-in to Google.</li>
       </ul>
-      <p>So you turn on Admin Mode on each device. You save the Google Client ID on each device. A restore of a backup does not change these items either.</p>
+      <p>So you turn on Admin Mode on each device. You pick the folder, or save the Google Client ID, on each device. A restore of a backup does not change these items either.</p>
     </section>
 
     <section>
@@ -785,6 +912,116 @@
       </table>
       </div>
 
+      <h3 id="problems-folder">The sync folder</h3>
+      <p>These sentences come from the folder way.</p>
+      <div class="table-wrap">
+      <table>
+        <thead><tr><th>What the app says</th><th>What it means</th><th>What to do</th></tr></thead>
+        <tbody>
+          <tr>
+            <td><q data-app-text>This browser cannot keep a folder in step with the app. Use Chrome or Edge, on a PC or an Android tablet, for this connection.</q></td>
+            <td>The browser cannot use a folder (for example Firefox, Safari, Samsung Internet, or an old Chrome on Android).</td>
+            <td>Open the app in Chrome or Edge. Or use <strong>Use Google Drive Directly</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>No folder was chosen, so nothing was changed.</q></td>
+            <td>You closed the folder window without picking a folder.</td>
+            <td>Click the button again and pick the folder.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The browser did not allow the app to change files in that folder, so nothing was changed. Try again and allow changes to the folder.</q></td>
+            <td>You did not allow the site to change the files in the folder, or the browser does not allow it for that folder.</td>
+            <td>Try again and allow it. If the browser never allows it, pick another folder (some system folders are blocked).</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The browser lets the app use a folder only straight after a click. Click the button again.</q></td>
+            <td>The browser asks for a click right before it opens the folder window or asks for permission.</td>
+            <td>Click the same button again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The app needs your permission to use the sync folder again. Click Reconnect and allow it; nothing is lost meanwhile.</q></td>
+            <td>The browser asks again for permission (most browsers do this after the browser was closed).</td>
+            <td>Click <strong>Reconnect</strong> and allow it. See <a href="#reconnect">Reconnect to Sync</a>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device no longer knows which folder it syncs through. Click Reconnect and choose the sync folder.</q></td>
+            <td>This device no longer knows its folder (for example after the site data of the browser was cleared).</td>
+            <td>Click <strong>Reconnect</strong> and pick the same folder.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This device syncs through the folder</q> and a folder name, then <q data-app-text>but the folder chosen now</q> and another name, then <q data-app-text>is a different one. Nothing was changed. Click Reconnect and choose the folder</q> and the right name. Or, when the app does not know the name: <q data-app-text>The folder chosen now</q> … <q data-app-text>is not the one this device syncs through. Nothing was changed. Click Reconnect and choose the folder this device was set up with.</q></td>
+            <td>You picked a different folder. The app knows its folder by the file <code>cft-folder.json</code> in it, so two folders with the same name are still told apart. The app wrote no copy and no key file into the other folder.</td>
+            <td>Click <strong>Reconnect</strong> and pick the folder that the message names.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The sync folder cannot be reached right now (a drive that was removed, or a folder that was moved, renamed or deleted). Changes stay on this device and are sent when the folder is back.</q></td>
+            <td>The folder is not where it was.</td>
+            <td>Put the drive back, or move the folder back. If it moved for good, click <strong>Reconnect</strong> and pick it in its new place.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Files from another device are still arriving in the sync folder: the program that keeps the folder in step may still be copying them. Wait a few minutes, then try again.</q></td>
+            <td>The key file in the folder is not complete yet.</td>
+            <td>Wait until your file-sync program has finished, then try again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This folder holds no synced copy, so there is nothing to join. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. To start the synced copy again from this device’s data, use Reset Cloud Copy.</q></td>
+            <td>You clicked <strong>Join Again</strong>, and the folder holds no key file.</td>
+            <td>Wait for your file-sync program. Check that it runs and that it syncs this folder.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The sync folder holds no synced copy: its files may have been deleted. If they come back, sync carries on by itself. Otherwise start the synced copy again from this device with Reset Cloud Copy, or join again from a device that still syncs.</q></td>
+            <td>The folder held no key file for 10 minutes while the app watched it. Somebody may have removed the files, or the file-sync program removed them.</td>
+            <td>Check your file-sync program, and the bin of your cloud storage. If the files are gone for good, use <strong>Reset Cloud Copy</strong> on the device with the right data.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>This folder holds synced copies but no key file for them. If Device Sync was set up on another device a moment ago, its files may still be arriving: wait a few minutes and try again. Otherwise choose another folder.</q></td>
+            <td>The folder holds copies, but not (yet) the key file.</td>
+            <td>Wait a few minutes and try again. If it stays, pick another folder.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>Another program is using a file in the sync folder. Sync tries again at the next check.</q></td>
+            <td>Another program holds a file open.</td>
+            <td>Nothing. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The disk that holds the sync folder is full, so nothing could be written. Free up space, then sync again. Nothing was lost: the changes stay on this device.</q></td>
+            <td>No free space on the disk.</td>
+            <td>Free space. Click <strong>Sync Now</strong>.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file in the sync folder could not be read just now (the program that keeps the folder in step may be writing it). Sync tries again at the next check.</q></td>
+            <td>A file was being written while the app read it.</td>
+            <td>Nothing. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file could not be written whole to the sync folder, so it was removed again. Sync tries again at the next check.</q></td>
+            <td>A write did not finish. The app removed the part that it wrote.</td>
+            <td>Nothing. The app tries again.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file of that name is already in the sync folder.</q></td>
+            <td>An attached file is already in the folder.</td>
+            <td>Nothing. The app uses the file that is there.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>A file in the sync folder is no longer there.</q></td>
+            <td>A file was removed from the folder.</td>
+            <td>Wait for the next check. If the app asks which data to keep, choose a side.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The transfer to the sync folder was stopped because sync was stopped on this device.</q></td>
+            <td>You turned Device Sync off while a file was being written. This is not an error.</td>
+            <td>Nothing. Nothing was stored in part.</td>
+          </tr>
+          <tr>
+            <td><q data-app-text>The sync folder did not answer as expected. Sync tries again at the next check.</q> Or <q data-app-text>Something went wrong inside the app while it was using the sync folder, so nothing was changed. Sync tries again at the next check.</q></td>
+            <td>An unexpected fault.</td>
+            <td>Wait for the next check. If it repeats, report it. Your data is safe on the device.</td>
+          </tr>
+        </tbody>
+      </table>
+      </div>
+
       <h3 id="forgot-passphrase">If you forget the passphrase</h3>
       <p>Nobody can recover it. Your data is not lost. Every device still holds its own data, not scrambled. Do this:</p>
       <ol class="steps">
@@ -804,6 +1041,10 @@
       <h2 id="limits">Limits of this first version</h2>
       <ul>
         <li><strong>One person's devices.</strong> The app does not combine the changes of two devices. It asks which data to keep. It is not a tool for several people who work at the same time.</li>
+        <li><strong>The folder way is not tried on real devices.</strong> It was tested in Chromium against a stand-in folder. It was not yet tried with Google Drive for desktop, with a sync app, or on a real tablet. Picking a Google Drive folder directly in Chrome on Android has not been confirmed.</li>
+        <li><strong>Questions wait for a still folder.</strong> With the folder way, the app asks which data to keep only after the folder has stayed the same for 10 minutes. A real clash is therefore asked about later than with Google Drive directly. Nothing is sent or replaced meanwhile.</li>
+        <li><strong>A file-sync program that keeps a cut-short file.</strong> If your file-sync program keeps a copy that is cut short for good, the app asks about it after 10 minutes. Keep this device's data, and the app sends a good copy.</li>
+        <li><strong>Two devices that set up in the same empty folder at the same moment.</strong> Before the files of the first device reach the second, the folder looks empty there. Wait until the folder holds the file whose name starts with <code>key-</code> before you set up a second device.</li>
         <li><strong>Not tried with a real Google account.</strong> See <a href="#know-first">What to know first</a>. The automated tests ran in Chromium, against a stand-in for Google. No other browser was tested.</li>
         <li><strong>One click to reconnect.</strong> The app cannot renew the sign-in by itself. You click <strong>Reconnect to Sync</strong> about once an hour (according to the documentation of Google) and in each new tab.</li>
         <li><strong>Sign-in needs the internet.</strong> The sign-in page of Google is loaded from Google, so signing in does not work offline. The app itself works offline.</li>
@@ -826,6 +1067,14 @@
       <details class="quiz-q" data-layer="explain">
         <summary>You and a colleague both edit bookings on two devices at the same time. Does Device Sync combine the work?</summary>
         <p>No. Device Sync is for the devices of one person. If two devices both change the data while they are apart, the app asks which data to keep. The side that you do not keep is replaced.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>You use <strong>Use a Folder</strong>. The indicator says <strong>Waiting for Files</strong>. Is something wrong?</summary>
+        <p>No. Your file-sync program is still bringing files from another device, or the folder changed a moment ago. The app waits until the folder has stayed the same for 10 minutes before it asks anything. Keep working.</p>
+      </details>
+      <details class="quiz-q" data-layer="explain">
+        <summary>Does <strong>Use a Folder</strong> need a Google Client ID?</summary>
+        <p>No. The app only writes files into the folder. Your own file-sync program carries them. Only <strong>Use Google Drive Directly</strong> needs your own Google Client ID.</p>
       </details>
       <details class="quiz-q" data-layer="explain">
         <summary>Can Google read your bookings and your people?</summary>
