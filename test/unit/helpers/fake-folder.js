@@ -76,6 +76,7 @@ function createDisk(folderName = 'Sync', { move = true, now = null, caseInsensit
     write(name, bytes, modified) { files.set(keyOf(name), { bytes: Uint8Array.from(bytes), modified: modified || time() }); },
     read(name) { const f = files.get(keyOf(name)); return f ? f.bytes.slice() : null; },
     remove(name) { const k = keyOf(name); const f = files.get(k); if (f) trashed.set(k, f); return files.delete(k); },
+    trashedNames: () => Array.from(trashed.keys()).sort(),
     restore(name) { const f = trashed.get(name); if (!f) return false; trashed.delete(name); files.set(keyOf(name), f); return true; },
     names: () => Array.from(files.keys()).sort(),
     sizeOf(name) { const f = files.get(keyOf(name)); return f ? f.bytes.length : null; },

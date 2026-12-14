@@ -107,7 +107,8 @@ describe('everyday use through a folder', () => {
     w.toA();
     await a.sync();
     assert.deepEqual(a.records(), ['a0', 'a1', 'b1']);
-    // Many more rounds, so that cleanup runs on both sides: the leftovers stay.
+    // Many more rounds, so that cleanup runs on both sides: the leftovers stay. (A ".crswap" file of one of the app's own names is
+    // removed once it is a day old, as a leftover of the app's own writing: sync-folder-waiting.test.js. No time passes here.)
     for (let i = 0; i < 25; i++) { a.edit('x' + i); await a.sync(); w.toB(); await b.sync(); }
     for (const n of left) assert.ok(b.disk.names().includes(n), 'still there: ' + n);
     assert.equal(b.records().length, a.records().length);
